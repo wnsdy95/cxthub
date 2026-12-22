@@ -45,7 +45,7 @@ func TestEmailWords(t *testing.T) {
 		{"after a year", organization, domain.DeletionMailFinal, domain.DeletionExpired, "An organization was deleted for good", []string{"because nobody decided about it in time."}},
 		{"with its parent", repository, domain.DeletionMailFinal, domain.DeletionWithParent, "A repository was deleted for good", []string{"because what it belonged to was deleted for good."}},
 	} {
-		m, err := s.deletionMessage(c.deletion, c.kind, string(c.cause), ends, "owner@example.test")
+		m, err := s.deletionMessage(c.deletion, c.kind, string(c.cause), ends, nil, "owner@example.test")
 		if err != nil {
 			t.Errorf("%s: %v", c.name, err)
 			continue
@@ -62,6 +62,62 @@ func TestEmailWords(t *testing.T) {
 	m, err := s.auditSinkSuspendedMessage(domain.Enterprise{Name: "Acme", Slug: "acme"}, "logs.example.test", "", at, "owner@example.test")
 	if err != nil || !strings.Contains(m.Text, "Last error: unknown\nStopped: December 17, 2026, 7:43 AM UTC") {
 		t.Errorf("the audit log: %v\n%s", err, m.Text)
+	}
+}
+
+// What the e-mails about a paused plan promise: until when, who pays, and why
+// a payment does not go on only when that is known.
+func TestPlanEmailWords(t *testing.T) {
+	s := emailService(t)
+	at := time.Date(2026, time.December, 22, 16, 43, 0, 0, time.UTC)
+	until := time.Date(2027, time.January, 14, 9, 0, 0, 0, time.UTC)
+	deleted := domain.SpaceDeletion{Kind: domain.SpaceRepository, Name: "acme/app", DeletedAt: at}
+	pause := domain.BillingPause{Kind: domain.SpaceRepository, Name: "acme/app", RestoredAt: &at}
+	sub := domain.BillingSubscription{Tier: domain.BillingTierBasic, CurrentPeriodEnd: &until}
+	const why = "You no longer have access to it"
+	stopped := []string{"The plan of acme/app is not renewed\n", "nothing more will be charged", "It is paid for until January 14, 2027 and is not renewed after that.", "Plan: Basic\nRestored: December 22, 2026\nPaid until: January 14, 2027", "an owner of the repository can subscribe again"}
+	for _, c := range []struct {
+		name    string
+		write   func() (domain.EmailMessage, error)
+		subject string
+		text    []string
+		without []string
+	}{
+		{"deleted", func() (domain.EmailMessage, error) {
+			return s.deletionMessage(deleted, domain.DeletionMailDeleted, "", until, map[string]string{"plan": "Basic", "paid_until": "January 14, 2027"}, "owner@example.test")
+		}, "A repository was deleted on CXTHub", []string{"Its Basic plan is paused", "If you restore it before January 14, 2027, the plan goes on.", "unless they have no access any more", "Paid until: January 14, 2027"}, nil},
+		{"goes on", func() (domain.EmailMessage, error) {
+			return s.billingPauseMessage(pause, sub, &until, false, "buyer@example.test")
+		}, "Payments continue for a restored repository", []string{"The plan of acme/app goes on\n", "You pay for it by PayPal", "Next payment: January 14, 2027", "http://localhost:5173/settings/billing"}, []string{why}},
+		{"stopped", func() (domain.EmailMessage, error) {
+			return s.billingPauseMessage(pause, sub, nil, false, "buyer@example.test")
+		}, "Payments stopped for a restored repository", stopped, []string{why, "http://localhost:5173/settings/billing"}},
+		{"stopped without access", func() (domain.EmailMessage, error) {
+			return s.billingPauseMessage(pause, sub, nil, true, "buyer@example.test")
+		}, "Payments stopped for a restored repository", append([]string{why + ", so your payment does not go on."}, stopped...), nil},
+	} {
+		m, err := c.write()
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if m.Subject != c.subject {
+			t.Errorf("%s: subject %q", c.name, m.Subject)
+		}
+		for _, want := range c.text {
+			if !strings.Contains(m.Text, want) {
+				t.Errorf("%s lacks %q:\n%s", c.name, want, m.Text)
+			}
+		}
+		for _, not := range c.without {
+			if strings.Contains(m.Text+m.HTML, not) {
+				t.Errorf("%s has %q", c.name, not)
+			}
+		}
+	}
+	sub.CurrentPeriodEnd = nil
+	if _, err := s.billingPauseMessage(pause, sub, nil, false, "buyer@example.test"); err == nil {
+		t.Error("a date nobody knows")
 	}
 }
 
@@ -123,7 +179,7 @@ func TestEmailContact(t *testing.T) {
 	if err := s.ConfigureEmailContact("us@example.test"); err != nil {
 		t.Fatal(err)
 	}
-	m, err := s.deletionMessage(domain.SpaceDeletion{Kind: domain.SpaceRepository, Name: "a/b"}, domain.DeletionMailFinal, "", time.Time{}, "o@example.test")
+	m, err := s.deletionMessage(domain.SpaceDeletion{Kind: domain.SpaceRepository, Name: "a/b"}, domain.DeletionMailFinal, "", time.Time{}, nil, "o@example.test")
 	if err != nil || !strings.Contains(m.Text, "Write to us@example.test.") || strings.Contains(m.HTML, DefaultEmailContact) {
 		t.Fatal(err, m.Text)
 	}

@@ -1,0 +1,22 @@
+The plan of {{name}} goes on
+
+The {{kind}} {{name}} was restored, so its plan goes on. You pay for it by PayPal, as before the deletion.
+
+Nothing was charged while it was deleted.
+
+Plan: {{plan}}
+Restored: {{restored}}
+Next payment: {{next_payment}}
+
+Open billing:
+{{link}}
+
+The plan can be used until the day of the next payment, and that payment renews it. If you do not want to pay any more, cancel the plan there or in your PayPal account before that day. It then ends on that day.
+
+You receive this because you pay for {{name}}.
+
+This address does not receive replies. Write to {{contact}}.
+
+CXTHub: https://cxthub.io
+Terms: https://cxthub.io/legal/terms
+Refunds: https://cxthub.io/legal/refund

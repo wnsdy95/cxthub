@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -635,6 +636,12 @@ func (s *IdentityService) queueDeletionMail(ctx context.Context, store outbound.
 			return 0, err
 		}
 	}
+	var plan map[string]string
+	if kind == domain.DeletionMailDeleted {
+		if plan, err = s.deletionPlanValues(ctx, d, now); err != nil {
+			return 0, err
+		}
+	}
 	var emails []domain.DeletionEmail
 	for _, account := range accounts {
 		if !account.Owns(d.Kind) {
@@ -651,7 +658,7 @@ func (s *IdentityService) queueDeletionMail(ctx context.Context, store outbound.
 		if err != nil || !domain.DeletionNoticeDue(before, account.UserID, address, now) {
 			continue
 		}
-		message, err := s.deletionMessage(d, kind, cause, ends, address)
+		message, err := s.deletionMessage(d, kind, cause, ends, plan, address)
 		if err != nil {
 			return 0, err
 		}
@@ -661,13 +668,17 @@ func (s *IdentityService) queueDeletionMail(ctx context.Context, store outbound.
 }
 
 // deletionMessage writes an e-mail about a deletion. ends is the day it is
-// deleted for good by itself.
-func (s *IdentityService) deletionMessage(d domain.SpaceDeletion, kind domain.DeletionMailKind, cause string, ends time.Time, to string) (domain.EmailMessage, error) {
+// deleted for good by itself, and plan what deletionPlanValues answered.
+func (s *IdentityService) deletionMessage(d domain.SpaceDeletion, kind domain.DeletionMailKind, cause string, ends time.Time, plan map[string]string, to string) (domain.EmailMessage, error) {
 	values := map[string]string{"kind": string(d.Kind), "name": d.Name}
 	name := ""
 	switch kind {
 	case domain.DeletionMailDeleted:
 		name = "deletion-deleted"
+		if plan != nil {
+			name = "deletion-deleted-paid"
+			maps.Copy(values, plan)
+		}
 		values["a_kind_capital"], values["deleted"] = capitalized(spaceKindWords(string(d.Kind))), emailDay(d.DeletedAt)
 		values["from"], values["date"] = emailDay(domain.DeletionGraceEnds(d.DeletedAt)), emailDay(ends)
 	case domain.DeletionMailReady:

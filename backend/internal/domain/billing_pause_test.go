@@ -55,3 +55,34 @@ func TestInTimeToRenew(t *testing.T) {
 		t.Error("without a date")
 	}
 }
+
+// The owners are told to restore it before the day the period ends, so that day
+// must still be ahead, whatever the hour.
+func TestRenewsBeforeItsLastDay(t *testing.T) {
+	end := time.Date(2027, time.January, 14, 0, 30, 0, 0, time.UTC)
+	pause := BillingPause{Provider: BillingProviderPayPal, Renews: true, PeriodEnd: &end}
+	for _, c := range []struct {
+		name  string
+		now   time.Time
+		pause func(*BillingPause)
+		want  bool
+	}{
+		{"weeks before", end.AddDate(0, 0, -20), nil, true},
+		{"the evening before", end.Add(-2 * time.Hour), nil, true},
+		{"the evening before, too late to renew", end.Add(-40 * time.Minute), nil, false},
+		{"that day", end.Add(-20 * time.Minute), nil, false},
+		{"that day, hours before", end, func(p *BillingPause) { later := end.Add(20 * time.Hour); p.PeriodEnd = &later }, false},
+		{"after it", end.Add(time.Hour), nil, false},
+		{"cancelled before", end.AddDate(0, 0, -20), func(p *BillingPause) { p.Renews = false }, false},
+		{"a grant", end.AddDate(0, 0, -20), func(p *BillingPause) { p.Provider = BillingProviderOperator }, false},
+		{"no end", end, func(p *BillingPause) { p.PeriodEnd = nil }, false},
+	} {
+		p := pause
+		if c.pause != nil {
+			c.pause(&p)
+		}
+		if got := p.RenewsBeforeItsLastDay(c.now); got != c.want {
+			t.Errorf("%s: %t", c.name, got)
+		}
+	}
+}

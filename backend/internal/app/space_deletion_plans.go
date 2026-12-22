@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -373,29 +371,66 @@ func (s *IdentityService) QueueBillingPauseNotice(ctx context.Context, pause dom
 	if err != nil {
 		return nil // no address to tell
 	}
-	day := func(at time.Time) string { return at.UTC().Format("2 January 2006") }
-	what := fmt.Sprintf("%s %s", pause.Kind, pause.Name)
-	plan := strings.ToUpper(string(sub.Tier)[:1]) + string(sub.Tier)[1:]
-	restored := fmt.Sprintf("The %s was restored on %s.", what, day(*pause.RestoredAt))
-	var subject string
-	var text []string
+	gone := false
+	if next == nil {
+		reaches, err := s.buyerReaches(ctx, sub.Subject, sub.CreatedBy)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+		// Deleted again meanwhile, nobody has access: that is not why.
+		gone = err == nil && !reaches
+	}
+	message, err := s.billingPauseMessage(pause, sub, next, gone, address)
+	if err != nil {
+		return err
+	}
+	return s.queueNotice(ctx, "billing-pause/"+pause.ID+"/"+pause.DeletionID, message)
+}
+
+// billingPauseMessage writes that e-mail. gone says that the buyer has no
+// access any more, which is why the payments do not go on.
+func (s *IdentityService) billingPauseMessage(pause domain.BillingPause, sub domain.BillingSubscription, next *time.Time, gone bool, to string) (domain.EmailMessage, error) {
+	values := map[string]string{"kind": string(pause.Kind), "name": pause.Name, "plan": capitalized(string(sub.Tier)), "restored": emailDay(*pause.RestoredAt)}
 	if next != nil {
-		subject = "CXTHub: payments for " + pause.Name + " continue"
-		text = []string{
-			fmt.Sprintf("%s Its %s plan goes on, and so does its automatic payment by PayPal. The next payment is on %s. Nothing was charged while it was deleted.", restored, plan, day(*next)),
-			fmt.Sprintf("To stop the payments, cancel the plan under Settings > Billing: %s. If you no longer have access to %s, cancel it in your PayPal account under automatic payments.", s.invitationEmail.baseURL+"/settings/billing", pause.Name),
-		}
-	} else {
-		subject = "CXTHub: payments for " + pause.Name + " have ended"
-		stays := fmt.Sprintf("Its %s plan is not renewed", plan)
-		if sub.CurrentPeriodEnd != nil {
-			stays = fmt.Sprintf("Its %s plan, paid for until %s, is not renewed", plan, day(*sub.CurrentPeriodEnd))
-		}
-		text = []string{fmt.Sprintf("%s %s. The automatic payment by PayPal is cancelled, and nothing more will be charged.", restored, stays)}
+		values["next_payment"], values["link"] = emailDay(*next), s.invitationEmail.baseURL+"/settings/billing"
+		return s.emailMessage("payments-continue", to, values)
 	}
-	body := "<h1>" + html.EscapeString(subject) + "</h1>"
-	for _, paragraph := range text {
-		body += "<p>" + html.EscapeString(paragraph) + "</p>"
+	until := sub.CurrentPeriodEnd
+	if until == nil {
+		until = pause.PeriodEnd
 	}
-	return s.queueNotice(ctx, "billing-pause/"+pause.ID+"/"+pause.DeletionID, domain.EmailMessage{From: s.invitationEmail.from, To: []string{address}, Subject: subject, Text: strings.Join(text, "\n\n"), HTML: body})
+	if until == nil {
+		return domain.EmailMessage{}, fmt.Errorf("%w: a restored plan without an end of the period paid for", domain.ErrIntegrity)
+	}
+	values["paid_until"] = emailDay(*until)
+	if gone {
+		return s.emailMessage("payments-stopped-no-access", to, values)
+	}
+	return s.emailMessage("payments-stopped", to, values)
+}
+
+// deletionPlanValues are what the e-mail about a deletion says about the plan
+// of what was deleted: nil unless it is a PayPal plan of its own that a
+// restore before the day its period ends lets go on. The plans of repositories in it are not
+// named.
+func (s *IdentityService) deletionPlanValues(ctx context.Context, d domain.SpaceDeletion, now time.Time) (map[string]string, error) {
+	store, ok := s.repositories.(outbound.BillingStore)
+	if !ok {
+		return nil, nil
+	}
+	pauses, err := store.ListBillingPauses(ctx, d.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, pause := range pauses {
+		if pause.Kind != d.Kind || !pause.RenewsBeforeItsLastDay(now) {
+			continue
+		}
+		sub, err := store.GetBillingSubscription(ctx, pause.Provider, pause.SubscriptionID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"plan": capitalized(string(sub.Tier)), "paid_until": emailDay(*pause.PeriodEnd)}, nil
+	}
+	return nil, nil
 }
