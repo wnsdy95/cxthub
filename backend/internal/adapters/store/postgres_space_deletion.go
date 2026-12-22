@@ -118,9 +118,11 @@ func (s *PostgresStore) DeleteOrganizationRecord(ctx context.Context, organizati
 // DeleteEnterpriseRecord tombstones an enterprise whose organizations are
 // all deleted already: the slug becomes domain.DeletedSlug, and its members,
 // aliases, domains, identity connections with their sealed secrets, owner
-// recovery, join requests and invitations are deleted. Its audit log stays;
-// its audit sink stays until the outbox is delivered
-// (DropDeletedEnterpriseAuditSinks).
+// recovery, join requests and invitations are deleted. Its live SCIM tokens
+// are revoked, so that a request that was authenticated before adds nobody.
+// What else the tables newer than that function hold is kept and acts on
+// nothing. Its audit log stays; its audit sink stays until the outbox is
+// delivered (DropDeletedEnterpriseAuditSinks).
 func (s *PostgresStore) DeleteEnterpriseRecord(ctx context.Context, enterpriseID string, at time.Time) error {
 	if err := domain.ValidateEnterpriseID(enterpriseID); err != nil {
 		return err
@@ -137,7 +139,10 @@ func (s *PostgresStore) DeleteEnterpriseRecord(ctx context.Context, enterpriseID
 	if tag.RowsAffected() != 1 {
 		return domain.ErrNotFound
 	}
-	_, err = s.db(ctx).Exec(ctx, `SELECT cxt_release_deleted_enterprise($1)`, enterpriseID)
+	if _, err = s.db(ctx).Exec(ctx, `SELECT cxt_release_deleted_enterprise($1)`, enterpriseID); err != nil {
+		return mapPGConstraint(err)
+	}
+	_, err = s.db(ctx).Exec(ctx, `UPDATE enterprise_scim_tokens SET revoked_at=$2, revoked_by='system' WHERE enterprise_id=$1 AND revoked_at IS NULL`, enterpriseID, at.UTC())
 	return mapPGConstraint(err)
 }
 
