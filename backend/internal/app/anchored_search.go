@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"maps"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -185,7 +186,8 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 	if err != nil {
 		return found, err
 	}
-	local := 0
+	local := []domain.AnchoredSearchHit{}
+	placed := map[string]int{}
 	for _, report := range directory.reports {
 		view, ok := report.view(actor)
 		if !ok {
@@ -204,16 +206,23 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 				if _, listed := commits[commit.SHA]; listed || (!strings.Contains(strings.ToLower(commit.Subject), query) && !strings.HasPrefix(commit.SHA, query)) {
 					continue
 				}
-				commits[commit.SHA] = struct{}{}
-				if local == limit {
-					found.result.Truncated = true
-					continue
+				at, again := placed[commit.SHA]
+				if !again {
+					placed[commit.SHA] = len(local)
+					local = append(local, domain.AnchoredSearchHit{Kind: domain.AnchoredHitCommit, Title: commit.Subject, Commit: commit.SHA, At: commit.CreatedAt})
+				} else if local[at].At == nil {
+					local[at].At = commit.CreatedAt
 				}
-				local++
-				found.result.Hits = append(found.result.Hits, domain.AnchoredSearchHit{Kind: domain.AnchoredHitCommit, Title: commit.Subject, Commit: commit.SHA, At: commit.CreatedAt})
 			}
 		}
 	}
+	// Reports come in the order of their sessions, and a report names its
+	// commits oldest first: the newest are chosen only when all are known.
+	sort.Slice(local, func(i, j int) bool { return newerSearchHit(local[i], local[j]) })
+	if len(local) > limit {
+		local, found.result.Truncated = local[:limit], true
+	}
+	found.result.Hits = append(found.result.Hits, local...)
 	found.blocks, found.unlisted, found.packs = directory.blocks, directory.unlisted, directory.packs
 	notes, err := s.ListAnchoredNotes(ctx, repo)
 	if err != nil {
@@ -235,6 +244,20 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 			NoteID: note.ID, Target: &target, At: &written})
 	}
 	return found, nil
+}
+
+// newerSearchHit puts the newest hit first, as the commits of the remote are
+// listed, and hits without a time last.
+func newerSearchHit(a, b domain.AnchoredSearchHit) bool {
+	switch {
+	case a.At == nil || b.At == nil:
+		if (a.At == nil) != (b.At == nil) {
+			return b.At == nil
+		}
+	case !a.At.Equal(*b.At):
+		return a.At.After(*b.At)
+	}
+	return a.Commit > b.Commit
 }
 
 // anchoredSpeakerPrefix is how much of a matched event is read to learn

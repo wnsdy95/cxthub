@@ -206,6 +206,71 @@ func searchFindsWhatTheReaderMayRead(t *testing.T, sizes []int) {
 	}
 }
 
+// Commits that only reports name come newest first, whatever the order of the
+// sessions, and the limit keeps the newest: a report names its commits oldest
+// first. A commit without a time comes last.
+func TestSearchListsTheNewestCommitsOfReportsFirst(t *testing.T) {
+	fixture := anchoredPublicationFixture(t)
+	service, repo, alice := fixture.service, fixture.repo, anchoredActor("member-a")
+	began := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	perSession := domain.AnchoredSearchKindLimit*3/4 + 1
+	named := func(no int, dated bool) domain.AnchoredCommit {
+		commit := domain.AnchoredCommit{SHA: fmt.Sprintf("%040x", no+1), Rule: domain.AnchoredLinkPrintedNumber, Subject: fmt.Sprintf("Parser step %03d", no)}
+		if dated {
+			at := began.Add(time.Duration(no) * time.Minute)
+			commit.CreatedAt = &at
+		}
+		return commit
+	}
+	put := func(id string, commits ...domain.AnchoredCommit) {
+		t.Helper()
+		body := domain.AnchoredSessionBody{
+			RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: 1, Machine: "laptop",
+			Content:  anchoredConversationParts(t, fixture, []string{"Go on."}, 1),
+			Segments: []domain.AnchoredSegment{{AnchoredRange: domain.AnchoredRange{First: "m1", Last: "m1", FirstOrdinal: 0, LastOrdinal: 0, FirstEvent: 0, Events: 1}, Commits: commits}},
+		}
+		if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, id, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The two sessions' commits interleave, and both name the newest one:
+	// the first without its time.
+	last := 2 * perSession
+	even, odd := []domain.AnchoredCommit{}, []domain.AnchoredCommit{}
+	for no := 0; no < last; no += 2 {
+		even, odd = append(even, named(no, true)), append(odd, named(no+1, true))
+	}
+	put("session-1", append(even, named(last, false))...)
+	put("session-2", append(odd, named(last, true))...)
+
+	subjects := func(query string) ([]string, bool) {
+		t.Helper()
+		found, err := service.SearchAnchored(alice, repo, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed := []string{}
+		for _, hit := range found.Hits {
+			if hit.Kind == domain.AnchoredHitCommit {
+				listed = append(listed, hit.Title)
+			}
+		}
+		return listed, found.Truncated
+	}
+	want := []string{}
+	for no := last; len(want) < domain.AnchoredSearchKindLimit; no-- {
+		want = append(want, fmt.Sprintf("Parser step %03d", no))
+	}
+	if got, cut := subjects("parser step"); strings.Join(got, "|") != strings.Join(want, "|") || !cut {
+		t.Fatalf("the newest commits: %v cut=%v", got, cut)
+	}
+
+	put("session-3", named(900, false), named(901, true), named(902, false))
+	if got, cut := subjects("step 90"); strings.Join(got, "|") != "Parser step 901|Parser step 902|Parser step 900" || cut {
+		t.Fatalf("commits without a time: %v cut=%v", got, cut)
+	}
+}
+
 // A conversation hit is titled by who said the message: another agent, the
 // coding tool, or the speaker's role. The marks decide; a user message
 // without them, as a CLI converted it before it read them, is read by the
