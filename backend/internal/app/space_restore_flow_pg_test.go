@@ -5,10 +5,13 @@ package app
 import (
 	"context"
 	"errors"
+	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/store"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
@@ -155,7 +158,8 @@ func TestPGDeletedRepositoryAndTheStorageCount(t *testing.T) {
 	if got := stored(); got != full || !f.waiting().StorageCounted {
 		t.Fatalf("counted after three months: %s, want %s", got, full)
 	}
-	if got := f.mail.sent; len(got) != 1 || !strings.Contains(got[0].Text, "counts towards your storage again") {
+	// The e-mail about the deletion that was restored is not sent any more.
+	if got := f.mail.sent; len(got) != 2 || !strings.Contains(got[1].Text, "counts towards your storage again") {
 		t.Fatalf("the e-mail after three months: %+v", got)
 	}
 	if err := f.s.DeleteForGood(f.ctx, f.owner.ID, d.ID, f.org.Slug+"/"+f.repo.Slug); err != nil {
@@ -423,5 +427,81 @@ func TestPGOperatorDeletesForGoodEarly(t *testing.T) {
 	}
 	if _, err := f.s.DeleteForGoodByOperator(f.ctx, request); !errors.Is(err, domain.ErrDeletionDecided) {
 		t.Fatalf("twice: %v", err)
+	}
+}
+
+// The API's account has no right on the archive: deleting, listing,
+// restoring and deleting for good work with the rights scripts alone.
+func TestPGRestoreWithTheRightsOfTheServersAccount(t *testing.T) {
+	f := newDeletionFlow(t)
+	role := "cxt_restore_" + suffix()
+	f.exec(`CREATE ROLE ` + role)
+	t.Cleanup(func() { f.db.Exec(context.Background(), `DROP OWNED BY `+role+`; DROP ROLE `+role) })
+	f.exec(`GRANT USAGE ON SCHEMA public TO ` + role)
+	f.exec(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ` + role)
+	f.exec(`GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO ` + role)
+	f.exec(`REVOKE ALL ON deletions, deletion_subjects, deletion_records, deletion_emails, enterprise_audit_sinks FROM ` + role)
+	for _, script := range []string{"0181", "0193", "0196", "0208"} {
+		raw, err := os.ReadFile("../../../schemas/db/runtime_rights/" + script + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.exec(string(raw))
+	}
+	dsn, err := url.Parse(collaborationDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := dsn.Query()
+	query.Set("role", role)
+	dsn.RawQuery = query.Encode()
+	st, err := store.NewPostgresStore(f.ctx, dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	server := NewIdentityService(nil, st)
+	if err := server.ConfigureInvitationEmail(f.mail, "CXTHub <noreply@example.test>", "https://example.test"); err != nil {
+		t.Fatal(err)
+	}
+	remove := func() DeletionView {
+		t.Helper()
+		if err := server.DeleteOrganization(f.ctx, f.owner.ID, f.org.ID, f.org.Slug); err != nil {
+			t.Fatal(err)
+		}
+		views, err := server.ListDeletions(f.ctx, f.owner.ID)
+		if err != nil || len(views) != 1 {
+			t.Fatalf("%+v %v", views, err)
+		}
+		return views[0]
+	}
+	d := remove()
+	if _, err := server.RestoreDeletion(f.ctx, f.owner.ID, d.ID, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	d = remove()
+	f.age(d.ID, domain.DeletionGraceMonths, 1)
+	worker, _ := server.DeletionWorker()
+	if err := worker.Process(f.ctx, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if sent, err := worker.Send(f.ctx); err != nil || !sent {
+		t.Fatal(sent, err)
+	}
+	if err := server.DeleteForGood(f.ctx, f.owner.ID, d.ID, d.Name); err != nil {
+		t.Fatal(err)
+	}
+	for f.text(`SELECT (purged_at IS NOT NULL)::text FROM repositories WHERE id=$1`, f.repo.ID) != "true" {
+		if purge, err := st.PurgeNextDeletedRepository(f.ctx, ""); err != nil || purge.Repository == "" {
+			t.Fatal(purge, err)
+		}
+	}
+	for f.state(d.ID) != "final:request" {
+		if id, err := st.FinishDeletion(f.ctx); err != nil || id == "" {
+			t.Fatal(id, err)
+		}
+	}
+	if _, err := st.DropDeletedEnterpriseAuditSinks(f.ctx, time.Now()); err != nil {
+		t.Fatal(err)
 	}
 }

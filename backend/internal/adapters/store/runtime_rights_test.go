@@ -36,6 +36,7 @@ const (
 	runtimeRights0202 = "../../../../schemas/db/runtime_rights/0202.sql"
 	runtimeRights0206 = "../../../../schemas/db/runtime_rights/0206.sql"
 	runtimeRights0207 = "../../../../schemas/db/runtime_rights/0207.sql"
+	runtimeRights0208 = "../../../../schemas/db/runtime_rights/0208.sql"
 )
 
 var (

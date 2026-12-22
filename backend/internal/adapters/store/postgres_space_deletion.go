@@ -87,7 +87,7 @@ func (s *PostgresStore) DeleteRepositoryRecord(ctx context.Context, repositoryID
 	// The reservation trigger keeps the old address as an alias when the
 	// slug changes; the definer function deletes every alias after it. The
 	// webhook URL may hold a secret: it goes too.
-	tag, err := s.db(ctx).Exec(ctx, `UPDATE repositories SET deleted_at=$2, deleted_by=$3, slug='', owner_username='', webhook_url='', storage_waived=true
+	tag, err := s.db(ctx).Exec(ctx, `UPDATE repositories SET deleted_at=$2, deleted_by=$3, slug='', owner_username='', webhook_url=''
 		WHERE id=$1 AND deleted_at IS NULL`, repositoryID, at.UTC(), actor)
 	if err != nil {
 		return mapPGConstraint(err)

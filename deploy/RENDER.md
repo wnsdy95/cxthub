@@ -64,8 +64,9 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0200.sql`,
 `schemas/db/runtime_rights/0201.sql`,
 `schemas/db/runtime_rights/0202.sql`,
-`schemas/db/runtime_rights/0206.sql` and
-`schemas/db/runtime_rights/0207.sql`), verify,
+`schemas/db/runtime_rights/0206.sql`,
+`schemas/db/runtime_rights/0207.sql` and
+`schemas/db/runtime_rights/0208.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -74,7 +75,7 @@ lines, then delete the job. An unprepared or mismatched schema refuses startup.
 This is a release requirement, not an automatically provisioned Render service
 or pre-deploy hook. No new resources or credential grants are activated here.
 
-Use the complete **206-migration** bundle and digest in the
+Use the complete **207-migration** bundle and digest in the
 [current release catalog](../docs/DATABASE_MIGRATIONS.md#current-release-catalog).
 Bounded API, MCP, and worker roles use process admission **protocol 7**. The
 historical schema-152 and protocol-v2/v3 qualifications are not current release
@@ -385,8 +386,17 @@ batches of 200 rows with `lock_timeout` 500 ms and a 250 ms pause. Watch its
 log for `deleted repositories: repository ws_..., holds nothing any more`,
 and for `deleted repository purge failed` (taken again a minute later).
 Deleted content cannot be recovered except from a backup taken before its
-purge; Render's point-in-time recovery restores the whole database. See
+purge (from 0208 on, before that it can be restored in the product); Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
+
+### Upgrading a 0207 database to 0208
+
+Migration 0208 keeps what a deletion takes away, so that it can be restored.
+After `--apply`, run `schemas/db/runtime_rights/0208.sql` as the migration
+principal (or the rights job, which runs every script), then start the
+services; the API does not start without it. Watch the log of `cxthub-api` for
+`deletions:`. Delete the backup taken by hand for the window within 30 days.
+See [Upgrading to 0208](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0208).
 
 ### Upgrading a 0206 database to 0207
 

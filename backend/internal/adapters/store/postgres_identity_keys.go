@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
@@ -36,6 +37,8 @@ func (s *PostgresStore) ListIdentitySecrets(ctx context.Context, enterprise, aft
  SELECT 'audit_sink_previous',enterprise_id,enterprise_id,revision,sealed_previous_secret FROM enterprise_audit_sinks WHERE sealed_previous_secret<>''
  UNION ALL
  SELECT 'audit_sink_header',enterprise_id,enterprise_id,revision||'@'||origin,sealed_header FROM enterprise_audit_sinks WHERE sealed_header<>''
+ UNION ALL
+ SELECT kind,enterprise_id,enterprise_id,revision,sealed FROM cxt_archived_secrets()
 ) x WHERE (kind,id)>($1,$2) AND ($4='' OR enterprise_id=$4) ORDER BY kind,id LIMIT $3`, k, id, limit, enterprise)
 	if err != nil {
 		return nil, err
@@ -64,6 +67,17 @@ func (s *PostgresStore) ReplaceIdentitySecret(ctx context.Context, old domain.Id
 	}
 	if sealed == "" {
 		return domain.ErrValidation
+	}
+	if strings.HasPrefix(old.Kind, "archived_") {
+		// What a deleted enterprise had, kept for its restore.
+		var found bool
+		if err := s.db(ctx).QueryRow(ctx, `SELECT cxt_reseal_archived($1,$2,$3,$4)`, old.Kind, old.ID, old.Sealed, sealed).Scan(&found); err != nil {
+			return err
+		}
+		if !found {
+			return domain.ErrConflict
+		}
+		return nil
 	}
 	var query string
 	switch old.Kind {

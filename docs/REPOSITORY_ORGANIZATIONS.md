@@ -298,3 +298,41 @@ existing direct grants. The operator does not receive a new direct Owner grant
 just because they performed the move; demoting an inherited Organization Owner
 therefore still withdraws their inherited repository access. Moving into a
 personal namespace makes that namespace owner the repository owner.
+
+## Deleting and restoring
+
+Deleting a repository, organization or enterprise takes it out of everybody's
+reach at once and frees its name. An organization goes with its repositories,
+an enterprise with its organizations and theirs, as one deletion.
+
+- **Restoring.** Whoever could delete it sees it in `GET /api/v1/deletions` and
+  can restore it as long as it is there (`POST /api/v1/deletions/{id}/restore`),
+  also after three months. Everybody who had access and still has an account
+  comes back, except those the person who restores it takes out; one owner must
+  come back. A name another took is replaced by one they choose. Enterprise
+  groups give and end access again by what the identity provider says then.
+- **What does not come back:** the paid plan, sign-in tokens of the identity
+  provider (SCIM), break-glass grants, invitations, join requests, pending
+  transfers, sign-in attempts and unsaved recovery codes. A repository whose
+  visibility follows GitHub is private until the next sync. A domain that
+  another enterprise verified meanwhile must be verified again.
+- **Without a plan.** A restore charges nothing. What was on a paid plan comes
+  back as after its plan ended: everything can be read, and a space above the
+  limits of Free takes no new uploads until it has a plan again.
+- **Deleting for good.** From three calendar months after the deletion on,
+  `DELETE /api/v1/deletions/{id}` with the name typed. One person's decision is
+  enough; the owners are told by e-mail. The content then goes in the
+  background and cannot be restored. Earlier only the operator can do it, after
+  an online meeting ([how](DATABASE_MIGRATIONS.md#upgrading-to-0208)).
+- **After a year.** What nobody decided about is deleted for good twelve
+  calendar months after the deletion, but never less than a month after an
+  owner was told by e-mail. If no account of an owner is left, nobody is told.
+- **Legal holds** stop every final deletion, not a restore. An owner of the
+  enterprise that placed one releases it
+  (`DELETE /api/v1/deletions/{id}/legal-holds`), also when that enterprise is
+  deleted itself.
+- **Storage.** The content of a deleted repository does not count toward its
+  space for the three months. From then on it does, until it is restored or
+  deleted for good. The content of a deleted space counts nowhere.
+- **Audit.** `<kind>.deleted`, `<kind>.restored` and `<kind>.deleted_for_good`,
+  with who did it, or `system` for the end of the year and `operator`.

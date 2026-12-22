@@ -2162,6 +2162,54 @@ components:
         confirm: { type: string, description: "<space slug>/<repository slug> for a repository; the slug for an organization or an enterprise." }
       additionalProperties: false
 
+    Deletion:
+      type: object
+      description: "A deleted repository, organization or enterprise, with everything that went with it."
+      required: [id, kind, subject_id, name, deleted_by, deleted_at, state, bare, parent_deleted, names, people, holds, final_from, final_by, storage_counted, can_release_holds]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [repository, organization, enterprise] }
+        subject_id: { type: string }
+        name: { type: string, description: "What is typed to delete it for good." }
+        deleted_by: { type: string }
+        deleted_at: { type: string, format: date-time }
+        state: { type: string, enum: [waiting, finalizing] }
+        bare: { type: boolean, description: "Deleted before its members and settings were kept: only the content comes back, to the account that deleted it." }
+        parent_deleted: { type: boolean, description: "What it belongs to is deleted too; that must be restored first." }
+        names:
+          type: array
+          items:
+            type: object
+            required: [id, kind, name, taken]
+            properties:
+              id: { type: string }
+              kind: { type: string, enum: [repository, organization, enterprise] }
+              name: { type: string }
+              taken: { type: boolean, description: "Another took it; a restore needs a new one." }
+        people:
+          type: array
+          description: "Who comes back with a restore."
+          items:
+            type: object
+            required: [user_id, username, name, role]
+            properties:
+              user_id: { type: string }
+              username: { type: string }
+              name: { type: string }
+              role: { type: string }
+        holds:
+          type: array
+          items:
+            type: object
+            required: [repository_id, enterprise_id]
+            properties:
+              repository_id: { type: string }
+              enterprise_id: { type: string }
+        final_from: { type: string, format: date-time, description: "From when it can be deleted for good." }
+        final_by: { type: string, format: date-time, description: "When it is deleted for good if nobody decides. A legal hold keeps it longer." }
+        storage_counted: { type: boolean, description: "Its content counts toward the storage of its space now." }
+        can_release_holds: { type: boolean }
+
     EnterpriseMembership:
       type: object
       properties:
@@ -5394,11 +5442,11 @@ paths:
         A personal repository's user, or, for an organization repository, one who holds an admin-level role over it
         (its effective owner, an Organization Admin or Owner, an Enterprise Owner or Admin of the organization's
         enterprise) and belongs to the organization or to the repository (can_delete on Repository). Its sessions,
-        notes, documents, members, settings and secrets are out of everybody's reach at once. The content is kept
-        for three calendar months and counts toward the space's storage meanwhile; a legal hold keeps it longer.
-        Nothing restores it yet.
+        notes, documents, members, settings and secrets are out of everybody's reach at once. Whoever may delete it
+        can restore it (GET /deletions). Its content does not count toward the space's storage for three calendar
+        months; from then on it does, until it is restored or deleted for good.
         Every paid plan of what it deletes is cancelled at once (PayPal: no refund of the rest of the
-        period; an operator's grant ends), and its billing rows stay as history. Nothing is emailed.
+        period; an operator's grant ends), and its billing rows stay as history. Its owners get an e-mail.
       tags: [repositories]
       requestBody:
         required: true
@@ -5665,9 +5713,9 @@ paths:
       description: |
         The organization's owners; for an organization of an enterprise, the enterprise's owners alone
         (can_delete on Organization). Its repositories, members, teams, policies, invitations and GitHub
-        connection go with it; its audit log stays.
+        connection go with it; its audit log stays. An owner can restore it all (GET /deletions).
         Every paid plan of what it deletes is cancelled at once (PayPal: no refund of the rest of the
-        period; an operator's grant ends), and its billing rows stay as history. Nothing is emailed.
+        period; an operator's grant ends), and its billing rows stay as history. Its owners get an e-mail.
       tags: [organizations]
       requestBody:
         required: true
@@ -5683,6 +5731,111 @@ paths:
         "409": { description: "An operator contract pays for it (the operator ends the contract first), or a subscription was bought while it was being deleted (try again)" }
         "502": { description: "billing_provider_unavailable: PayPal did not cancel a paid plan; nothing was deleted" }
         "503": { description: "billing_unavailable: PayPal is not configured while a paid plan of it must be cancelled there; nothing was deleted" }
+
+  /deletions:
+    get:
+      operationId: listDeletions
+      summary: "What I may restore or delete for good"
+      description: |
+        The deleted repositories, organizations and enterprises that the caller could have deleted, newest first:
+        those that wait, and those being deleted for good (state finalizing). An organization is listed with its
+        repositories, an enterprise with its organizations and theirs, as one deletion.
+      tags: [deletions]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deletions]
+                properties:
+                  deletions: { type: array, items: { $ref: "#/components/schemas/Deletion" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /deletions/{deletionID}/restore:
+    parameters: &deletionIDParam
+      - name: deletionID
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      operationId: restoreDeletion
+      summary: "Restore a deletion"
+      description: |
+        Possible as long as the deletion waits, also after three months and under a legal hold. It brings back the
+        content, settings and everybody in `people` who still has an account and is not named in `without`. It comes
+        back without a paid plan and charges nothing. Tokens, invitations, join requests and break-glass grants do
+        not come back; a domain that another enterprise verified meanwhile comes back unverified; a repository whose
+        visibility follows GitHub is private until the next sync. `left_out` counts the rows not brought back.
+      tags: [deletions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                names: { type: object, additionalProperties: { type: string }, description: "New names by the ID in `names` of the deletion. Needed for each name that is `taken`." }
+                without: { type: array, items: { type: string }, description: "Account IDs that do not come back. At least one owner must stay." }
+              additionalProperties: false
+      responses:
+        "200":
+          description: Restored.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kind, subject_id, left_out]
+                properties:
+                  kind: { type: string, enum: [repository, organization, enterprise] }
+                  subject_id: { type: string }
+                  left_out: { type: object, additionalProperties: { type: integer }, description: "How many rows of which table did not come back." }
+        "400": { description: "deletion_no_owner: nobody who comes back is an owner" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "deletion_name_taken: choose another name; deletion_parent: what it belongs to is deleted, restore that first; deletion_decided: it is being deleted for good already" }
+        "422": { description: "validation: an invalid name, or a name the deletion does not have" }
+
+  /deletions/{deletionID}:
+    parameters: *deletionIDParam
+    delete:
+      operationId: deleteForGood
+      summary: "Delete for good what was deleted"
+      description: |
+        From final_from on, three calendar months after the deletion. It cannot be undone; the content is deleted in
+        the background. Its owners get an e-mail. What nobody decided about is deleted for good one year after the
+        deletion, not before its owners were told a month earlier.
+      tags: [deletions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeletionConfirmation" }
+      responses:
+        "202": { description: "Decided. It cannot be restored any more." }
+        "400": { description: "confirmation_mismatch: confirm is not the deletion's name" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "deletion_too_early: the message names the time from which it works; deletion_held: a legal hold keeps it; deletion_decided: it is being deleted for good already" }
+
+  /deletions/{deletionID}/legal-holds:
+    parameters: *deletionIDParam
+    delete:
+      operationId: releaseDeletionHolds
+      summary: "Release the legal holds on a deletion"
+      description: "For an owner of the enterprise that placed them, also one who owned it when it was deleted (can_release_holds). Audited as enterprise.retention.hold_released."
+      tags: [deletions]
+      responses:
+        "200":
+          description: Released.
+          content:
+            application/json:
+              schema: { type: object, required: [released], properties: { released: { type: integer } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "deletion_decided: it is being deleted for good already" }
 
   /public/organizations/{slug}:
     parameters:
@@ -6388,7 +6541,7 @@ paths:
         stays, and its audit sink is dropped once what it holds is delivered. To keep an organization,
         remove it from the enterprise first.
         Every paid plan of what it deletes is cancelled at once (PayPal: no refund of the rest of the
-        period; an operator's grant ends), and its billing rows stay as history. Nothing is emailed.
+        period; an operator's grant ends), and its billing rows stay as history. Its owners get an e-mail.
       tags: [enterprises]
       parameters:
         - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
@@ -8468,5 +8621,7 @@ tags:
     description: Process health for deployment probes.
   - name: SCIM
     description: "SCIM 2.0 (RFC 7643, RFC 7644) service of an enterprise, called by its identity provider with a SCIM token: Users only. Errors use the SCIM error format (application/scim+json)."
+  - name: deletions
+    description: What was deleted, to restore it or delete it for good.
   - name: organizations
     description: "Global Organization namespace, separate 3-role administration plane, enforced policy, audit, and owner-only break-glass."

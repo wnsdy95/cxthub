@@ -125,6 +125,9 @@ func serve(ctx context.Context, args []string) error {
 	if err := requireIdentityGroupRights(ctx, st); err != nil {
 		return err
 	}
+	if err := requireDeletionRights(ctx, st); err != nil {
+		return err
+	}
 	idSvc.WithSCIM(publicURL)
 	vault, err := federation.ConfiguredVault(os.Getenv("CXT_IDENTITY_ENCRYPTION_KEY"), os.Getenv("CXT_IDENTITY_ENCRYPTION_KEYRING"))
 	if err != nil {
@@ -381,6 +384,26 @@ func requireSCIMRights(ctx context.Context, st any) error {
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0200.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0200)", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// requireDeletionRights refuses to start the API while its database account
+// lacks the rights of the script of migration 0208: every deletion, restore
+// and final deletion needs them.
+func requireDeletionRights(ctx context.Context, st any) error {
+	deletions, ok := st.(interface {
+		DeletionRightsMissing(context.Context) ([]string, error)
+	})
+	if !ok {
+		return nil
+	}
+	missing, err := deletions.DeletionRightsMissing(ctx)
+	if err != nil {
+		return fmt.Errorf("check the deletion rights: %w", err)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0208.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0208)", strings.Join(missing, ", "))
 	}
 	return nil
 }

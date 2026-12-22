@@ -122,4 +122,35 @@ func TestPGDeletedRepositoryIsOutOfReachDuringItsGrace(t *testing.T) {
 	if status, out := f.call("POST", "/api/v1/repos", ownerToken, connect, http.Header{"X-Cxt-Repo-Id-Source": {"server"}}); status/100 != 2 {
 		t.Fatalf("connecting the new repository: %d %v", status, out)
 	}
+
+	// Restored under another name, the old one has its content back under its
+	// own ID, and the new one keeps its ID and its address.
+	deletions, err := f.ids.ListDeletions(f.ctx, owner.ID)
+	if err != nil || len(deletions) != 1 {
+		t.Fatalf("the owner's deletions: %+v %v", deletions, err)
+	}
+	if _, err := f.ids.RestoreDeletion(f.ctx, owner.ID, deletions[0].ID, map[string]string{repository.ID: name + "-old"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for id, workspace := range map[domain.ContentHash]string{repo: repository.ID, connection.RepoID: again.ID} {
+		if stored, err := f.st.GetRepo(f.ctx, id); err != nil || stored.RepositoryID != workspace {
+			t.Errorf("the content store %s: %+v %v, want that of %s", id, stored, err, workspace)
+		}
+		// The old one is public again, the new one private.
+		for token, want := range map[string]bool{ownerToken: true, otherToken: id == repo} {
+			if status, out := f.call("GET", "/api/v1/repos/"+string(id), token, nil, http.Header{"X-Cxt-Repo-Id-Source": {"server"}}); (status == http.StatusOK) != want {
+				t.Errorf("GET %s, want it %v: %d %v", id, want, status, out)
+			}
+		}
+	}
+	// The old clone still names the address the new one has now: it is told
+	// where its repository is.
+	if status, out := f.call("GET", "/api/v1/repos/"+string(repo), ownerToken, nil, nil); status != http.StatusConflict || !strings.Contains(fmt.Sprint(out), address+"-old") {
+		t.Errorf("the old clone: %d %v", status, out)
+	}
+	for at, want := range map[string]domain.ContentHash{address: connection.RepoID, address + "-old": repo} {
+		if resolved, err := f.ids.ResolveKeptRepositoryConnection(f.ctx, owner.ID, at); err != nil || resolved.RepoID != want {
+			t.Errorf("%s leads to %+v %v, want %s", at, resolved, err, want)
+		}
+	}
 }
