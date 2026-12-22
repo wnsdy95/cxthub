@@ -859,8 +859,8 @@ checked at all.
 
 An Enterprise owner who also owns an organization of it maps a group to that
 organization, and to one of its teams if they choose. Everyone in the group
-whose provisioned identity is active and linked to an account becomes a
-**member** there. A group never makes or unmakes an owner, admin or maintainer,
+whose provisioned identity is active and linked to an account, and who is a
+member of the Enterprise, becomes a **member** there. A group never makes or unmakes an owner, admin or maintainer,
 and direct repository roles are not touched. A preview says first how many
 people a mapping adds, or how many lose access when it is removed.
 
@@ -872,6 +872,9 @@ people a mapping adds, or how many lose access when it is removed.
   ends the person's teams there, those given by hand included.
 - **A deactivated identity gets nothing** from any group until it is active
   again. An identity linked later gets its groups' access with the link.
+- **Nor does someone removed from the Enterprise.** When an admin removes a
+  person from the Enterprise by hand, what groups gave them ends, although the
+  provider still lists them. Added again, they get it back.
 - **Not removed by hand.** While a mapped group gives a membership, removing
   the person answers 409 `managed_by_group`: take them out of the group or
   remove the mapping.
@@ -888,13 +891,17 @@ people a mapping adds, or how many lose access when it is removed.
 last 30 days that gave or ended access; changes of one group by one actor
 within an hour are one, because some providers send a request per person. An
 owner can restore what a change ended in one step, teams given by hand
-included, for the organizations they own. Restored memberships count as given
-by hand, so the provider's next synchronization does not end them again.
-People who are members already, whom the company deactivated, or whose team or
+included, for the organizations they own. The provider's next synchronization
+does not end them again: a restored membership stays while no mapped group
+gives it. Once a group gives it again, the group manages it again and ends it
+when the person leaves. People who are members already, whom the company
+deactivated, who are no longer in the Enterprise, or whose team or
 organization is gone are skipped and counted. A change that is still taking
 effect answers 409 until it is done. When one change ends the access of 20
 people or more, the Enterprise's owners and admins get an e-mail, if the server
-sends e-mail.
+sends e-mail. It goes out once nothing was added to the change for 5 minutes;
+because a change takes in new requests for an hour, that can be a little over
+an hour after it began. What follows the e-mail is another change.
 
 **Who stayed behind.** A person whose role was changed by hand stays when their
 last group stops giving the membership. The settings list them with the group
@@ -907,10 +914,10 @@ turn people keep the access they had, although `Groups` already answers the new
 members. The request goes on with it for 5 seconds and the API's background
 worker finishes it. With 5,000 people, three mappings and a database held to a
 tenth of a CPU, that took about 40 seconds, and no step held the lock that all
-identity changes share for longer than 0.7 seconds (storing the change itself:
-1.4 seconds). An undo works in the same steps: when its answer says `more`, the
+identity changes share for longer than 1 second (storing the change itself:
+1.5 seconds). An undo works in the same steps: when its answer says `more`, the
 caller repeats the call. There, everything that change ended (20,000
-memberships) was back after 8 calls and 40 seconds.
+memberships) was back after 12 calls and a minute.
 
 Audit: the Enterprise's log records `enterprise.group.mapping_created`,
 `.mapping_removed`, `.access_changed` (the group, the change and how many

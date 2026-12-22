@@ -58,7 +58,7 @@ and offline tooling; production roots do not receive its apply capability.
 This source release requires the complete 206-file SQL bundle, from
 `0001_init.sql` through `0207_identity_group_access.sql` (0186 is not used).
 Its catalog digest is
-`e76f7f813b5d4d774ad644e89f2d969635e1c905dad9d28e73fff5e0bfbcd9d1`, matching
+`b90b699d5656f69228ba72d9b3b12cb457084bb91cced55f0f7ea5a46519774d`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
