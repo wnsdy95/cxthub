@@ -60,6 +60,9 @@ type SessionPartResume struct {
 	Envelope Envelope `json:"envelope"`
 	Events   int      `json:"events"`
 	Token    string   `json:"token,omitempty"`
+	// Suspected names the suspected strings that were masked in the parts up
+	// to here; empty when the step for them did not run.
+	Suspected string `json:"suspected,omitempty"`
 }
 
 // SessionPartRead is one part as a reader converted it: how many events each
@@ -82,6 +85,12 @@ func (p SessionPartRead) Records() int { return len(p.Counts) }
 type SessionPartsRead struct {
 	Parts   []SessionPartRead
 	Missing []string
+	// Again asks for the records to be read from the first: a part sealed
+	// earlier holds a string that is masked now. There are no parts then.
+	Again bool
+	// Suspected is SessionPartResume.Suspected for these parts and those
+	// before them.
+	Suspected string
 }
 
 // SessionPartState is a sealed part as a run remembers it. Chain names its

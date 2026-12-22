@@ -21,6 +21,7 @@ type partScrubber struct {
 	parts    []domain.SessionPartRead
 	repoRoot string
 	pattern  func(domain.CIRDocument, string) domain.CIRDocument
+	step     *suspectedStep
 	queue    chan int
 	done     sync.WaitGroup
 	mu       sync.Mutex
@@ -58,6 +59,14 @@ func newPartScrubber(parts []domain.SessionPartRead, repoRoot string, workers in
 	return s
 }
 
+// withSuspected has the parts scrubbed up to the step for suspected strings,
+// which then masks them all together (suspectedStep.finish). A nil step
+// changes nothing. It is given before the first part is handed over.
+func (s *partScrubber) withSuspected(step *suspectedStep) *partScrubber {
+	s.step = step
+	return s
+}
+
 func (s *partScrubber) work() {
 	defer s.done.Done()
 	defer func() {
@@ -75,6 +84,10 @@ func (s *partScrubber) work() {
 	}()
 	for index := range s.queue {
 		part := &s.parts[index]
+		if s.step != nil {
+			s.step.look(index, domain.CIRDocument{Envelope: part.Envelope, Events: part.Events})
+			continue
+		}
 		part.Events = s.pattern(domain.CIRDocument{Envelope: part.Envelope, Events: part.Events}, s.repoRoot).Events
 	}
 }

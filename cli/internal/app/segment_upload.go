@@ -2164,6 +2164,11 @@ func (s *SegmentUploadService) attachContent(ctx context.Context, repoID, repoRo
 		}
 	}
 	read, err := source.ReadSessionParts(ctx, repoRoot, records, ids[at:], from)
+	if err == nil && read.Again {
+		// The parts sealed before hold a string that is masked now.
+		sealed, from, at, chain, parts, counts = nil, domain.SessionPartResume{}, 0, "", nil, nil
+		read, err = source.ReadSessionParts(ctx, repoRoot, records, ids, from)
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return attachedContent{}, ctxErr
 	}
@@ -2184,6 +2189,10 @@ func (s *SegmentUploadService) attachContent(ctx context.Context, repoID, repoRo
 		return notUploaded("the conversation was read in other ranges than the report has")
 	}
 	out := attachedContent{sealed: append([]domain.SessionPartState(nil), sealed...)}
+	if held := len(out.sealed); held > 0 {
+		// The parts sealed before were looked through for these too.
+		out.sealed[held-1].Resume.Suspected = read.Suspected
+	}
 	events := from.Events
 	documents := newPartDocuments(ctx, s.contentRemote, repoID, read.Parts)
 	defer documents.stop()
@@ -2213,7 +2222,7 @@ func (s *SegmentUploadService) attachContent(ctx context.Context, repoID, repoRo
 		at, events = at+part.Records(), events+len(part.Events)
 		if part.Sealed {
 			out.sealed = append(out.sealed, domain.SessionPartState{Chain: chain, Counts: part.Counts, Part: named,
-				Resume: domain.SessionPartResume{Envelope: part.Envelope, Events: events, Token: part.Token}})
+				Resume: domain.SessionPartResume{Envelope: part.Envelope, Events: events, Token: part.Token, Suspected: read.Suspected}})
 		}
 	}
 	if len(parts) == 0 {

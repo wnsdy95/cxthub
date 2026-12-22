@@ -96,3 +96,16 @@ type SessionForkInput struct {
 type SuspectedCounter interface {
 	CountSuspected(ctx context.Context, cwd string) (domain.SuspectedCount, error)
 }
+
+// SuspectedQuestions shows the questions about strings that look like secrets
+// and records what a person says they are.
+type SuspectedQuestions interface {
+	// Suspected lists the open questions, or the one code names.
+	Suspected(ctx context.Context, cwd, code string) (domain.SuspectedAskedList, error)
+	// Reveal returns the strings of a question in full, by number, for a
+	// person at a terminal only.
+	Reveal(ctx context.Context, cwd, code string) (domain.SuspectedAsked, map[int]string, error)
+	// Answer records an answer a person gave: about one string by its
+	// number, or with zero about all that have none.
+	Answer(ctx context.Context, cwd, code string, number int, answer domain.SuspectedAnswer) (int, error)
+}

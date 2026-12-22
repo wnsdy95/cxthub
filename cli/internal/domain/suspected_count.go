@@ -20,7 +20,7 @@ type SuspectedCount struct {
 }
 
 // SuspectedCountVersion is the version of SuspectedCount's JSON form.
-const SuspectedCountVersion = 2
+const SuspectedCountVersion = 3
 
 // SuspectedKindCount counts the distinct strings one rule found, across the
 // repository's sessions, and what remains after each filter in turn.
@@ -36,8 +36,11 @@ type SuspectedKindCount struct {
 	// left out, in that order.
 	AfterPathLike    int `json:"after_path_like"`
 	AfterPlaceholder int `json:"after_placeholder"`
-	AfterTracked     int `json:"after_tracked"`
-	AfterRegistered  int `json:"after_registered"`
+	// AfterWords is what remains of those once random-looking strings that are
+	// names made of words are left out, before the tracked ones (version 3).
+	AfterWords      int `json:"after_words"`
+	AfterTracked    int `json:"after_tracked"`
+	AfterRegistered int `json:"after_registered"`
 	// RemainingSessions is how many sessions hold at least one string that
 	// remains after every filter.
 	RemainingSessions int `json:"remaining_sessions"`

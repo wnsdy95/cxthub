@@ -48,7 +48,7 @@ func TestSuspectedCountCountsEveryToolsSessions(t *testing.T) {
 		// "e:" is an env value, "a:" a settings value, "r:" a run.
 		"c1": "e:alpha a:beta r:path/to/x r:stand-in",
 		"c2": "e:alpha r:tracked a:listed",
-		"x1": "r:left a:beta",
+		"x1": "r:left a:beta r:wordy",
 	}}
 	var trackedAsked []string
 	service := NewSuspectedCountService(NewSegmentReportService(git, claude, codex), map[domain.ProviderKind]outbound.SessionContentSource{
@@ -63,7 +63,7 @@ func TestSuspectedCountCountsEveryToolsSessions(t *testing.T) {
 			from := map[string]string{
 				"e:alpha a:beta r:path/to/x r:stand-in": "agent",
 				"e:alpha r:tracked a:listed":            "user",
-				"r:left a:beta":                         "command",
+				"r:left a:beta r:wordy":                 "command",
 			}[text]
 			found := map[string]SuspectedHit{}
 			for _, word := range strings.Fields(text) {
@@ -86,6 +86,7 @@ func TestSuspectedCountCountsEveryToolsSessions(t *testing.T) {
 		Shapes:      []string{"plain", "dashed"},
 		PathLike:    func(value string) bool { return strings.Count(value, "/") >= 2 },
 		Placeholder: func(value string) bool { return value == "stand-in" },
+		Wordy:       func(kind, value string) bool { return kind == "run" && value == "wordy" },
 		Tracked: func(_ context.Context, root string, values []string) (map[string]bool, error) {
 			trackedAsked = values
 			return map[string]bool{"tracked": true}, nil
@@ -103,14 +104,14 @@ func TestSuspectedCountCountsEveryToolsSessions(t *testing.T) {
 		t.Fatalf("sessions %d unread %d tier %q asked %v", count.Sessions, count.Unread, count.Tier, content.asked)
 	}
 	want := []domain.SuspectedKindCount{
-		{Kind: "env", Found: 1, Sessions: 2, AfterPathLike: 1, AfterPlaceholder: 1, AfterTracked: 1, AfterRegistered: 1, RemainingSessions: 2},
-		{Kind: "assignment", Found: 2, Sessions: 3, AfterPathLike: 2, AfterPlaceholder: 2, AfterTracked: 2, AfterRegistered: 1, RemainingSessions: 2},
-		{Kind: "run", Found: 4, Sessions: 3, AfterPathLike: 3, AfterPlaceholder: 2, AfterTracked: 1, AfterRegistered: 1, RemainingSessions: 1},
+		{Kind: "env", Found: 1, Sessions: 2, AfterPathLike: 1, AfterPlaceholder: 1, AfterWords: 1, AfterTracked: 1, AfterRegistered: 1, RemainingSessions: 2},
+		{Kind: "assignment", Found: 2, Sessions: 3, AfterPathLike: 2, AfterPlaceholder: 2, AfterWords: 2, AfterTracked: 2, AfterRegistered: 1, RemainingSessions: 2},
+		{Kind: "run", Found: 5, Sessions: 3, AfterPathLike: 4, AfterPlaceholder: 3, AfterWords: 2, AfterTracked: 1, AfterRegistered: 1, RemainingSessions: 1},
 	}
 	if !reflect.DeepEqual(count.Kinds, want) {
 		t.Fatalf("kinds:\n%+v\nwant\n%+v", count.Kinds, want)
 	}
-	total := domain.SuspectedKindCount{Kind: "total", Found: 7, Sessions: 3, AfterPathLike: 6, AfterPlaceholder: 5, AfterTracked: 4, AfterRegistered: 3, RemainingSessions: 3}
+	total := domain.SuspectedKindCount{Kind: "total", Found: 8, Sessions: 3, AfterPathLike: 7, AfterPlaceholder: 6, AfterWords: 5, AfterTracked: 4, AfterRegistered: 3, RemainingSessions: 3}
 	if count.Total != total {
 		t.Fatalf("total %+v", count.Total)
 	}

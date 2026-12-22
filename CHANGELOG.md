@@ -12,6 +12,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `GET /billing` says what the next payment charges (`next_payment_cents`)
   when the server is certain of it: a configured plan whose prices PayPal
   confirmed. Otherwise the field is left out.
+- `cxt config secrets.suspected ask` (off by default) masks text that looks like
+  a secret, but is not in `.cxtsecrets`, as `«redacted:suspected»` in
+  uploaded conversations until you say what it is. `cxt secrets suspected`
+  lists the questions, each with where the string comes from and the string
+  shortened, and takes your answers in a terminal: mask it on this computer
+  only, or it is not a secret, which uploads it as written. Without the
+  setting every upload is what it was. `cxt secrets suspected --count` now
+  leaves out random-looking names made of words, such as a test's name, and
+  its JSON is version 3.
 - Product analytics count more of the site: opening the sign-in card and
   from where, sign-in and sign-up failures by category, resending the
   verification e-mail, signing out, approving `cxt login` on

@@ -5,7 +5,8 @@ import "github.com/wnsdy95/cxthub-cli/internal/domain"
 // ScrubNativeMemory returns the tool's own memory with secret values hidden
 // by the steps a capture applies to it: the repository's listed secret
 // values, the local paths (domain.UploadPaths) unless the repository keeps
-// them, then the pattern scrub of the configured tier. When the listed
+// them, the pattern scrub of the configured tier, and the suspected strings
+// where the repository asks about them. When the listed
 // values cannot be read it returns LoadSecrets' error, and the memory must
 // not be used.
 func ScrubNativeMemory(root string, native domain.NativeMemory) (domain.NativeMemory, error) {
@@ -19,8 +20,15 @@ func ScrubNativeMemory(root string, native domain.NativeMemory) (domain.NativeMe
 	if !opt.KeepLocalPaths {
 		paths = UploadPathsFor(root)
 	}
+	suspected, err := maskSuspectedMemory(root)
+	if err != nil {
+		return domain.NativeMemory{}, err
+	}
 	mask := func(value string) string {
 		clean := string(scrubValues([]byte(value), secrets, root))
+		if suspected != nil {
+			return suspected(clean)
+		}
 		if paths != nil {
 			clean = paths.Hide(clean)
 		}

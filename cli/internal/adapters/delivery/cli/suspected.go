@@ -28,7 +28,7 @@ func SuspectedCountArgs(args []string) (count, asJSON, timings bool) {
 	if err != nil || help || parsed.first() != "suspected" {
 		return false, false, false
 	}
-	return true, parsed.has("--json"), parsed.has("--timings")
+	return parsed.has("--count"), parsed.has("--json"), parsed.has("--timings")
 }
 
 // RunSecretsSuspectedCount prints how many strings that look like secrets the
@@ -87,17 +87,18 @@ func writeSuspectedCount(w io.Writer, count domain.SuspectedCount) {
 		fmt.Fprintf(w, " · not read: %d", count.Unread)
 	}
 	fmt.Fprintf(w, " · secrets.scrub: %s\n\n", tier)
-	fmt.Fprintf(w, "%-26s %6s %9s %7s %10s %8s %7s %6s %8s\n", "kind", "found", "sessions", "paths", "stand-ins", "tracked", "listed", "left", "left in")
+	fmt.Fprintf(w, "%-26s %6s %9s %7s %10s %6s %8s %7s %6s %8s\n", "kind", "found", "sessions", "paths", "stand-ins", "names", "tracked", "listed", "left", "left in")
 	for _, kind := range append(append([]domain.SuspectedKindCount{}, count.Kinds...), count.Total) {
-		fmt.Fprintf(w, "%-26s %6d %9d %7d %10d %8d %7d %6d %8d\n", suspectedName(suspectedKindNames, kind.Kind), kind.Found, kind.Sessions,
-			kind.Found-kind.AfterPathLike, kind.AfterPathLike-kind.AfterPlaceholder, kind.AfterPlaceholder-kind.AfterTracked,
+		fmt.Fprintf(w, "%-26s %6d %9d %7d %10d %6d %8d %7d %6d %8d\n", suspectedName(suspectedKindNames, kind.Kind), kind.Found, kind.Sessions,
+			kind.Found-kind.AfterPathLike, kind.AfterPathLike-kind.AfterPlaceholder, kind.AfterPlaceholder-kind.AfterWords, kind.AfterWords-kind.AfterTracked,
 			kind.AfterTracked-kind.AfterRegistered, kind.AfterRegistered, kind.RemainingSessions)
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "found: distinct strings, and the sessions that hold them. paths, stand-ins (such as <your-key>")
-	fmt.Fprintln(w, "or xxxx) and tracked (in a file the repository tracks at HEAD): how many each filter leaves out,")
-	fmt.Fprintln(w, "in that order; listed: values .cxtsecrets lists. left: what the step in docs/SUSPECTED_SECRETS.md")
-	fmt.Fprintln(w, "would ask about, and left in: the sessions that hold it.")
+	fmt.Fprintln(w, "or xxxx), names (random-looking, but made of words, as a test's name) and tracked (in a file the")
+	fmt.Fprintln(w, "repository tracks at HEAD): how many each filter leaves out, in that order; listed: values")
+	fmt.Fprintln(w, ".cxtsecrets lists. left: what `cxt config secrets.suspected ask` would ask about, and left in:")
+	fmt.Fprintln(w, "the sessions that hold it.")
 	for _, left := range count.Left {
 		if len(left.ByShape) == 0 && len(left.BySource) == 0 {
 			continue

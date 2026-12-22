@@ -329,20 +329,27 @@ func buildRepositoryAdapters(cfg config) (*storage.FileStore, *backendclient.Bac
 // that produces masked content injects the loader here.
 func injectScrubOptions() {
 	capture.LoadScrubOptions = func(repoRoot string) capture.ScrubOptions {
+		set := remotecfg.Masking(repoRoot)
 		return capture.ScrubOptions{
-			Redact: remotecfg.SecretsRedact(repoRoot),
-			MinLen: remotecfg.SecretsMinLen(repoRoot),
-			Tier:   capture.ScrubTier(remotecfg.SecretsScrub(repoRoot)),
+			Redact: set.SecretsRedact,
+			MinLen: set.SecretsMinLen,
+			Tier:   capture.ScrubTier(set.SecretsScrub),
 			// What is read and masked is uploaded, so a message from another
 			// Claude session keeps its words unless the repository says not to.
-			PeerStubs: !remotecfg.SegmentsPeerMessages(repoRoot),
+			PeerStubs: !set.SegmentsPeerMessages,
 			// A conversation is uploaded with its paths relative to the
 			// repository's checkouts and under ~, unless the repository
 			// keeps them as the tools wrote them.
-			KeepLocalPaths: !remotecfg.SegmentsHidePaths(repoRoot),
+			KeepLocalPaths: !set.SegmentsHidePaths,
+			// Text that looks like a secret is masked until the person says
+			// what it is, where the repository asks for it.
+			Suspected: set.SecretsSuspected,
 		}
 	}
 	capture.LoadLocalPaths = localPaths
+	if capture.SuspectedStrings == nil {
+		capture.SuspectedStrings = capture.NewSuspectedFiles()
+	}
 }
 
 // knownLocalPaths keeps, for the run of this process, the checkout roots
@@ -493,6 +500,10 @@ func buildContainer(cfg config) container {
 		clictr.NoteCrash = func(any) { lazyUpdater().NoteCrash("collector") }
 	}
 	clictr.AskUpdateConsent = askUpdateConsent
+	clictr.SuspectedSetting = suspectedSetting()
+	if questions, err := newSuspectedQuestions(); err == nil {
+		clictr.Suspected = questions
+	}
 
 	return container{
 		hookHandler: hookHdl,

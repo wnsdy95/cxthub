@@ -1,8 +1,9 @@
 # Suspected secrets
 
-Status: design. Phase 0, the count, is built (`cxt secrets suspected
---count`); nothing else here is implemented yet. Baseline: `3f4ea2d`,
-2026-12-21. The decisions below were made by the owner; the open points are
+Status: phase 0, the count (`cxt secrets suspected --count`), and the first
+part of phase 1 are built: the setting, the masking step, the list of questions
+and answers in a terminal. Asking in the agent's conversation and team keys are
+not built yet; see [Phasing](#phasing). Baseline: `3f4ea2d`, 2026-12-21. The decisions below were made by the owner; the open points are
 listed under [Open points](#open-points).
 
 cxt masks a conversation before it leaves the computer: the values listed in
@@ -61,6 +62,8 @@ A candidate is not asked about when it:
 - looks like a path (two or more `/`);
 - is a placeholder (`xxxx`, `example`, `changeme`, `<…>`, `${…}`, `$NAME`, a
   call such as `getenv(…)`);
+- is a random-looking name made of words (see
+  [Names made of words](#names-made-of-words));
 - is in a file the repository tracks at `HEAD` (one batched `git grep -F`):
   the team holds it already, and this removes most test data, hashes and
   lock-file integrity values;
@@ -69,6 +72,53 @@ A candidate is not asked about when it:
 
 Commit SHAs, other hexadecimal hashes and UUIDs never reach the step: the
 entropy rule leaves plain hexadecimal out.
+
+### Names made of words
+
+Phase 0 left 156 random-looking strings in four repositories. 110 of them were
+words of letters between separators, 32 were unbroken, 14 were neither, and none
+began like a service key. A random-looking string is therefore left out when it
+is a name made of words (`SuspectedWordy` in
+`cli/internal/adapters/capture/suspected_words.go`):
+
+- UUIDs are taken out, and what is left is cut at `_ - . / + =`;
+- a word is three letters or more with a vowel, in one case or with a capital
+  first, as in camelCase;
+- there are two words or more, and at least 65 % of the letters are in words;
+- no part of 13 characters or more, other than one of digits only, has less than
+  80 % of its characters in words, so a key is asked about however many words
+  stand before it.
+
+The value of a secret-named assignment is asked about whatever it is made of.
+On synthetic strings the entropy rule finds, 10,000 of each key and 5,000 of each
+name (`TestSuspectedWordyLeavesNamesAndCatchesKeys` prints them with
+`CXT_MEASURE_WORDS=1`):
+
+| Shape | Asked about |
+|---|---:|
+| Key: base62, 40 | 10,000 of 10,000 (100.00 %) |
+| Key: base62, 64 | 10,000 of 10,000 (100.00 %) |
+| Key: base64url with - and _, 43 | 10,000 of 10,000 (100.00 %) |
+| Key: base64url with - and _, 64 | 10,000 of 10,000 (100.00 %) |
+| Key: base64url with - and _, 86 | 10,000 of 10,000 (100.00 %) |
+| Key: base64 with + and /, 44 | 9,999 of 10,000 (99.99 %) |
+| Key: base64 with + and /, 88 | 10,000 of 10,000 (100.00 %) |
+| Key: prefix_live_ and 32 | 9,999 of 10,000 (99.99 %) |
+| Key: three words and 32 | 9,999 of 10,000 (99.99 %) |
+| Key: four words and 24 | 9,993 of 10,000 (99.93 %) |
+| Key: word_ and hexadecimal, 32 | 10,000 of 10,000 (100.00 %) |
+| Key: word_ and base64url, 43 | 9,998 of 10,000 (99.98 %) |
+| Key: four words, v2 and 16 | 9,937 of 10,000 (99.37 %) |
+| Key: 8 groups of 5 | 9,997 of 10,000 (99.97 %) |
+| Name: test names, `TestAbcDef_GhiJkl2` | 305 of 5,000 (6.10 %) |
+| Name: snake case with a capital and a number | 0 of 5,000 (0.00 %) |
+| Name: kebab case with a date | 0 of 5,000 (0.00 %) |
+| Name: screenshots and downloads | 0 of 5,000 (0.00 %) |
+| Name: tools of a connector, `mcp__uuid__Name` | 185 of 5,000 (3.70 %) |
+| Name: slugs with a short random end | 0 of 5,000 (0.00 %) |
+| Name: generated classes, `Name-module__part__hash` | 0 of 5,000 (0.00 %) |
+
+It does not catch a passphrase made of words that no secret name stands before.
 
 ### Measured so far
 
@@ -124,9 +174,19 @@ The count keeps no index and no cache on disk, so what is left grows with the
 session files on the computer: about 0.6 s of the 2.5 and 2.7 s above is reading
 4.4 GB of them and the Codex history to find the repository's own.
 
-The plan for phase 1 is that the step at upload looks only at the
-sessions being uploaded, which the collector has read already, so that it does
-not find sessions again; phase 1 has to measure that against the same budget.
+The step at upload looks only at the sessions being uploaded, while they are
+converted, and does not find sessions again. On synthetic sessions, 4 cores and a
+local server (`TestMeasureSuspectedStep`):
+
+| | Off | On |
+|---|---:|---:|
+| 28 sessions and 84 sub-agents, 147 MB: a session went on by 200 KB | 0.38 s | 0.46 s |
+| the same: `cxt push` of every session | 8.00 s | 8.95 s |
+| two sessions of 130 MB: one went on, with a new string | 0.70 s | 0.96 s |
+| the same: `cxt push` of every session | 9.63 s | 9.54 s |
+
+Listing the questions of a session of 130 MB takes 0.9 s. The hooks do nothing
+for this step yet.
 
 ## What is held while a question is open
 
@@ -142,6 +202,36 @@ are applied in one rebuild.
 
 Masking stays deterministic: the same records and the same answers give the
 same document, so chunks the server holds are not sent again.
+
+**Built so:**
+
+- A string is masked wherever it stands, not only where it was found: a password
+  first met as `PASSWORD=…` is masked in the sentence that repeats it, in parts
+  uploaded before, and in the other sessions of the clone, once they are
+  uploaded again. Without that the string would leave beside its own mask. A
+  value of less than eight characters, or without both letters and digits, is
+  masked elsewhere only where it stands alone.
+- A string once masked stays masked whatever a filter or `HEAD` says later; one
+  a tracked file held when it was first met is not asked about later. So the
+  document depends on the records and the answers alone.
+- Turning the setting on does not change the fingerprint. "Not a secret" does,
+  and the collector then reads every session it uploads by itself again, not
+  only those that hold the string; chunks the server holds are not sent again.
+- Turned off, the setting asks about and masks nothing new, and what was masked
+  stays so. Turning it off takes a person's terminal, and so does
+  `secrets.scrub off` meanwhile.
+- A state file that is lost or broken is replaced by a new one, and everything
+  that looks like a secret is masked and asked about again. While it cannot be
+  read or locked, the report goes up without the conversation, as with a
+  `.cxtsecrets` that cannot be read.
+- A value cut off by a tool's output limit, or split over two records, is
+  another string: a piece that still looks like a secret has its own question,
+  and one that does not (no secret name before it, less than 40 characters) is
+  not found.
+- Codex conversations are masked by the same step; their questions are answered
+  in a terminal.
+- Text cxt makes of a tool's own memory is masked by the same step. A string met
+  only there is not asked about and stays masked.
 
 The collector keeps the questions it has not had answered under
 `<git-dir>/cxt/`. An entry holds where the value is (the session file, the
@@ -253,7 +343,10 @@ The collector takes an answer as the person's when all of these hold:
 4. it was given in the same session, after the code was issued.
 
 An answer typed into `cxt secrets suspected` in a terminal also counts. A
-program can imitate a terminal, so this is weaker evidence.
+program can imitate a terminal, so this is weaker evidence. The command takes no
+answer when standard input or output is not a terminal, or when `CLAUDECODE`,
+which Claude Code sets for the commands it runs, `CODEX_THREAD_ID` or
+`CODEX_SANDBOX` is set.
 
 What this guarantees: no mistake of the agent, no auto-approve mode, no
 session without a person and no instruction hidden in a page or a file
@@ -415,9 +508,11 @@ The text for the later web setting:
    listed value that step leaves, such as one shorter than `secrets.minlen`.
    What is left is broken down by where it was seen and, for random-looking
    strings, by shape. It prints counts only; see [CLI](CLI.md#cxt-secrets).
-1. The CLI: the setting, the fourth masking step, the list of open questions,
-   the hook line, `cxt secrets suspected`, reading answers from the records,
-   remembered answers and `cxt secrets add --suspected`. Claude Code first.
+1. The CLI, Claude Code first, in three parts:
+   1. Built: the setting, the fourth masking step, the list of open questions,
+      `cxt secrets suspected` with answers in a terminal, and remembered answers.
+   2. The hook line, and reading answers from Claude Code's records.
+   3. `cxt secrets add --suspected`.
 2. Codex, `--scan-uploaded`, terminal answers on Windows.
 3. The web setting, synced answers, counts and audit records (a server change).
 

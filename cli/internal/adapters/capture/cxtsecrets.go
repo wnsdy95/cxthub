@@ -39,6 +39,10 @@ type ScrubOptions struct {
 	// all (segments.hide_paths off). It is part of the policy's fingerprint
 	// only when set, as PeerStubs is.
 	KeepLocalPaths bool `json:",omitempty"`
+	// Suspected is secrets.suspected (SuspectedAsk, or off). It is no part of
+	// the policy's fingerprint: what was uploaded before it was turned on is
+	// not built again, and only an answer changes a document that stands.
+	Suspected string `json:"-"`
 }
 
 // LoadScrubOptions is a loader for the masking policy in repoRoot (default: always use the default value). It replaces the implementation that reads remotecfg with the composition root (cmd/cxt).
@@ -316,5 +320,15 @@ func ScrubPolicyFingerprint(root string) (string, error) {
 	h.Write(options)
 	h.Write([]byte{0})
 	h.Write(secrets)
+	// A string a person said is no secret is uploaded as written, so the
+	// conversations are built again. Without the step, or without such an
+	// answer, the fingerprint is what it always was.
+	mode, err := LoadSuspectedMode(root)
+	if err != nil {
+		return "", err
+	}
+	if released := mode.State.ReleasedDigest(); mode.Active && released != "" {
+		h.Write([]byte("\x00suspected-released\x00" + released))
+	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

@@ -190,6 +190,16 @@ repository is written relative to it, any other path under the home folder as
 configured tier. Paths are hidden whatever the tier. All three steps run in
 `capture.ScrubDoc` for Claude Code and Codex alike.
 
+Where `secrets.suspected` is `ask`, `capture.SuspectedReading` runs in place of
+`ScrubDoc` and adds a fourth step before the strict tier's patterns: each part
+of a conversation is scrubbed and looked through on its own, and once all of
+them are, every string that looks like a secret is masked in all of them. The
+questions, with a keyed hash and the place of each string but never the string,
+are written to `<git-dir>/cxt/suspected-v1.json` before anything is uploaded.
+A sealed part remembers which strings were masked up to it; when a string found
+later stands in one as written, the reader asks for the session from its start.
+See [Suspected secrets](SUSPECTED_SECRETS.md).
+
 The CLI and backend are separate Go modules with no shared package. A parity
 test (`go test -tags monorepo ./internal/domain` in `cli/`) keeps the files
 both modules carry for the conversation manifest byte for byte identical.

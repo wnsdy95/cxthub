@@ -137,6 +137,12 @@ func gitAsk[T any](do func() (T, error)) func() (T, error) {
 	}
 }
 
+// CommonDir is the folder of Git's own files that every worktree of the
+// repository holding worktree shares.
+func CommonDir(ctx context.Context, worktree string) (string, error) {
+	return gitCommonDir(ctx, worktree)
+}
+
 func gitCommonDir(ctx context.Context, worktree string) (string, error) {
 	raw, err := gitRead(ctx, worktree, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if ctx.Err() != nil {

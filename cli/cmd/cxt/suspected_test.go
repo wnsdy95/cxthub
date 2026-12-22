@@ -127,9 +127,9 @@ func TestSecretsSuspectedCountPrintsCountsOnlyAndWritesNothing(t *testing.T) {
 	// The listed value is masked before the count reads, and the standard
 	// token is masked by the standard scrub, so neither is found.
 	want := map[string]domain.SuspectedKindCount{
-		"env_assignment":    {Kind: "env_assignment", Found: 3, Sessions: 1, AfterPathLike: 3, AfterPlaceholder: 2, AfterTracked: 1, AfterRegistered: 1, RemainingSessions: 1},
-		"config_assignment": {Kind: "config_assignment", Found: 1, Sessions: 1, AfterPathLike: 1, AfterPlaceholder: 1, AfterTracked: 1, AfterRegistered: 1, RemainingSessions: 1},
-		"entropy_run":       {Kind: "entropy_run", Found: 2, Sessions: 1, AfterPathLike: 1, AfterPlaceholder: 1, AfterTracked: 1, AfterRegistered: 1, RemainingSessions: 1},
+		"env_assignment":    {Kind: "env_assignment", Found: 3, Sessions: 1, AfterPathLike: 3, AfterPlaceholder: 2, AfterWords: 2, AfterTracked: 1, AfterRegistered: 1, RemainingSessions: 1},
+		"config_assignment": {Kind: "config_assignment", Found: 1, Sessions: 1, AfterPathLike: 1, AfterPlaceholder: 1, AfterWords: 1, AfterTracked: 1, AfterRegistered: 1, RemainingSessions: 1},
+		"entropy_run":       {Kind: "entropy_run", Found: 2, Sessions: 1, AfterPathLike: 1, AfterPlaceholder: 1, AfterWords: 1, AfterTracked: 1, AfterRegistered: 1, RemainingSessions: 1},
 	}
 	for name, w := range want {
 		if kinds[name] != w {

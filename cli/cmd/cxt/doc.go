@@ -70,10 +70,12 @@
 //	                          share .cxtsecrets with end-to-end encryption
 //	secrets suspected --count [--json] [--timings]
 //	                          count the strings that look like secrets in this repository's sessions, without showing any
+//	secrets suspected [show <code> [--reveal]]
+//	                          list the strings masked as suspected secrets, and answer about them in a terminal (cxt config secrets.suspected ask)
 //	hooks install|uninstall   manage Git hooks manually
 //	hooks install|uninstall --user
 //	                          add, or remove and keep off, the agent hooks in ~/.claude/settings.json and ~/.codex/hooks.json
-//	config <key> [value]      inspect or set segments.auto, capture.identity, secrets.scrub, secrets.redact, secrets.minlen
+//	config <key> [value]      inspect or set segments.auto, capture.identity, secrets.scrub, secrets.suspected, secrets.redact, secrets.minlen
 //	update [--check|--undo]   install the newest signed release now; --check shows what automatic updates found, --undo puts the previous program back
 //	update auto [on|off|ask]  say whether automatic updates are on, or turn them on or off; ask asks once, in a terminal
 //	hook --provider claude|codex --event <event>

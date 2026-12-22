@@ -55,6 +55,11 @@ type Container struct {
 	// SuspectedCount counts the strings that look like secrets in the same
 	// sessions' conversations, without showing or writing any.
 	SuspectedCount inbound.SuspectedCounter
+	// Suspected shows the questions about strings masked as suspected
+	// secrets and takes the answers; SuspectedSetting reads and sets
+	// secrets.suspected.
+	Suspected        inbound.SuspectedQuestions
+	SuspectedSetting *SuspectedSetting
 	// SegmentCare finds and puts right what is wrong between the sessions on
 	// the server and the records on this computer.
 	SegmentCare inbound.SegmentCare
@@ -326,6 +331,9 @@ func Run(c *Container, args []string) error {
 				if val == "default" {
 					val = ""
 				}
+				if err := scrubOffNeedsAPerson(c, cwd, val); err != nil {
+					return err
+				}
 				if err := remotecfg.SetSecretsScrub(ctx, cwd, val); err != nil {
 					return err
 				}
@@ -336,6 +344,8 @@ func Run(c *Container, args []string) error {
 			}
 			fmt.Printf("secrets.scrub = %s\n", cur)
 			return nil
+		case "secrets.suspected":
+			return configSecretsSuspected(ctx, c, cwd, val, hasVal, terminalOf(os.Stdin, os.Stdout))
 		case "secrets.redact":
 			// Masking replacement text customization. "default" to return to default.
 			if hasVal {
@@ -370,7 +380,7 @@ func Run(c *Container, args []string) error {
 			}
 			return nil
 		default:
-			return fmt.Errorf("supported keys: segments.auto | segments.computer | segments.peer_messages | segments.hide_paths | capture.identity | secrets.scrub | secrets.redact | secrets.minlen")
+			return fmt.Errorf("supported keys: segments.auto | segments.computer | segments.peer_messages | segments.hide_paths | capture.identity | secrets.scrub | secrets.suspected | secrets.redact | secrets.minlen")
 		}
 
 	case "login":
@@ -414,8 +424,11 @@ func Run(c *Container, args []string) error {
 		// pull decrypts server ciphertext into local .cxtsecrets. The passphrase never reaches the server.
 		sub := parsed.first()
 		if sub == "suspected" {
-			// Counts only; reads the records on this computer and needs no
-			// server, login or passphrase.
+			// These read the records on this computer and need no server,
+			// login or passphrase.
+			if !parsed.has("--count") {
+				return runSecretsSuspected(ctx, c, cwd, parsed)
+			}
 			var counter inbound.SuspectedCounter
 			if c != nil {
 				counter = c.SuspectedCount
