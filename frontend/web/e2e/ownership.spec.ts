@@ -34,7 +34,7 @@ test('organization owner administers an admin-created private repository and los
   // Give another person ownership first, then demote the original owner.
   expect((await owner.patch(`/api/v1/organizations/${org.id}/members/${teammate.id}`,{headers,data:{role:'owner'}})).ok()).toBeTruthy();
   await page.goto(`/${org.slug}`);
-  await page.getByRole('link',{name:'People',exact:true}).click();
+  await page.getByRole('link',{ name: 'Members', exact: true }).click();
   await page.getByRole('combobox',{name:`Change ${me.name}'s organization role`}).selectOption('member');
   await expect.poll(async () => (await (await owner.get('/api/v1/repositories')).json()).length).toBe(0);
   await page.getByRole('link',{name:'Repositories',exact:true}).click();
@@ -103,7 +103,7 @@ test('real server enforces organization teams and enterprise policy through the 
   const invite = await invitation.json();
   const accepted = await member.post(`/api/v1/invites/${invite.token}/accept`,{data:{}});
   expect(accepted.ok(),await accepted.text()).toBeTruthy();
-  await page.getByRole('link',{name:'People',exact:true}).click();
+  await page.getByRole('link',{ name: 'Members', exact: true }).click();
   await page.locator('section[aria-labelledby="organization-members"] li').filter({hasText:'Team Member'}).getByRole('button',{name:/^Remove/}).click();
   const removal = page.locator('form').filter({has:page.getByRole('combobox',{name:'Direct repository access',exact:true})});
   await expect(removal.getByRole('button',{name:'Remove',exact:true})).toBeDisabled();

@@ -142,6 +142,9 @@ nav + .ds-wide > .ds-sec:first-child { padding-top: 0; border-top: 0; }
 .entry-page .ds-entry-logo { min-height: var(--button-height); }
 .entry-mark { flex: none; width: var(--size-icon-large); height: var(--size-icon-large); background: currentColor; mask: url('../assets/cxt-mark-dark-theme.svg') center / contain no-repeat; }
 .account-main { min-width: 0; overflow-wrap: anywhere; }
+/* What each role may do: a table where all of it fits, a list where it does not. */
+.role-list { display: none; }
+@media (max-width: 800px) { .role-table { display: none; } .role-list { display: grid; } }
 .recovery-code { user-select: all; }
 .setting-change-note { white-space: pre-wrap; }
 .ds-entry > * { min-width: 0; }

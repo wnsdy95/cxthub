@@ -241,6 +241,8 @@ test('accepting says what becomes of the people, the primary owner and the GitHu
   assert.match(en.namespace.acceptConfirm, /keep their roles, owners included, and you can change or remove them/);
   assert.match(en.namespace.acceptConfirm, /If its primary owner is not one of yours, you become it/);
   assert.match(en.namespace.acceptConfirm, /GitHub connections made elsewhere end/);
+  assert.match(en.namespace.acceptConfirm, /A Basic plan bought for the repository moves with it, and the person who pays it keeps paying/);
+  assert.match(ko.namespace.acceptConfirm, /Basic/);
   assert.match(en.namespace.transferHint, /GitHub connections made outside the new creator end/);
   for (const value of [ko.namespace.acceptConfirm, ko.namespace.transferHint]) assert.ok(value.includes('GitHub'), value);
 });

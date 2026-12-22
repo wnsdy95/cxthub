@@ -104,6 +104,11 @@ export function Section({ title, lead, children, className, anchor }: { title: R
   );
 }
 
+/** What only the person who sets up the other end needs, closed under the text for everybody else. */
+export function Details({ title, children }: { title: string; children: ReactNode }) {
+  return <details className="ds-stack-details ds-small ds-read"><summary>{title}</summary>{children}</details>;
+}
+
 /**
  * The sections of a long page, at its top. They are plain links to a place on the page and not the app's own: the page is
  * not left, so nothing is asked about what was typed. The sections are drawn after the browser has looked for the one

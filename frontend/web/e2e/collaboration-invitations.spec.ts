@@ -17,7 +17,7 @@ for (const kind of ['organization', 'enterprise'] as const) {
    const created=await owner.post(`/api/v1/${kind}s`,{headers,data:{name:'Invitation Space',slug:`invite-${kind}-${suffix}`}});
    expect(created.ok(),await created.text()).toBeTruthy();const space=await created.json();
    await page.goto(kind==='organization'?`/${space.slug}`:`/enterprises/${space.slug}`);
-   if(kind==='organization') await page.getByRole('link',{name:'People',exact:true}).click();
+   if(kind==='organization') await page.getByRole('link',{ name: 'Members', exact: true }).click();
    else await page.getByRole('link',{name:'Administration members',exact:true}).click();
    await page.getByLabel('Email or @username').fill('@'+guest.username);
    await page.getByRole('button',{name:'Create invitation',exact:true}).click();

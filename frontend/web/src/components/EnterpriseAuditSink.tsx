@@ -4,7 +4,7 @@ import { api } from '../api';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import { auditSinkHeaderValueNeeded, auditSinkPending, auditSinkReason, type AuditSinkView } from '../enterpriseAuditSink';
-import { CopyField, Field, Note, SecretInput, Section, useLeaveGuard } from './Form';
+import { CopyField, Details, Field, Note, SecretInput, Section, useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
 import { ShownOnce } from './ShownOnce';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
@@ -46,6 +46,7 @@ export function EnterpriseAuditSink({ id, owner }: { id: string; owner: boolean 
  const endpoint = data?.configured ? `${data.origin ?? ''}${data.url_hint ?? ''}` : '';
  const state = data?.state ?? 'ok';
  return <Section anchor="audit-delivery" title={t('enterpriseAuditSink.title')} lead={t('enterpriseAuditSink.note')} className="enterprise-audit-sink"><div className="ds-stack ds-wide">
+  <Details title={t('enterpriseAuditSink.details')}><p>{t('enterpriseAuditSink.detailsFormat')}</p><p>{t('enterpriseAuditSink.detailsSignature')}</p><p>{t('enterpriseAuditSink.detailsStorage')}</p></Details>
   {view.isPending && <LoadingNote />}
   {data?.state === 'suspended' && <Note level="bad" word={t('common.warningWord')} role="status">
    <p>{t('enterpriseAuditSink.suspended', { since: data.failing_since ? dateTime(data.failing_since) : '\u2014' })}{owner ? ` ${t('enterpriseAuditSink.suspendedResume')}` : ''}</p>

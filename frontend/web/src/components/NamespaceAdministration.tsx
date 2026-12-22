@@ -165,10 +165,10 @@ export function RepositoryTransferInbox() {
  const confirmAccept=(item:RepositoryTransfer)=>{if(answerInFlight(qc))return;ask({text:t('namespace.acceptConfirm',{path:`${item.source_slug}/${item.repository_slug}`,next:`${item.destination_slug}/${item.repository_slug}`}),action:t('namespace.accept'),run:()=>answer.send({id:item.id,action:'accept'})});};
  return <section className="ds-stack ds-wide" aria-labelledby="transfer-inbox-title"><div className="ds-row ds-row-end"><h2 id="transfer-inbox-title">{t('namespace.inbox')}</h2><button type="button" className="ds-btn ds-btn-s" disabled={query.isFetching} onClick={()=>void query.refetch()}>{t('namespace.refresh')}</button></div>
   <div className="ds-stack ds-wide" aria-live="polite"><ErrorText error={query.error??answer.error} />
-  {incoming.length>0 && <><p className="ds-soft ds-read">{t('namespace.inboxHint')}</p><ul className="ds-rows">{incoming.map(item=>{const action=waitingOn(item);return <li key={item.id} aria-busy={action?true:undefined}><TransferLine transfer={item} audience="incoming"/>
+  {incoming.length>0 && <ul className="ds-rows">{incoming.map(item=>{const action=waitingOn(item);return <li key={item.id} aria-busy={action?true:undefined}><TransferLine transfer={item} audience="incoming"/>
    {item.can_answer && <div className="ds-acts"><button type="button" className="ds-btn ds-btn-s ds-btn-1" disabled={Boolean(waiting)} onClick={()=>confirmAccept(item)}>{action==='accept'?t('namespace.accepting'):t('namespace.accept')}</button><button type="button" className="ds-btn ds-btn-s" disabled={Boolean(waiting)} onClick={()=>answer.send({id:item.id,action:'decline'})}>{action==='decline'?t('namespace.declining'):t('namespace.decline')}</button></div>}
    {action==='accept' && <p className="ds-full ds-small">{t('namespace.acceptingHint')}</p>}
-  </li>;})}</ul></>}
+  </li>;})}</ul>}
   {outgoing.length>0 && <><h3>{t('namespace.sent')}</h3><ul className="ds-rows">{outgoing.map(item=>{const action=waitingOn(item);return <li key={item.id} aria-busy={action?true:undefined}><TransferLine transfer={item} audience="outgoing"/>
    {item.can_cancel && <div className="ds-acts"><button type="button" className="ds-btn ds-btn-s" disabled={Boolean(waiting)} onClick={()=>answer.send({id:item.id,action:'cancel'})}>{action==='cancel'?t('namespace.cancelling'):t('namespace.cancelRequest')}</button></div>}
   </li>;})}</ul></>}</div>{sheet}

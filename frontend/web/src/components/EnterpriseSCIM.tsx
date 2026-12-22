@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
+import { spaceRoleLabel } from '../accountText';
 import { trackedOutcome } from '../telemetry/events';
 import { SCIM_ACTIVE_TOKENS, scimActiveTokens, scimRemainingAccess } from '../enterpriseSCIM';
 import { AskRow } from './AskRow';
-import { CopyField, Field, Section } from './Form';
+import { CopyField, Details, Field, Section } from './Form';
 import { ShownOnce } from './ShownOnce';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 
@@ -30,6 +31,7 @@ export function EnterpriseSCIM({ id, owner }: { id: string; owner: boolean }) {
  const full = scimActiveTokens(data) >= SCIM_ACTIVE_TOKENS;
  const people = t('enterpriseSCIM.identities', { count: String(data?.total ?? 0) });
  return <Section anchor="scim" title={t('enterpriseSCIM.title')} lead={t('enterpriseSCIM.note')} className="enterprise-scim"><div className="ds-stack ds-stack-l ds-wide">
+  <Details title={t('enterpriseSCIM.details')}><p>{t('enterpriseSCIM.detailsLink')}</p><p>{t('enterpriseSCIM.detailsKept')}</p></Details>
   {view.isPending && <LoadingNote />}
   {(data?.base_url || data?.join_url) && <div className="ds-form">
    {data.base_url && <CopyField label={t('enterpriseSCIM.baseURL')} value={data.base_url} />}
@@ -67,7 +69,7 @@ export function EnterpriseSCIM({ id, owner }: { id: string; owner: boolean }) {
    <tbody>{data.identities.map((identity) => <tr key={identity.id}>
     <th scope="row">{identity.user_name}{identity.display_name ? <span className="ds-soft"> · {identity.display_name}</span> : null}</th>
     <td><span className="ds-b">{t(`enterpriseSCIM.state_${identity.state}`)}</span>
-     {(identity.remaining_access ?? []).map((entry) => { const item = scimRemainingAccess(entry); return <p className="ds-small" key={entry}>{t(item.key, item.values)}</p>; })}</td>
+     {(identity.remaining_access ?? []).map((entry) => { const { key: said, values } = scimRemainingAccess(entry); return <p className="ds-small" key={entry}>{t(said, 'role' in values ? { ...values, role: spaceRoleLabel(t, values.role).toLowerCase() } : values)}</p>; })}</td>
     <td>{identity.linked_user ? `@${identity.linked_user.username}` : t('enterpriseSCIM.notLinked')}</td>
     <td><time dateTime={identity.updated_at}>{dateTime(identity.updated_at)}</time></td>
    </tr>)}</tbody>

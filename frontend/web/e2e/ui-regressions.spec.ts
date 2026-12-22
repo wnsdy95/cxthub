@@ -352,21 +352,29 @@ test('members page orders members, invites and role capabilities without page ov
   await page.goto('/alice/cxthub?tab=members');
   const matrix = page.getByRole('region', { name: 'Role capabilities', exact: true });
   await expect(matrix).toBeVisible();
-  await expect(matrix.locator('thead th')).toHaveText(['Capability', 'viewer', 'puller', 'member', 'maintainer', 'owner']);
-  await expect(matrix.locator('tbody tr')).toHaveCount(5);
-  await expect(matrix.getByRole('cell', { name: /(?<! not) allowed$/ })).toHaveCount(15);
-  await expect(matrix.getByRole('cell', { name: / not allowed$/ })).toHaveCount(10);
+  // A phone gets a list, a role in each line with what it adds, and the table is not there for anybody.
+  await expect(matrix.getByRole('table')).toHaveCount(0);
+  await expect(matrix.getByText('Every role also includes what the roles above it can do.', { exact: true })).toBeVisible();
+  await expect(matrix.getByRole('list', { name: 'Repository capabilities by role', exact: true }).getByRole('listitem')).toHaveText([
+    'viewerRead sessions on the web', 'pullerDownload team settings and secrets', 'memberUpload sessions', 'maintainerManage secrets · team settings', 'ownerAdminister repository',
+  ]);
 
   // Who is here first, then who may join, then what each role may do.
   await expect(page.locator('main').getByRole('heading', { level: 1 })).toHaveText(/^Members/);
   await expect(page.locator('main').getByRole('heading', { level: 2 })).toHaveText([/^Invites/, 'Role capabilities']);
 
-  const overflow = await matrix.getByRole('region', { name: 'Repository capabilities by role' }).evaluate((element) => ({
-    client: element.clientWidth,
-    scroll: element.scrollWidth,
-  }));
-  expect(overflow.scroll).toBeGreaterThan(overflow.client);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  // Where the table fits it stands in the place of the list, and nothing of it is cut off.
+  await page.setViewportSize({ width: 801, height: 844 });
+  await expect(matrix.getByRole('list')).toHaveCount(0);
+  await expect(matrix.locator('thead th')).toHaveText(['Capability', 'viewer', 'puller', 'member', 'maintainer', 'owner']);
+  await expect(matrix.locator('tbody tr')).toHaveCount(5);
+  await expect(matrix.getByRole('cell', { name: /(?<! not) allowed$/ })).toHaveCount(15);
+  await expect(matrix.getByRole('cell', { name: / not allowed$/ })).toHaveCount(10);
+  const box = await matrix.getByRole('region', { name: 'Repository capabilities by role' }).evaluate((element) => ({ client: element.clientWidth, scroll: element.scrollWidth }));
+  expect(box.scroll).toBeLessThanOrEqual(box.client);
+  await page.setViewportSize({ width: 390, height: 844 });
 
   await page.reload();
   await expect(matrix).toBeVisible();
@@ -605,7 +613,7 @@ test('Organization owner opens repositories directly and retains audited adminis
 
   await page.goto('/acme');
   await expect(page.locator('.acct-cols h1')).toHaveText('Acme Engineering');
-  await expect(page.getByRole('link', { name: 'People', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Members', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Audit log', exact: true })).toBeVisible();
   await expect(page.locator('.ds-card').getByRole('link')).toHaveAttribute('href', '/acme/platform');
   await expect(page.getByRole('button',{name:'Emergency read access'})).toHaveCount(0);
@@ -621,7 +629,7 @@ test('Organization owner opens repositories directly and retains audited adminis
   await expect(page.locator('main .ds-stats')).toContainText('49 GiB');
   expect(usageReads).toBeGreaterThan(1);
 
-	await page.getByRole('link', { name: 'People', exact: true }).click();
+	await page.getByRole('link', { name: 'Members', exact: true }).click();
 	await expect(page.locator('main')).toContainText('owners have owner access to every repository');
 	await expect(page).toHaveURL(/\/acme\?tab=people$/);
 	const lastOwnerRole = page.getByRole('combobox', { name: "Change Owner's organization role" });
