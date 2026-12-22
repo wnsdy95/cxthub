@@ -20,6 +20,17 @@ var suspectedKindNames = map[string]string{
 	"total":             "total",
 }
 
+// SuspectedCountArgs says whether args, what follows `cxt secrets`, ask for
+// the count of suspected secrets, and with which options. They are read as the
+// command reads them: a passphrase "suspected" is no subcommand.
+func SuspectedCountArgs(args []string) (count, asJSON, timings bool) {
+	parsed, help, err := parseCommand("secrets", args)
+	if err != nil || help || parsed.first() != "suspected" {
+		return false, false, false
+	}
+	return true, parsed.has("--json"), parsed.has("--timings")
+}
+
 // RunSecretsSuspectedCount prints how many strings that look like secrets the
 // repository's sessions hold, and how many each filter leaves. It prints
 // counts only: no string, part of one, hash or context.

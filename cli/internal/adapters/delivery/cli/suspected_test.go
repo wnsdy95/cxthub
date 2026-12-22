@@ -28,3 +28,27 @@ func TestSuspectedTimingsPrintStepsAndNumbersOnly(t *testing.T) {
 		}
 	}
 }
+
+// Only the subcommand asks for the count, wherever it stands among the flags;
+// a passphrase of the same word does not.
+func TestSuspectedCountArgsReadsTheSubcommand(t *testing.T) {
+	for line, want := range map[string][3]bool{
+		"suspected --count":                    {true, false, false},
+		"--count suspected --json":             {true, true, false},
+		"suspected --timings --count --json":   {true, true, true},
+		"--count -- suspected":                 {true, false, false},
+		"push -p suspected":                    {},
+		"push -p=suspected":                    {},
+		"-p suspected push --rotate":           {},
+		"-p suspected pull":                    {},
+		"pull --force -p suspected --remember": {},
+		"suspected":                            {},
+		"push suspected":                       {},
+		"suspected --count --help":             {},
+	} {
+		count, asJSON, timings := SuspectedCountArgs(strings.Fields(line))
+		if got := [3]bool{count, asJSON, timings}; got != want {
+			t.Errorf("cxt secrets %s: count, json, timings = %v, want %v", line, got, want)
+		}
+	}
+}

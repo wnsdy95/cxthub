@@ -212,7 +212,11 @@ func run(args []string) error {
 		}
 		return delivcli.RunSegments(ctx, reporter, cwd, asJSON, os.Stdout)
 	}
-	if args[1] == "secrets" && slices.Contains(args[2:], "suspected") {
+	suspected, suspectedJSON, suspectedTimings := false, false, false
+	if args[1] == "secrets" {
+		suspected, suspectedJSON, suspectedTimings = delivcli.SuspectedCountArgs(args[2:])
+	}
+	if suspected {
 		// The count of suspected secrets reads what `cxt segments` reads and
 		// the conversations, and builds no store, server client or cache.
 		cwd, err := os.Getwd()
@@ -225,7 +229,7 @@ func run(args []string) error {
 		// durations and counts only.
 		var timings *delivcli.SuspectedTimings
 		var timed func(string, time.Duration, int)
-		if slices.Contains(args[2:], "--timings") {
+		if suspectedTimings {
 			timings = delivcli.NewSuspectedTimings()
 			timed = timings.Add
 		}
@@ -236,7 +240,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		err = delivcli.RunSecretsSuspectedCount(ctx, counter, cwd, slices.Contains(args[2:], "--json"), os.Stdout)
+		err = delivcli.RunSecretsSuspectedCount(ctx, counter, cwd, suspectedJSON, os.Stdout)
 		if timings != nil {
 			timings.Write(os.Stderr)
 		}

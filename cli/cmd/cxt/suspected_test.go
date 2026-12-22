@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -152,6 +153,27 @@ func TestSecretsSuspectedCountPrintsCountsOnlyAndWritesNothing(t *testing.T) {
 	for _, want := range []string{"random-looking string", "total", "left in", "What is left of random-looking string", "a person's message"} {
 		if !strings.Contains(table, want) {
 			t.Fatalf("table has no %q:\n%s", want, table)
+		}
+	}
+}
+
+// A passphrase "suspected" does not turn a push or a pull into the count: the
+// command goes on to the repository's server, which this one has not set.
+func TestSecretsPushAndPullTakeThePassphraseSuspected(t *testing.T) {
+	segmentsTestFixture(t)
+	for _, args := range [][]string{
+		{"secrets", "push", "-p", "suspected"},
+		{"secrets", "-p", "suspected", "push"},
+		{"secrets", "pull", "-p", "suspected"},
+		{"secrets", "-p", "suspected", "pull", "--force"},
+	} {
+		// What the command says with any other passphrase.
+		other := slices.Clone(args)
+		other[slices.Index(other, "suspected")] = "another"
+		_, want := segmentsTestRunErr(t, other...)
+		out, err := segmentsTestRunErr(t, args...)
+		if want == nil || err == nil || err.Error() != want.Error() || out != "" {
+			t.Errorf("cxt %v: error %v, want %v; printed %q", args, err, want, out)
 		}
 	}
 }
