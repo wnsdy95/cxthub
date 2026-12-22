@@ -6,7 +6,8 @@ import { expectAccessible } from './axe';
 const WINDOW = { windows: [{ start: '2031-01-02T13:00:00Z', end: '2031-01-02T13:30:00Z' }] };
 const SUSPENDED = '<!doctype html><title>Service Suspended</title><p>This service has been suspended by its owner.</p>';
 
-interface State { down: boolean; network: boolean; now: string; planned: unknown; health: number; files: number; writes: string[]; fail?: (request: ApiRequest) => ApiResponse | undefined }
+/** `stopsAtWrite`: the server goes down with the next write, which nothing the page asks by itself can then come before. */
+interface State { down: boolean; stopsAtWrite: boolean; network: boolean; now: string; planned: unknown; health: number; files: number; writes: string[]; fail?: (request: ApiRequest) => ApiResponse | undefined }
 
 function answers({ method, pathname }: ApiRequest): ApiResponse | undefined {
   if (method !== 'GET') return undefined;
@@ -23,14 +24,17 @@ function answers({ method, pathname }: ApiRequest): ApiResponse | undefined {
 
 /** Everything goes through `state`: the API as the web host's proxy hands it on, and the file with the planned times. */
 async function setUp(page: Page, over: Partial<State> = {}): Promise<State> {
-  const state: State = { down: false, network: true, now: '2031-01-02T13:10:00Z', planned: WINDOW, health: 0, files: 0, writes: [], ...over };
+  const state: State = { down: false, stopsAtWrite: false, network: true, now: '2031-01-02T13:10:00Z', planned: WINDOW, health: 0, files: 0, writes: [], ...over };
   // The reader's own clock is a year off on purpose: nothing may follow it.
   await page.clock.install({ time: '2030-01-02T01:00:00Z' });
   await installApiFixture(page, (request) => state.fail?.(request) ?? answers(request));
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
     if (new URL(request.url()).pathname === '/api/v1/health') state.health++;
-    if (request.method() !== 'GET') state.writes.push(`${request.method()} ${new URL(request.url()).pathname}`);
+    if (request.method() !== 'GET') {
+      state.writes.push(`${request.method()} ${new URL(request.url()).pathname}`);
+      if (state.stopsAtWrite) state.down = true;
+    }
     if (!state.network) return route.abort('internetdisconnected');
     if (state.down) return route.fulfill({ status: 503, contentType: 'text/html', body: SUSPENDED, headers: { date: new Date(state.now).toUTCString() } });
     return route.fallback();
@@ -163,7 +167,7 @@ test('without a window the page says that it tries again until that is settled',
   await untilDown(page, PAGE);
 });
 
-test('nobody is asked about analytics while the server is down, and the footer link still opens the choice', async ({ page }) => {
+test('nobody is asked about analytics while the server is down, and the footer link still opens the choice', { tag: '@source' }, async ({ page }) => {
   const state = await setUp(page, { down: true });
   // The test build has no analytics key: this one page gets one, and sends nothing.
   await page.route('https://ph.e2e.invalid/**', (route) => route.abort());
@@ -203,7 +207,7 @@ test('signing out while it is down is refused, and says why', async ({ page }) =
   await page.goto('/alice/app?tab=members');
   await expect(page.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
   await pass(page, 6);
-  state.down = true;
+  state.stopsAtWrite = true;
   await page.getByRole('button', { name: 'Profile menu' }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await untilDown(page, BAND);
@@ -262,7 +266,7 @@ test('an open page stays under a band: what is typed stays, nothing is sent, ano
   const text = dialog.getByLabel('Description');
   await text.fill('A sentence I do not want to type twice');
   await pass(page, 6);
-  state.down = true;
+  state.stopsAtWrite = true;
   await dialog.getByRole('button', { name: 'Save changes' }).click();
   // The first request that is cut off: nobody can say whether it arrived.
   await untilDown(page, BAND);
@@ -275,6 +279,7 @@ test('an open page stays under a band: what is typed stays, nothing is sent, ano
   await pass(page, 5);
   expect(state.writes).toHaveLength(1);
   // The server comes back while the dialog is open.
+  state.stopsAtWrite = false;
   state.down = false;
   await nextAsk(page);
   await expect(page.locator(BAND)).toHaveCount(0);

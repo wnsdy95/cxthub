@@ -55,14 +55,14 @@ async function expectPresentation(page: Page, expected: string, testInfo: TestIn
 }
 
 for (const fixture of fixtures.cases) {
-  test(`Markdown container innerText matches shared golden: ${fixture.name}`, async ({ page }, testInfo) => {
+  test(`Markdown container innerText matches shared golden: ${fixture.name}`, { tag: '@source' }, async ({ page }, testInfo) => {
     const errors = await harness(page, fixture.source);
     await expectPresentation(page, fixture.text, testInfo, fixture.source);
     expect(errors).toEqual([]);
   });
 }
 
-test('Markdown renders actual block and inline elements with the production stylesheet', async ({ page }) => {
+test('Markdown renders actual block and inline elements with the production stylesheet', { tag: '@source' }, async ({ page }) => {
   const errors = await harness(page, [
     '# Level **one**',
     '## Level `two`',
@@ -102,7 +102,7 @@ test('Markdown renders actual block and inline elements with the production styl
   expect(errors).toEqual([]);
 });
 
-test('Markdown draws tables in a scroller, quotes, rules, italics and the numbering of a list', async ({ page }) => {
+test('Markdown draws tables in a scroller, quotes, rules, italics and the numbering of a list', { tag: '@source' }, async ({ page }) => {
   const errors = await harness(page, [
     '| File | Change |',
     '| --- | --- |',
@@ -137,7 +137,7 @@ for (const scenario of [
   { name: 'ordered list', source: `1. ${unicodeWhitespace}` },
   { name: 'preformatted block', source: `\`\`\`\n${unicodeWhitespace}\n\`\`\`` },
 ]) {
-  test(`Markdown preserves Unicode whitespace and FF/VT content in ${scenario.name}`, async ({ page }, testInfo) => {
+  test(`Markdown preserves Unicode whitespace and FF/VT content in ${scenario.name}`, { tag: '@source' }, async ({ page }, testInfo) => {
     const errors = await harness(page, scenario.source);
     await expectPresentation(page, unicodeWhitespace, testInfo, scenario.source);
     expect(errors).toEqual([]);
@@ -148,14 +148,14 @@ for (const scenario of [
   { name: 'paragraph', source: 'before\rafter\r\nlast', text: 'before\rafter\r\nlast' },
   { name: 'preformatted block', source: '```\n  first\r\n\tsecond\rthird\n```', text: '  first\r\n\tsecond\rthird' },
 ]) {
-  test(`Markdown exports DOM-inserted CR verbatim without normalizing CRLF in ${scenario.name}`, async ({ page }, testInfo) => {
+  test(`Markdown exports DOM-inserted CR verbatim without normalizing CRLF in ${scenario.name}`, { tag: '@source' }, async ({ page }, testInfo) => {
     const errors = await harness(page, scenario.source);
     await expectPresentation(page, scenario.text, testInfo, scenario.source);
     expect(errors).toEqual([]);
   });
 }
 
-test('Markdown allows only safe HTTP links and renders raw HTML as inert text', async ({ page }, testInfo) => {
+test('Markdown allows only safe HTTP links and renders raw HTML as inert text', { tag: '@source' }, async ({ page }, testInfo) => {
   await page.addInitScript(() => { Reflect.set(window, '__markdownExecuted', false); });
   const dialogs: string[] = [];
   page.on('dialog', async dialog => {
@@ -212,7 +212,7 @@ test('Markdown allows only safe HTTP links and renders raw HTML as inert text', 
 });
 
 for (const separator of ['\u2028', '\u2029']) {
-  test(`Markdown terminates on a long malformed heading containing U+${separator.charCodeAt(0).toString(16).toUpperCase()}`, async ({ page }, testInfo) => {
+  test(`Markdown terminates on a long malformed heading containing U+${separator.charCodeAt(0).toString(16).toUpperCase()}`, { tag: '@source' }, async ({ page }, testInfo) => {
     test.setTimeout(15_000);
     const source = `# before${separator}after${' tail'.repeat(16_384)}`;
     const errors = await harness(page, source);

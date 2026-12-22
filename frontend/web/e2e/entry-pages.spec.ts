@@ -13,6 +13,7 @@ const FIREBASE = { VITE_FIREBASE_API_KEY: 'e2e-key', VITE_FIREBASE_AUTH_DOMAIN: 
 
 /** Serves the app's modules as a build with these variables would have them. Without them there is no band and no provider. */
 async function withBuildVariables(page: Page, variables: Record<string, string>): Promise<void> {
+  expect(test.info().tags, 'a build has no modules to change').toContain('@source');
   await page.route(/\/src\/.*\.tsx?(\?|$)/, async (route) => {
     const response = await route.fetch();
     const body = (await response.text()).replace(/import\.meta\.env = (\{.*?\});/, (_, env: string) => `import.meta.env = ${JSON.stringify({ ...JSON.parse(env) as object, ...variables })};`);
@@ -38,7 +39,7 @@ const SIGNED_OUT = { 'sign in for a computer': '/login/device?code=WDJB-MJHT', '
 for (const locale of ['en', 'ko'] as const) {
   test.describe(`the browser is in ${locale}`, () => {
     test.use({ locale });
-    test(`the entry screens are accessible and fit every width in ${locale}`, async ({ page }) => {
+    test(`the entry screens are accessible and fit every width in ${locale}`, { tag: '@source' }, async ({ page }) => {
       test.setTimeout(120_000);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await withBuildVariables(page, FIREBASE);
@@ -66,7 +67,7 @@ for (const locale of ['en', 'ko'] as const) {
   });
 }
 
-test('the form keeps what was typed and the focus when the sign-in is refused', async ({ page }) => {
+test('the form keeps what was typed and the focus when the sign-in is refused', { tag: '@source' }, async ({ page }) => {
   await withBuildVariables(page, FIREBASE);
   await installApiFixture(page, answer(true));
   let answered = 0;
@@ -100,7 +101,7 @@ test('the form keeps what was typed and the focus when the sign-in is refused', 
 for (const locale of ['en', 'ko'] as const) {
   test.describe(`the browser is in ${locale}`, () => {
     test.use({ locale });
-    test(`a forgotten password gets a link, and no answer tells whether there is an account, in ${locale}`, async ({ page }) => {
+    test(`a forgotten password gets a link, and no answer tells whether there is an account, in ${locale}`, { tag: '@source' }, async ({ page }) => {
       const words = (locale === 'ko' ? ko : en).auth;
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await withBuildVariables(page, FIREBASE);
@@ -186,7 +187,7 @@ test('approving a computer is a choice: nothing is focused, and the button waits
 const band = (page: Page) => page.getByRole('region', { name: en.analyticsConsent.title });
 const stored = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter((key) => key === 'cxt.analytics-consent' || key.startsWith('ph_')));
 
-test('the analytics choice keeps its own room, offers both answers alike, and stores nothing before one is given', async ({ page }) => {
+test('the analytics choice keeps its own room, offers both answers alike, and stores nothing before one is given', { tag: '@source' }, async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await withBuildVariables(page, POSTHOG);
   await installApiFixture(page, answer(true));
@@ -223,7 +224,7 @@ test('the analytics choice keeps its own room, offers both answers alike, and st
   expect(await stored(page)).toEqual(['cxt.analytics-consent']);
 });
 
-test('the analytics choice takes at most half the window, only its text scrolls, and in a very low window it is the end of the page', async ({ page }) => {
+test('the analytics choice takes at most half the window, only its text scrolls, and in a very low window it is the end of the page', { tag: '@source' }, async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await withBuildVariables(page, POSTHOG);
   await installApiFixture(page, answer(true));
@@ -257,7 +258,7 @@ test('the analytics choice takes at most half the window, only its text scrolls,
   await expect(band(page)).toHaveCSS('position', 'sticky');
 });
 
-test('the analytics choice opens again from the footer with the answer given, and gives the focus back', async ({ page }) => {
+test('the analytics choice opens again from the footer with the answer given, and gives the focus back', { tag: '@source' }, async ({ page }) => {
   await withBuildVariables(page, POSTHOG);
   await installApiFixture(page, answer(true));
   await page.addInitScript(() => localStorage.setItem('cxt.analytics-consent', 'denied'));
@@ -280,7 +281,7 @@ test('the analytics choice opens again from the footer with the answer given, an
   await expect(link).toBeFocused();
 });
 
-test('a page of the app ends above the analytics choice', async ({ page }) => {
+test('a page of the app ends above the analytics choice', { tag: '@source' }, async ({ page }) => {
   await withBuildVariables(page, POSTHOG);
   await installApiFixture(page, answer());
   await page.goto('/connect/github');
