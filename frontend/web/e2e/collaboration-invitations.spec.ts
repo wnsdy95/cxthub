@@ -45,11 +45,13 @@ for (const kind of ['organization', 'enterprise'] as const) {
    await page.getByRole('button',{name:'Refresh invitations',exact:true}).click();
    await expect(page.locator('section[aria-labelledby$="-invitations"] .ds-rows')).toContainText('Accepted');
    if (kind === 'organization') await expect(page.locator('section[aria-labelledby="organization-members"]')).toContainText(guest.username);
-   // Rendering contract: provider acceptance must not claim inbox delivery.
+   // Once it is answered there is no link to copy and nothing to say about an email.
+   await expect(page.locator('.invitation-email-status')).toHaveCount(0);
+   // Rendering contract, shown while an invitation is open: provider acceptance must not claim inbox delivery.
    let mailState='queued';
    await page.route(`**/api/v1/${kind}s/${space.id}/invitations`,async route=>{
     const response=await route.fetch();const rows=await response.json();
-    await route.fulfill({response,json:rows.map((row:object)=>({...row,email_enabled:true,email_status:mailState}))});
+    await route.fulfill({response,json:rows.map((row:object)=>({...row,status:'pending',email_enabled:true,email_status:mailState}))});
    });
    for(const [state,label] of [['queued','Email queued'],['retrying','Email will retry automatically'],['accepted','Email sent'],['attention','Email could not be sent. Copy the link instead.']]){
     mailState=state;await page.getByRole('button',{name:'Refresh invitations',exact:true}).click();
