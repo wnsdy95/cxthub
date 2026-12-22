@@ -1,8 +1,8 @@
-import { useEffect } from 'react';
+import { Fragment, useEffect } from 'react';
 import { arriveAtSection } from '../arrival';
 import { LocaleScope, useLocale, useOtherLanguage, usePageLanguage, useT, type Locale } from '../i18n';
 import { loadLocale } from '../i18n/messages';
-import { LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, OPERATOR, legalBlocks, legalDateVars, legalVars, type LegalDocument } from '../legal';
+import { LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, OPERATOR, PRIVACY_EFFECTIVE_DATE, legalBlocks, legalDateVars, legalVars, type LegalDocument } from '../legal';
 import { AppLink } from './AppLink';
 import { ConsentLink } from './ConsentBanner';
 import { Note } from './Form';
@@ -13,8 +13,12 @@ import { MarketingFooter, MarketingLink, PublicBar, type OpenSignIn } from './Ma
 // The link to the other version reads its texts early, as a link to a page of its own does.
 for (const lang of ['ko', 'en'] as const) part((route) => route?.kind === 'legal' && route.lang === lang, () => loadLocale(lang));
 
-/** The section on personal data, which describes the analytics choice and offers it again. */
+/** The article of the terms on personal data, which leads to the privacy policy. */
 const PRIVACY_SECTION = 'legal.terms.s11Title';
+/** The sections that describe the analytics choice, and offer it again. */
+const CONSENT_SECTIONS: readonly string[] = [PRIVACY_SECTION, 'legal.privacy.s8Title'];
+/** The name of each document in a link to it. */
+const LINK_TEXT = { terms: 'pricing.legalTerms', refund: 'pricing.legalRefund', privacy: 'pricing.legalPrivacy' } as const;
 
 function Body({ text }: { text: string }) {
   return <>{legalBlocks(text).map((block, index) => block.list
@@ -44,7 +48,7 @@ const sectionId = (title: string) => title.replace(/^.*\.(s\d+)Title$/, '$1');
 export const legalVersionPath = (doc: LegalDocument, lang: Locale) => `${LEGAL_PATHS[doc]}?lang=${lang}`;
 
 /**
- * The terms of service, or the refund and automatic renewal policy, of the hosted service. The Korean version is the
+ * The terms of service, the refund and automatic renewal policy, or the privacy policy, of the hosted service. The Korean version is the
  * original and governs, so either version opens whatever the browser's language is: `lang` names the one asked for. The
  * rest of the bar and the footer stay in the browser's language, as every other page does.
  */
@@ -78,7 +82,8 @@ function Document({ doc, version: asked }: { doc: LegalDocument; version: 'read'
   const t = useT();
   const locale = useLocale();
   const document = LEGAL_DOCUMENTS[doc];
-  const other: LegalDocument = doc === 'terms' ? 'refund' : 'terms';
+  const others = (Object.keys(LEGAL_PATHS) as LegalDocument[]).filter((name) => name !== doc);
+  const effective = doc === 'privacy' ? PRIVACY_EFFECTIVE_DATE : LEGAL_EFFECTIVE_DATE;
   const vars = legalVars(t, locale);
   const version: Locale = locale === 'ko' ? 'en' : 'ko';
   return (
@@ -92,7 +97,7 @@ function Document({ doc, version: asked }: { doc: LegalDocument; version: 'read'
       </nav>
       <main className="doc" aria-labelledby="legal-title">
         <h1 id="legal-title" className="doc-title">{t(document.title)}</h1>
-        <p className="ds-meta">{t('legal.effective', { date: t('legal.effectiveDate', legalDateVars(LEGAL_EFFECTIVE_DATE, locale)) })}<br />{t('legal.deletionEffective', vars)}</p>
+        <p className="ds-meta">{t('legal.effective', { date: t('legal.effectiveDate', legalDateVars(effective, locale)) })}{doc !== 'privacy' && <><br />{t('legal.deletionEffective', vars)}</>}</p>
         <p className="doc-lead">{t(document.intro, vars)}</p>
         <Note level="info" word={t('legal.languageNote')} role="note">
           {/* The link is in the words of the reader it is for: English, also on the Korean page. */}
@@ -103,10 +108,11 @@ function Document({ doc, version: asked }: { doc: LegalDocument; version: 'read'
         {document.sections.map(([title, body]) => <section key={title} aria-labelledby={sectionId(title)}>
           <h2 id={sectionId(title)}>{t(title)}</h2>
           <Body text={t(body, vars)} />
-          {title === PRIVACY_SECTION && <p><ConsentLink /></p>}
+          {title === PRIVACY_SECTION && <p><MarketingLink to={LEGAL_PATHS.privacy}>{t(LINK_TEXT.privacy)}</MarketingLink></p>}
+          {CONSENT_SECTIONS.includes(title) && <p><ConsentLink /></p>}
         </section>)}
         <p className="doc-other">
-          <MarketingLink to={LEGAL_PATHS[other]}>{t(other === 'terms' ? 'pricing.legalTerms' : 'pricing.legalRefund')}</MarketingLink>
+          {others.map((name, index) => <Fragment key={name}>{index > 0 && ' · '}<MarketingLink to={LEGAL_PATHS[name]}>{t(LINK_TEXT[name])}</MarketingLink></Fragment>)}
         </p>
       </main>
     </div>

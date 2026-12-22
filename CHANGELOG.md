@@ -23,6 +23,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   stay connected; the page leads to the account settings, where each can be
   disconnected. With a server from before this the page says that other browsers
   may still be signed in.
+- A privacy policy at `/legal/privacy`, in Korean and English, linked in the
+  footer of the public pages and from article 11 of the terms.
 
 ### Changed
 

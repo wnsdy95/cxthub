@@ -15,7 +15,7 @@ for (const locale of ['en', 'ko'] as const) {
       const words = locale === 'en' ? en : ko;
       const unexpected = await installApiFixture(page, signedOut);
       await page.setViewportSize({ width, height });
-      for (const [path, title] of [['/', words.landing.heroTitle1], ['/pricing', words.pricing.title], ['/legal/terms', words.legal.terms.title], ['/legal/refund', words.legal.refund.title]] as const) {
+      for (const [path, title] of [['/', words.landing.heroTitle1], ['/pricing', words.pricing.title], ['/legal/terms', words.legal.terms.title], ['/legal/refund', words.legal.refund.title], ['/legal/privacy', words.legal.privacy.title]] as const) {
         await page.goto(path);
         await expect(page.locator('h1')).toContainText(title);
         expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} at ${width}`).toBeLessThanOrEqual(width);
@@ -46,7 +46,7 @@ test('the contents of a legal page lead to its sections, from the keyboard and f
 for (const [language, first] of [['en-US', 'en'], ['ko-KR', 'ko']] as const) {
   test.describe(`a browser set to ${language}`, () => {
     test.use({ locale: language });
-    for (const doc of ['terms', 'refund'] as const) {
+    for (const doc of ['terms', 'refund', 'privacy'] as const) {
       test(`the ${doc} open in the other language and back, and only that page changes`, async ({ page }) => {
         const words = { en, ko };
         const second = first === 'en' ? 'ko' : 'en';

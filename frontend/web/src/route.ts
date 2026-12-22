@@ -157,7 +157,7 @@ export function parseRoute(pathname: string = location.pathname, search: string 
   return { kind: 'notFound' };
  }
  if (segments[0] === 'pricing' && segments.length === 1) return { kind: 'pricing' };
- if (segments[0] === 'legal' && segments.length === 2 && (segments[1] === 'terms' || segments[1] === 'refund')) {
+ if (segments[0] === 'legal' && segments.length === 2 && (segments[1] === 'terms' || segments[1] === 'refund' || segments[1] === 'privacy')) {
   const lang = query.get('lang');
   return { kind: 'legal', doc: segments[1], ...(lang === 'ko' || lang === 'en' ? { lang } : {}) };
  }

@@ -32,6 +32,7 @@ const cases: Array<[string, string]> = [
   ['/pricing', '/pricing'],
   ['/legal/terms', '/legal/terms'],
   ['/legal/refund?x=1', '/legal/refund'],
+  ['/legal/privacy', '/legal/privacy'],
   // An address no route matches says nothing about itself.
   ['/legal/secret-document', UNMATCHED_ROUTE],
   ['/alice/private-repo/extra/segments/here', UNMATCHED_ROUTE],

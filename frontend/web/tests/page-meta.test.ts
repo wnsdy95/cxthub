@@ -10,6 +10,8 @@ assert.equal(meta('/pricing').canonical, 'https://cxthub.io/pricing');
 assert.equal(meta('/pricing').title, 'Pricing · CXTHub');
 assert.equal(meta('/legal/terms').canonical, 'https://cxthub.io/legal/terms');
 assert.equal(meta('/legal/refund').title, 'Refund Policy · CXTHub');
+assert.equal(meta('/legal/privacy').title, 'Privacy Policy · CXTHub');
+assert.equal(meta('/legal/privacy').canonical, 'https://cxthub.io/legal/privacy');
 assert.deepEqual(meta('/alex/notes', '?tab=sessions&session=claude:abc'), {
   title: 'alex/notes · CXTHub',
   description: 'Read the Claude Code and Codex sessions behind the commits of alex/notes on CXTHub.',
