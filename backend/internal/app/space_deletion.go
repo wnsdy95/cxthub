@@ -658,14 +658,23 @@ func (s *IdentityService) unbindDeletedRepositories(ctx context.Context, actor s
 // other failure, or a subscription PayPal still holds active, refuses the
 // deletion.
 func (b *BillingService) CancelForDeletion(ctx context.Context, subscriptionID string) error {
-	err := b.provider.CancelSubscription(ctx, subscriptionID, "Deleted on CXTHub")
+	return ProviderDeletionBilling{b.provider}.CancelForDeletion(ctx, subscriptionID)
+}
+
+// ProviderDeletionBilling cancels at the provider without the rest of the
+// billing service, for the operator's command.
+type ProviderDeletionBilling struct{ Provider outbound.BillingProvider }
+
+// CancelForDeletion is BillingService.CancelForDeletion.
+func (b ProviderDeletionBilling) CancelForDeletion(ctx context.Context, subscriptionID string) error {
+	err := b.Provider.CancelSubscription(ctx, subscriptionID, "Deleted on CXTHub")
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
 		return nil
 	case err != nil && !errors.Is(err, domain.ErrConflict):
 		return err
 	}
-	read, err := b.provider.GetSubscription(ctx, subscriptionID)
+	read, err := b.Provider.GetSubscription(ctx, subscriptionID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil
 	}

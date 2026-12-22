@@ -9,6 +9,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `cxt-admin account` lets the operator delete an account on request: it shows
+  what the deletion does, then cancels the plans the person pays for, deletes
+  the personal repositories for good and empties the account, which others see
+  as "Deleted account". It refuses while the person is the only owner of an
+  organization or enterprise. Nobody can take a handle that looks like a
+  deleted account's. The steps are in `docs/INSTALLATION.md`.
 - "Forgot your password?" on the sign-in card: people who signed up with an
   e-mail address and a password get a link to choose a new one. The answer is
   the same for every address, so it never tells whether there is an account.

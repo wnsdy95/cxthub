@@ -90,6 +90,9 @@ func (service *IdentityService) authenticateVerified(ctx context.Context, verifi
 		existing, readErr := service.repositories.GetUser(ctx, verified.ID)
 		created := false
 		if readErr == nil {
+			if existing.AccountRemoved() {
+				return authenticatedUser{}, fmt.Errorf("%w: this account was deleted", domain.ErrUnauthorized)
+			}
 			user = existing
 			user.Email = verified.Email
 			user.Name = verified.Name
@@ -132,6 +135,12 @@ var reservedUsernames = map[string]bool{
 	"install": true, "landing": true,
 }
 
+// reservedHandle says whether no account or organization can take a slug: a
+// word the site serves itself, or what a deleted account is shown as.
+func reservedHandle(slug string) bool {
+	return reservedUsernames[slug] || domain.DeletedAccountHandle(slug)
+}
+
 // uniqueUsername creates a global unique handle from the email local part (or name if none) — collision handling (-2, -3, ...).
 func (s *IdentityService) uniqueUsername(ctx context.Context, u domain.User) (string, error) {
 	seed := u.Email
@@ -147,7 +156,7 @@ func (s *IdentityService) uniqueUsername(ctx context.Context, u domain.User) (st
 	}
 	cand := base
 	for n := 2; ; n++ {
-		if !reservedUsernames[cand] {
+		if !reservedHandle(cand) {
 			other, err := s.repositories.GetUserByUsername(ctx, cand)
 			userAvailable := errors.Is(err, domain.ErrNotFound) || err == nil && other.ID == u.ID
 			if err != nil && !errors.Is(err, domain.ErrNotFound) {
@@ -197,7 +206,7 @@ func (service *IdentityService) mutateUpdateProfile(ctx context.Context, user do
 			return domain.User{}, domain.ErrValidation
 		}
 		if next != user.Username {
-			if reservedUsernames[next] {
+			if reservedHandle(next) {
 				return domain.User{}, domain.ErrConflict // reserved word (route conflict)
 			}
 			if other, err := service.repositories.GetUserByUsername(ctx, next); err == nil && other.ID != user.ID {

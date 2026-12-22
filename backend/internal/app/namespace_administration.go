@@ -18,7 +18,7 @@ func (s *IdentityService) RenameCollaborationSpace(ctx context.Context, actor, k
 			return "", domain.ErrForbidden
 		}
 		next = strings.ToLower(strings.TrimSpace(next))
-		if !domain.ValidNamespaceSlug(next) || kind == "organization" && reservedUsernames[next] {
+		if !domain.ValidNamespaceSlug(next) || kind == "organization" && reservedHandle(next) || domain.DeletedAccountHandle(next) {
 			return "", domain.ErrValidation
 		}
 		st, ok := s.repositories.(outbound.NamespaceAdministration)

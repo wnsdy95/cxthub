@@ -264,9 +264,6 @@ func (s *PostgresStore) PurgeNextDeletedRepository(ctx context.Context, after st
 		if err := s.db(ctx).QueryRow(ctx, `SELECT cxt_purge_deleted_repo_rows($1, $2)`, string(repo), deletedRepositoryPurgeBatch).Scan(&purge.Rows); err != nil || purge.Rows > 0 {
 			return err
 		}
-		if err := s.purgeDeletedRepoObjects(ctx, repo); err != nil {
-			return err
-		}
 		var gone bool
 		if err := s.db(ctx).QueryRow(ctx, `SELECT cxt_purge_deleted_repo($1)`, string(repo)).Scan(&gone); err != nil {
 			return err
@@ -282,6 +279,10 @@ func (s *PostgresStore) PurgeNextDeletedRepository(ctx context.Context, after st
 	return purge, nil
 }
 
+// purgeDeletedRepoBlobs reaches object storage as well: a body kept there goes
+// from blob_remote_bodies with its blobs row, and the trigger of 0197 queues
+// its object, which the worker deletes.
+//
 // purgeDeletedRepoBlobs deletes at most deletedRepositoryPurgeBatch blob
 // grants of a deleted repository's content store, and each of their blobs
 // that no repository is granted any more, as deleteDocs does: under the
@@ -338,14 +339,4 @@ func (s *PostgresStore) purgeDeletedRepoBlobs(ctx context.Context, repo domain.C
 		return 0, 0, storageWriteError(err)
 	}
 	return int(granted.RowsAffected()), int(removed.RowsAffected()), nil
-}
-
-// purgeDeletedRepoObjects is where the purge of a deleted repository's
-// content store will delete what the store keeps in object storage, before
-// the store itself goes. Every body lives in Postgres today, where the purge
-// deletes it, and nothing in production keeps objects elsewhere yet, so it
-// deletes nothing; it must not call DeleteDocumentBody, which removes a body
-// other repositories may still hold.
-func (s *PostgresStore) purgeDeletedRepoObjects(context.Context, domain.ContentHash) error {
-	return nil
 }

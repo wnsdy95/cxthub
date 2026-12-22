@@ -690,3 +690,94 @@ again and let it deliver the failed events again.
 The server keeps, for each e-mail, Resend's ID, the newest event and its time:
 no address and no text of the provider. It forgets them after 90 days, except
 for what is deleted and can still be restored.
+
+## Deleting an account on request
+
+There is no button for it. A person asks by e-mail, and the operator does it
+with `cxt-admin account`. The person must be told what became of the request
+**within 10 days**, and when it is refused also why and how to object.
+
+### What it does
+
+| Data | What becomes of it |
+|---|---|
+| Sign-ins, approved apps, tokens, device sign-ins, the account's own log | deleted at once |
+| E-mail address, name, nickname, picture, language, settings, computers | deleted at once |
+| Links to GitHub and to a company's sign-in, refused requests with their IP addresses | deleted at once |
+| Invitations and e-mails to the address, requests to change a setting | deleted at once |
+| Roles in organizations, enterprises, teams and repositories, also in deleted ones that wait | deleted at once |
+| Personal repositories | deleted for good; the API's worker deletes the content within minutes |
+| Deleted repositories, organizations and enterprises nobody else owns | deleted for good, without the wait |
+| Plans the person pays for | cancelled at PayPal; another space keeps its plan until the period that was paid ends |
+| Handle | free again; the account is shown as "Deleted account", `deleted-` and eight characters |
+| Sessions and notes in other people's repositories | stay there, under "Deleted account" |
+| Subscriptions and invoices, audit logs of organizations and enterprises, "who did it" fields | stay, with the bare account ID |
+
+The row in `users` stays, emptied. Its ID is Firebase's and leads to nobody
+once the account is deleted there.
+
+It is refused while the person is the only owner of an organization or
+enterprise, or the owner of an organization's repository (they hand it over or
+delete it first), while an operator contract pays for their own space, and
+while a legal hold keeps something only they could restore.
+
+### Steps
+
+Days count from the request.
+
+1. **Day 1.** Look at what it does. It changes nothing.
+
+   ```sh
+   cxt-admin account --username NAME
+   ```
+
+   The report counts rows and names spaces, never an address. `other_people`
+   says how many others use a personal repository: they lose it too, and the
+   command sends them no e-mail.
+2. **Day 1.** Answer the person: what will be deleted, what stays, and what
+   `refused_by` lists, with how to solve it. Send a random code of at least
+   eight characters **to the account's own address**, whatever address the
+   request came from. The person signs in and sets it as their nickname, which
+   proves the address and the sign-in. Agree on the online meeting.
+3. **Until day 7.** Hold the online meeting: content is deleted for good. Then
+   check the code; `code_matches` must be `true`.
+
+   ```sh
+   cxt-admin account --id ID --code CODE
+   ```
+4. **The same day.** Delete the account in Firebase and note the time. Wait two
+   hours: a sign-in token stays valid for up to an hour, and a sign-in would
+   fill the account again.
+5. Run it, as the migration principal and with the API's `PAYPAL_` variables
+   when the report lists a plan. After a failure the same command goes on.
+
+   ```sh
+   cxt-admin account --id ID --confirm NAME --code CODE --meeting 2026-12-31 --sign-in-deleted 2026-12-31T09:00:00Z --apply
+   ```
+6. Write the account ID and the date it prints in the list of finished
+   deletions, which is kept **outside the database**. Nothing else belongs in
+   that list.
+7. **By day 10.** Tell the person that it is done. Say what still runs after
+   that: backups hold the data for at most 30 more days, and a plan of another
+   space ends with the period that was paid.
+
+When it is not finished by day 10, because an organization has not been handed
+over for example, say so by then, with the reason and how to object.
+
+### After a backup was restored
+
+A backup from before a deletion brings the account back. Before the API is
+opened again, repeat every deletion of the list that is newer than the backup.
+The report shows the handle:
+
+```sh
+cxt-admin account --id ID
+cxt-admin account --id ID --confirm NAME --done-on 2026-12-31 --apply
+```
+
+### New tables
+
+A test fails for every new column that names an account, an address or a
+computer until `accountDeletedRows`
+(`backend/internal/adapters/store/postgres_account_removal.go`) or the test's
+list of what stays decides it.
