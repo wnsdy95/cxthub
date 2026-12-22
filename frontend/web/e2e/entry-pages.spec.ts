@@ -97,6 +97,69 @@ test('the form keeps what was typed and the focus when the sign-in is refused', 
   await expect(page.locator('form [role="alert"] > div > p')).toHaveText(en.accountErrors.generic);
 });
 
+for (const locale of ['en', 'ko'] as const) {
+  test.describe(`the browser is in ${locale}`, () => {
+    test.use({ locale });
+    test(`a forgotten password gets a link, and no answer tells whether there is an account, in ${locale}`, async ({ page }) => {
+      const words = (locale === 'ko' ? ko : en).auth;
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await withBuildVariables(page, FIREBASE);
+      const unexpected = await installApiFixture(page, answer(true));
+      const asked: { body: Record<string, unknown>; locale: string | undefined }[] = [];
+      let refusal: string | undefined;
+      await page.route('https://identitytoolkit.googleapis.com/**', (route) => {
+        asked.push({ body: route.request().postDataJSON() as Record<string, unknown>, locale: route.request().headers()['x-firebase-locale'] });
+        return refusal ? route.fulfill({ status: 400, json: { error: { code: 400, message: refusal, errors: [] } } }) : route.fulfill({ json: { email: 'alex@example.test' } });
+      });
+      await page.goto('/login/device?code=WDJB-MJHT');
+      const email = page.getByLabel(words.emailAria, { exact: true });
+      await email.fill('alex@example.test');
+      await page.getByLabel(words.password, { exact: true }).fill('not-the-one');
+      await page.getByRole('button', { name: words.forgot, exact: true }).click();
+
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.resetTitle);
+      await expect(email).toBeFocused();
+      await expect(email).toHaveValue('alex@example.test');
+      await expect(page.locator('input[type="password"]')).toHaveCount(0);
+      await page.getByRole('button', { name: words.resetSend, exact: true }).click();
+      const sent = words.resetSent.replace('{email}', 'alex@example.test');
+      await expect(page.getByRole('status').filter({ hasText: sent })).toBeVisible();
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toMatchObject({ locale, body: { requestType: 'PASSWORD_RESET', email: 'alex@example.test' } });
+      // The page the e-mail leads back to is the start page, never the address with the code.
+      expect(asked[0].body.continueUrl).toBe(`${new URL(page.url()).origin}/`);
+      for (const width of [375, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      }
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+        await expectNoAxeViolations(page, `password reset, ${locale}, ${colorScheme}`);
+      }
+
+      // An address without an account gets the same answer.
+      refusal = 'EMAIL_NOT_FOUND';
+      await email.fill('nobody@example.test');
+      await page.getByRole('button', { name: words.resetAgain, exact: true }).click();
+      await expect(page.getByRole('status').filter({ hasText: words.resetSent.replace('{email}', 'nobody@example.test') })).toBeVisible();
+      await expect(page.locator('main [role="alert"]')).toHaveCount(0);
+      // What the reader can do something about is said.
+      refusal = 'TOO_MANY_ATTEMPTS_TRY_LATER';
+      await page.getByRole('button', { name: words.resetAgain, exact: true }).click();
+      await expect(page.locator('form [role="alert"]')).toHaveText(words.errTooMany);
+      await expect(page.getByText(sent)).toHaveCount(0);
+
+      await page.getByRole('button', { name: words.resetBack, exact: true }).click();
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.tagline);
+      await expect(email).toHaveValue('nobody@example.test');
+      await expect(page.getByLabel(words.password, { exact: true })).toHaveValue('');
+      await page.getByRole('radio', { name: (locale === 'ko' ? ko : en).common.signUp, exact: true }).check();
+      await expect(page.getByRole('button', { name: words.forgot, exact: true })).toHaveCount(0);
+      expect(unexpected).toEqual([]);
+    });
+  });
+}
+
 test('approving a computer is a choice: nothing is focused, and the button waits for the answer', async ({ page }) => {
   const pageErrors = capturePageErrors(page);
   let release!: () => void; const held = new Promise<void>((resolve) => { release = resolve; });

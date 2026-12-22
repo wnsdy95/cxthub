@@ -8,9 +8,9 @@ import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousDa
 import { api, ServerDownError, type UserPatch } from './api';
 import { documentReadRetry } from './readRetry';
 import type { User } from './types';
-import { AuthFailure, firebaseEnabled, devIdpToken, firebaseEmailIdToken, firebaseEmailSignUp, firebaseSocialIdToken, firebaseVerification, firebaseSignOut } from './auth';
+import { AuthFailure, firebaseEnabled, devIdpToken, firebaseEmailIdToken, firebaseEmailSignUp, firebasePasswordReset, firebaseSocialIdToken, firebaseVerification, firebaseSignOut } from './auth';
 import { AuthStepError } from './auth-flow';
-import { useT } from './i18n';
+import { useLocale, useT } from './i18n';
 import { useDocumentReadScope } from './documentReadScope';
 import { useDocumentEventReader } from './documentEventReader';
 import { documentBodyKey } from './documentPageCache';
@@ -713,6 +713,13 @@ export function useSignUp() {
     onSuccess: () => track('signup_completed', { method: 'email' }),
     onError: (error) => track('signup_failed', { method: 'email', error_category: authErrorCategory(error) }),
   });
+}
+
+/** The e-mail with the link to choose a new password. It succeeds for every address, known or not. */
+export function usePasswordReset() {
+  const t = useT();
+  const locale = useLocale();
+  return useMutation({ mutationFn: (email: string) => firebasePasswordReset(email, locale, t) });
 }
 
 export function useLogout(surface: 'account_menu' | 'device_page' = 'account_menu') {

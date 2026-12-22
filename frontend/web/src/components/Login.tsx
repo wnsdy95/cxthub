@@ -5,6 +5,7 @@ import { useT, Rich } from '../i18n';
 import { EntryCard } from './EntryCard';
 import { Failure } from './Failure';
 import { Field, Note, SecretInput } from './Form';
+import { PasswordReset } from './PasswordReset';
 import { track, type AuthSource } from '../telemetry/events';
 
 /**
@@ -19,6 +20,7 @@ export function Login({ initialMode = 'login', source = 'gate', reason, onBack }
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [resetting, setResetting] = useState(false);
   const [signedUp, setSignedUp] = useState(false); // show the email-verification notice after sign-up
   // Counted once each time the card opens (App gives it a new key for each opening).
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -67,6 +69,8 @@ export function Login({ initialMode = 'login', source = 'gate', reason, onBack }
   // Only the sentences written for people are shown as they are; anything else gets the sentence for its kind.
   const said = err instanceof AuthStepError || (err instanceof AuthFailure && err.known) ? err.message : undefined;
 
+  if (resetting) return <PasswordReset email={email} onEmail={setEmail} onBack={() => setResetting(false)} />;
+
   return (
     <EntryCard title={t('auth.tagline')} badge={firebaseEnabled ? undefined : 'DEV'}>
       {reason && <p className="ds-small entry-reason" role="status">{reason}</p>}
@@ -101,6 +105,7 @@ export function Login({ initialMode = 'login', source = 'gate', reason, onBack }
           {busy ? t('auth.signingIn') : !firebaseEnabled ? t('auth.submitDev') : signingUp ? t('common.signUp') : t('auth.tabLogin')}
         </button>
       </form>
+      {firebaseEnabled && !signingUp && <p><button type="button" className="ds-quiet" disabled={busy} onClick={() => { login.reset(); setSignedUp(false); setPassword(''); setResetting(true); }}>{t('auth.forgot')}</button></p>}
 
       {err && !onForm && (stopped
         ? <Note word={t('auth.stoppedWord')} role="status"><p>{err.message}</p></Note>
