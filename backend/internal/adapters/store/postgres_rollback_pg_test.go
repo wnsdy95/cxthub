@@ -52,7 +52,7 @@ func TestPGRollbackAfterCancelledRequestKeepsConnection(t *testing.T) {
 	}
 	config := st.pool.Config()
 	config.MinConns, config.MaxConns = 0, 1
-	trace := &cancelAfterStatement{statement: "DELETE FROM device_pairings"}
+	trace := &cancelAfterStatement{}
 	config.ConnConfig.Tracer = trace
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
@@ -68,17 +68,33 @@ func TestPGRollbackAfterCancelledRequestKeepsConnection(t *testing.T) {
 		}
 		return pid
 	}
-	before := connection()
-	request, cancel := context.WithCancel(ctx)
-	defer cancel()
-	trace.cancel = cancel
-	now := time.Now().UTC()
-	session := domain.Session{Token: domain.HashToken("no-such-token"), UserID: "dev:rollback", ExpiresAt: now.Add(time.Hour)}
-	err = st.RedeemDevicePairing(request, "no-such-code", "no-such-poll", session, now)
-	if !errors.Is(err, domain.ErrNotFound) || request.Err() == nil {
-		t.Fatalf("redeem = %v, request = %v; want a refusal in a request that has ended", err, request.Err())
-	}
-	if after := connection(); after != before {
-		t.Fatalf("the rollback closed connection %d; the pool opened %d in its place", before, after)
+	now, organization := time.Now().UTC(), domain.NewID("ent_")
+	for _, row := range []struct {
+		name, statement string
+		refused         func(context.Context) error
+	}{
+		{"device pairing", "DELETE FROM device_pairings", func(request context.Context) error {
+			session := domain.Session{Token: domain.HashToken("no-such-token"), UserID: "dev:rollback", ExpiresAt: now.Add(time.Hour)}
+			return st.RedeemDevicePairing(request, "no-such-code", "no-such-poll", session, now)
+		}},
+		{"organization member", "DELETE FROM organization_memberships", func(request context.Context) error {
+			return st.RemoveOrganizationMemberWithAudit(request, organization, "dev:none", domain.OrganizationAuditEvent{
+				ID: domain.NewID("aud_"), OrganizationID: organization, ActorID: "dev:rollback", Action: "organization.member.removed",
+				TargetType: "user", TargetID: "dev:none", CreatedAt: now})
+		}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			before := connection()
+			request, cancel := context.WithCancel(ctx)
+			defer cancel()
+			trace.statement, trace.cancel = row.statement, cancel
+			err := row.refused(request)
+			if !errors.Is(err, domain.ErrNotFound) || request.Err() == nil {
+				t.Fatalf("refusal = %v, request = %v; want a refusal in a request that has ended", err, request.Err())
+			}
+			if after := connection(); after != before {
+				t.Fatalf("the rollback closed connection %d; the pool opened %d in its place", before, after)
+			}
+		})
 	}
 }

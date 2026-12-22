@@ -34,7 +34,7 @@ func (s *PostgresStore) CreateNamespace(ctx context.Context, ns domain.Namespace
 	if err != nil {
 		return mapPGConstraint(err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer rollbackPG(tx)
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, ns.Slug); err != nil {
 		return err
 	}
@@ -116,7 +116,7 @@ func (s *PostgresStore) RenameNamespace(ctx context.Context, id, nextSlug string
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer rollbackPG(tx)
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, nextSlug); err != nil {
 		return err
 	}
@@ -178,7 +178,7 @@ func (s *PostgresStore) CreateOrganization(
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer rollbackPG(tx)
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, ns.Slug); err != nil {
 		return err
 	}
@@ -283,7 +283,7 @@ func (s *PostgresStore) UpdateOrganizationWithAudit(ctx context.Context, organiz
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer rollbackPG(tx)
 	result, err := tx.Exec(ctx,
 		`UPDATE organizations SET name=$1,logo=$2
 		 WHERE id=$3 AND namespace_id=$4 AND slug=$5 AND created_by=$6 AND created_at=$7`,
@@ -345,7 +345,7 @@ func (s *PostgresStore) AddOrganizationMemberWithAudit(ctx context.Context, memb
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer rollbackPG(tx)
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO organization_memberships (organization_id,user_id,role,created_at) VALUES ($1,$2,$3,$4)
 		 ON CONFLICT (organization_id,user_id) DO UPDATE SET role=EXCLUDED.role`,
@@ -370,7 +370,7 @@ func (s *PostgresStore) RemoveOrganizationMemberWithAudit(ctx context.Context, o
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer rollbackPG(tx)
 	result, err := tx.Exec(ctx, `DELETE FROM organization_memberships WHERE organization_id=$1 AND user_id=$2`, organizationID, userID)
 	if err != nil {
 		return err
@@ -463,7 +463,7 @@ func (s *PostgresStore) PutOrganizationPolicyWithAudit(ctx context.Context, poli
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer rollbackPG(tx)
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO organization_policies (organization_id,repository_creation,default_repository_visibility,allow_public_repositories,break_glass_enabled,break_glass_max_minutes,updated_by,updated_at,default_repository_role)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
@@ -532,7 +532,7 @@ func (s *PostgresStore) CreateOrganizationRepositoryWithAudit(ctx context.Contex
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer rollbackPG(tx)
 	var organizationID string
 	if err := tx.QueryRow(ctx,
 		`SELECT organization_id FROM namespaces WHERE id=$1 AND kind='organization' AND deleted_at IS NULL FOR SHARE`, repository.OwnerNamespaceID).
@@ -601,7 +601,7 @@ func (s *PostgresStore) CreateBreakGlassGrantWithAudit(ctx context.Context, gran
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer rollbackPG(tx)
 	if _, err = tx.Exec(ctx,
 		`INSERT INTO organization_break_glass_grants (id,organization_id,repository_id,user_id,reason,created_at,expires_at)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7)`,
@@ -675,7 +675,7 @@ func (s *PostgresStore) UseActiveBreakGlassGrant(ctx context.Context, organizati
 	if err != nil {
 		return domain.BreakGlassGrant{}, err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer rollbackPG(tx)
 	var grant domain.BreakGlassGrant
 	err = tx.QueryRow(ctx,
 		`SELECT id,organization_id,repository_id,user_id,reason,created_at,expires_at
