@@ -39,6 +39,7 @@ export function errorText(t: Translate, error: unknown): string {
     if (error.status === 401) return t('accountErrors.signedOut');
     if (error.status === 403) return t('accountErrors.forbidden');
     if (error.status === 404) return t('accountErrors.notFound');
+    if (error.code === 'managed_by_group') return t('accountErrors.managedByGroup');
     if (error.status === 409 || error.status === 412) return t('accountErrors.conflict');
     if (error.status === 429) return t('accountErrors.tooMany');
     if (error.status >= 400 && error.status < 500) return t('accountErrors.rejected');
@@ -97,6 +98,8 @@ export const AUDIT_ACTIONS = [
   'enterprise.ip_allowlist.enabled', 'enterprise.ip_allowlist.disabled', 'enterprise.ip_allowlist.changed', 'enterprise.ip_allowlist.allow_all_confirmed',
   'enterprise.ip_allowlist.lockout_confirmed', 'enterprise.ip_allowlist.repaired', 'enterprise.ip_allowlist.denied',
   'enterprise.retention.set', 'enterprise.retention.removed', 'enterprise.retention.hold_placed', 'enterprise.retention.hold_released', 'enterprise.retention.run',
+  'enterprise.group.mapping_created', 'enterprise.group.mapping_removed', 'enterprise.group.access_changed', 'enterprise.group.access_restored',
+  'enterprise.group.stay_kept', 'enterprise.group.stay_removed',
 ] as const;
 
 /** The key that names an audit action, or null for an action this page does not know. */

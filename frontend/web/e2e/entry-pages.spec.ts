@@ -161,6 +161,60 @@ for (const locale of ['en', 'ko'] as const) {
   });
 }
 
+/**
+ * Firebase's answers for a person whose sign-in works. Google's or GitHub's window and the frame that reports it back are
+ * stood in for by a script; the app's own Firebase code runs as it is.
+ */
+async function withWorkingSignIn(page: Page, onSession: () => void): Promise<void> {
+  const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const token = `${part({ alg: 'none' })}.${part({ sub: 'fb-alex', user_id: 'fb-alex', iat: 1, exp: 4_102_444_800, email_verified: true })}.x`;
+  const signedIn = { localId: 'fb-alex', email: 'alex@example.test', emailVerified: true, idToken: token, refreshToken: 'refresh', expiresIn: '3600' };
+  await page.route('https://identitytoolkit.googleapis.com/**', (route) => {
+    const url = route.request().url();
+    if (url.includes('/projects')) return route.fulfill({ json: { projectId: 'e2e', authorizedDomains: ['127.0.0.1'] } });
+    if (url.includes('accounts:lookup')) return route.fulfill({ json: { users: [{ localId: 'fb-alex', email: 'alex@example.test', emailVerified: true, providerUserInfo: [] }] } });
+    return route.fulfill({ json: signedIn });
+  });
+  await page.route('https://securetoken.googleapis.com/**', (route) => route.fulfill({ json: { id_token: token, access_token: token, refresh_token: 'refresh', expires_in: '3600', user_id: 'fb-alex' } }));
+  await page.route('https://apis.google.com/**', (route) => route.fulfill({ contentType: 'text/javascript', body: `
+    const frame = { ping: (done) => { done(); return Promise.resolve(); }, restyle: () => {}, send: (type, message, done) => { setTimeout(() => { try { done([{ webStorageSupport: true }]); } catch { /* Firebase throws here after every answer. */ } }); }, register: (type, handler) => { window.e2eAuthEvent = handler; } };
+    window.gapi = { load: (name, options) => (options.callback ?? options)(), iframes: { CROSS_ORIGIN_IFRAMES_FILTER: {}, Iframe: function () {}, getContext: () => ({ open: (options, done) => { const ready = Promise.resolve(frame); done?.(frame); return ready; } }) } };
+    window[new URL(document.currentScript.src).searchParams.get('onload')]();` }));
+  await page.context().route('https://e2e.invalid/**', async (route) => {
+    await route.fulfill({ contentType: 'text/html', body: '<title>The provider</title>' });
+    const eventId = new URL(route.request().url()).searchParams.get('eventId');
+    await page.evaluate((id) => (window as unknown as { e2eAuthEvent: (event: object) => void }).e2eAuthEvent({ type: 'authEvent', authEvent: { type: 'signInViaPopup', eventId: id, sessionId: 'session', urlResponse: 'http://localhost/?code=provider', postBody: null, tenantId: null } }), eventId);
+  });
+  await page.route('**/api/v1/auth/session', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    onSession();
+    return route.fulfill({ json: { user: { id: 'alex', username: 'alex', name: 'Alex', email: 'alex@example.test' } } });
+  });
+}
+
+for (const way of ['password', 'google', 'github'] as const) {
+  test(`signing in from the e-mail about lost access leads on to the changes: ${way}`, { tag: '@source' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await withBuildVariables(page, FIREBASE);
+    let signedOut = true;
+    await installApiFixture(page, (request) => answer(signedOut)(request));
+    await withWorkingSignIn(page, () => { signedOut = false; });
+    const address = '/enterprises/acme-group?tab=settings#group-changes';
+    await page.goto(address);
+    if (way === 'password') {
+      await page.getByLabel('Email', { exact: true }).fill('alex@example.test');
+      await page.getByLabel('Password', { exact: true }).fill('a long password');
+      await page.keyboard.press('Enter');
+    } else {
+      const popup = page.waitForEvent('popup');
+      await page.getByRole('button', { name: way === 'google' ? /Google/ : /GitHub/ }).click();
+      await popup;
+    }
+    await expect(page.getByRole('heading', { name: en.enterpriseGroups.changes, exact: true })).toBeFocused();
+    expect(new URL(page.url()).pathname + new URL(page.url()).search + new URL(page.url()).hash).toBe(address);
+  });
+}
+
 test('approving a computer is a choice: nothing is focused, and the button waits for the answer', async ({ page }) => {
   const pageErrors = capturePageErrors(page);
   let release!: () => void; const held = new Promise<void>((resolve) => { release = resolve; });
