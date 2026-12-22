@@ -46,12 +46,12 @@ func (r groupRights) IdentityGroupRightsMissing(context.Context) ([]string, erro
 	return r.missing, r.err
 }
 
-// The API does not start while its account lacks a right of 0206's script,
-// and names the script.
+// The API does not start while its account lacks a right of the scripts of
+// 0206 and 0207, and names them.
 func TestAPIRefusesToStartWithoutTheIdentityGroupRights(t *testing.T) {
 	ctx := context.Background()
 	err := requireIdentityGroupRights(ctx, groupRights{missing: []string{"DELETE on identity_group_members"}})
-	if err == nil || !strings.Contains(err.Error(), "DELETE on identity_group_members") || !strings.Contains(err.Error(), "runtime_rights/0206.sql") {
+	if err == nil || !strings.Contains(err.Error(), "DELETE on identity_group_members") || !strings.Contains(err.Error(), "runtime_rights/0206.sql and 0207.sql") {
 		t.Fatalf("missing rights: %v", err)
 	}
 	failure := errors.New("connection lost")

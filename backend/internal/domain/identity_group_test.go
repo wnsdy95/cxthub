@@ -163,7 +163,7 @@ func TestParseSCIMGroupFilterAndAttributes(t *testing.T) {
 		want                 bool
 	}{
 		{"", "", true}, {"", "members", false}, {"", "displayName, Members", false}, {"id,displayName", "", false}, {"displayName,members", "", true},
-		{"members.value", "", true}, {"", "urn:ietf:params:scim:schemas:core:2.0:Group:members", false}, {"", "externalId", true},
+		{"members.value", "", true}, {"", "urn:ietf:params:scim:schemas:core:2.0:Group:members", false}, {"", "externalId", true}, {"", "members.display", true},
 	} {
 		if got := SCIMWantsMembers(tc.attributes, tc.excluded); got != tc.want {
 			t.Fatalf("attributes=%q excludedAttributes=%q: %v", tc.attributes, tc.excluded, got)

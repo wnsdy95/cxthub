@@ -8,8 +8,8 @@ import (
 )
 
 // Groups of an identity provider. A group is what another service says about
-// people: who is in it, by that service's own name for them. It gives nobody
-// access to anything here.
+// people: who is in it, by that service's own name for them. By itself it gives
+// nobody access; what an owner maps it to does (identity_group_access.go).
 
 // IdentityGroupSource is the service a group comes from.
 type IdentityGroupSource string
@@ -351,16 +351,18 @@ func ParseSCIMGroupFilter(filter string) (SCIMFilter, error) {
 // §3.9): not when excludedAttributes names them, nor when attributes names
 // others only.
 func SCIMWantsMembers(attributes, excludedAttributes string) bool {
-	named := func(list string) bool {
+	// "members.display" asks for the members; excluding it leaves out only
+	// that part of each, which an answer never has.
+	named := func(list string, parts bool) bool {
 		for _, name := range strings.Split(list, ",") {
-			if attr, _ := scimPath(name); attr == "members" {
+			if attr, sub := scimPath(name); attr == "members" && (parts || sub == "") {
 				return true
 			}
 		}
 		return false
 	}
-	if named(excludedAttributes) {
+	if named(excludedAttributes, false) {
 		return false
 	}
-	return strings.TrimSpace(attributes) == "" || named(attributes)
+	return strings.TrimSpace(attributes) == "" || named(attributes, true)
 }

@@ -113,6 +113,11 @@ func (s *IdentityService) DeleteTeam(ctx context.Context, actor, org, id string)
 		if err := s.checkTeamDocumentIdentities(ctx, id); err != nil {
 			return err
 		}
+		if st, err := s.groupAccessStore(); err == nil {
+			if err := st.ForgetIdentityGroupTeam(ctx, id); err != nil {
+				return err
+			}
+		}
 		if err := s.teams.DeleteTeam(ctx, id); err != nil {
 			return err
 		}
@@ -149,6 +154,9 @@ func (s *IdentityService) UpdateTeamMember(ctx context.Context, actor, org, id, 
 func (s *IdentityService) RemoveTeamMember(ctx context.Context, actor, org, id, target string) error {
 	return s.withIdentity(ctx, func(ctx context.Context) error {
 		if _, err := s.teamForActor(ctx, actor, org, id, actor != target); err != nil {
+			return err
+		}
+		if err := s.refuseManagedByGroup(ctx, org, id, target); err != nil {
 			return err
 		}
 		if err := s.checkTeamDocumentIdentities(ctx, id); err != nil {

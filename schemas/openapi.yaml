@@ -2193,6 +2193,90 @@ components:
       properties:
         cidr: { type: string, description: "An IPv4 or IPv6 CIDR prefix or single address; answered masked, in its shortest form (203.0.113.0/24, 2001:db8::/32, 198.51.100.7/32)." }
         label: { type: string, maxLength: 64, description: One line describing the network. }
+    IdentityGroupMapping:
+      type: object
+      description: "What a group of the identity provider gives: membership of an organization, and of one of its teams when team_id is set."
+      required: [id, enterprise_id, group_id, organization_id, created_by, created_at]
+      properties:
+        id: { type: string }
+        enterprise_id: { type: string }
+        group_id: { type: string }
+        organization_id: { type: string }
+        team_id: { type: string }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+    IdentityGroupChange:
+      type: object
+      description: "A change of a group or a mapping that gave or ended access. Changes of one group with one cause and actor within an hour are one."
+      required: [id, enterprise_id, group_id, group_name, cause, actor, created_at, given, ended]
+      properties:
+        id: { type: string }
+        enterprise_id: { type: string }
+        group_id: { type: string }
+        group_name: { type: string }
+        mapping_id: { type: string }
+        cause: { type: string, enum: [members, group_deleted, mapping_created, mapping_removed, identity] }
+        actor: { type: string, description: "The user, or scim:<token ID>." }
+        created_at: { type: string, format: date-time }
+        given: { type: integer, description: People it gave access. }
+        ended: { type: integer, description: People whose access it ended. }
+        undone_at: { type: string, format: date-time }
+        undone_by: { type: string }
+    IdentityGroupPreview:
+      type: object
+      description: "What creating or removing a mapping would change, in people."
+      required: [joining, members, waiting, losing, losing_team, teams_by_hand]
+      properties:
+        joining: { type: integer, description: Would become members. }
+        members: { type: integer, description: Are members already. }
+        waiting: { type: integer, description: Have no linked account yet or are deactivated. }
+        losing: { type: integer, description: Would lose the organization. }
+        losing_team: { type: integer, description: Would lose the team and stay in the organization. }
+        teams_by_hand: { type: integer, description: Team memberships given by hand that would end with the organization. }
+    IdentityGroupRestored:
+      type: object
+      description: "What an undo did, in memberships."
+      required: [organizations, teams, already, deactivated, gone, not_owned, more]
+      properties:
+        organizations: { type: integer }
+        teams: { type: integer }
+        already: { type: integer }
+        deactivated: { type: integer }
+        gone: { type: integer }
+        not_owned: { type: integer, description: "Left for an owner of their organization." }
+        more: { type: boolean, description: Call again for the rest. }
+    IdentityGroupsView:
+      type: object
+      description: "The groups of an enterprise's identity provider and what they did."
+      required: [available, groups, changes, stays]
+      properties:
+        available: { type: boolean }
+        groups:
+          type: array
+          items:
+            type: object
+            required: [id, display_name, source, updated_at, mappings]
+            properties:
+              id: { type: string }
+              display_name: { type: string }
+              source: { type: string, enum: [scim] }
+              updated_at: { type: string, format: date-time }
+              mappings: { type: array, items: { $ref: "#/components/schemas/IdentityGroupMapping" } }
+        changes: { type: array, items: { $ref: "#/components/schemas/IdentityGroupChange" } }
+        stays:
+          type: array
+          description: People whose membership was changed by hand and who then left the last group that gave it.
+          items:
+            type: object
+            required: [organization_id, user_id, role, group_name, left_at]
+            properties:
+              organization_id: { type: string }
+              team_id: { type: string }
+              user_id: { type: string }
+              role: { type: string }
+              group_name: { type: string }
+              left_at: { type: string, format: date-time }
+              user: { $ref: "#/components/schemas/User" }
     IPAllowlistView:
       type: object
       description: "An enterprise's IP allowlist and how it applies to the request that read it."
@@ -7122,6 +7206,161 @@ paths:
         "401": { description: Authentication required }
         "403": { description: Current enterprise owner or admin required }
         "422": { description: Invalid limit, or a cursor of another enterprise or of an organization }
+  /enterprises/{enterpriseID}/groups:
+    get:
+      operationId: getEnterpriseGroups
+      summary: List the identity provider's groups, what they give access to, and what their changes did (owner or admin)
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: "The groups with their mappings, the last 100 changes of 30 days that gave or ended access, and at most 500 people who stayed behind; available false when this server keeps no groups. Not cached."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityGroupsView" }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner or admin required }
+  /enterprises/{enterpriseID}/groups/{groupID}/mapping-preview:
+    post:
+      operationId: previewGroupMapping
+      summary: Count whom a mapping would add (owner of both sides)
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "groupID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organization_id]
+              properties:
+                organization_id: { type: string }
+                team_id: { type: string, description: "A team of that organization; empty maps the group to the organization alone." }
+      responses:
+        "200":
+          description: "How many people it would change. Nothing is changed. Not cached."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityGroupPreview" }
+        "401": { description: Authentication required }
+        "403": { description: "Current owner of the enterprise and of the organization required" }
+        "404": { description: "No such group, mapping, team or organization in this enterprise" }
+        "503": { description: "SCIM unavailable: no PostgreSQL" }
+  /enterprises/{enterpriseID}/groups/{groupID}/mappings:
+    post:
+      operationId: mapGroup
+      summary: Give the people of a group membership of an organization, and of one of its teams (owner of both sides)
+      description: "The people in the group who are linked to an active provisioned identity become members, never more, and stay it as long as a mapped group gives it. A membership someone gave by hand is not touched. The answer may come before everyone has access: more than 100 people follow in steps. Needs the Enterprise plan (402); after a lapse existing mappings go on. Recorded as enterprise.group.mapping_created and organization.group_mapping.created. A group has at most 20 mappings."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "groupID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organization_id]
+              properties:
+                organization_id: { type: string }
+                team_id: { type: string, description: "A team of that organization; empty maps the group to the organization alone." }
+      responses:
+        "200":
+          description: "The mapping. Not cached."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityGroupMapping" }
+        "401": { description: Authentication required }
+        "402": { description: "enterprise_subscription_required" }
+        "403": { description: "Current owner of the enterprise and of the organization required" }
+        "404": { description: "No such group, mapping, team or organization in this enterprise" }
+        "409": { description: "The group is mapped to this already, or 20 times" }
+        "503": { description: "SCIM unavailable: no PostgreSQL" }
+  /enterprises/{enterpriseID}/group-mappings/{mappingID}/removal-preview:
+    get:
+      operationId: previewGroupMappingRemoval
+      summary: Count who would lose access with a mapping (owner of both sides)
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "mappingID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: "How many people would lose access. Nothing is changed. Not cached."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityGroupPreview" }
+        "401": { description: Authentication required }
+        "403": { description: "Current owner of the enterprise and of the organization required" }
+        "404": { description: "No such group, mapping, team or organization in this enterprise" }
+        "503": { description: "SCIM unavailable: no PostgreSQL" }
+  /enterprises/{enterpriseID}/group-mappings/{mappingID}:
+    delete:
+      operationId: removeGroupMapping
+      summary: Remove a mapping and the access only it gave (owner of both sides)
+      description: "Ends the memberships it gave that no other mapped group gives, the person's teams in a left organization included. What it ended can be restored for 30 days."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "mappingID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: "Removed. Not cached."
+          content:
+            application/json:
+              schema: { type: object, required: [status], properties: { status: { type: string } } }
+        "401": { description: Authentication required }
+        "403": { description: "Current owner of the enterprise and of the organization required" }
+        "404": { description: "No such group, mapping, team or organization in this enterprise" }
+        "503": { description: "SCIM unavailable: no PostgreSQL" }
+  /enterprises/{enterpriseID}/group-changes/{changeID}/restore:
+    post:
+      operationId: restoreGroupChange
+      summary: Give back the access a group's change ended (owner)
+      description: "For 30 days. Restores the organization and team memberships the change ended, teams given by hand included, in the organizations the owner owns, as given by hand: a later synchronization does not end them. Skips and counts people who are members already, whom the company deactivated, and organizations or teams that are gone. When more is true, call again for the rest. Recorded in both audit logs."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "changeID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: "What was restored and skipped. Not cached."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityGroupRestored" }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner required }
+        "404": { description: No such change in this enterprise }
+        "409": { description: "The change was undone already, is older than 30 days, or is still taking effect" }
+        "503": { description: "SCIM unavailable: no PostgreSQL" }
+  /enterprises/{enterpriseID}/group-stays:
+    post:
+      operationId: settleGroupStay
+      summary: Keep or remove a person who stayed when their group no longer gives the membership (owner of both sides)
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organization_id, user_id, action]
+              properties:
+                organization_id: { type: string }
+                team_id: { type: string, description: The team the person stayed in; empty for the organization. }
+                user_id: { type: string }
+                action: { type: string, enum: [keep, remove] }
+      responses:
+        "200":
+          description: "Done. Not cached."
+          content:
+            application/json:
+              schema: { type: object, required: [status], properties: { status: { type: string } } }
+        "401": { description: Authentication required }
+        "403": { description: "Current owner of the enterprise and of the organization required" }
+        "404": { description: "The person is not listed as staying there" }
+        "409": { description: "The person cannot be removed, for example as the last owner" }
+        "422": { description: Unknown action }
+        "503": { description: "SCIM unavailable: no PostgreSQL" }
   /enterprises/{enterpriseID}/ip-allowlist:
     get:
       operationId: getEnterpriseIPAllowlist
@@ -7543,7 +7782,7 @@ paths:
         "429": { description: More than 600 requests a minute for this enterprise }
     post:
       operationId: createSCIMGroup
-      summary: Record a group and its members; a group gives no access
+      summary: Record a group and its members; it gives access only where an owner mapped it
       tags: [SCIM]
       security: [{ scimBearer: [] }]
       parameters:

@@ -63,8 +63,9 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0199.sql`,
 `schemas/db/runtime_rights/0200.sql`,
 `schemas/db/runtime_rights/0201.sql`,
-`schemas/db/runtime_rights/0202.sql` and
-`schemas/db/runtime_rights/0206.sql`), verify,
+`schemas/db/runtime_rights/0202.sql`,
+`schemas/db/runtime_rights/0206.sql` and
+`schemas/db/runtime_rights/0207.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -73,7 +74,7 @@ lines, then delete the job. An unprepared or mismatched schema refuses startup.
 This is a release requirement, not an automatically provisioned Render service
 or pre-deploy hook. No new resources or credential grants are activated here.
 
-Use the complete **205-migration** bundle and digest in the
+Use the complete **206-migration** bundle and digest in the
 [current release catalog](../docs/DATABASE_MIGRATIONS.md#current-release-catalog).
 Bounded API, MCP, and worker roles use process admission **protocol 7**. The
 historical schema-152 and protocol-v2/v3 qualifications are not current release
@@ -386,6 +387,17 @@ and for `deleted repository purge failed` (taken again a minute later).
 Deleted content cannot be recovered except from a backup taken before its
 purge; Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
+
+### Upgrading a 0206 database to 0207
+
+Migration 0207 adds what an identity provider's groups give access to; it
+changes no row. It shares the window of 0206: after `--apply`, run `schemas/db/runtime_rights/0206.sql` and
+`schemas/db/runtime_rights/0207.sql` as the migration principal (or the rights
+job, which runs every script), then start the services. The API does not start
+without them. `cxthub-api` then works off large group changes in the background
+(every 10 s, at most 5 s each time); watch its log for `identity groups:`. See
+[Upgrading to 0207](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0207) and
+[What a group gives access to](../docs/ENTERPRISE_IDENTITY.md#what-a-group-gives-access-to).
 
 ### Upgrading a 0205 database to 0206
 

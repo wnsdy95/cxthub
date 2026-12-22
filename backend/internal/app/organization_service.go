@@ -572,6 +572,9 @@ func (s *IdentityService) OffboardOrganizationMember(ctx context.Context, actor,
 		if err := s.checkOrganizationRemoval(ctx, actor, org, target); err != nil {
 			return err
 		}
+		if err := s.refuseManagedByGroup(ctx, org, "", target); err != nil {
+			return err
+		}
 		if err := s.checkOrganizationDocumentIdentities(ctx, org); err != nil {
 			return err
 		}

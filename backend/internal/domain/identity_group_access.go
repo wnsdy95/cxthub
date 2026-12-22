@@ -1,0 +1,144 @@
+package domain
+
+import (
+	"errors"
+	"time"
+)
+
+// What a group of an identity provider gives access to. An owner maps a
+// group to an organization, and to one of its teams if they choose; the
+// people in it who are linked to an account become members there, never
+// more. A group ends only the memberships it gave, and only when no mapped
+// group gives them any more.
+
+// ErrManagedByGroup: a membership that a mapped group gives is not removed
+// by hand, because the group would give it again.
+var ErrManagedByGroup = errors.New("a group of the identity provider gives this membership: take the person out of the group, or remove the group's mapping")
+
+const (
+	// IdentityGroupMappings is how many targets one group is mapped to.
+	IdentityGroupMappings = 20
+	// IdentityGroupStep is how many people one identity transaction gives or
+	// ends access for: that transaction holds the lock on all identity
+	// changes, about half a second where PostgreSQL has a tenth of a CPU.
+	IdentityGroupStep = 100
+	// IdentityGroupUndo is how long the access a change ended can be
+	// restored, and how long the change is listed.
+	IdentityGroupUndo = 30 * 24 * time.Hour
+	// IdentityGroupChangeWindow is how long changes of one group, with one
+	// cause and actor, count as one.
+	IdentityGroupChangeWindow = time.Hour
+	// IdentityGroupNotice is how many people lose access by one change
+	// before the enterprise's owners are told.
+	IdentityGroupNotice = 20
+	// IdentityGroupChangesShown is how many changes, and IdentityGroupStaysShown
+	// how many people who stayed behind, the settings list.
+	IdentityGroupChangesShown = 100
+	IdentityGroupStaysShown   = 500
+)
+
+// IdentityGroupCause is what changed.
+type IdentityGroupCause string
+
+const (
+	IdentityGroupMembersChanged IdentityGroupCause = "members"
+	IdentityGroupDeleted        IdentityGroupCause = "group_deleted"
+	IdentityGroupMappingCreated IdentityGroupCause = "mapping_created"
+	IdentityGroupMappingRemoved IdentityGroupCause = "mapping_removed"
+	// IdentityGroupIdentity: a person's identity was linked or activated.
+	IdentityGroupIdentity IdentityGroupCause = "identity"
+)
+
+// IdentityGroupMapping gives the people of a group membership of an
+// organization, and of TeamID when it is set.
+type IdentityGroupMapping struct {
+	ID             string    `json:"id"`
+	EnterpriseID   string    `json:"enterprise_id"`
+	GroupID        string    `json:"group_id"`
+	OrganizationID string    `json:"organization_id"`
+	TeamID         string    `json:"team_id,omitempty"`
+	CreatedBy      string    `json:"created_by"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+func ValidateIdentityGroupMappingID(id string) error { return validatePrefixedHexID(id, "idgmap_", 32) }
+func ValidateIdentityGroupChangeID(id string) error  { return validatePrefixedHexID(id, "idgchg_", 32) }
+
+// IdentityGroupChange is a change that gave or ended access. Given and Ended
+// count people in an organization; Ended also names who can be restored.
+type IdentityGroupChange struct {
+	ID           string             `json:"id"`
+	EnterpriseID string             `json:"enterprise_id"`
+	GroupID      string             `json:"group_id"`
+	GroupName    string             `json:"group_name"`
+	MappingID    string             `json:"mapping_id,omitempty"`
+	Cause        IdentityGroupCause `json:"cause"`
+	// Actor is who the enterprise's audit log names, Account the account an
+	// organization's log does.
+	Actor     string     `json:"actor"`
+	Account   string     `json:"-"`
+	CreatedAt time.Time  `json:"created_at"`
+	Given     int        `json:"given"`
+	Ended     int        `json:"ended"`
+	UndoneAt  *time.Time `json:"undone_at,omitempty"`
+	UndoneBy  string     `json:"undone_by,omitempty"`
+}
+
+// IdentityGroupAccess is one membership a group gave or ended.
+type IdentityGroupAccess struct {
+	UserID         string
+	OrganizationID string
+	TeamID         string
+	GroupID        string
+	GroupName      string
+	MappingID      string
+	ChangeID       string
+	// ByHand: someone gave this team membership, and it ended with the
+	// organization's.
+	ByHand bool
+}
+
+// IdentityGroupStepResult is what one step did. More: people still wait.
+type IdentityGroupStepResult struct {
+	Given, Ended []IdentityGroupAccess
+	More         bool
+}
+
+// IdentityGroupStay is a person whose membership was changed by hand and who
+// then left the last group that gave it.
+type IdentityGroupStay struct {
+	OrganizationID string    `json:"organization_id"`
+	TeamID         string    `json:"team_id,omitempty"`
+	UserID         string    `json:"user_id"`
+	Role           string    `json:"role"`
+	GroupName      string    `json:"group_name"`
+	LeftAt         time.Time `json:"left_at"`
+	User           *User     `json:"user,omitempty"`
+}
+
+// IdentityGroupPreview is what a mapping would change, in people. Joining:
+// linked people who are not members yet; Members: those who are; Waiting:
+// identities without an account or deactivated. Losing: people who would
+// lose the organization; LosingTeam: those who would lose the team only;
+// TeamsByHand: team memberships given by hand that would end with it.
+type IdentityGroupPreview struct {
+	Joining     int `json:"joining"`
+	Members     int `json:"members"`
+	Waiting     int `json:"waiting"`
+	Losing      int `json:"losing"`
+	LosingTeam  int `json:"losing_team"`
+	TeamsByHand int `json:"teams_by_hand"`
+}
+
+// IdentityGroupRestored is what an undo did, in memberships. The others were
+// skipped: Already a member, Deactivated by the company, team or
+// organization Gone, or in an organization the owner does Not own.
+type IdentityGroupRestored struct {
+	Organizations int  `json:"organizations"`
+	Teams         int  `json:"teams"`
+	Already       int  `json:"already"`
+	Deactivated   int  `json:"deactivated"`
+	Gone          int  `json:"gone"`
+	NotOwned      int  `json:"not_owned"`
+	More          bool `json:"more"`
+}
