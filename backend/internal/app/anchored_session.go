@@ -94,29 +94,13 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 		}
 		// A report may only name content this repository holds. Each document
 		// is uploaded first, through the path that verifies and counts it.
-		if docs := body.Content.Docs(); len(docs) > 0 {
-			have, err := s.blobs.HasDocs(bound, repo, docs)
-			if err != nil {
-				return domain.AnchoredSessionReceipt{}, err
-			}
-			held := map[domain.ContentHash]struct{}{}
-			for _, doc := range have {
-				held[doc] = struct{}{}
-			}
-			for _, doc := range docs {
-				if _, ok := held[doc]; !ok {
-					return domain.AnchoredSessionReceipt{}, fmt.Errorf("%w: anchored session: %w", domain.ErrValidation, domain.ErrContentNotHeld)
-				}
-			}
+		if err := s.requireDocs(bound, repo, body.Content.Docs()); err != nil {
+			return domain.AnchoredSessionReceipt{}, err
 		}
 		// A session that was removed from the server is not taken again
 		// until it is allowed again, whoever sends it.
-		if removals, ok := s.meta.(outbound.AnchoredRemovalStore); ok {
-			if _, err := removals.GetAnchoredSessionRemoval(bound, repo, provider, sessionID); err == nil {
-				return domain.AnchoredSessionReceipt{}, fmt.Errorf("%w: this session was removed from the server; it is uploaded again only after it is allowed again", domain.ErrConflict)
-			} else if !errors.Is(err, domain.ErrNotFound) {
-				return domain.AnchoredSessionReceipt{}, err
-			}
+		if err := s.refuseRemovedSession(bound, repo, provider, sessionID); err != nil {
+			return domain.AnchoredSessionReceipt{}, err
 		}
 		now := time.Now().UTC()
 		next := domain.AnchoredSession{RepoID: repo, Provider: provider, SessionID: sessionID, Uploader: actor,
@@ -170,41 +154,12 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 		if err := s.numberComputer(bound, actor, body.Machine); err != nil {
 			return domain.AnchoredSessionReceipt{}, err
 		}
-		// A report that leaves out records the earlier one held is what a CLI
-		// that read the session's records only in part sends. It is taken,
-		// and the earlier report is kept as it was, with every document it
-		// names, for an operator to recover the session from, until the
-		// repository's retention period ends if it has one
-		// (domain.AnchoredReplacedReport). The documents it
-		// names then count as in use, so the loop below deletes none of them.
-		// A store that keeps nothing deletes them below, as before.
 		if replaces && domain.AnchoredRecordsDropped(existing.Body, body) {
-			if keeper, ok := s.meta.(outbound.AnchoredReplacedReportStore); ok {
-				replaced := domain.AnchoredReplacedReport{Session: existing, ReplacedAt: now, ReplacedBy: next.Revision}
-				if err := keeper.KeepReplacedAnchoredReport(bound, replaced); err != nil {
-					return domain.AnchoredSessionReceipt{}, err
-				}
-				log.Printf("session report %s %s %s: revision %d (%d records) replaces revision %d (%d records) and drops records; revision %d is kept with its %d conversation document(s) for the repository's retention period, with no time limit unless one is set",
-					repo, provider, sessionID, next.Revision, body.Records, existing.Revision, existing.Body.Records, existing.Revision, len(existing.Body.Content.Docs()))
+			if err := s.keepReplacedReport(bound, existing, next); err != nil {
+				return domain.AnchoredSessionReceipt{}, err
 			}
 		}
-		// A document the earlier report named and this one does not is no
-		// longer part of the session's conversation: a session that grew has
-		// another last part, and one that was masked another way has other
-		// parts altogether. It is deleted when nothing else uses it. A
-		// deletion that fails does not fail the report; the document then
-		// stays, named by no report, and the log says why.
-		kept := map[domain.ContentHash]struct{}{}
-		for _, doc := range body.Content.Docs() {
-			kept[doc] = struct{}{}
-		}
-		for _, doc := range existing.Body.Content.Docs() {
-			if _, named := kept[doc]; !named {
-				if err := s.dropAnchoredContent(bound, store, repo, doc); err != nil {
-					log.Printf("session report %s: replaced conversation document %s is kept: %v", repo, doc, err)
-				}
-			}
-		}
+		s.dropUnnamedContent(bound, store, repo, existing.Body.Content, body.Content)
 		// What only the session's kept reports hold does not count toward
 		// storage, and what this report names counts again (migration 0195).
 		if settler, ok := s.meta.(outbound.KeptStorageStore); ok {
@@ -244,6 +199,87 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 		}
 		return domain.AnchoredSessionReceipt{Revision: next.Revision, BodyHash: hash, Changed: true}, nil
 	})
+}
+
+// requireDocs refuses documents the repository does not hold.
+func (s *Service) requireDocs(ctx context.Context, repo domain.ContentHash, docs []domain.ContentHash) error {
+	if len(docs) == 0 {
+		return nil
+	}
+	have, err := s.blobs.HasDocs(ctx, repo, docs)
+	if err != nil {
+		return err
+	}
+	held := map[domain.ContentHash]struct{}{}
+	for _, doc := range have {
+		held[doc] = struct{}{}
+	}
+	for _, doc := range docs {
+		if _, ok := held[doc]; !ok {
+			return fmt.Errorf("%w: anchored session: %w", domain.ErrValidation, domain.ErrContentNotHeld)
+		}
+	}
+	return nil
+}
+
+// refuseRemovedSession refuses a session that was removed from the server
+// and is not allowed again.
+func (s *Service) refuseRemovedSession(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) error {
+	removals, ok := s.meta.(outbound.AnchoredRemovalStore)
+	if !ok {
+		return nil
+	}
+	_, err := removals.GetAnchoredSessionRemoval(ctx, repo, provider, sessionID)
+	if err == nil {
+		return fmt.Errorf("%w: this session was removed from the server; it is uploaded again only after it is allowed again", domain.ErrConflict)
+	}
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+// keepReplacedReport keeps the report that next replaces and drops records
+// of. A report that leaves out records the earlier one held is what a CLI
+// that read the session's records only in part sends. It is taken,
+// and the earlier report is kept as it was, with every document it
+// names, for an operator to recover the session from, until the
+// repository's retention period ends if it has one
+// (domain.AnchoredReplacedReport). The documents it
+// names then count as in use, so dropUnnamedContent deletes none of them.
+// A store that keeps nothing deletes them there, as before.
+func (s *Service) keepReplacedReport(ctx context.Context, existing, next domain.AnchoredSession) error {
+	keeper, ok := s.meta.(outbound.AnchoredReplacedReportStore)
+	if !ok {
+		return nil
+	}
+	replaced := domain.AnchoredReplacedReport{Session: existing, ReplacedAt: next.UpdatedAt, ReplacedBy: next.Revision}
+	if err := keeper.KeepReplacedAnchoredReport(ctx, replaced); err != nil {
+		return err
+	}
+	log.Printf("session report %s %s %s: revision %d (%d records) replaces revision %d (%d records) and drops records; revision %d is kept with its %d conversation document(s) for the repository's retention period, with no time limit unless one is set",
+		next.RepoID, next.Provider, next.SessionID, next.Revision, next.Body.Records, existing.Revision, existing.Body.Records, existing.Revision, len(existing.Body.Content.Docs()))
+	return nil
+}
+
+// dropUnnamedContent deletes the documents the earlier report named and the
+// next one does not, where nothing else uses them. Such a document is no
+// longer part of the session's conversation: a session that grew has
+// another last part, and one that was masked another way has other
+// parts altogether. A deletion that fails does not fail the report; the
+// document then stays, named by no report, and the log says why.
+func (s *Service) dropUnnamedContent(ctx context.Context, store outbound.AnchoredSessionStore, repo domain.ContentHash, before, next *domain.AnchoredContent) {
+	kept := map[domain.ContentHash]struct{}{}
+	for _, doc := range next.Docs() {
+		kept[doc] = struct{}{}
+	}
+	for _, doc := range before.Docs() {
+		if _, named := kept[doc]; !named {
+			if err := s.dropAnchoredContent(ctx, store, repo, doc); err != nil {
+				log.Printf("session report %s: replaced conversation document %s is kept: %v", repo, doc, err)
+			}
+		}
+	}
 }
 
 // anchoredSpawnMoved reports whether a report names another parent or spawn
