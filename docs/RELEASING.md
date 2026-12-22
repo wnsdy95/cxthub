@@ -40,10 +40,10 @@ tag does not deploy a hosted CXTHub service.
    - `release-reproducibility-macos` of the workflow **Release checks on
      macOS**, which shows the same on macOS and rebuilds a Linux goreleaser
      snapshot there: the pairing you sign, a draft built on Linux and your
-     rebuild on a Mac. It is not part of CI, so a green CI run does not say
-     that it passed. GitHub cancels it when no macOS runner is free for 15
-     minutes; run it again then. **Do not tag a commit it failed for or has
-     not passed for**;
+     rebuild on a Mac. It is not part of CI and does not run for every commit,
+     so a green CI run does not say that it passed: [run it for the commit you
+     tag](#the-macos-check). **Do not tag a commit it failed for or has not
+     passed for**;
    - `v032-accepts-snapshot`, which shows that computers running v0.3.2
      install a release of that commit and that this release installs the next
      one ([Compatibility with v0.3.2](#compatibility-with-v032)), and
@@ -138,6 +138,33 @@ compatibility testing:
 git tag -s vX.Y.Z-rc.N -m "CXTHub vX.Y.Z-rc.N" <exported commit>
 git push origin vX.Y.Z-rc.N
 ```
+
+### The macOS check
+
+The workflow **Release checks on macOS** runs for pull requests that change how
+a release is built, and once a day for `main` if anything a release holds
+changed. For the commit you are going to tag, start it while that commit is the
+newest on `main`:
+
+```bash
+gh workflow run release-macos.yml --repo wnsdy95/cxthub --ref main
+```
+
+GitHub cancels a job for which it has no macOS runner in 15 minutes. The
+workflow then starts it again by itself, up to eight times. If no runner came,
+or you do not want to wait, make the same comparison on a Mac, with the snapshot
+that run built on Linux. In a clean checkout of the commit:
+
+```bash
+RUN=$(gh run list --repo wnsdy95/cxthub --workflow release-macos.yml --commit "$(git rev-parse HEAD)" --json databaseId --jq '.[0].databaseId')
+DIST=$(mktemp -d)
+gh run download "$RUN" --repo wnsdy95/cxthub --name release-snapshot-linux --dir "$DIST"
+bash scripts/sign-release.sh --check-reproducible "$DIST" "$(jq -er .version "$DIST/metadata.json")"
+bash scripts/test-sign-release.sh
+```
+
+That counts as passed for this commit when both scripts succeed. GitHub keeps
+the snapshot for three days.
 
 ## Stable release
 
@@ -584,8 +611,8 @@ These checks hold this:
   and fails if a cxt asks for one besides `releases/latest`,
   `cxt-release.txt`, its signatures and its own platform's `.tar.gz`.
 - `release-reproducibility` in CI and `release-reproducibility-macos` in
-  **Release checks on macOS** (`release-macos.yml`, on `main` and on pull
-  requests that change what a release is built or signed from) check
+  **Release checks on macOS** (`release-macos.yml`, daily on `main` and on
+  pull requests that change how a release is built) check
   goreleaser's own archives: that
   each of the four `cxt_<os>_<arch>.tar.gz` is there and holds exactly
   `cxt`, `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md`, and each

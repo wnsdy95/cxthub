@@ -1,0 +1,50 @@
+name: Release checks on macOS, again
+
+# GitHub cancels a job for which it had no macOS runner in 15 minutes. "Release
+# checks on macOS" starts this at its end, and this runs the job again, up to
+# eight times in all, about two hours. It never repeats a check that had a
+# runner and failed.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: "The run of Release checks on macOS"
+        required: true
+        type: string
+
+permissions:
+  actions: write
+
+jobs:
+  again:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Run the job that got no runner again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "::error::not a run"; exit 1; }
+          api="repos/$GITHUB_REPOSITORY/actions/runs/$RUN"
+          # The job that started this one has to end first.
+          for _ in $(seq 60); do
+            read -r path status conclusion attempt < <(gh api "$api" --jq '[.path, .status, .conclusion // "none", .run_attempt] | map(tostring) | join(" ")') || true
+            [ "$status" = completed ] && break
+            sleep 5
+          done
+          echo "$path: $status, $conclusion, attempt $attempt"
+          # "cancelled" is a run that a newer push took the place of.
+          if [ "$path" != .github/workflows/release-macos.yml ] || [ "$status" != completed ] || [ "$conclusion" != failure ]; then
+            echo "Nothing to run again."
+            exit 0
+          fi
+          without="$(gh api "$api/jobs?filter=latest&per_page=50" --jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")] | if length > 0 and all(.conclusion == "cancelled" and (.runner_name // "") == "") then "yes" else "no" end')"
+          if [ "$without" != yes ]; then
+            echo "It had a runner and failed: read why."
+          elif [ "$attempt" -ge 8 ]; then
+            echo "::warning::GitHub had no macOS runner in $attempt attempts. docs/RELEASING.md says how to make the same comparison on a Mac."
+          else
+            gh api -X POST "$api/rerun-failed-jobs"
+            echo "Started attempt $((attempt + 1))."
+          fi
