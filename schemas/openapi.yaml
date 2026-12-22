@@ -7358,13 +7358,13 @@ paths:
       parameters:
         - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
       responses:
-        "200": { description: "Patch, filter (eq on userName, externalId, id; 100 results) and ETags are supported; bulk, sort and password change are not" }
+        "200": { description: "Patch, filter (eq on a User's userName, a Group's displayName, externalId, id; 100 results) and ETags are supported; bulk, sort and password change are not" }
         "401": { description: No valid SCIM token of this enterprise }
         "429": { description: More than 600 requests a minute for this enterprise }
   /scim/v2/enterprises/{enterpriseID}/ResourceTypes:
     get:
       operationId: listSCIMResourceTypes
-      summary: SCIM resource types: User only
+      summary: "SCIM resource types: User and Group"
       tags: [SCIM]
       security: [{ scimBearer: [] }]
       parameters:
@@ -7385,12 +7385,12 @@ paths:
       responses:
         "200": { description: "The resource" }
         "401": { description: No valid SCIM token of this enterprise }
-        "404": { description: Not User }
+        "404": { description: Neither User nor Group }
         "429": { description: More than 600 requests a minute for this enterprise }
   /scim/v2/enterprises/{enterpriseID}/Schemas:
     get:
       operationId: listSCIMSchemas
-      summary: SCIM schemas: the core User schema, with the attributes kept
+      summary: "SCIM schemas: the core User and Group schemas, with the attributes kept"
       tags: [SCIM]
       security: [{ scimBearer: [] }]
       parameters:
@@ -7411,7 +7411,7 @@ paths:
       responses:
         "200": { description: "The resource" }
         "401": { description: No valid SCIM token of this enterprise }
-        "404": { description: Not the core User schema }
+        "404": { description: Neither the core User nor the core Group schema }
         "429": { description: More than 600 requests a minute for this enterprise }
   /scim/v2/enterprises/{enterpriseID}/Users:
     get:
@@ -7521,6 +7521,127 @@ paths:
         "204": { description: "Deleted" }
         "401": { description: No valid SCIM token of this enterprise }
         "404": { description: No such identity }
+        "412": { description: If-Match names another version }
+        "429": { description: More than 600 requests a minute for this enterprise }
+  /scim/v2/enterprises/{enterpriseID}/Groups:
+    get:
+      operationId: listSCIMGroups
+      summary: List the identity provider's groups
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "filter", "in": "query", "required": false, "schema": {"type": "string"}, "description": "displayName, externalId or id eq \"value\""}
+        - {"name": "startIndex", "in": "query", "required": false, "schema": {"type": "integer"}}
+        - {"name": "count", "in": "query", "required": false, "schema": {"type": "integer", "maximum": 100}}
+        - {"name": "attributes", "in": "query", "required": false, "schema": {"type": "string"}, "description": "A list that does not name members leaves them out"}
+        - {"name": "excludedAttributes", "in": "query", "required": false, "schema": {"type": "string"}, "description": "members leaves the members out"}
+      responses:
+        "200": { description: "A ListResponse. A page ends before it holds more than 20,000 members in all: read on from startIndex plus itemsPerPage." }
+        "401": { description: No valid SCIM token of this enterprise }
+        "400": { description: "SCIM error with scimType (invalidSyntax, invalidValue, invalidFilter, invalidPath, noTarget, mutability); a member that is not a User of this service, or is a group, is invalidValue and nothing changes" }
+        "429": { description: More than 600 requests a minute for this enterprise }
+    post:
+      operationId: createSCIMGroup
+      summary: Record a group and its members; a group gives no access
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "attributes", "in": "query", "required": false, "schema": {"type": "string"}, "description": "A list that does not name members leaves them out"}
+        - {"name": "excludedAttributes", "in": "query", "required": false, "schema": {"type": "string"}, "description": "members leaves the members out"}
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { type: object, description: "RFC 7643 / RFC 7644 body" }
+      responses:
+        "201": { description: "The group, with Location and ETag" }
+        "403": { description: "The enterprise holds 1,000 groups already" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "400": { description: "SCIM error with scimType (invalidSyntax, invalidValue, invalidFilter, invalidPath, noTarget, mutability); a member that is not a User of this service, or is a group, is invalidValue and nothing changes" }
+        "409": { description: "uniqueness: another group has this displayName (without regard to case) or externalId" }
+        "413": { description: The body is larger than 1 MiB }
+        "429": { description: More than 600 requests a minute for this enterprise }
+  /scim/v2/enterprises/{enterpriseID}/Groups/{id}:
+    get:
+      operationId: getSCIMGroup
+      summary: Read a group
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "attributes", "in": "query", "required": false, "schema": {"type": "string"}, "description": "A list that does not name members leaves them out"}
+        - {"name": "excludedAttributes", "in": "query", "required": false, "schema": {"type": "string"}, "description": "members leaves the members out"}
+      responses:
+        "200": { description: "The resource" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "404": { description: No such group }
+        "429": { description: More than 600 requests a minute for this enterprise }
+    put:
+      operationId: replaceSCIMGroup
+      summary: Replace a group; an attribute the body leaves out, members included, stays
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "If-Match", "in": "header", "required": false, "schema": {"type": "string"}, "description": "A weak ETag (W/\"<version>\"); another version is refused with 412"}
+        - {"name": "attributes", "in": "query", "required": false, "schema": {"type": "string"}, "description": "A list that does not name members leaves them out"}
+        - {"name": "excludedAttributes", "in": "query", "required": false, "schema": {"type": "string"}, "description": "members leaves the members out"}
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { type: object, description: "RFC 7643 / RFC 7644 body" }
+      responses:
+        "200": { description: "The resource" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "400": { description: "SCIM error with scimType (invalidSyntax, invalidValue, invalidFilter, invalidPath, noTarget, mutability); a member that is not a User of this service, or is a group, is invalidValue and nothing changes" }
+        "404": { description: No such group }
+        "409": { description: "uniqueness: another group has this displayName (without regard to case) or externalId" }
+        "412": { description: If-Match names another version }
+        "413": { description: The body is larger than 1 MiB }
+        "429": { description: More than 600 requests a minute for this enterprise }
+    patch:
+      operationId: patchSCIMGroup
+      summary: Change a group, all operations or none
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "If-Match", "in": "header", "required": false, "schema": {"type": "string"}, "description": "A weak ETag (W/\"<version>\"); another version is refused with 412"}
+        - {"name": "attributes", "in": "query", "required": false, "schema": {"type": "string"}, "description": "A list that does not name members leaves them out"}
+        - {"name": "excludedAttributes", "in": "query", "required": false, "schema": {"type": "string"}, "description": "members leaves the members out"}
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { type: object, description: "RFC 7643 / RFC 7644 body" }
+      responses:
+        "200": { description: "The resource" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "400": { description: "SCIM error with scimType (invalidSyntax, invalidValue, invalidFilter, invalidPath, noTarget, mutability); a member that is not a User of this service, or is a group, is invalidValue and nothing changes" }
+        "404": { description: No such group }
+        "409": { description: "uniqueness: another group has this displayName (without regard to case) or externalId" }
+        "412": { description: If-Match names another version }
+        "413": { description: The body is larger than 1 MiB }
+        "429": { description: More than 600 requests a minute for this enterprise }
+    delete:
+      operationId: deleteSCIMGroup
+      summary: Delete a group; the people in it stay as they are
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "If-Match", "in": "header", "required": false, "schema": {"type": "string"}, "description": "A weak ETag (W/\"<version>\"); another version is refused with 412"}
+      responses:
+        "204": { description: "Deleted" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "404": { description: No such group }
         "412": { description: If-Match names another version }
         "429": { description: More than 600 requests a minute for this enterprise }
 

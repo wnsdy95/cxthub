@@ -243,12 +243,7 @@ func (s *PostgresStore) SCIMRightsMissing(ctx context.Context) ([]string, error)
 		{"enterprise_scim_tokens", "SELECT"}, {"enterprise_scim_tokens", "INSERT"}, {"enterprise_scim_tokens", "UPDATE"},
 		{"enterprise_scim_users", "SELECT"}, {"enterprise_scim_users", "INSERT"}, {"enterprise_scim_users", "UPDATE"}, {"enterprise_scim_users", "DELETE"},
 	} {
-		var held bool
-		err := s.db(ctx).QueryRow(ctx, `SELECT has_table_privilege(current_user, $1, $2)`, "public."+right.table, right.privilege).Scan(&held)
-		var pgErr interface{ SQLState() string }
-		if errors.As(err, &pgErr) && pgErr.SQLState() == "42P01" {
-			held, err = false, nil
-		}
+		held, err := s.holdsTablePrivilege(ctx, right.table, right.privilege)
 		if err != nil {
 			return nil, err
 		}
@@ -257,4 +252,16 @@ func (s *PostgresStore) SCIMRightsMissing(ctx context.Context) ([]string, error)
 		}
 	}
 	return missing, nil
+}
+
+// holdsTablePrivilege says whether the store's account holds a privilege on a
+// table; on a table that does not exist it holds none.
+func (s *PostgresStore) holdsTablePrivilege(ctx context.Context, table, privilege string) (bool, error) {
+	var held bool
+	err := s.db(ctx).QueryRow(ctx, `SELECT has_table_privilege(current_user, $1, $2)`, "public."+table, privilege).Scan(&held)
+	var pgErr interface{ SQLState() string }
+	if errors.As(err, &pgErr) && pgErr.SQLState() == "42P01" {
+		return false, nil
+	}
+	return held, err
 }
