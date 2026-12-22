@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/inbound"
@@ -128,8 +129,9 @@ func (s *SessionForkService) continueConversation(ctx context.Context, in Sessio
 	}
 	result.NotReadable = end - len(events)
 
+	// The new session starts now, whatever the age of the conversation.
 	cir := domain.CIRDocument{Envelope: domain.Envelope{CIRVersion: domain.CIRVersionV1, SourceProvider: key.Provider, Fidelity: domain.FidelityFull,
-		SessionOriginID: key.SessionID, Cwd: materializationCwd(in.Cwd)}, Events: events}
+		CapturedAt: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), SessionOriginID: key.SessionID, Cwd: materializationCwd(in.Cwd)}, Events: events}
 	// What the tool is given is the context the conversation had, not the
 	// whole archive of it, cut to the newest whole turns the tool takes.
 	seed := withoutReplayAssessments(cir.EffectiveContext())
