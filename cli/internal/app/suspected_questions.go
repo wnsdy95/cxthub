@@ -92,7 +92,9 @@ func (s *SuspectedQuestionService) Reveal(ctx context.Context, cwd, code string)
 // with the number, or with zero every one nobody answered about. It says how
 // many it answered.
 func (s *SuspectedQuestionService) Answer(ctx context.Context, cwd, code string, number int, answer domain.SuspectedAnswer) (int, error) {
-	if answer != domain.SuspectedMaskHere && answer != domain.SuspectedNotSecret {
+	switch answer {
+	case domain.SuspectedMaskHere, domain.SuspectedNotSecret, domain.SuspectedTeamKey:
+	default:
 		return 0, fmt.Errorf("unknown answer %q", answer)
 	}
 	if answer == domain.SuspectedNotSecret && number == 0 {
@@ -254,6 +256,9 @@ func (s *SuspectedQuestionService) each(ctx context.Context, cwd, code string, l
 		open := question
 		open.Strings = nil
 		for _, held := range question.Strings {
+			if held.Answer == domain.SuspectedTeamKey && !registered[held.HMAC] {
+				list.ToAdd = append(list.ToAdd, fmt.Sprintf("%s.%d", question.Code, held.Number))
+			}
 			if code != "" || held.Answer == "" && !registered[held.HMAC] {
 				open.Strings = append(open.Strings, held)
 			}
@@ -366,7 +371,7 @@ func (s *SuspectedQuestionService) ask(ctx context.Context, cwd string, state do
 	}
 	values := map[int]string{}
 	for _, held := range question.Strings {
-		asked.Strings = append(asked.Strings, domain.SuspectedAskedString{Number: held.Number, Kind: held.Kind, Length: held.Length, Shown: "●●●", Others: len(held.Places) - 1})
+		asked.Strings = append(asked.Strings, domain.SuspectedAskedString{Number: held.Number, Kind: held.Kind, Length: held.Length, Shown: "●●●", Others: len(held.Places) - 1, Answer: held.Answer})
 	}
 	var events []domain.Event
 	known := false

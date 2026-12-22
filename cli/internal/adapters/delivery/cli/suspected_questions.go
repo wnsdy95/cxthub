@@ -48,6 +48,8 @@ type suspectedTerminal struct {
 	// place is where that session runs, which says what it can offer. What
 	// counts is decided by the records.
 	place domain.SuspectedAskPlace
+	// toAdd collects the codes the person said here to add to the team keys.
+	toAdd *[]string
 }
 
 func terminalOf(in, out *os.File) suspectedTerminal {
@@ -148,6 +150,8 @@ func runSecretsSuspected(ctx context.Context, c *Container, cwd string, parsed p
 		return errors.New("session record reader unavailable")
 	}
 	t := terminalOf(os.Stdin, os.Stdout)
+	var toAdd []string
+	t.toAdd = &toAdd
 	var released int
 	var err error
 	if len(parsed.positionals) == 3 && parsed.positionals[1] == "mask" {
@@ -158,16 +162,25 @@ func runSecretsSuspected(ctx context.Context, c *Container, cwd string, parsed p
 	} else {
 		released, err = askSuspected(ctx, c.Suspected, cwd, t)
 	}
-	if released > 0 {
-		wake := c.WakeSegmentCollector
-		if wake != nil && remotecfg.SegmentsAuto(cwd) {
-			wake(cwd)
-			fmt.Fprintln(t.out, "The conversations that upload by themselves are built again in the background, now with what is not a secret as written. For one you uploaded yourself, run cxt push.")
-		} else {
-			fmt.Fprintln(t.out, "Upload the conversations again, now with what is not a secret as written: cxt push")
+	if len(toAdd) > 0 {
+		if addErr := addSuspected(ctx, c, cwd, toAdd, t); err == nil {
+			err = addErr
 		}
 	}
+	if released > 0 {
+		uploadAgain(c, cwd, t, "with what is not a secret as written")
+	}
 	return err
+}
+
+// uploadAgain has the conversations built again, or says how.
+func uploadAgain(c *Container, cwd string, t suspectedTerminal, now string) {
+	if wake := c.WakeSegmentCollector; wake != nil && remotecfg.SegmentsAuto(cwd) {
+		wake(cwd)
+		fmt.Fprintf(t.out, "The conversations that upload by themselves are built again in the background, now %s. For one you uploaded yourself, run cxt push.\n", now)
+	} else {
+		fmt.Fprintf(t.out, "Upload the conversations again, now %s: cxt push\n", now)
+	}
 }
 
 func showSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd, code string, reveal bool, t suspectedTerminal) (released int, err error) {
@@ -184,7 +197,7 @@ func showSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cw
 			writeSuspectedAsked(t.out, asked, time.Local, time.Now())
 		}
 		if t.answers && len(list.Asked) == 1 {
-			released, err = answerSuspected(ctx, questions, cwd, list.Asked[0], bufio.NewReader(t.in), t.out)
+			released, err = answerSuspected(ctx, questions, cwd, list.Asked[0], bufio.NewReader(t.in), t)
 		}
 		if errors.Is(err, io.EOF) {
 			err = nil
@@ -228,6 +241,9 @@ func askSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd
 	if err != nil {
 		return 0, err
 	}
+	for _, ref := range list.ToAdd {
+		fmt.Fprintf(t.out, "%s is masked but not in the team keys yet, as a person asked: cxt secrets add --suspected %s\n", ref, ref)
+	}
 	if len(list.Asked) == 0 {
 		fmt.Fprintln(t.out, "No suspected secrets wait for an answer.")
 		return 0, nil
@@ -245,7 +261,7 @@ func askSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd
 		if in == nil {
 			continue
 		}
-		more, err := answerSuspected(ctx, questions, cwd, asked, in, t.out)
+		more, err := answerSuspected(ctx, questions, cwd, asked, in, t)
 		released += more
 		if errors.Is(err, io.EOF) {
 			return released, nil
@@ -277,10 +293,15 @@ func takenSuspected(ctx context.Context, questions inbound.SuspectedQuestions, c
 	refused, _ := questions.Take(ctx, cwd)
 	for _, each := range refused {
 		if each.Session == t.session {
-			fmt.Fprintf(t.out, "The answer \"Not a secret\" about %s was not taken: %s. The string stays masked. %s\n\n", each.Ref, suspectedDoubts[each.Why], suspectedElsewhere(t.place, each.Ref))
+			fmt.Fprintf(t.out, "The answer \"%s\" about %s was not taken: %s. The string stays masked. %s\n\n", suspectedAnswerWords[each.Answer], each.Ref, suspectedDoubts[each.Why], suspectedElsewhere(t.place, each.Ref))
 		}
 	}
 	return questions.Suspected(ctx, cwd, code)
+}
+
+var suspectedAnswerWords = map[domain.SuspectedAnswer]string{
+	domain.SuspectedNotSecret: "Not a secret",
+	domain.SuspectedTeamKey:   "Mask and add to team keys",
 }
 
 var suspectedDoubts = map[domain.SuspectedDoubt]string{
@@ -348,10 +369,14 @@ type one option exactly, alone in a message. Do not answer for them or advise
 is to be run. If they pick "Choose one by one", run: cxt secrets suspected show <code>
 To only mask, as the person asks or if nobody is there: cxt secrets suspected mask <code>
 `)
-	if t.place != domain.SuspectedInTerminal {
+	if t.place == domain.SuspectedInTerminal {
+		fmt.Fprint(t.out, `If they pick an option that adds to the team keys, run: cxt secrets add --suspected <code>
+Never ask for the team passphrase in the conversation.
+`)
+	} else {
 		fmt.Fprintf(t.out, `
-"Not a secret" cannot be taken in this session. If the person says so in any
-words, or picks "Decide …", tell them plainly in your next message: it was not
+"Not a secret" and adding to the team keys cannot be taken in this session. If
+the person says either in any words, or picks "Decide …", tell them plainly in your next message: it was not
 taken, the string stays masked. %s
 `, suspectedElsewhere(t.place, "<code>"))
 	}
@@ -442,16 +467,22 @@ func writeSuspectedAsked(w io.Writer, asked domain.SuspectedAsked, zone *time.Lo
 
 // answerSuspected asks a person at a terminal about one question. It returns
 // how many strings are no secret, and io.EOF when the person is gone.
-func answerSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd string, asked domain.SuspectedAsked, in *bufio.Reader, w io.Writer) (int, error) {
-	each := asked.Strings
+func answerSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd string, asked domain.SuspectedAsked, in *bufio.Reader, t suspectedTerminal) (int, error) {
+	w, each := t.out, asked.Strings
 	if len(each) > 1 {
-		choice, err := chooseSuspected(ctx, in, w, "[m] Mask all on this computer only  [o] Choose one by one  [Enter] Later", "m", "o")
+		choice, err := chooseSuspected(ctx, in, w, "[t] Mask all and add to team keys  [m] Mask all on this computer only  [o] Choose one by one  [Enter] Later", "t", "m", "o")
 		if err != nil {
 			return 0, err
 		}
 		switch choice {
 		case "":
 			return 0, nil
+		case "t":
+			_, err := questions.Answer(ctx, cwd, asked.Code, 0, domain.SuspectedTeamKey)
+			if err == nil && t.toAdd != nil {
+				*t.toAdd = append(*t.toAdd, asked.Code)
+			}
+			return 0, err
 		case "m":
 			_, err := questions.Answer(ctx, cwd, asked.Code, 0, domain.SuspectedMaskHere)
 			return 0, err
@@ -462,7 +493,7 @@ func answerSuspected(ctx context.Context, questions inbound.SuspectedQuestions, 
 		if len(each) > 1 {
 			fmt.Fprintf(w, "%s.%d  %s\n", asked.Code, one.Number, one.Shown)
 		}
-		choice, err := chooseSuspected(ctx, in, w, "[m] Mask on this computer only  [n] Not a secret  [Enter] Later", "m", "n")
+		choice, err := chooseSuspected(ctx, in, w, "[t] Mask and add to team keys  [m] Mask on this computer only  [n] Not a secret  [Enter] Later", "t", "m", "n")
 		if err != nil {
 			return released, err
 		}
@@ -470,11 +501,16 @@ func answerSuspected(ctx context.Context, questions inbound.SuspectedQuestions, 
 		switch choice {
 		case "":
 			continue
+		case "t":
+			answer = domain.SuspectedTeamKey
 		case "n":
 			answer = domain.SuspectedNotSecret
 		}
 		if _, err := questions.Answer(ctx, cwd, asked.Code, one.Number, answer); err != nil {
 			return released, err
+		}
+		if answer == domain.SuspectedTeamKey && t.toAdd != nil {
+			*t.toAdd = append(*t.toAdd, fmt.Sprintf("%s.%d", asked.Code, one.Number))
 		}
 		if answer == domain.SuspectedNotSecret {
 			released++

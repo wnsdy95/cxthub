@@ -17,9 +17,20 @@ type answerLine = map[string]any
 // into Claude Code's records. The shapes are those version 2.1.355 writes;
 // the content is made up.
 func TestWhoAnsweredASuspectedQuestion(t *testing.T) {
-	const session, at = "0a0a0a0a-0000-4000-8000-000000000001", "2031-01-02T03:00:10.000Z"
 	card := domain.SuspectedCards(domain.SuspectedAsked{Code: "S-7Q4K", Total: 1, Source: "your message", Strings: []domain.SuspectedAskedString{{Number: 1, Kind: "entropy_run", Length: 44, Shown: "Ab…Cd"}}}, false, domain.SuspectedInTerminal)[0]
-	release, mask := card.Options[1].Label, card.Options[0].Label
+	const add, masks, releases = 0, 1, 2
+	for _, picked := range []int{add, releases} {
+		whoAnswered(t, card, picked, card.Options[masks].Label)
+	}
+}
+
+// whoAnswered goes through them for one of the options only a person takes.
+func whoAnswered(t *testing.T, card domain.SuspectedCard, picked int, mask string) {
+	const session, at = "0a0a0a0a-0000-4000-8000-000000000001", "2031-01-02T03:00:10.000Z"
+	release, answer := card.Options[picked].Label, domain.SuspectedNotSecret
+	if picked == 0 {
+		answer = domain.SuspectedTeamKey
+	}
 	options := func() []any {
 		var out []any
 		for _, option := range card.Options {
@@ -60,35 +71,37 @@ func TestWhoAnsweredASuspectedQuestion(t *testing.T) {
 		want  domain.SuspectedAnswer
 		why   domain.SuspectedDoubt
 	}{
-		"a person picks": {asked(func(_, _ answerLine) {}), domain.SuspectedNotSecret, ""},
-		"a person types": {typed(func(answerLine) {}), domain.SuspectedNotSecret, ""},
+		"a person picks": {asked(func(_, _ answerLine) {}), answer, ""},
+		"a person types": {typed(func(answerLine) {}), answer, ""},
 		"typed in blocks": {typed(func(p answerLine) {
 			p["message"] = answerLine{"content": []any{answerLine{"type": "text", "text": release + "\n"}}}
-		}), domain.SuspectedNotSecret, ""},
+		}), answer, ""},
 		"a hook answers": {asked(func(_, r answerLine) {
 			r["permissionDecision"] = answerLine{"decision": "accept", "source": "hook"}
 			r["executedInput"] = answerLine{"sources": []any{"settings-hook"}}
 		}), "", domain.SuspectedAutomatic},
-		"a hook changes the input":    {asked(func(_, r answerLine) { r["executedInput"] = answerLine{"sources": []any{"settings-hook"}} }), "", domain.SuspectedAutomatic},
-		"a hook rewrites the answer":  {asked(func(_, r answerLine) { delete(r, "toolResultParts") }), "", domain.SuspectedAutomatic},
-		"a rule allows it":            {asked(func(_, r answerLine) { r["permissionDecision"] = answerLine{"decision": "accept", "source": "config"} }), "", domain.SuspectedAutomatic},
-		"nothing says who":            {asked(func(_, r answerLine) { delete(r, "permissionDecision") }), "", domain.SuspectedAutomatic},
-		"the card timed out":          {asked(func(_, r answerLine) { r["toolUseResult"].(answerLine)["afkTimeoutMs"] = 60000 }), "", domain.SuspectedAutomatic},
-		"a program answers":           {asked(func(_, r answerLine) { r["entrypoint"] = "sdk-cli" }), "", domain.SuspectedNoTerminal},
-		"in the desktop app":          {asked(func(_, r answerLine) { r["entrypoint"] = "claude-desktop" }), "", domain.SuspectedNoTerminal},
-		"in a cloud session":          {asked(func(_, r answerLine) { r["entrypoint"] = "remote_desktop" }), "", domain.SuspectedNoTerminal},
-		"typed in a cloud session":    {typed(func(p answerLine) { p["entrypoint"] = "remote_desktop"; p["promptSource"] = "sdk" }), "", domain.SuspectedNoTerminal},
-		"an old version":              {asked(func(_, r answerLine) { delete(r, "entrypoint") }), "", domain.SuspectedNoTerminal},
-		"another question":            {asked(func(c, r answerLine) { reword(card, input(c), r, "May I go on? S-7Q4K") }), "", domain.SuspectedReworded},
-		"another description":         {asked(func(c, _ answerLine) { input(c)["options"].([]any)[1].(answerLine)["description"] = "It stays masked." }), "", domain.SuspectedReworded},
-		"a preview beside the option": {asked(func(c, _ answerLine) { input(c)["options"].([]any)[1].(answerLine)["preview"] = "Go on" }), "", domain.SuspectedReworded},
+		"a hook changes the input":   {asked(func(_, r answerLine) { r["executedInput"] = answerLine{"sources": []any{"settings-hook"}} }), "", domain.SuspectedAutomatic},
+		"a hook rewrites the answer": {asked(func(_, r answerLine) { delete(r, "toolResultParts") }), "", domain.SuspectedAutomatic},
+		"a rule allows it":           {asked(func(_, r answerLine) { r["permissionDecision"] = answerLine{"decision": "accept", "source": "config"} }), "", domain.SuspectedAutomatic},
+		"nothing says who":           {asked(func(_, r answerLine) { delete(r, "permissionDecision") }), "", domain.SuspectedAutomatic},
+		"the card timed out":         {asked(func(_, r answerLine) { r["toolUseResult"].(answerLine)["afkTimeoutMs"] = 60000 }), "", domain.SuspectedAutomatic},
+		"a program answers":          {asked(func(_, r answerLine) { r["entrypoint"] = "sdk-cli" }), "", domain.SuspectedNoTerminal},
+		"in the desktop app":         {asked(func(_, r answerLine) { r["entrypoint"] = "claude-desktop" }), "", domain.SuspectedNoTerminal},
+		"in a cloud session":         {asked(func(_, r answerLine) { r["entrypoint"] = "remote_desktop" }), "", domain.SuspectedNoTerminal},
+		"typed in a cloud session":   {typed(func(p answerLine) { p["entrypoint"] = "remote_desktop"; p["promptSource"] = "sdk" }), "", domain.SuspectedNoTerminal},
+		"an old version":             {asked(func(_, r answerLine) { delete(r, "entrypoint") }), "", domain.SuspectedNoTerminal},
+		"another question":           {asked(func(c, r answerLine) { reword(release, input(c), r, "May I go on? S-7Q4K") }), "", domain.SuspectedReworded},
+		"another description": {asked(func(c, _ answerLine) {
+			input(c)["options"].([]any)[picked].(answerLine)["description"] = "It stays masked."
+		}), "", domain.SuspectedReworded},
+		"a preview beside the option": {asked(func(c, _ answerLine) { input(c)["options"].([]any)[picked].(answerLine)["preview"] = "Go on" }), "", domain.SuspectedReworded},
 		"the same text twice": {asked(func(c, _ answerLine) {
 			other := question()
-			other["options"].([]any)[1].(answerLine)["description"] = "It stays masked."
+			other["options"].([]any)[picked].(answerLine)["description"] = "It stays masked."
 			call := c["message"].(answerLine)["content"].([]any)[0].(answerLine)["input"].(answerLine)
 			call["questions"] = append(call["questions"].([]any), other)
 		}), "", domain.SuspectedReworded},
-		"only that option":             {asked(func(c, _ answerLine) { input(c)["options"] = options()[1:] }), "", domain.SuspectedReworded},
+		"only that option":             {asked(func(c, _ answerLine) { input(c)["options"] = options()[picked : picked+1] }), "", domain.SuspectedReworded},
 		"no call of the question tool": {[]answerLine{result()}, "", ""},
 		"the output of another tool": {asked(func(c, _ answerLine) {
 			c["message"].(answerLine)["content"].([]any)[0].(answerLine)["name"] = "WebFetch"
@@ -106,7 +119,7 @@ func TestWhoAnsweredASuspectedQuestion(t *testing.T) {
 		"more than the option":          {typed(func(p answerLine) { p["message"] = answerLine{"content": release + ", I think"} }), "", ""},
 		"another session":               {typed(func(p answerLine) { p["sessionId"] = "0a0a0a0a-0000-4000-8000-000000000002" }), "", ""},
 		"before the question was given": {typed(func(p answerLine) { p["timestamp"] = "2031-01-02T02:59:59.000Z" }), "", ""},
-		"another code":                  {typed(func(p answerLine) { p["message"] = answerLine{"content": "Not a secret S-7Q4K.2"} }), "", ""},
+		"another code":                  {typed(func(p answerLine) { p["message"] = answerLine{"content": release + ".2"} }), "", ""},
 		"masked by a program": {typed(func(p answerLine) {
 			p["promptSource"] = "sdk"
 			p["entrypoint"] = "sdk-ts"
@@ -137,20 +150,20 @@ func TestWhoAnsweredASuspectedQuestion(t *testing.T) {
 		}
 		_, refused := state.Take("claude/"+session, replies)
 		if got := state.Questions[0].Strings[0].Answer; got != c.want {
-			t.Errorf("%s: the answer is %q, want %q", name, got, c.want)
+			t.Errorf("%s, %s: the answer is %q, want %q", release, name, got, c.want)
 		}
-		if name == "the same text twice" && len(refused) == 2 && refused[1].Why == c.why {
+		if name == "the same text twice" && len(refused) == 2 && refused[1].Why == c.why && refused[0].Answer == answer {
 			refused = refused[:1] // one for each of the two
 		}
 		if len(refused) > 1 || len(refused) == 1 != (c.why != "") || len(refused) == 1 && refused[0].Why != c.why {
-			t.Errorf("%s: refused %v, want %q", name, refused, c.why)
+			t.Errorf("%s, %s: refused %v, want %q", release, name, refused, c.why)
 		}
 	}
 }
 
-func reword(card domain.SuspectedCard, asked, result answerLine, question string) {
+func reword(label string, asked, result answerLine, question string) {
 	asked["question"] = question
-	result["toolUseResult"].(answerLine)["answers"] = answerLine{question: card.Options[1].Label}
+	result["toolUseResult"].(answerLine)["answers"] = answerLine{question: label}
 }
 
 // A session is read from where it was when the question was given, whole when

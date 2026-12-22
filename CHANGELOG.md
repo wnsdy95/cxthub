@@ -83,7 +83,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   session a hook tells the agent once that strings wait, the listing gives it
   the exact questions, and your answer there counts without another command;
   "Not a secret" counts only from a session in your terminal.
-  `cxt secrets suspected mask <code>` keeps strings masked. Without the
+  `cxt secrets suspected mask <code>` keeps strings masked. "Mask and add to
+  team keys", or `cxt secrets add --suspected <code>` in your terminal, puts a
+  string in `.cxtsecrets` and shares that list encrypted. Without the
   setting every upload is what it was. `cxt secrets suspected --count` now
   leaves out random-looking names made of words, such as a test's name, and
   its JSON is version 3.

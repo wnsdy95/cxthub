@@ -36,6 +36,8 @@ type SuspectedAskedString struct {
 	Context string
 	// Others counts the other sessions the string was met in.
 	Others int
+	// Answer is empty while nobody has answered.
+	Answer SuspectedAnswer
 }
 
 // SuspectedOpens says who reads the masked text.
@@ -56,6 +58,9 @@ type SuspectedAskedList struct {
 	Asked     []SuspectedAsked
 	Questions int
 	Strings   int
+	// ToAdd are the codes of the strings a person said to add to the team
+	// keys that are not in .cxtsecrets yet.
+	ToAdd []string
 }
 
 // ShortenSuspected shortens a string for a person to know it by: at most four

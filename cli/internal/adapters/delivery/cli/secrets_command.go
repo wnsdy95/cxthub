@@ -26,6 +26,9 @@ func runSecrets(ctx context.Context, c *Container, cwd string, parsed parsedComm
 		}
 		return RunSecretsSuspectedCount(ctx, counter, cwd, parsed.has("--json"), os.Stdout)
 	}
+	if sub == "add" {
+		return runSecretsAdd(ctx, c, cwd, parsed.flags["--suspected"], terminalOf(os.Stdin, os.Stdout))
+	}
 	if sub != "push" && sub != "pull" {
 		return fmt.Errorf("usage: cxt secrets push|pull [-p <team passphrase>] [--remember] [--rotate] [--force (pull only)]")
 	}

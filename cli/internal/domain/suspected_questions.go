@@ -84,6 +84,11 @@ const (
 	SuspectedMaskHere SuspectedAnswer = "mask"
 	// SuspectedNotSecret uploads the string as written. Only a person says so.
 	SuspectedNotSecret SuspectedAnswer = "not_secret"
+	// SuspectedTeamKey masks the string here and lets cxt secrets add put it
+	// in the team's .cxtsecrets. Only a person says so. Once it is added the
+	// answer becomes SuspectedMaskHere, so that it is not added again if the
+	// team takes it out.
+	SuspectedTeamKey SuspectedAnswer = "team_key"
 )
 
 // Held reports whether the string leaves the computer only masked.
