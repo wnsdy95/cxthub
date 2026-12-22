@@ -118,13 +118,11 @@ On synthetic data on 4 cores with a warm disk cache, with the same counts:
 | 28 sessions and 84 sub-agents | 18.5 s | 2.5 s |
 | four sessions of 520 MB together | 30.2 s | 2.7 s |
 
-On a computer with real sessions, two of four repositories finished within
-1 second before the last of these changes; the two that list values in
-`.cxtsecrets` took 1.3 s. They are not measured again yet. The first run after a
-restart takes longer, because nothing is in the disk cache. The count keeps no
-index and no cache on disk, so what is left grows with the session files on the
-computer: about 0.6 s of the 2.5 and 2.7 s above is reading 4.4 GB of them and
-the Codex history to find the repository's own.
+On a computer with real sessions, four repositories took 0.24 to 0.59 s once
+their files were in the disk cache. The first run in the largest one took 2.9 s.
+The count keeps no index and no cache on disk, so what is left grows with the
+session files on the computer: about 0.6 s of the 2.5 and 2.7 s above is reading
+4.4 GB of them and the Codex history to find the repository's own.
 
 The plan for phase 1 is that the step at upload looks only at the
 sessions being uploaded, which the collector has read already, so that it does
