@@ -177,9 +177,17 @@ func (g *GitHubConnections) Complete(ctx context.Context, actor, state, code str
 		return "", domain.ErrIntegrity
 	}
 	err = g.id.withIdentity(ctx, func(tx context.Context) error {
-		old, e := g.identity(tx, actor)
-		if e != nil && !errors.Is(e, domain.ErrNotFound) {
+		all, e := g.store.ListGitHubIdentities(tx)
+		if e != nil {
 			return e
+		}
+		var old domain.GitHubIdentity
+		for _, i := range all {
+			if i.UserID == actor {
+				old = i
+			} else if i.ExternalID == proof.Identity.ExternalID {
+				return &domain.GitHubError{Reason: domain.GitHubFailureTaken, Err: domain.ErrConflict}
+			}
 		}
 		proof.Identity.TeamAccessAt = old.TeamAccessAt
 		if p.NamespaceID == "" {

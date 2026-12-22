@@ -42,7 +42,8 @@ Before starting API, MCP, or worker processes, follow the
 [explicit migration procedure](../docs/DATABASE_MIGRATIONS.md): drain the old
 release, review the backup and compatible image/schema pair, apply with the
 operator image using `--apply`, give the runtime accounts their rights on the
-tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
+tables of this release (`schemas/db/runtime_rights/0062.sql`,
+`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0172.sql`, `schemas/db/runtime_rights/0173.sql`,
 `schemas/db/runtime_rights/0175.sql`,
 `schemas/db/runtime_rights/0176.sql`,

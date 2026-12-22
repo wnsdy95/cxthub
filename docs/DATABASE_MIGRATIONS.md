@@ -745,6 +745,15 @@ only reads `repos` nothing. The API checks these rights at start.
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0209.sql
 ```
 
+One script comes without a migration: `schemas/db/runtime_rights/0062.sql` lets
+a principal that writes `repos` delete from `github_identities`. Run it before
+the release in which a person can unlink their GitHub account; without it only
+that fails.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0062.sql
+```
+
 ## Operator image and invocation
 
 `deploy/Dockerfile.migrate` builds only the PostgreSQL-tagged `cxt-admin` executable

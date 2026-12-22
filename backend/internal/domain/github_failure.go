@@ -38,6 +38,9 @@ const (
 	// GitHubFailureChanged: the connection changed while the person was on
 	// GitHub (another admin connected it). Starting again shows it.
 	GitHubFailureChanged GitHubFailureReason = "changed"
+	// GitHubFailureTaken: another CXTHub account has verified this GitHub
+	// account. The person just proved it is theirs; unlinking it there works.
+	GitHubFailureTaken GitHubFailureReason = "account_taken"
 	// GitHubFailureOther: anything else.
 	GitHubFailureOther GitHubFailureReason = "other"
 )

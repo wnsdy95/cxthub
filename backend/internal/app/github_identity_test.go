@@ -114,6 +114,16 @@ func runGitHubUnlinkContract(t *testing.T, g *GitHubConnections, f teamFixture, 
 		t.Fatal("no access through the team")
 	}
 
+	// While it is linked, no other CXTHub account can verify it, and that is
+	// told apart from a connection that changed meanwhile.
+	err = verify(f.outsider.ID, "", 0, person, true)
+	if reason, _ := domain.GitHubFailureOf(err); reason != domain.GitHubFailureTaken || !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("a GitHub account another account verified: %v", err)
+	}
+	if view(f.outsider.ID).Identity != nil || view(f.member.ID).Identity == nil {
+		t.Fatal("the GitHub account moved")
+	}
+
 	// Unlinking ends it at once, for this person only, and is audited.
 	if err = g.Unlink(ctx, f.member.ID); err != nil {
 		t.Fatal(err)

@@ -988,6 +988,7 @@ export const en: Messages = {
     failedInstallation: "GitHub says this installation is gone or suspended, or your GitHub account may not connect it (it must own the installation, or be an admin of its organization).",
     failedPermission: "You may no longer manage this CXTHub owner, so it was not connected. Ask one of its admins.",
     failedChanged: "The connection was changed while you were on GitHub. Look at it below, and start again if needed.",
+    failedTaken: "Another CXTHub account has already verified this GitHub account. Sign in to that account and unlink it there under GitHub connections, then start again here.",
     notConfigured: "GitHub App connections are not enabled on this server yet.",
     identity: "GitHub identity for collaboration",
     identityHint: "An organization you belong to can match its GitHub teams with this account and add you to its teams here. Verifying gives no access by itself. “Link GitHub sign-in” in your account settings is not enough: it only signs you in.",

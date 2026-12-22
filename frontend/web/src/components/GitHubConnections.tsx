@@ -60,7 +60,7 @@ export function GitHubConnectionsLink({ namespace }: { namespace?: string }) {
 /** The category of a failed GitHub callback, by the reason the server gave (github.ts names them). */
 export function githubFailureCategory(result: string, reason: string | null): ErrorCategory {
  if (result === 'cancelled' || reason === 'cancelled') return 'cancelled';
- if (reason === 'code_refused' || reason === 'app_auth' || reason === 'installation' || reason === 'permission') return 'refused';
+ if (reason === 'code_refused' || reason === 'app_auth' || reason === 'installation' || reason === 'permission' || reason === 'account_taken') return 'refused';
  if (reason === 'github_unavailable') return 'server';
  if (reason === 'state' || reason === 'changed') return 'client';
  return 'unknown';
