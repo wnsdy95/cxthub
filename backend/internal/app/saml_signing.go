@@ -98,7 +98,7 @@ func (s *IdentityService) ChangeSAMLSigning(ctx context.Context, actor, id strin
 			if c.Rotation != nil {
 				return domain.ErrConflict
 			}
-			if err = s.verifiedSAMLDomain(ctx, c); err != nil {
+			if err = s.verifiedConnectionDomain(ctx, c.EnterpriseID, c.Domain); err != nil {
 				return err
 			}
 			if err = validate(nextCert, nextKey); err != nil {
@@ -119,7 +119,7 @@ func (s *IdentityService) ChangeSAMLSigning(ctx context.Context, actor, id strin
 			if in.Action == "activate" && !in.TrustConfirmed {
 				return domain.ErrValidation
 			}
-			if err = s.verifiedSAMLDomain(ctx, c); err != nil {
+			if err = s.verifiedConnectionDomain(ctx, c.EnterpriseID, c.Domain); err != nil {
 				return err
 			}
 			alternate, err := s.saml.cipher.Open(purpose(r.ID), r.PrivateKey)
