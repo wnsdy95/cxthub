@@ -9,6 +9,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `GET /billing` says what the next payment charges (`next_payment_cents`)
+  when the server is certain of it: a configured plan whose prices PayPal
+  confirmed. Otherwise the field is left out.
 - Product analytics count more of the site: opening the sign-in card and
   from where, sign-in and sign-up failures by category, resending the
   verification e-mail, signing out, approving `cxt login` on
