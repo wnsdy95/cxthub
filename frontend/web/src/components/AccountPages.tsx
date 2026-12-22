@@ -11,6 +11,7 @@ import { ACCOUNT_PAGES, AccountShell } from './AccountShell';
 import { AppLink } from './AppLink';
 import { AvatarSpace } from './Avatar';
 import { BillingSettings } from './BillingSettings';
+import { Deletions } from './Deletions';
 import { Failure } from './Failure';
 import { Field, useFocusRefused } from './Form';
 import { AccountSettings } from './Settings';
@@ -27,8 +28,9 @@ export function AccountPage({ user, section, create = false }: { user: User; sec
           {directory && <AppLink className="ds-btn ds-btn-1" href={accountCreationPath(section)}>{t(section === 'organizations' ? 'organization.createTitle' : 'enterprise.create')}</AppLink>}</div>
         {section === 'account' && <p className="ds-soft">{t('accountUI.intro')}</p>}
         {section === 'billing' && <p className="ds-soft">{t('billing.intro')}</p>}
+        {section === 'deletions' && <p className="ds-soft">{t('deletions.lead')}</p>}
       </header>
-      {section === 'account' ? <AccountSettings user={user} /> : section === 'billing' ? <BillingSettings /> : create ? <CreateSpace section={section} /> : section === 'organizations' ? <OrganizationDirectory /> : <EnterpriseDirectory />}
+      {section === 'account' ? <AccountSettings user={user} /> : section === 'billing' ? <BillingSettings /> : section === 'deletions' ? <Deletions /> : create ? <CreateSpace section={section} /> : section === 'organizations' ? <OrganizationDirectory /> : <EnterpriseDirectory />}
     </main>
   </AccountShell>;
 }
@@ -36,7 +38,7 @@ export function AccountPage({ user, section, create = false }: { user: User; sec
 type Space = { id: string; name: string; slug: string; logo?: string; effective_role?: string };
 
 function SpaceDirectory({ section, spaces, loading, error, retry }: {
-  section: Exclude<AccountSection, 'account' | 'billing'>;
+  section: Exclude<AccountSection, 'account' | 'billing' | 'deletions'>;
   spaces: Space[];
   loading: boolean;
   error: Error | null;
@@ -69,7 +71,7 @@ function EnterpriseDirectory() {
   return <SpaceDirectory section="enterprises" spaces={query.data ?? []} loading={query.isPending} error={query.error} retry={() => void query.refetch()} />;
 }
 
-function SpaceForm({ section, onSubmit, busy, error }: { section: Exclude<AccountSection, 'account' | 'billing'>; onSubmit: (name: string, slug: string) => void; busy: boolean; error: Error | null }) {
+function SpaceForm({ section, onSubmit, busy, error }: { section: Exclude<AccountSection, 'account' | 'billing' | 'deletions'>; onSubmit: (name: string, slug: string) => void; busy: boolean; error: Error | null }) {
   const t = useT();
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
@@ -92,7 +94,7 @@ function SpaceForm({ section, onSubmit, busy, error }: { section: Exclude<Accoun
   </form>;
 }
 
-function CreateSpace({ section }: { section: Exclude<AccountSection, 'account' | 'billing'> }) {
+function CreateSpace({ section }: { section: Exclude<AccountSection, 'account' | 'billing' | 'deletions'> }) {
   return section === 'organizations' ? <CreateOrganization /> : <CreateEnterprise />;
 }
 

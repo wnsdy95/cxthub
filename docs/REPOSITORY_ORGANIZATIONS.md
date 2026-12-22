@@ -303,7 +303,9 @@ personal namespace makes that namespace owner the repository owner.
 
 Deleting a repository, organization or enterprise takes it out of everybody's
 reach at once and frees its name. An organization goes with its repositories,
-an enterprise with its organizations and theirs, as one deletion.
+an enterprise with its organizations and theirs, as one deletion. In the web app
+all of the following is under Settings > Deleted (`/settings/deletions`), where
+the e-mails about a deletion link to.
 
 - **Restoring.** Whoever could delete it sees it in `GET /api/v1/deletions` and
   can restore it as long as it is there (`POST /api/v1/deletions/{id}/restore`),

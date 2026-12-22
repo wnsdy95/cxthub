@@ -425,13 +425,19 @@ export const api = {
     call<Repository>('PATCH', `/repositories/${encodeURIComponent(repositoryId)}`, patch),
   transferRepository: (repositoryId: string, toUserId: string) =>
     call<Repository>('POST', `/repositories/${encodeURIComponent(repositoryId)}/transfer`, { to_user_id: toUserId }),
-  // Deleting is final; the server checks the typed name again and answers 204.
+  // The server checks the typed name again and answers 204. What is deleted waits under /deletions.
   deleteRepository: (repositoryId: string, confirm: string) =>
     call<null>('DELETE', `/repositories/${encodeURIComponent(repositoryId)}`, { confirm }),
   deleteOrganization: (organizationId: string, confirm: string) =>
     call<null>('DELETE', `/organizations/${encodeURIComponent(organizationId)}`, { confirm }),
   deleteEnterprise: (enterpriseId: string, confirm: string) =>
     call<null>('DELETE', `/enterprises/${encodeURIComponent(enterpriseId)}`, { confirm }),
+  listDeletions: () => call<{ deletions: import('./deletions').Deletion[] }>('GET', '/deletions'),
+  /** names: new names by the ID of what had one another took since; without: the accounts that do not come back. */
+  restoreDeletion: (id: string, names: Record<string, string>, without: string[]) =>
+    call<import('./deletions').DeletionRestored>('POST', `/deletions/${encodeURIComponent(id)}/restore`, { names, without }),
+  deleteForGood: (id: string, confirm: string) => call<null>('DELETE', `/deletions/${encodeURIComponent(id)}`, { confirm }),
+  releaseDeletionHolds: (id: string) => call<{ released: number }>('DELETE', `/deletions/${encodeURIComponent(id)}/legal-holds`),
   syncVisibility: (repositoryId: string) => call<Repository>('POST', `/repositories/${encodeURIComponent(repositoryId)}/sync-visibility`),
   listMembers: (repositoryId: string) => call<Membership[]>('GET', `/repositories/${encodeURIComponent(repositoryId)}/members`),
   listInvites: (repositoryId: string) => call<Invite[] | null>('GET', `/repositories/${encodeURIComponent(repositoryId)}/invites`),
