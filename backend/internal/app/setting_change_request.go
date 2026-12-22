@@ -133,8 +133,9 @@ func (s *IdentityService) RequestSettingChange(ctx context.Context, requester do
 		}
 		for _, recipient := range recipients {
 			email := domain.SettingChangeEmail{
-				RequestID: request.ID, RecipientID: recipient.ID, State: "queued", NextAttempt: request.CreatedAt,
-				Message: s.settingChangeMessage(requester, request, target, recipient.Email),
+				RequestID: request.ID, RecipientID: recipient.ID,
+				EmailDelivery: domain.EmailDelivery{State: "queued", NextAttempt: request.CreatedAt},
+				Message:       s.settingChangeMessage(requester, request, target, recipient.Email),
 			}
 			sent, err := queue.CountSettingChangeEmailsTo(ctx, recipient.ID, since)
 			if err != nil {
