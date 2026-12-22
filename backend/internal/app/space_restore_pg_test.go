@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -416,5 +417,64 @@ func TestPGRestoreWithoutPeople(t *testing.T) {
 	}
 	if got := f.one(`SELECT count(*)::text FROM deletions WHERE subject_id=$1 AND state='waiting'`, ep); got != "0" {
 		t.Errorf("%s deletions still wait", got)
+	}
+}
+
+// What was deleted before migration 0208 can be restored by who deleted it,
+// as its only owner, under the names the audit log kept.
+func TestPGRestoreOfWhatWasDeletedBeforeTheMigration(t *testing.T) {
+	migration, err := os.ReadFile("../../../schemas/db/migrations/0208_deletion_restore.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, before, found := strings.Cut(string(migration), "DO $before$")
+	if !found {
+		t.Fatal("the migration has no such block")
+	}
+	for _, kind := range []domain.SpaceKind{domain.SpaceRepository, domain.SpaceOrganization, domain.SpaceEnterprise} {
+		t.Run(string(kind), func(t *testing.T) {
+			f := newRestoreFixture(t)
+			org, owner := f.team.organization, f.team.owner.ID
+			repo, err := f.st.GetRepository(f.ctx, f.repo.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			subject := repo.ID
+			switch kind {
+			case domain.SpaceRepository:
+				err = f.s.DeleteRepository(f.ctx, owner, repo.ID, org.Slug+"/"+repo.Slug)
+			case domain.SpaceOrganization:
+				subject, err = org.ID, f.s.DeleteOrganization(f.ctx, owner, org.ID, org.Slug)
+			case domain.SpaceEnterprise:
+				subject = f.enterprise.ID
+				f.deleteEnterprise()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.pool.Exec(f.ctx, `DELETE FROM deletions WHERE subject_id=$1`, subject); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.pool.Exec(f.ctx, "DO $before$"+before); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.restore(subject, map[string]string{f.enterprise.ID: f.enterprise.Slug}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := f.st.GetRepository(f.ctx, repo.ID)
+			if err != nil || got.Slug != repo.Slug || got.OwnerUsername != org.Slug {
+				t.Errorf("the repository came back as %+v, %v", got, err)
+			}
+			if kind != domain.SpaceRepository {
+				if people := f.one(`SELECT string_agg(user_id||':'||role,',') FROM organization_memberships WHERE organization_id=$1`, org.ID); people != owner+":owner" {
+					t.Errorf("the organization's people: %s", people)
+				}
+			}
+			if kind == domain.SpaceEnterprise {
+				if linked := f.one(`SELECT enterprise_id FROM enterprise_organizations WHERE organization_id=$1`, org.ID); linked != f.enterprise.ID {
+					t.Errorf("the organization belongs to %s", linked)
+				}
+			}
+		})
 	}
 }
