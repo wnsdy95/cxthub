@@ -329,6 +329,8 @@ for (const width of [1280, 390]) {
 // Every control on the settings screens has an accessible name, and their text and control borders meet WCAG AA contrast.
 test('settings screens name every control and meet contrast', async ({ page }) => {
   const errors = capturePageErrors(page);
+  // A button that was disabled while its list loaded fades in; the scan is of the colors at rest.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await accountFixture(page, { populated: true });
   for (const [path, heading] of [
     ['/settings/account', 'Account settings'],
