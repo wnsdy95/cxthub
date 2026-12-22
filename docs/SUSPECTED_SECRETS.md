@@ -163,6 +163,32 @@ Counted without printing any string:
 | This repository's tracked text files, standing in for files an agent reads | 18.6 MB | 412 entropy runs, 98 assignments | 148 + 9 by shape; 0 once strings the repository tracks are left out |
 | Phase 0 on one computer (958 Claude Code session files, 3.3 GB), four repositories | 41 sessions | 757 distinct strings, 701 of them random-looking | 130 in 11 sessions, 125 of them random-looking |
 
+The last row was counted before names made of words were left out. The same
+computer after that, at the `standard` tier, on 2026-12-22; 12 runs gave the same
+counts for each repository:
+
+| Repository | Sessions | Found | Left | Assignments | Random-looking |
+|---|---:|---:|---:|---:|---:|
+| cxthub | 28 | 624 | 73, in 7 sessions | 2 | 71 |
+| cxthub-design-system | 4 | 135 | 6 | 3 | 3 |
+| a third repository | 9 | 183 | 0 | 0 | 0 |
+| a fourth | 0 | 0 | 0 | 0 | 0 |
+
+Random-looking strings went from 156 in the count that led to that filter to 74.
+On the same data the filter alone takes them from 190 to 77. The 71 in cxthub:
+
+| By shape | Strings | Sessions | | By source | Strings | Sessions |
+|---|---:|---:|---|---|---:|---:|
+| words between separators | 38 | 2 | | output of another tool | 40 | 3 |
+| unbroken | 25 | 6 | | output of a command | 21 | 6 |
+| other | 8 | 3 | | the person's prompt | 8 | 3 |
+| | | | | the agent's message | 1 | |
+| | | | | a file the agent wrote | 1 | |
+
+38 of the 74 are in two sessions. A guess, not checked: those may be the sessions
+that worked on this feature. No filter was added for them. The count took 2.6 s
+the first time in cxthub and then 0.6 s, and 0.25 to 0.5 s in the others.
+
 Asking about every `strict` hit would mean about twenty questions per
 megabyte of conversation. With the filters, an ordinary session is expected to
 give none or a few. One session is not enough to say so; see
