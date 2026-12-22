@@ -425,6 +425,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rest with the database's text index. A search no longer takes the one place
   that uploads and conversation reads share. Two people reading conversations
   at once wait for each other instead of one being refused after a second.
+- Search lists the commits that only uploaded sessions name, not GitHub, newest
+  first. With more than twenty of them the newest could be missing.
 - The first search after a server started read the whole table of where
   conversation texts are, with the rows of every earlier version of each
   conversation: over a minute on the hosted server. It now looks up where the
