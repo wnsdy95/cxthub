@@ -159,6 +159,9 @@ func openRuntime(ctx context.Context, addr, dataDir string, requirePostgres, que
 		}
 		return r, nil
 	}
+	if execution == nil {
+		app.ExtendBulkWait()
+	}
 	r.Context = app.NewService(st, st, st)
 	if err = r.Context.ConfigureConversationRootPublication(rootPublication); err != nil {
 		return nil, err

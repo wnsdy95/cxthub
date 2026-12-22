@@ -260,8 +260,36 @@ Heavy reads and uploads share one process-level admission gate with two
 classes, interactive and bulk (`app.AcquireResources`). The gate admits a
 bounded number of operations and queues a bounded number of callers. A caller
 that is not admitted in time gets `resource_overloaded` (HTTP 503 with a
-`Retry-After` header) instead of waiting without bound. The session search, the read of summaries along a
-branch and the read of a session's content enter as bulk reads.
+`Retry-After` header) instead of waiting without bound. The read of summaries along a
+branch and the read of a session's content enter as bulk reads. One bulk
+operation runs at a time; in the API process a second waits for it up to ten
+seconds, and those past the first two up to one.
+
+## Session search
+
+A search of the Sessions tab is an interactive read. So that it reads little,
+the process keeps three things in memory, each within a fixed size:
+
+- The sessions of the repositories searched last, as their uploader and as
+  everyone else may read them, under the repository's revision. Every write
+  that changes a session, or takes something of it back, moves the revision in
+  its own transaction, so the next search reads the sessions that changed
+  before it answers. The list of the Sessions tab fills this for the first
+  search.
+- The texts of the newest conversations, by the hash of the index block that
+  holds them. The first search of a repository has them read in the background
+  for the next ones.
+- Who spoke and when, for the messages found before.
+
+A search goes through the conversations from the newest and stops when its page
+of hits is full. What is not in memory is asked of the text index of the
+database. Only then are the hits themselves read, and only those of documents the
+repository still holds.
+
+The search needs to read the tables of the read index. A database account that
+may not (one that was given rights table by table) searches as before, reading
+each conversation, and the server's log says so once. The log also has a line
+for each search with how long it took and never what was searched for.
 
 ## Web
 

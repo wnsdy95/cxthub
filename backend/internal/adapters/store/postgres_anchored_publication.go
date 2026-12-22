@@ -71,7 +71,11 @@ func (s *PostgresStore) ListAnchoredPublications(ctx context.Context, repo domai
 	if err := validateHash(repo); err != nil {
 		return nil, err
 	}
-	rows, err := s.db(ctx).Query(ctx, `SELECT provider, session_id, body FROM anchored_session_publications WHERE repo_id=$1 ORDER BY provider, session_id`, repo)
+	return s.anchoredPublications(ctx, `SELECT provider, session_id, body FROM anchored_session_publications WHERE repo_id=$1 ORDER BY provider, session_id`, repo)
+}
+
+func (s *PostgresStore) anchoredPublications(ctx context.Context, query string, arguments ...any) ([]domain.AnchoredPublication, error) {
+	rows, err := s.db(ctx).Query(ctx, query, arguments...)
 	if err != nil {
 		return nil, err
 	}

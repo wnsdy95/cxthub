@@ -124,7 +124,7 @@ func (s *PostgresStore) SearchDocEvents(ctx context.Context, repo, hash domain.C
 			return out, nil
 		}
 	}
-	pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q) + "%"
+	pattern := likePattern(q)
 	rows, err := s.db(ctx).Query(ctx, `SELECT e.ordinal,e.event_hash,e.seq,e.role,t.search_text FROM doc_read_event_locations_current e
 	JOIN doc_search_events_v2 t ON t.hash=e.event_hash
 	JOIN repo_blobs rb ON rb.hash=e.doc_hash AND rb.kind='doc' AND rb.repo_id=$1
@@ -142,6 +142,11 @@ func (s *PostgresStore) SearchDocEvents(ctx context.Context, repo, hash domain.C
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// likePattern is the LIKE pattern, with \ as its escape, of a text that holds q.
+func likePattern(q string) string {
+	return "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q) + "%"
 }
 
 // BackfillReadIndexes indexes every held document that has no read index
@@ -232,7 +237,7 @@ func (s *PostgresStore) MatchingDocHashes(ctx context.Context, repo domain.Conte
 	if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '`+matchingDocTimeout+`'`); err != nil {
 		return nil, err
 	}
-	pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q) + "%"
+	pattern := likePattern(q)
 	rows, err := tx.Query(ctx, `WITH matching AS MATERIALIZED (SELECT hash FROM doc_search_events_v2 WHERE search_lower LIKE $2 ESCAPE '\')
 	SELECT DISTINCT e.doc_hash FROM matching m JOIN doc_read_event_locations_current e ON e.event_hash=m.hash JOIN repo_blobs rb ON rb.hash=e.doc_hash AND rb.kind='doc' AND rb.repo_id=$1
 	UNION SELECT rb.hash FROM repo_blobs rb LEFT JOIN doc_read_index_current i ON i.hash=rb.hash WHERE rb.repo_id=$1 AND rb.kind='doc' AND i.hash IS NULL`, string(repo), pattern)

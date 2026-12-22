@@ -194,16 +194,15 @@ func searchFindsWhatTheReaderMayRead(t *testing.T, sizes []int) {
 			}
 		}
 	}
-	// One search at a time for each person.
+	// One search at a time for each person: the next one waits for it.
 	actor, _ := inbound.RepositoryActor(alice)
-	anchoredSearchesRunning.Store(actor, struct{}{})
-	_, err = service.SearchAnchored(alice, repo, "parser")
-	anchoredSearchesRunning.Delete(actor)
-	if !errors.Is(err, domain.ErrSearchBusy) {
-		t.Fatalf("a second search at once: %v", err)
+	leave, err := service.searchTurns.enter(alice, actor)
+	if err != nil {
+		t.Fatal(err)
 	}
+	time.AfterFunc(20*time.Millisecond, leave)
 	if _, err := service.SearchAnchored(alice, repo, "parser"); err != nil {
-		t.Fatalf("a search after the first ended: %v", err)
+		t.Fatalf("a search while another ran: %v", err)
 	}
 }
 

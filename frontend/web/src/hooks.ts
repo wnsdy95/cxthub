@@ -443,17 +443,18 @@ export function useAnchoredSearch(repoId: string | null, query: string) {
   return useQuery({
     queryKey: ['anchored-search', repoId, asked],
     queryFn: async ({ signal }) => {
-      try {
-        const found = await api.anchoredSearch(repoId as string, asked, signal);
-        track('search_performed', { result: 'success', has_results: (found.hits?.length ?? 0) > 0 });
-        return found;
-      } catch (error) {
-        if (!signal.aborted) track('search_performed', { result: 'failure', has_results: false, error_category: errorCategory(error) });
-        throw error;
-      }
+      const found = await api.anchoredSearch(repoId as string, asked, signal);
+      track('search_performed', { result: 'success', has_results: (found.hits?.length ?? 0) > 0 });
+      return found;
     },
     enabled: Boolean(repoId) && asked.length >= 2,
-    retry: false,
+    // A server that is busy for a moment is asked again; what is counted is the search, not each time it is asked.
+    ...documentReadRetry,
+    retry: (failures: number, error: Error) => {
+      const again = documentReadRetry.retry(failures, error);
+      if (!again) track('search_performed', { result: 'failure', has_results: false, error_category: errorCategory(error) });
+      return again;
+    },
   });
 }
 /** The recorded agent calls that name a session as sender or receiver. */

@@ -455,6 +455,9 @@ func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 		if err != nil {
 			return nil, err
 		}
+		if err := s.seedAnchoredSearch(bound, repo, sessions, publications); err != nil {
+			return nil, err
+		}
 		stored := make(map[anchoredKey][]domain.AnchoredPublishedRange, len(publications))
 		for _, publication := range publications {
 			stored[anchoredKey{publication.Provider, publication.SessionID}] = publication.Ranges

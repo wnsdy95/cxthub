@@ -72,8 +72,14 @@ func (s *PostgresStore) ListRepositoryAnchoredSessions(ctx context.Context, repo
 	if err := validateHash(repo); err != nil {
 		return nil, err
 	}
-	rows, err := s.db(ctx).Query(ctx, `SELECT `+anchoredSessionColumns+`
+	return s.repositoryAnchoredSessions(ctx, repo, `SELECT `+anchoredSessionColumns+`
  FROM anchored_sessions WHERE repo_id=$1 ORDER BY provider, session_id`, repo)
+}
+
+// repositoryAnchoredSessions reads the reports of one repository a query
+// gives, and leaves out the rows this server does not accept.
+func (s *PostgresStore) repositoryAnchoredSessions(ctx context.Context, repo domain.ContentHash, query string, arguments ...any) ([]domain.AnchoredSession, error) {
+	rows, err := s.db(ctx).Query(ctx, query, arguments...)
 	if err != nil {
 		return nil, err
 	}

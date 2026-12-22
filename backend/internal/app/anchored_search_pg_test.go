@@ -8,15 +8,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/store"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
 
-// The search reads conversations through the document reads the server
-// already has, each in a read of its own, after the repository transaction
-// that decided what the reader may read. A conversation whose document is
-// not prepared yet is left out and the answer says that more may be found.
-// The pool of this fixture holds two connections.
-func TestPGSearchReadsWhatTheReaderMayRead(t *testing.T) {
+// pgSearchFixture is a private repository with an owner and two members,
+// whose remote holds one commit on two branches.
+type pgSearchFixture struct {
+	service       *Service
+	storage       *store.PostgresStore
+	repo          domain.ContentHash
+	users         map[string]string
+	provider      *remoteGitTestProvider
+	worker        *RemoteGitSync
+	clock         time.Time
+	pushed, local string
+}
+
+func newPGSearchFixture(t *testing.T) *pgSearchFixture {
+	t.Helper()
 	service, storage, repo := remoteGitPG(t)
 	ctx := systemTestContext()
 	suffix := domain.NewID("")[:10]
@@ -55,11 +65,22 @@ func TestPGSearchReadsWhatTheReaderMayRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clock := remoteGitTestTime(100000)
-	worker.now = func() time.Time { return clock }
+	fixture := &pgSearchFixture{service: service, storage: storage, repo: repo, users: users, provider: provider, worker: worker, clock: remoteGitTestTime(100000), pushed: pushed, local: local}
+	worker.now = func() time.Time { return fixture.clock }
 	if err := worker.SyncRemoteGit(context.Background(), repo); err != nil {
 		t.Fatal(err)
 	}
+	return fixture
+}
+
+// The search reads the conversations after the repository transaction that
+// decided what the reader may read. A conversation whose document cannot be
+// read yet is left out and the answer says that more may be found. The pool
+// of this fixture holds two connections.
+func TestPGSearchReadsWhatTheReaderMayRead(t *testing.T) {
+	fixture := newPGSearchFixture(t)
+	service, storage, repo, users, pushed, local := fixture.service, fixture.storage, fixture.repo, fixture.users, fixture.pushed, fixture.local
+	ctx := systemTestContext()
 
 	doc := domain.SessionDoc{CIR: domain.CIRDocument{}}
 	doc.CIR.Envelope.CIRVersion, doc.CIR.Envelope.SourceProvider = "1", "claude"

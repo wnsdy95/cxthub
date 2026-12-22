@@ -27,8 +27,9 @@ const resourceWaitLimit = time.Second
 // queue. Concurrency and queue capacity are unchanged; long bulk waiters may
 // hold at most a quarter of the queue (at least one), because production
 // shares one queue across classes and viewer reads must keep their room.
-// It applies only where configured (the API process, which serves pushes and
-// viewers); other roles and unconfigured gates keep resourceWaitLimit.
+// It applies only in the API process, which serves pushes and viewers: by its
+// execution budget, or without one by ExtendBulkWait. Other roles keep
+// resourceWaitLimit.
 const ResourceBulkWaitLimit = 10 * time.Second
 
 type resourcePermitKey struct{}
@@ -144,7 +145,8 @@ func (gate *resourceAdmission) acquireWithWait(ctx context.Context, class Resour
 	}
 	waiter := &resourceWaiter{ready: make(chan struct{})}
 	gate.mu.Lock()
-	if gate.configuration != configuration || (configuration != nil && configuration.restoring) || (governor == nil && gate.resourceQueueFull(class)) || gate.bulkQueueShareFull(class) {
+	overflow := gate.bulkQueueShareFull(class)
+	if gate.configuration != configuration || (configuration != nil && configuration.restoring) || (governor == nil && gate.resourceQueueFull(class)) || (overflow && !gate.limits.BulkOverflowWaits) {
 		gate.mu.Unlock()
 		return ctx, nil, domain.ErrResourceOverloaded
 	}
@@ -169,6 +171,9 @@ func (gate *resourceAdmission) acquireWithWait(ctx context.Context, class Resour
 		duration := gate.waitLimit(class)
 		if governor != nil {
 			duration = time.Until(started.Add(gate.waitLimit(class)))
+		}
+		if overflow {
+			duration = min(duration, gate.wait)
 		}
 		timer := time.NewTimer(duration)
 		defer timer.Stop()
