@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { SPLIT_DEFAULT, clampSplit, splitAfterKey, splitFromStored, splitLimits } from '../src/panes';
+import { SPLIT_DEFAULT, clampShare, clampSplit, onPixel, splitAfterKey, splitFromStored, splitLimits } from '../src/panes';
 
 const width = 1180;
 const { min, max } = splitLimits(width);
@@ -21,3 +21,9 @@ for (const small of [0, 300, 700]) { const limits = splitLimits(small); assert.o
 assert.equal(splitFromStored('38'), 38);
 for (const bad of [null, '', ' ', 'abc', '-1', '101', 'NaN']) assert.equal(splitFromStored(bad), SPLIT_DEFAULT, String(bad));
 console.log('panes: the divider stays inside its limits and follows the keys');
+
+// The pointer moves the line by whole pixels, the reader is told whole percent, and neither leaves the limits.
+assert.equal(clampShare(50.4, width), 50.4);
+assert.equal(clampShare(-5, width), min);
+assert.ok(Math.abs((onPixel(47.123, 1373) / 100) * 1373 - Math.round((47.123 / 100) * 1373)) < 1e-9, 'on a whole pixel');
+assert.equal(onPixel(47, 0), 47, 'before the width is known');

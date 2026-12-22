@@ -133,6 +133,7 @@
   --ref-time-160:                160ms;
   --ref-time-240:                240ms;
   --ref-time-600:                600ms;
+  --ref-time-800:                800ms;  /* long enough to reach a scrollbar before it hides */
   --ref-curve-1:                 cubic-bezier(0.2, 0, 0, 1);
   --ref-curve-2:                 cubic-bezier(0.4, 0, 0.2, 1);
 
@@ -365,6 +366,9 @@
   --duration-slow:               var(--ref-time-240);  /* a drawer or a sheet */
   --duration-reveal:             var(--ref-time-600);  /* the landing page's one drawing-in, once */
   --duration-stagger:            var(--ref-time-80);  /* between the parts of that reveal */
+  /* Waits are no motion: they stay as they are under prefers-reduced-motion. */
+  --delay-intent:                var(--ref-time-100);  /* a pointer that only passes over starts nothing */
+  --delay-linger:                var(--ref-time-800);  /* what shows by itself stays this long after its reason is gone */
   --easing-out:                  var(--ref-curve-1);
   --easing-in-out:               var(--ref-curve-2);
 
@@ -441,8 +445,22 @@
   --entry-card-width:            var(--layout-width-3);  /* sign in, approve a device, allow an agent */
   --toast-width:                 var(--layout-width-3);
 
-  /* ---- Divider, stepper and meter ---- */
-  --divider-grab-width:          var(--space-3);
+  /* ---- Scrollbar and divider: one piece. The list's thumb becomes the divider's handle ---- */
+  --scrollbar-width:             var(--space-1);
+  --scrollbar-length:            var(--space-8);  /* the same however long the content is */
+  --scrollbar-inset:             var(--space-half);  /* from the area's edge, and from the ends of its way */
+  --scrollbar-grab-width:        var(--space-3);  /* what the pointer can take hold of, from the area's edge inward */
+  --scrollbar-halo-width:        var(--border-width-hairline);  /* keeps it apart from text and from a selected row */
+  --scrollbar-color:             var(--color-ink);
+  --scrollbar-halo-color:        var(--color-paper);
+  --scrollbar-hide-delay:        var(--delay-linger);
+  --divider-grab-width:          var(--layout-target-min);  /* lies over the line and takes no room */
+  --divider-handle-width:        var(--size-mark-small);
+  --divider-handle-length:       var(--space-9);
+  --divider-halo-width:          var(--border-width-strong);
+  --divider-show-delay:          var(--delay-intent);
+
+  /* ---- Stepper and meter ---- */
   --stepper-height:              var(--layout-row-min-height);
   --meter-height:                var(--size-icon);
 }

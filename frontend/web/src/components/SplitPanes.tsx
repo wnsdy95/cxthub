@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { clampSplit, SPLIT_DEFAULT, splitAfterKey, splitLimits } from '../panes';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { startDivider } from '../divider';
+import { clampShare, clampSplit, onPixel, SPLIT_DEFAULT, splitAfterKey, splitLimits } from '../panes';
 import { useUiStore } from '../store';
 import { useT } from '../i18n';
 
@@ -19,6 +20,9 @@ export function SplitPanes({ list, detail, detailKey, open, label }: {
   const panes = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(0);
+  const line = useRef<HTMLDivElement>(null);
+  const listPane = useRef<HTMLDivElement>(null);
+  const id = useId();
   const [dragged, setDragged] = useState<number>();
   useLayoutEffect(() => {
     const node = panes.current;
@@ -39,30 +43,38 @@ export function SplitPanes({ list, detail, detailKey, open, label }: {
   }, [detailKey, open]);
   const { min, max } = splitLimits(width);
   const now = clampSplit(dragged ?? split, width);
-  const place = (x: number) => clampSplit(((x - (panes.current?.getBoundingClientRect().left ?? 0)) / width) * 100, width);
+  const latest = useRef({ width, dragged, setSplit });
+  useLayoutEffect(() => { latest.current = { width, dragged, setSplit }; });
+  useEffect(() => {
+    if (!line.current || !listPane.current || !pane.current) return;
+    return startDivider({
+      line: line.current, list: listPane.current, detail: pane.current,
+      drag: (left) => {
+        const { width: all } = latest.current;
+        const share = clampShare(((left - (panes.current?.getBoundingClientRect().left ?? 0)) / all) * 100, all);
+        latest.current.dragged = share;
+        setDragged(share);
+      },
+      drop: () => {
+        if (latest.current.dragged !== undefined) latest.current.setSplit(latest.current.dragged);
+        latest.current.dragged = undefined;
+        setDragged(undefined);
+      },
+      reset: () => latest.current.setSplit(SPLIT_DEFAULT),
+    });
+  }, []);
   return (
-    <div className="app-panes" ref={panes} data-open={open} style={{ '--split': dragged ?? split } as CSSProperties}>
-      <div className="app-pane app-pane-list">{list}</div>
-      <div className={`app-split${dragged === undefined ? '' : ' is-dragging'}`} role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t('anchored.divider')}
+    <div className="app-panes" ref={panes} data-open={open} style={{ '--split': onPixel(dragged ?? split, width) } as CSSProperties}>
+      <div id={`${id}list`} className="app-pane app-pane-list" ref={listPane}>{list}</div>
+      <div className="app-split" ref={line} role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t('anchored.divider')} aria-controls={`${id}list ${id}detail`}
         aria-valuemin={min} aria-valuemax={max} aria-valuenow={now}
         onKeyDown={event => {
           const next = splitAfterKey(event.key, event.shiftKey, now, width);
           if (next === undefined) return;
           event.preventDefault();
           setSplit(next);
-        }}
-        onDoubleClick={() => setSplit(SPLIT_DEFAULT)}
-        onPointerDown={event => {
-          if (event.button !== 0) return;
-          event.preventDefault();
-          event.currentTarget.focus();
-          event.currentTarget.setPointerCapture(event.pointerId);
-          setDragged(now);
-        }}
-        onPointerMove={event => { if (dragged !== undefined) setDragged(place(event.clientX)); }}
-        onPointerUp={() => { if (dragged !== undefined) setSplit(clampSplit(dragged, width)); setDragged(undefined); }}
-        onPointerCancel={() => setDragged(undefined)} />
-      <section className="app-pane app-pane-detail" ref={pane} aria-label={label}>{detail}</section>
+        }} />
+      <section id={`${id}detail`} className="app-pane app-pane-detail" ref={pane} aria-label={label}>{detail}</section>
     </div>
   );
 }

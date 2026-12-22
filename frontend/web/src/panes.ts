@@ -13,9 +13,20 @@ export function splitLimits(width: number): { min: number; max: number } {
   return { min, max: Math.max(min, Math.floor(((width - PANE_MIN) / width) * 100)) };
 }
 
-export function clampSplit(split: number, width: number): number {
+/** The share inside the limits, as exact as the pointer that asked for it. */
+export function clampShare(split: number, width: number): number {
   const { min, max } = splitLimits(width);
-  return Math.round(Math.min(max, Math.max(min, split)));
+  return Math.min(max, Math.max(min, split));
+}
+
+/** In whole percent, as the divider tells it. */
+export function clampSplit(split: number, width: number): number {
+  return Math.round(clampShare(split, width));
+}
+
+/** The share that puts the line on a whole pixel, so that the line and its handle stay sharp. */
+export function onPixel(split: number, width: number): number {
+  return width > 0 ? (Math.round((clampShare(split, width) / 100) * width) / width) * 100 : split;
 }
 
 /** Where a key moves the divider, or undefined for a key that does not. */
