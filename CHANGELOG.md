@@ -85,6 +85,18 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   "Complete".
 - A command that needs the server, run in a folder that is not connected to
   one, says to run `cxt setup <url>` instead of `unsupported protocol scheme`.
+- Search in the Sessions tab of a large repository took seconds, and while it
+  ran, opening a conversation or an upload could be refused as busy (503). The
+  server now keeps the sessions and the newest conversation texts it searched
+  in memory, within fixed sizes, reads only what changed since, and finds the
+  rest with the database's text index. A search no longer takes the one place
+  that uploads and conversation reads share. Two people reading conversations
+  at once wait for each other instead of one being refused after a second.
+- Two visitors who were not signed in and searched at the same time counted as
+  one person, and the second was refused (429). A person's second search now
+  waits for the first instead of being refused at once, and visitors share
+  four searches at a time. The search box asks again when the server says it
+  is busy for a moment.
 - The GitHub connections page shows a repository added in the installation's
   settings on GitHub also when GitHub opened in a background tab or in a window
   side by side. The page now also reads the connections again when its window

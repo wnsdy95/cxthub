@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -35,6 +37,20 @@ type Service struct {
 	// sync changes whether it is public (billing on). Configured before
 	// serving; nil where billing is off.
 	repositoryStorage RepositoryStoragePolicy
+	// searchDirectories keeps the reports of the repositories searched last
+	// as a search reads them.
+	searchDirectories anchoredSearchDirectories
+	// searchTexts and searchMarks keep what the searches last read of the
+	// conversations, and searchWarming is held while more of them is read
+	// for the searches to come.
+	searchTexts   conversationTexts
+	searchMarks   conversationMarks
+	searchWarming sync.Mutex
+	// searchKept and searchUnkept say, once a search asked, whether this
+	// server may read what keeping them takes (anchoredSearchStore).
+	searchKept, searchUnkept atomic.Bool
+	// searchTurns has one person's searches run one after another.
+	searchTurns anchoredSearchTurns
 }
 
 // SetRepositoryStoragePolicy has a repository whose visibility the GitHub

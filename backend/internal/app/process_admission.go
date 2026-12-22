@@ -15,6 +15,22 @@ type ProcessAdmissionLimits struct {
 	// bulk requests outlast one in-flight bulk request (see
 	// ResourceBulkWaitLimit). Zero keeps the ordinary wait.
 	BulkWait time.Duration
+	// BulkOverflowWaits lets the bulk requests past the share of the queue
+	// that may wait so long wait the ordinary time; without it they are
+	// refused at once.
+	BulkOverflowWaits bool
+}
+
+// ExtendBulkWait gives the bulk requests of a process without an execution
+// budget the longer wait too. The API process calls it at start: it serves
+// people reading sessions, and two such reads at once are ordinary.
+func ExtendBulkWait() {
+	gate := processResources
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+	if gate.configuration == nil {
+		gate.limits.BulkWait, gate.limits.BulkOverflowWaits = ResourceBulkWaitLimit, true
+	}
 }
 
 type processAdmissionConfiguration struct {

@@ -93,6 +93,11 @@ func (s *Server) searchAnchored(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusServiceUnavailable, "anchored_sessions_unavailable", "anchored session service unavailable")
 		return
 	}
+	r, cancel, ok := s.resourceRequestDeadline(w, r)
+	if !ok {
+		return
+	}
+	defer cancel()
 	result, err := service.SearchAnchored(r.Context(), s.repoID(r), r.URL.Query().Get("q"))
 	s.respond(w, result, err)
 }

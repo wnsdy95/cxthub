@@ -3519,6 +3519,11 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { description: A query shorter than 2 or longer than 256 characters }
+        '429':
+          description: >-
+            `search_busy`: the searches of one person run one after another, and this one waited 3 seconds for the
+            earlier ones, or more than four were waiting already. Readers who are not signed in share four at a time.
+        '503': { description: '`resource_overloaded`: the server is busy; try again after the `Retry-After` header' }
   /repos/{repoID}/anchored-memory:
     parameters:
       - $ref: '#/components/parameters/repoID'

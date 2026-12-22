@@ -1,0 +1,328 @@
+package app
+
+import (
+	"container/list"
+	"context"
+	"errors"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/wnsdy95/cxthub/backend/internal/domain"
+	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
+)
+
+const (
+	// conversationTextBytes bounds what the block texts kept take together,
+	// and conversationSearchBytes what one search keeps of them: two large
+	// repositories are searched in turn without dropping each other's.
+	conversationTextBytes   = 40 << 20
+	conversationSearchBytes = 20 << 20
+	// conversationBlocksAtOnce is how many blocks one statement reads.
+	conversationBlocksAtOnce = 16
+	// conversationBlocksPerSearch is how many blocks that are not kept a
+	// search reads itself, and conversationReadFirst how much text it goes
+	// through, before it asks the text index for the rest: the newest
+	// conversations are likely to answer it, and a new one is read here.
+	conversationBlocksPerSearch = 32
+	conversationReadFirst       = 2 << 20
+	// conversationReadAhead is how far past the block it needs a statement
+	// looks for others that are not kept.
+	conversationReadAhead = 64
+	// conversationWarmLimit is how long the blocks after those are read for
+	// the searches to come.
+	conversationWarmLimit = time.Minute
+	// conversationMarksKept bounds the events whose speaker and time are kept.
+	conversationMarksKept = 20000
+	// conversationMarkReads is how many documents one search opens at once to
+	// learn who spoke and when.
+	conversationMarkReads = 4
+)
+
+// conversationText is the texts of one block one after another, in lower
+// case: text i belongs to the event at ordinals[i] and ends at ends[i]. It is
+// never changed once it is made.
+type conversationText struct {
+	hash     string
+	text     string
+	ordinals []int32
+	ends     []int32
+}
+
+func newConversationText(block domain.ConversationBlockText) *conversationText {
+	made := &conversationText{hash: block.Hash, ordinals: make([]int32, len(block.Events)), ends: make([]int32, len(block.Events))}
+	size := 0
+	for _, event := range block.Events {
+		size += len(event.Text)
+	}
+	var text strings.Builder
+	text.Grow(size)
+	for index, event := range block.Events {
+		text.WriteString(event.Text)
+		made.ordinals[index], made.ends[index] = int32(event.Ordinal), int32(text.Len())
+	}
+	made.text = text.String()
+	return made
+}
+
+func (t *conversationText) size() int { return 256 + len(t.text) + 8*len(t.ends) }
+
+// matches lists the events of the block that hold the query, in their order.
+func (t *conversationText) matches(query string) []int {
+	var found []int
+	for from := 0; from < len(t.text); {
+		at := strings.Index(t.text[from:], query)
+		if at < 0 {
+			break
+		}
+		at += from
+		event := sort.Search(len(t.ends), func(index int) bool { return int(t.ends[index]) > at })
+		if end := int(t.ends[event]); at+len(query) <= end {
+			found = append(found, int(t.ordinals[event]))
+			from = end
+		} else {
+			// The end of one text and the beginning of the next.
+			from = at + 1
+		}
+	}
+	return found
+}
+
+// conversationTexts keeps the texts of the blocks searched last. A block's
+// hash names its content, so what is kept never goes out of date; whether a
+// repository holds a block is asked of the repository. The zero value is
+// ready for use.
+type conversationTexts struct {
+	mu      sync.Mutex
+	entries map[string]*list.Element
+	recent  list.List // of *conversationText, the one of most use first
+	size    int
+}
+
+func (c *conversationTexts) get(block string) *conversationText {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if element, kept := c.entries[block]; kept {
+		return element.Value.(*conversationText)
+	}
+	return nil
+}
+
+// keep puts the blocks a search went through, newest conversation first,
+// before all others: what does not fit then is what other searches used
+// before, and after that the oldest conversations of this one. A search that
+// goes through more than fits so never drops the newest.
+func (c *conversationTexts) keep(used []*conversationText) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = map[string]*list.Element{}
+	}
+	for index := len(used) - 1; index >= 0; index-- {
+		if element, kept := c.entries[used[index].hash]; kept {
+			c.recent.MoveToFront(element)
+			continue
+		}
+		c.entries[used[index].hash] = c.recent.PushFront(used[index])
+		c.size += used[index].size()
+	}
+	for c.size > conversationTextBytes {
+		dropped := c.recent.Remove(c.recent.Back()).(*conversationText)
+		delete(c.entries, dropped.hash)
+		c.size -= dropped.size()
+	}
+}
+
+// conversationMark is what an event itself says about its speaker, and when
+// it was recorded.
+type conversationMark struct {
+	agent  bool
+	author string
+	at     *time.Time
+}
+
+// conversationMarks keeps the marks of the events found last, by the hash of
+// the event. The zero value is ready for use.
+type conversationMarks struct {
+	mu      sync.Mutex
+	entries map[domain.ContentHash]conversationMark
+}
+
+func (c *conversationMarks) get(event domain.ContentHash) (conversationMark, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	mark, kept := c.entries[event]
+	return mark, kept
+}
+
+func (c *conversationMarks) put(event domain.ContentHash, mark conversationMark) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil || len(c.entries) >= conversationMarksKept {
+		c.entries = map[domain.ContentHash]conversationMark{}
+	}
+	c.entries[event] = mark
+}
+
+// conversationSearch finds one query in conversations that are read from the
+// newest to the oldest. The texts kept are searched in memory; of the others,
+// the first few are read, and the text index answers for the rest.
+type conversationSearch struct {
+	service *Service
+	store   outbound.ConversationTextStore
+	query   string
+	// ahead lists the blocks of the conversations in the order they are
+	// searched, so that those not kept are read several at a time.
+	ahead []string
+	next  int
+	texts map[string]*conversationText
+	used  []*conversationText
+	bytes int
+	reads int
+	// indexed holds the answer of the text index once it was asked, and
+	// broad says that the query matches too much for it.
+	indexed map[string][]int
+	broad   bool
+}
+
+// matches lists the events of a block that hold the query.
+func (c *conversationSearch) matches(ctx context.Context, block string) ([]int, error) {
+	for c.next < len(c.ahead) && c.ahead[c.next] != block {
+		c.next++
+	}
+	if c.indexed != nil {
+		return c.indexed[block], nil
+	}
+	text := c.kept(block)
+	if text == nil && !c.broad && (c.reads >= conversationBlocksPerSearch || c.bytes >= conversationReadFirst) {
+		found, err := c.store.MatchConversationBlocks(ctx, c.query)
+		if err != nil && !errors.Is(err, domain.ErrSearchTooBroad) {
+			return nil, err
+		}
+		if err == nil {
+			c.indexed = map[string][]int{}
+			for _, match := range found {
+				c.indexed[match.Block] = append(c.indexed[match.Block], match.Ordinal)
+			}
+			for _, ordinals := range c.indexed {
+				sort.Ints(ordinals)
+			}
+			return c.indexed[block], nil
+		}
+		c.broad = true
+	}
+	if text == nil {
+		if err := c.read(ctx); err != nil {
+			return nil, err
+		}
+		if text = c.texts[block]; text == nil {
+			// The document was indexed again since its blocks were listed.
+			return nil, domain.ErrNotFound
+		}
+	}
+	return text.matches(c.query), nil
+}
+
+// ready reports whether the block is searched without asking the store.
+func (c *conversationSearch) ready(block string) bool {
+	return c.indexed != nil || c.kept(block) != nil
+}
+
+func (c *conversationSearch) kept(block string) *conversationText {
+	if text := c.texts[block]; text != nil {
+		return text
+	}
+	text := c.service.searchTexts.get(block)
+	if text != nil {
+		c.hold(text)
+	}
+	return text
+}
+
+func (c *conversationSearch) hold(text *conversationText) {
+	if c.texts == nil {
+		c.texts = map[string]*conversationText{}
+	}
+	c.texts[text.hash] = text
+	if c.bytes < conversationSearchBytes {
+		c.used = append(c.used, text)
+		c.bytes += text.size()
+	}
+}
+
+// read reads the next blocks that are not kept, from the one asked for on.
+func (c *conversationSearch) read(ctx context.Context) error {
+	var missing []string
+	asked := map[string]struct{}{}
+	for _, block := range c.ahead[c.next:min(len(c.ahead), c.next+conversationReadAhead)] {
+		if len(missing) == conversationBlocksAtOnce {
+			break
+		}
+		if _, twice := asked[block]; twice || c.texts[block] != nil || c.service.searchTexts.get(block) != nil {
+			continue
+		}
+		asked[block] = struct{}{}
+		missing = append(missing, block)
+	}
+	if c.bytes >= conversationSearchBytes {
+		// Past what a search keeps, only the blocks read last are held.
+		clear(c.texts)
+	}
+	c.reads += len(missing)
+	read, err := c.store.ReadConversationBlocks(ctx, missing)
+	if err != nil {
+		return err
+	}
+	made := make(map[string]*conversationText, len(read))
+	for _, block := range read {
+		made[block.Hash] = newConversationText(block)
+	}
+	// Held in the order of the conversations, not of the answer.
+	for _, block := range missing {
+		if text := made[block]; text != nil {
+			c.hold(text)
+		}
+	}
+	return nil
+}
+
+// finish keeps what the search went through for the next one, and has the
+// conversations after it read as well when there is room for them.
+func (c *conversationSearch) finish() {
+	c.service.searchTexts.keep(c.used)
+	if c.reads > 0 && c.bytes < conversationSearchBytes {
+		c.service.warmConversations(c.store, c.ahead)
+	}
+}
+
+// warmConversations reads the blocks not kept yet, the newest conversations
+// first and as many as fit, so that the next search finds them in memory. One
+// runs at a time, and it takes a fifth of the time for itself, so that it
+// does not hold up what people wait for.
+func (s *Service) warmConversations(store outbound.ConversationTextStore, blocks []string) {
+	if !s.searchWarming.TryLock() {
+		return
+	}
+	go func() {
+		defer s.searchWarming.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), conversationWarmLimit)
+		defer cancel()
+		search := &conversationSearch{service: s, store: store, ahead: blocks}
+		defer func() { s.searchTexts.keep(search.used) }()
+		for ; search.next < len(blocks) && search.bytes < conversationSearchBytes; search.next++ {
+			if search.kept(blocks[search.next]) != nil {
+				continue
+			}
+			began := time.Now()
+			if err := search.read(ctx); err != nil {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(4 * time.Since(began)):
+			}
+		}
+	}()
+}

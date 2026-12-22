@@ -124,3 +124,42 @@ func TestUnconfiguredGateKeepsOrdinaryBulkWait(t *testing.T) {
 		t.Fatal("configured bulk wait leaked into interactive admission")
 	}
 }
+
+// Without an execution budget, the bulk requests past the share that waits
+// long wait the ordinary time, and one that gets the slot in it is served.
+func TestBulkOverflowWaitsTheOrdinaryTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := &resourceAdmission{wait: resourceWaitLimit, limits: ProcessAdmissionLimits{BulkWait: ResourceBulkWaitLimit, BulkOverflowWaits: true}}
+		ctx := context.WithValue(context.Background(), resourceAdmissionKey{}, gate)
+		_, releaseHolder, err := AcquireResources(ctx, ResourceBulk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		type answer struct {
+			err    error
+			waited time.Duration
+		}
+		started, answers := time.Now(), make(chan answer, 3)
+		for range resourceQueueLimit/4 + 1 {
+			go func() {
+				_, release, err := AcquireResources(ctx, ResourceBulk)
+				answers <- answer{err, time.Since(started)}
+				if err == nil {
+					release()
+				}
+			}()
+			synctest.Wait()
+		}
+		if past := <-answers; !errors.Is(past.err, domain.ErrResourceOverloaded) || past.waited != resourceWaitLimit {
+			t.Fatalf("past the share: %+v", past)
+		}
+		time.Sleep(3 * time.Second)
+		releaseHolder()
+		for range resourceQueueLimit / 4 {
+			if long := <-answers; long.err != nil {
+				t.Fatalf("within the share: %+v", long)
+			}
+		}
+		assertResourcesReleased(t, gate)
+	})
+}

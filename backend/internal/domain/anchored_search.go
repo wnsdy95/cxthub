@@ -25,7 +25,8 @@ const (
 	AnchoredSearchKindLimit = 20
 	// AnchoredSearchSessionHits is the most hits one session contributes.
 	AnchoredSearchSessionHits = 3
-	// AnchoredSearchSessions is the most conversations one query reads.
+	// AnchoredSearchSessions is the most conversations one query opens: those
+	// whose texts are not indexed.
 	AnchoredSearchSessions = 200
 
 	anchoredSearchQueryMin = 2
@@ -128,6 +129,18 @@ func (b AnchoredSessionBody) EventPart(event int) (segmentNo int, rest bool, ok 
 	return 0, false, false
 }
 
+// HoldsEvents reports whether any event from first up to end, which is not
+// one of them, is in a part of the session: what EventPart answers for each.
+func (b AnchoredSessionBody) HoldsEvents(first, end int) bool {
+	for _, segment := range b.Segments {
+		if !segment.Hidden && first < segment.FirstEvent+segment.Events && segment.FirstEvent < end {
+			return true
+		}
+	}
+	part := b.Uncommitted
+	return part != nil && first < part.FirstEvent+part.Events && part.FirstEvent < end
+}
+
 // PartEndedAt is when the part of the body that EventPart names ended: a
 // segment's end, or the end of the part after the last commit. A part whose
 // end is not known gives the session's end.
@@ -170,3 +183,80 @@ var ErrSearchBusy = errors.New("another search of yours is still running; try ag
 // and notes only: no trigram index can serve them, and scanning every
 // conversation for them is what overloaded the database.
 const AnchoredSearchTextMin = 3
+
+// AnchoredSessionMark says which stored version of a session's report, and of
+// what is open of it, is the current one. The two marks mean nothing by
+// themselves: another mark for the same session means that what is stored may
+// have changed, and the same mark that it has not.
+type AnchoredSessionMark struct {
+	Provider  ProviderKind
+	SessionID string
+	Report    string
+	// Open is empty when nothing is stored as open of the session.
+	Open string
+}
+
+// ForSearch returns the session without what no search answers from and what
+// is open of it does not rest on: the agent calls, the turn marks, the places
+// and the names of the records. It keeps the cut of the session, its commits,
+// its times, its parent and where it was spawned, so that OpenView and
+// CountedRanges answer for it as for the whole report. The report it is made
+// from is not changed.
+func (s AnchoredSession) ForSearch() AnchoredSession {
+	body := s.Body
+	slim := AnchoredSessionBody{RuleVersion: body.RuleVersion, Sub: body.Sub, Parent: body.Parent, Spawn: body.Spawn, Scope: body.Scope,
+		StartedAt: body.StartedAt, EndedAt: body.EndedAt, Records: body.Records, Segments: make([]AnchoredSegment, len(body.Segments)), Content: body.Content}
+	for index, segment := range body.Segments {
+		commits := make([]AnchoredCommit, len(segment.Commits))
+		for position, commit := range segment.Commits {
+			commits[position] = AnchoredCommit{SHA: commit.SHA, Rule: commit.Rule, CreatedAt: commit.CreatedAt, Subject: commit.Subject}
+		}
+		slim.Segments[index] = AnchoredSegment{AnchoredRange: segment.AnchoredRange.forSearch(), Commits: commits}
+	}
+	if part := body.Uncommitted; part != nil {
+		slim.Uncommitted = &AnchoredUncommitted{AnchoredRange: part.AnchoredRange.forSearch(), Places: []AnchoredPlace{}, Unplaced: part.Unplaced, Partial: part.Partial}
+	}
+	s.Body = slim
+	return s
+}
+
+func (r AnchoredRange) forSearch() AnchoredRange {
+	r.First, r.Last, r.Commands, r.StartedAt = "", "", 0, nil
+	return r
+}
+
+// ConversationBlock is one run of the events of an indexed conversation
+// document: the place of its first event in the document, and the hash of what
+// it holds. Blocks with the same hash hold the same events.
+type ConversationBlock struct {
+	FirstEvent int
+	Hash       string
+}
+
+// ConversationBlockText is what a search reads of a block: the text of each
+// of its events that has any, in lower case, in the order of the events.
+type ConversationBlockText struct {
+	Hash   string
+	Events []ConversationBlockEvent
+}
+
+// ConversationBlockEvent is one event of a block by its place in it.
+type ConversationBlockEvent struct {
+	Ordinal int
+	Text    string
+}
+
+// ConversationMatch names an event that holds a query, by its block and its
+// place in it.
+type ConversationMatch struct {
+	Block   string
+	Ordinal int
+}
+
+// ConversationEventRef names one event of a document by its block and its
+// place in it.
+type ConversationEventRef struct {
+	Doc     ContentHash
+	Block   ConversationBlock
+	Ordinal int
+}
