@@ -86,7 +86,7 @@ func (s *PostgresStore) ApproveOAuthAuthorizationRequest(ctx context.Context, re
 	if err != nil {
 		return domain.OAuthAuthorizationCode{}, err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer rollbackPG(tx)
 	req, err := scanOAuthRequest(tx.QueryRow(ctx,
 		`DELETE FROM oauth_authorization_requests WHERE id=$1 AND expires_at > now()
 		 RETURNING id, client_id, redirect_uri, state, code_challenge, resource, scope, created_at, expires_at`, requestID))

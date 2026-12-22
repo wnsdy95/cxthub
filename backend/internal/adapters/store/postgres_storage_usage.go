@@ -94,7 +94,7 @@ func (s *PostgresStore) measureOne(ctx context.Context, pick, measure string, bl
 	if err != nil {
 		return "", false, err
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackPG(tx)
 	if blocking {
 		if _, err = tx.Exec(ctx, `SET LOCAL lock_timeout = '2s'`); err != nil {
 			return "", false, err
@@ -153,7 +153,7 @@ func (s *PostgresStore) ReadStorageUsage(ctx context.Context, ns string, start, 
 	if err != nil {
 		return u, err
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackPG(tx)
 	err = tx.QueryRow(ctx, `SELECT coalesce(plan,''),included_bytes,payg,max_bytes,grace_bytes,grace_until,current_bytes,policy_revision,NOT measured FROM storage_accounts WHERE namespace_id=$1`, ns).Scan(&u.Policy.Plan, &u.Policy.IncludedBytes, &u.Policy.PayAsYouGo, &u.Policy.MaxBytes, &u.Policy.GraceBytes, &u.Policy.GraceUntil, &u.CurrentBytes, &u.PolicyRevision, &u.Unmeasured)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = nil
@@ -209,7 +209,7 @@ func (s *PostgresStore) ConfigureStoragePolicy(ctx context.Context, ns, operatio
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackPG(tx)
 	if _, err = tx.Exec(ctx, `INSERT INTO storage_accounts(namespace_id) VALUES($1) ON CONFLICT DO NOTHING`, ns); err != nil {
 		return err
 	}
@@ -263,7 +263,7 @@ func (s *PostgresStore) ReconcileNextStorageUsage(ctx context.Context) (bool, er
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackPG(tx)
 	if _, err = tx.Exec(ctx, `INSERT INTO storage_accounts(namespace_id) SELECT id FROM namespaces ON CONFLICT DO NOTHING`); err != nil {
 		return false, err
 	}
