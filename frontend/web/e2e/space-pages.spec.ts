@@ -387,7 +387,8 @@ for (const sso of ['on', 'off', 'unknown'] as const) {
       if (more) await expect(sheet).toContainText(more);
       else if (sso === 'off') await expect(sheet).not.toContainText(loses);
       else await expect(sheet).toContainText(loses);
-      await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
+      // "Cancel" beside "Cancel preparation" could be misread.
+      await sheet.getByRole('button', { name: question === 'Make everybody verify again?' ? 'Change nothing' : 'Cancel', exact: true }).click();
       await expect(sheet).toHaveCount(0);
     };
     await settled(page, enterprise('identity'));

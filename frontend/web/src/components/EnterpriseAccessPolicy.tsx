@@ -36,7 +36,7 @@ export function useSsoAtStake(id: string, owner: boolean): { atStake: boolean; l
  */
 export function useAskToVerifyAgain(id: string, who: 'connection' | 'any'): [(button: string, run: () => void) => void, ReactNode] {
  const t = useT(); const [ask, sheet] = useAsk(); const { atStake } = useSsoAtStake(id, true);
- return [(button, run) => (atStake ? ask({ text: t(who === 'any' ? 'enterpriseAccess.againAnyConfirm' : 'enterpriseAccess.againConfirm'), action: button, run }) : run()), sheet];
+ return [(button, run) => (atStake ? ask({ text: t(who === 'any' ? 'enterpriseAccess.againAnyConfirm' : 'enterpriseAccess.againConfirm'), action: button, keep: t('enterpriseAccess.againKeep'), run }) : run()), sheet];
 }
 
 /** Require SSO (and Require MFA) for the repositories of the Enterprise's organizations. Owners change it; admins read it. */
