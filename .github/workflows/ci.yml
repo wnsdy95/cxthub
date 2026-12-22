@@ -626,24 +626,31 @@ jobs:
           cache: false
       # For the first command it does not know, Windows PowerShell looks through
       # every installed module. It keeps what it found in a file, which it writes
-      # some seconds later if it still runs. The windows-11-arm image comes
-      # without that file, and no install case runs long enough to write it, so
-      # each of about 40 took 22 to 25 seconds more. One PowerShell that stays
-      # until the file is there gives this runner what the windows-latest image
-      # has, and any computer that has been used. Without it the tests only take
-      # longer.
+      # more than 10 seconds later if it still runs. On windows-11-arm no install
+      # case runs that long, so each of about 40 looked again and took 22 to 25
+      # seconds more. One PowerShell that stays for 25 seconds writes the file,
+      # and the next first command takes 0.3. The runner may hold a file already
+      # that does not help, so that a file is there says nothing. Its writer lets
+      # nobody else open it: this also waits until it can be opened. Without the
+      # file the tests only take longer, so this warns and never fails.
       - name: Keep Windows PowerShell's list of commands
         if: ${{ matrix.arch == 'arm64' }}
         run: |
+          $env:LIST = $env:PSModuleAnalysisCachePath
+          if (-not $env:LIST) { $env:LIST = "$env:LOCALAPPDATA\Microsoft\Windows\PowerShell\ModuleAnalysisCache" }
+          function Seen { if (Test-Path -LiteralPath $env:LIST) { $f = Get-Item -LiteralPath $env:LIST; '{0} bytes, written {1:HH:mm:ss}' -f $f.Length, $f.LastWriteTimeUtc } else { 'none' } }
+          Write-Output "The list before: $(Seen)"
           $first = 'Get-ChildItem $env:SystemRoot | Out-Null'
           $keep = $first + '
-            $file = $env:PSModuleAnalysisCachePath
-            if (-not $file) { $file = "$env:LOCALAPPDATA\Microsoft\Windows\PowerShell\ModuleAnalysisCache" }
-            for ($i = 0; $i -lt 60 -and -not [IO.File]::Exists($file); $i++) { [Threading.Thread]::Sleep(1000) }
-            [Threading.Thread]::Sleep(2000)'
+            [Threading.Thread]::Sleep(25000)
+            for ($i = 0; $i -lt 60; $i++) {
+              try { [IO.File]::Open($env:LIST, ''Open'', ''Read'', ''None'').Dispose(); break } catch { [Threading.Thread]::Sleep(1000) }
+            }'
           $took = Measure-Command { powershell -NoProfile -NonInteractive -Command $keep }
           $after = Measure-Command { powershell -NoProfile -NonInteractive -Command $first }
+          Write-Output "The list after: $(Seen)"
           Write-Output ('It took {0:n1} s; the first command now takes {1:n1} s.' -f $took.TotalSeconds, $after.TotalSeconds)
+          if ($after.TotalSeconds -gt 5) { Write-Output '::warning::Windows PowerShell still looks through every module for its first command, so the tests of install.ps1 take about 17 minutes.' }
           exit 0
       # The harness tests install.ps1 against fake releases, then signs a
       # statement of the snapshot with its throwaway key and installs the
