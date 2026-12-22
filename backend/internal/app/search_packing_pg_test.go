@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -687,5 +688,88 @@ func TestPGSearchPacksOfARestoredRepository(t *testing.T) {
 	}
 	if after := found(3); after != before {
 		t.Fatalf("restored and packed:\n got %s\nwant %s", after, before)
+	}
+}
+
+// An account that has every right on the tables and may not execute
+// pg_control_system(), as on a database server that revoked it from everyone,
+// searches without the packs instead of failing, and writes none.
+func TestPGSearchWithoutTheRightToNameTheDatabaseServer(t *testing.T) {
+	fixture := newPGSearchFixture(t)
+	repo, ctx := fixture.repo, systemTestContext()
+	alice := anchoredActor(fixture.users["member-a"])
+	for number := range 3 {
+		name := fmt.Sprintf("session-%d", number)
+		if _, err := fixture.service.PutAnchoredSession(alice, repo, domain.ProviderClaude, name, fixture.report(t, name, 9)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fixture.pack(t, fixture.packing(t))
+	if rows := fixture.packRows(t); rows != "1 1" {
+		t.Fatal("packs and reports:", rows)
+	}
+	role := "cxt_search_" + suffix()
+	fixture.exec(t, `CREATE ROLE `+role)
+	t.Cleanup(func() { fixture.exec(t, `DROP OWNED BY `+role); fixture.exec(t, `DROP ROLE `+role) })
+	fixture.exec(t, `GRANT USAGE ON SCHEMA public TO `+role)
+	fixture.exec(t, `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO `+role)
+	dsn, err := url.Parse(collaborationDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := dsn.Query()
+	query.Set("role", role)
+	dsn.RawQuery = query.Encode()
+	limited, err := store.NewPostgresStore(ctx, dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(limited.Close)
+	may := func(want bool) {
+		t.Helper()
+		if readable, err := limited.SearchPacksReadable(ctx); err != nil || readable != want {
+			t.Fatal("the packs are readable:", readable, err)
+		}
+		if writable, err := limited.SearchPacksWritable(ctx); err != nil || writable != want {
+			t.Fatal("the packs are writable:", writable, err)
+		}
+	}
+	found := func(packed bool) string {
+		t.Helper()
+		server := NewService(limited, limited, limited)
+		got, err := server.SearchAnchored(alice, repo, "lexer")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if directory := server.searchDirectories.get(repo); directory == nil || (directory.packs != nil) != packed {
+			t.Fatal("a search looked in packs:", !packed)
+		}
+		raw, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	may(true)
+	want := found(true)
+	if !strings.Contains(want, "session-2") {
+		t.Fatal(want)
+	}
+
+	t.Cleanup(func() { fixture.exec(t, `GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO PUBLIC`) })
+	fixture.exec(t, `REVOKE EXECUTE ON FUNCTION pg_catalog.pg_control_system() FROM PUBLIC`)
+	may(false)
+	if got := found(false); got != want {
+		t.Fatalf("without the right:\n got %s\nwant %s", got, want)
+	}
+	worker, err := NewSearchPacking(SearchPackingConfig{Metadata: limited, Blobs: limited, Repositories: limited})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	worker.Run(bound)
+	if bound.Err() != nil {
+		t.Fatal("a worker that may not write the packs goes on")
 	}
 }
