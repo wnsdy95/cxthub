@@ -823,18 +823,29 @@ is measured below.
 Do the steps in this order. No list may be on before step 6; until then the
 servers read too little and refuse, never too much.
 
-1. **Vercel.** Make a secret with `openssl rand -hex 32`. Set it as
-   `CXT_WEB_PROXY_SECRET` for the Production environment only and redeploy. The
-   build then writes Vercel's `routes` in place of `rewrites`, `redirects` and
-   `headers`, with the same rules and the secret's header. Check that the
-   site, a deep link after a reload, sign-in, `/install` and the
-   `Content-Security-Policy` header are as before. If anything differs, unset the
-   variable and redeploy: that is the earlier configuration. The servers take
-   the header off and ignore it until step 2.
+1. **Vercel.** With `CXT_WEB_PROXY_SECRET` set, the build writes Vercel's `routes`
+   in place of `rewrites`, `redirects` and `headers`, with the same rules and the
+   secret's header. Try that on a preview deployment first: make a secret with
+   `openssl rand -hex 32`, set it for the Preview environment only, deploy a
+   preview and compare it with production:
+   - `/` and a deep link such as a repository page load, also after a reload;
+   - `curl -sI` of `/` shows the same `Content-Security-Policy`,
+     `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and
+     `Permissions-Policy`;
+   - `curl -sI` of a file the page loads from `/assets/` shows
+     `Cache-Control: public, max-age=31536000, immutable`, and a made-up name
+     there answers 404, not the page;
+   - `/install` and `/install.ps1` answer 307 to the files in `distrib/`;
+   - `/api/v1/health` and `/.well-known/oauth-protected-resource/mcp` answer JSON.
+
+   Then remove the preview's value, set a new one for the Production environment
+   only, redeploy, and check the same and sign-in there. If anything differs,
+   unset the variable and redeploy: that is the earlier configuration. The
+   servers take the header off and ignore it until step 2.
 2. **Render.** On `cxthub-api` and `cxthub-mcp` set `CXT_WEB_PROXY_SECRET` to the
    same value, and `CXT_PROXY_PROBE_TOKEN` to a second value made the same way.
    Leave both counts unset, and deploy. The token answers the measurement below
-   and nothing else.
+   and nothing else; while it is set, each server says so in its log at start.
 3. **Measure.** From one computer, with the probe token in a file that only you
    can read, send each service a request on each path, with a made-up entry:
 

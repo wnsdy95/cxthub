@@ -114,6 +114,7 @@ func serve(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	clientAddresses.NoteProbe(os.Stderr, "cxtd")
 	if err := requireIPPolicyRights(ctx, idSvc); err != nil {
 		return err
 	}

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -53,6 +54,14 @@ func (r Resolver) WithProbe(token string) (Resolver, error) {
 	}
 	r.probe = [][sha256.Size]byte{hash}
 	return r, nil
+}
+
+// NoteProbe writes one line for the server's log while the probe is on, so
+// that the operator does not forget it. It never names the token.
+func (r Resolver) NoteProbe(w io.Writer, server string) {
+	if len(r.probe) > 0 {
+		fmt.Fprintf(w, "%s: the proxy probe is on; it is meant to be temporary: unset CXT_PROXY_PROBE_TOKEN once the proxies are measured\n", server)
+	}
 }
 
 func (r Resolver) probeFromEnv(getenv func(string) string) (Resolver, error) {

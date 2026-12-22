@@ -166,6 +166,18 @@ func TestMiddlewareTakesTheHeadersOff(t *testing.T) {
 	}
 }
 
+func TestTheProbeIsNotedAtStart(t *testing.T) {
+	var log strings.Builder
+	fromEnv(t, map[string]string{"CXT_WEB_PROXY_SECRET": webSecret}).NoteProbe(&log, "cxtd")
+	if log.Len() != 0 {
+		t.Errorf("noted while it is off: %q", log.String())
+	}
+	fromEnv(t, map[string]string{"CXT_PROXY_PROBE_TOKEN": probeToken}).NoteProbe(&log, "cxtd")
+	if got := log.String(); strings.Count(got, "\n") != 1 || !strings.HasPrefix(got, "cxtd: the proxy probe is on") || strings.Contains(got, probeToken) {
+		t.Errorf("the note: %q", got)
+	}
+}
+
 func TestProbeDescribesItsOwnRequest(t *testing.T) {
 	rule := fromEnv(t, map[string]string{"CXT_TRUSTED_PROXY_HOPS": "2", "CXT_WEB_PROXY_SECRET": webSecret, "CXT_PROXY_PROBE_TOKEN": probeToken})
 	probe := func(r *http.Request) (probeAnswer, string) {
