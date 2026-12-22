@@ -372,6 +372,15 @@ func (b *BillingService) activatePaused(ctx context.Context, p domain.BillingPau
 	}
 	read, err := b.readPaused(ctx, sub)
 	if err == nil && read.Status == domain.BillingSuspended {
+		// What was not deleted after all owes every payment.
+		if p.RestoredAt != nil && !p.InTimeToRenew(b.now()) {
+			log.Printf("billing: operator alert: the payments of restored subscription %s could not go on before the next one was due; it is cancelled at PayPal, and its plan ends with the period paid for", sub.SubscriptionID)
+			p, err := b.advancePause(ctx, p, domain.BillingPauseCancelling, domain.BillingCancelled)
+			if err != nil {
+				return err
+			}
+			return b.cancelPaused(ctx, p, sub)
+		}
 		if err = b.provider.ActivateSubscription(ctx, sub.SubscriptionID, "Restored on CXTHub"); err == nil || errors.Is(err, domain.ErrConflict) {
 			read, err = b.readPaused(ctx, sub)
 		}
@@ -413,7 +422,8 @@ func (b *BillingService) activatePaused(ctx context.Context, p domain.BillingPau
 }
 
 // retryActivation keeps a plan restored in time while PayPal does not answer,
-// for BillingActivationGrace after the period paid for.
+// for BillingActivationGrace after the period paid for: an activation whose
+// answer was lost may have been in time.
 func (b *BillingService) retryActivation(ctx context.Context, p domain.BillingPause, sub domain.BillingSubscription, cause error) error {
 	now := b.now()
 	if p.PeriodEnd == nil || !p.Over(now) {
@@ -427,7 +437,7 @@ func (b *BillingService) retryActivation(ctx context.Context, p domain.BillingPa
 		}
 		return b.cancelPaused(ctx, p, sub)
 	} else if p.AlertedAt == nil || p.AlertedAt.Before(*p.PeriodEnd) {
-		log.Printf("billing: operator alert: the period paid for of subscription %s is over, and PayPal has not let its payments go on after a restore; its plan is kept and this is tried until %s, then it is cancelled", sub.SubscriptionID, ends.UTC().Format(time.RFC3339))
+		log.Printf("billing: operator alert: the period paid for of subscription %s is over, and PayPal has not said whether its payments go on after a restore; its plan is kept and PayPal is asked until %s, then it is cancelled", sub.SubscriptionID, ends.UTC().Format(time.RFC3339))
 		p.AlertedAt = &now
 	}
 	return b.retryPause(ctx, p, cause)
@@ -531,6 +541,9 @@ func DecideBillingPause(ctx context.Context, store outbound.BillingStore, id str
 		}
 		if p.Leased(now) {
 			return p, domain.ErrDeletionPlanBusy
+		}
+		if activate && !p.InTimeToRenew(now) {
+			return p, fmt.Errorf("%w: its next payment is due, so its payments cannot go on; it is cancelled when the period ends", domain.ErrConflict)
 		}
 		p.NextAttempt, p.Attempts, p.AlertedAt, p.UpdatedAt, p.LastError = &now, 0, nil, now, ""
 		if activate {

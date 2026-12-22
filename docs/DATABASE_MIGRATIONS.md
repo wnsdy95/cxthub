@@ -1040,9 +1040,12 @@ while the API is stopped: nothing is charged for what is deleted.
 The API's worker looks every minute at what is due and tries again what PayPal
 did not take, after a minute at first and then up to every hour. It writes
 `billing: operator alert:` lines when PayPal has not taken something for about
-an hour (then daily), when a restored plan's period ended and PayPal still does
-not let its payments go on (it keeps the plan and tries for 72 hours, then
-cancels), when something deleted was active at PayPal, and when PayPal would
+an hour (then daily), when a restored plan's period ended and PayPal has not
+said whether its payments go on (it keeps the plan and asks for 72 hours, then
+cancels), when a restored plan's payments could not go on before the next one
+was due (it cancels them: from an hour before that date it never activates
+them, because it is not known whether PayPal would charge what fell due
+meanwhile), when something deleted was active at PayPal, and when PayPal would
 charge a restored plan before the period paid for ends. In the last case it
 suspends the payments again and waits for a decision, repeating the line daily;
 without one it cancels when the period ends:

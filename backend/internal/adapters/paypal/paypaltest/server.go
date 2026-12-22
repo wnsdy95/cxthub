@@ -407,8 +407,9 @@ func (s *Server) suspend(w http.ResponseWriter, id string) {
 	})
 }
 
-// activate gives a suspended subscription the next billing time it had. What
-// PayPal does is not in its documents, so ActivatedNextBilling overrides it.
+// activate gives a suspended subscription the next billing time it had, as the
+// sandbox did on the same day. What it does later is not known, so
+// ActivatedNextBilling overrides it.
 func (s *Server) activate(w http.ResponseWriter, id string) {
 	s.change(w, id, "activate", func(sub *Subscription) bool {
 		if sub.Status != domain.BillingSuspended {
