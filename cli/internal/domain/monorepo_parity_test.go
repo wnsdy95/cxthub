@@ -19,9 +19,16 @@ func TestConversationManifestWireAndFixtureParity(t *testing.T) {
 	}
 	// Go tests run in the package directory, including builds using -trimpath.
 	root := filepath.Clean(filepath.Join(dir, "..", "..", ".."))
-	// Verification caches are module-local. Keep the wire format, builder and
-	// identical semantic fixture suite aligned while allowing different readers.
-	for _, name := range []string{"conversation_manifest.go", "conversation_manifest_build.go", "conversation_manifest_test.go"} {
+	// Verification caches are module-local. Keep the wire formats, builder and
+	// identical semantic fixture suites aligned while allowing different readers.
+	for _, name := range []string{
+		"conversation_manifest.go", "conversation_manifest_build.go", "conversation_manifest_test.go",
+		"document_identity_json.go", "document_identity_json_test.go",
+		// The code these check differs between the two sides; what it must do does not.
+		"canonical_stream_test.go", "document_representation_publication_test.go",
+		filepath.Join("testdata", "doc_finalization_vectors.json"),
+		"shared_rule_vectors_test.go", filepath.Join("testdata", "shared_rule_vectors.json"),
+	} {
 		backend, err := os.ReadFile(filepath.Join(root, "backend", "internal", "domain", name))
 		if err != nil {
 			t.Fatal(err)
