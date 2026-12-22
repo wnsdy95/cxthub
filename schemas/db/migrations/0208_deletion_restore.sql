@@ -369,7 +369,10 @@ $$;
 
 -- The roles that decide who may restore a deletion or delete it for good:
 -- those in what stays are the live ones, those in what was deleted the
--- archived ones. With only_deletion or only_account NULL, those of all.
+-- archived ones. With only_deletion or only_account NULL, those of all. Of a
+-- bare one nothing else was kept than who deleted it, so beside them only the
+-- live owners of the organization, or the user of the personal space, that a
+-- repository belongs to decide.
 CREATE FUNCTION cxt_deletion_roles(only_deletion text, only_account text)
 RETURNS TABLE (deletion_id text, user_id text, organization_role text, enterprise_role text, repository_role text, personal boolean, in_enterprise boolean, deleted_it boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
@@ -401,7 +404,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
          CASE WHEN bool_or(h.repository_role = 'owner') THEN 'owner' ELSE max(h.repository_role) END,
          bool_or(h.personal), bool_or(d.enterprise_id IS NOT NULL), bool_or(h.user_id = d.deleted_by)
     FROM held h JOIN d ON d.id = h.id JOIN users u ON u.id = h.user_id
-   WHERE (only_account IS NULL OR h.user_id = only_account) AND (NOT d.bare OR h.user_id = d.deleted_by)
+   WHERE (only_account IS NULL OR h.user_id = only_account) AND (NOT d.bare OR h.user_id = d.deleted_by OR h.organization_role = 'owner' OR h.personal)
    GROUP BY d.id, h.user_id
 $$;
 

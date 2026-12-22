@@ -423,7 +423,8 @@ func TestPGRestoreWithoutPeople(t *testing.T) {
 }
 
 // What was deleted before migration 0208 can be restored by who deleted it,
-// as its only owner, under the names the audit log kept.
+// as its only owner, under the names the audit log kept; a repository also by
+// the live owners of its organization.
 func TestPGRestoreOfWhatWasDeletedBeforeTheMigration(t *testing.T) {
 	migration, err := os.ReadFile("../../../schemas/db/migrations/0208_deletion_restore.sql")
 	if err != nil {
@@ -459,6 +460,16 @@ func TestPGRestoreOfWhatWasDeletedBeforeTheMigration(t *testing.T) {
 			}
 			if _, err := f.pool.Exec(f.ctx, "DO $before$"+before); err != nil {
 				t.Fatal(err)
+			}
+			if kind == domain.SpaceRepository {
+				// With who deleted it gone, the organization's owners decide.
+				if _, err := f.pool.Exec(f.ctx, `UPDATE deletions SET deleted_by='u_gone' WHERE subject_id=$1`, subject); err != nil {
+					t.Fatal(err)
+				}
+				deciders := f.one(`SELECT string_agg(r.user_id,',') FROM deletions d, cxt_deletion_roles(d.id,NULL) r WHERE d.subject_id=$1`, subject)
+				if owners := f.one(`SELECT string_agg(user_id,',') FROM organization_memberships WHERE organization_id=$1 AND role='owner'`, org.ID); deciders != owners {
+					t.Errorf("%s decide, the organization's owners are %s", deciders, owners)
+				}
 			}
 			if _, err := f.restore(subject, map[string]string{f.enterprise.ID: f.enterprise.Slug}); err != nil {
 				t.Fatal(err)
