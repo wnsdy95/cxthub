@@ -288,8 +288,53 @@ seconds, and those past the first two up to one.
 
 ## Session search
 
-A search of the Sessions tab is an interactive read. So that it reads little,
-the process keeps three things in memory, each within a fixed size:
+A search of the Sessions tab, or of MCP's `session_search`, is an interactive
+read, and finds every message that holds the query anywhere in it, also inside
+a word. It has to answer on a small database, so what it reads is prepared.
+
+The words of a repository's current conversations are kept in **packs**
+(`search_packs`, `search_pack_groups`; `domain.ConversationPack`). A pack is
+an inverted index of some documents: its distinct words in order, for each
+word the messages that hold it, and for each message who spoke and when. It
+never changes once written, and neither does a document, so a pack is never
+out of date about the documents it holds. A search
+
+1. looks through the word lists, which the process keeps in memory, for the
+   words the query can be part of. A query of several words has a last piece of
+   one word, whole words, and the first piece of another;
+2. reads the message lists of those words, a few rows;
+3. goes through the conversations from the newest until its page of hits is
+   full. When the query has more than one word, it asks the database which of
+   the messages that hold them all also hold them together, some hundred at a
+   time.
+
+A pack only proposes. Whether a reader may see a message is decided on the
+stored report when the search runs (`EventPart`), and the text shown is read
+from the document, which the repository must still hold. If a text does not
+hold the query, or a pack cannot be read, the search starts over without
+packs. A wrong or stale pack can therefore cost time and never show anything.
+
+The worker `search-packs` (`app.SearchPacking`) writes them, in the process
+that runs the background maintenance. Once a minute it takes the repositories
+whose revision moved since it last looked, packs the documents that are in no
+pack, puts small packs together so that their number stays small, and drops the
+documents that no session has any more. It works in pieces of a bounded
+size and rests four times as long as each took. An upload does nothing for the
+search. A document that is in no pack yet is searched without one, as below.
+The packs of a deleted repository are deleted with it.
+
+In each process, the word lists take at most 48 MB of memory, together with the
+sessions named below, and those of one repository at most 32 MB. The worker
+packs no more of a repository than three quarters of that, about 700,000
+messages of current conversations; the rest is searched without packs.
+
+`search_repositories` also holds the session reports of a repository as a
+search reads them, with a mark of the row version each was read from. A process
+that has just started reads this one row, and only those reports whose mark
+changed since.
+
+Beyond the packs, the process keeps three things in memory, each within a fixed
+size:
 
 - The sessions of the repositories searched last, as their uploader and as
   everyone else may read them, under the repository's revision. Every write
@@ -302,15 +347,17 @@ the process keeps three things in memory, each within a fixed size:
   for the next ones.
 - Who spoke and when, for the messages found before.
 
-A search goes through the conversations from the newest and stops when its page
-of hits is full. What is not in memory is asked of the text index of the
-database. Only then are the hits themselves read, and only those of documents the
-repository still holds.
+In a document that no pack holds, what is not in memory is asked of the trigram
+index of the database. So is a query of nothing but a few symbols with space
+between them, about which no word says anything. Only when the page is full are
+the hits themselves read, and only those of documents the repository still
+holds.
 
-The search needs to read the tables of the read index. A database account that
-may not (one that was given rights table by table) searches as before, reading
-each conversation, and the server's log says so once. The log also has a line
-for each search with how long it took and never what was searched for.
+The search needs to read the tables of the packs and of the read index. A
+database account that may not (one that was given rights table by table)
+searches without the packs, or without both, reading each conversation, and
+the server's log says so once. The log also has a line for each search with how
+long it took and never what was searched for.
 
 ## Web
 
