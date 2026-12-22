@@ -10,3 +10,6 @@
 
 # ./internal/adapters/store
 ./internal/adapters/store TestPGDocJobLifetimeOfflineResetRejectsStaleCommands  # 16s
+
+# ./internal/serverruntime
+./internal/serverruntime TestExecutionProfileSpoolActualRootsApplyRoleBudgetAndRestore  # 16s

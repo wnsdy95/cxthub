@@ -11,6 +11,8 @@
 #               derived from CXT_TEST_DSN (<database>_w1 .. <database>_wN).
 #   SHARD=I/N   optional; split the ordered selection across jobs (fast store and app, heavy app).
 #   COUNT=N     repetitions for the race-checked heavy lanes (default 1).
+#   DRY_RUN=1   print the test commands of the lane instead of running them, for
+#               scripts/check-backend-test-lanes.py. A test command starts with "run".
 #
 # --first-test order matters: the slowest tests are listed first so they start first.
 set -euo pipefail
@@ -81,11 +83,20 @@ else
   selection=(--heavy-list "$HEAVY" --tier all)
 fi
 
+run() {
+  if [ -n "${DRY_RUN:-}" ]; then
+    printf '%q ' "$@"
+    echo
+  else
+    "$@"
+  fi
+}
+
 case "$LANE" in
   store)
     # The store lane has never used the race detector; its heavy tier is the listed tests.
     [ "$TIER" = heavy ] && selection=(--heavy-list "$HEAVY" --tier heavy)
-    python3 "$RUNNER" ./internal/adapters/store/ --tags postgres --batch-size 1 \
+    run python3 "$RUNNER" ./internal/adapters/store/ --tags postgres --batch-size 1 \
       "${selection[@]}" ${worker_args[@]+"${worker_args[@]}"} ${shard_args[@]+"${shard_args[@]}"} \
       --allow-skip TestLegacyProofStreamAllocationQualification \
       --allow-skip TestLegacyStreamingPGMemoryQualification \
@@ -95,31 +106,34 @@ case "$LANE" in
     ;;
 
   app)
-    python3 "$RUNNER" ./internal/app/ --tags postgres ${race[@]+"${race[@]}"} --run '^TestPG' --count "$COUNT" --batch-size 1 \
+    run python3 "$RUNNER" ./internal/app/ --tags postgres ${race[@]+"${race[@]}"} --run '^TestPG' --count "$COUNT" --batch-size 1 \
       "${selection[@]}" ${worker_args[@]+"${worker_args[@]}"} ${shard_args[@]+"${shard_args[@]}"} \
       --first-test TestPGInvitationEmailWorkerDirectClaimAndCompletionRollback \
       --first-test TestPGWave41NotificationFactoryDurableRetryRestartAndStableEventID \
       --first-test TestPGWave41NotificationFactoryFencesStaleLeaseAndCurrentPolicy
     # Single-run app contracts outside the TestPG selection (on the last shard when sharded).
     if [ "$last_shard" = true ]; then
-      go test -tags postgres ./internal/app/ ${race[@]+"${race[@]}"} -run '^Test(P[69]PG|RootStartupPG|PostgresCatalogVersion)' -count=1 -timeout=120s -v
+      run go test -tags postgres ./internal/app/ ${race[@]+"${race[@]}"} -run '^Test(P[69]PG|RootStartupPG|PostgresCatalogVersion|AuditSinkMailLimiter|Wave41NotificationJobsEqual)' -count=1 -timeout=120s -v
     fi
     ;;
 
   transports)
-    python3 "$RUNNER" ./internal/adapters/delivery/http/ --tags postgres ${race[@]+"${race[@]}"} --run '^TestPG' --count "$COUNT" --batch-size 1 \
+    # Here because this lane runs on every change of the backend and is not sharded.
+    run python3 ../scripts/check-backend-test-lanes.py
+    run python3 "$RUNNER" ./internal/adapters/delivery/http/ --tags postgres ${race[@]+"${race[@]}"} --run '^TestPG' --count "$COUNT" --batch-size 1 \
       "${selection[@]}" ${worker_args[@]+"${worker_args[@]}"}
-    go test -tags postgres ./internal/adapters/federation/ ${race[@]+"${race[@]}"} -run '^TestPG' -count="$COUNT" -timeout=120s -v
-    go test -tags postgres ./internal/mcpserver/ ${race[@]+"${race[@]}"} -run '^TestPG' -timeout=120s -v
-    python3 "$RUNNER" ./internal/serverruntime/ --tags postgres ${race[@]+"${race[@]}"} "${selection[@]}" \
-      --run '^Test(ExecutionProfilePostgres|BoundedExecutionProcessesPG|InfrastructurePostgres|RuntimePostgresCallersReuseInfrastructurePool)'
-    python3 "$RUNNER" ./cmd/cxtd/ --tags postgres ${race[@]+"${race[@]}"} "${selection[@]}" --run '^TestServerLifecyclePGProcess(SIGTERM|BindFailure)'
-    python3 "$RUNNER" ./internal/adapters/delivery/mcp/ --tags postgres ${race[@]+"${race[@]}"} "${selection[@]}" --run '^(TestPGMCPResourceCutover|TestPGDeletedRepositoryIsOutOfReachOfMCP)$'
-    python3 "$RUNNER" ./cmd/cxt-admin/ --tags postgres ${race[@]+"${race[@]}"} "${selection[@]}" --run '^(TestIdentityKeyCommandRejectsSecretsWithoutEchoingConfiguration|TestParseConvertRootDocsOptions|TestConvertRootDocsDSNTakesTheConversionsSettings|TestConvertRootDocsPGCommandLooksConvertsAndFindsNothingLeft|TestParsePublicationsOptions|TestPublicationsNeedsTheDatabaseBeforeOpeningIt|TestPublicationAuditIsPrintedForAReader|TestPublicationSummaryIsPrintedForAReader|TestPublicationSummaryHasABoundWhateverTheData|TestPublicationsFinishedSaysWhatWasChanged|TestPublicationsPGCommandListsReopensAndRefreshes|TestPublicationsPGCommandWritesToARepositoryThatRequiresRootDocuments|TestPublicationsPGCommandWritesRepositoriesOneByOneInIdentifierOrder|TestPublicationsTakesItsOptionsFromTheJobsVariables|TestPublicationsJobRunsTheCommandAsTheAPIsAccount|TestThePublicationsRunbookDeploysEveryProcessThatOpensFirst|TestThePublicationsRunbooksSayWhatARunThatStoppedWrote|TestRepoAddressPGCommandListsLooksAndMoves|TestParseExportAnchoredSessionOptions|TestExportAnchoredSessionDSNIsReadOnly|TestSessionCopyFolderNeverWritesIntoAFolderThatExists|TestSessionCopyDocumentIsWhatCxtWrites|TestSessionCopyFilesReadBackAsTheStoredReport|TestExportedSessionIsPrintedForAReader|TestExportAnchoredSessionPGRecoversAReplacedReportThroughResend|TestExportAnchoredSessionPGRefusesAnIdentifierTheDatabaseHolds)$'
+    run go test -tags postgres ./internal/adapters/federation/ ${race[@]+"${race[@]}"} -run '^TestPG' -count="$COUNT" -timeout=120s -v
+    run go test -tags postgres ./internal/mcpserver/ ${race[@]+"${race[@]}"} -run '^TestPG' -timeout=120s -v
+    run python3 "$RUNNER" ./internal/serverruntime/ --tags postgres ${race[@]+"${race[@]}"} "${selection[@]}" \
+      --run '^Test(ExecutionProfile(Postgres|Spool)|BoundedExecutionProcess(es)?PG|InfrastructurePostgres|RuntimePostgresCallersReuseInfrastructurePool|FullProfilePG|SchemaReadonlyPG|Wave48PG)' \
+      --allow-skip TestBoundedExecutionProcessPGChild --allow-skip TestWave48PGChild
+    run python3 "$RUNNER" ./cmd/cxtd/ --tags postgres ${race[@]+"${race[@]}"} "${selection[@]}" --run '^Test(ServerLifecyclePGProcess|Wave48)'
+    run python3 "$RUNNER" ./internal/adapters/delivery/mcp/ --tags postgres ${race[@]+"${race[@]}"} "${selection[@]}" --run '^TestPG'
+    run python3 "$RUNNER" ./cmd/cxt-admin/ --tags postgres ${race[@]+"${race[@]}"} "${selection[@]}"
 
     if [ "$TIER" = heavy ]; then
       # Race-only check: admission progress on one CPU (backend-checks runs it without the race detector).
-      GOMAXPROCS=1 go test -race ./internal/app -run '^TestResourceAdmissionDispatchReservesBothClasses$' -count=3 -timeout=120s
+      GOMAXPROCS=1 run go test -race ./internal/app -run '^TestResourceAdmissionDispatchReservesBothClasses$' -count=3 -timeout=120s
     fi
     ;;
 esac
