@@ -145,28 +145,13 @@ func (s *PostgresStore) PendingRootDocJobs(ctx context.Context) (int64, error) {
 // RootConversionRightsMissing checks the rights of the writes the API makes
 // already, which the conversion makes as well.
 func (s *PostgresStore) RootConversionRightsMissing(ctx context.Context) ([]string, error) {
-	var missing []string
-	for _, right := range []struct{ table, privilege string }{
+	return s.tableRightsMissing(ctx, "", []tableRight{
 		{"anchored_sessions", "SELECT"}, {"anchored_sessions", "UPDATE"},
 		{"repo_blobs", "SELECT"}, {"repo_blobs", "DELETE"}, {"blobs", "SELECT"}, {"blobs", "UPDATE"}, {"blobs", "DELETE"},
 		{"doc_finalization_jobs", "INSERT"}, {"doc_finalization_jobs", "UPDATE"},
 		{"doc_read_indexes_v3", "INSERT"}, {"doc_read_block_locations_v3", "INSERT"},
 		{"doc_read_blocks_v3", "INSERT"}, {"doc_read_block_events_v3", "INSERT"}, {"doc_search_events_v2", "INSERT"},
-	} {
-		var held bool
-		err := s.db(ctx).QueryRow(ctx, `SELECT has_table_privilege(current_user, $1, $2)`, right.table, right.privilege).Scan(&held)
-		var pgErr interface{ SQLState() string }
-		if errors.As(err, &pgErr) && pgErr.SQLState() == "42P01" {
-			held, err = false, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !held {
-			missing = append(missing, right.privilege+" on "+right.table)
-		}
-	}
-	return missing, nil
+	})
 }
 
 func (s *PostgresStore) DatabaseBytes(ctx context.Context) (int64, error) {

@@ -99,26 +99,12 @@ func (s *PostgresStore) MarkEnterpriseIPDenial(ctx context.Context, enterpriseID
 }
 
 func (s *PostgresStore) EnterpriseIPPolicyRightsMissing(ctx context.Context, write bool) ([]string, error) {
-	rights := []struct{ table, privilege string }{{"enterprise_ip_policies", "SELECT"}}
+	rights := []tableRight{{"enterprise_ip_policies", "SELECT"}}
 	if write {
-		rights = append(rights, struct{ table, privilege string }{"enterprise_ip_policies", "INSERT"}, struct{ table, privilege string }{"enterprise_ip_policies", "UPDATE"},
-			struct{ table, privilege string }{"enterprise_ip_denials", "SELECT"}, struct{ table, privilege string }{"enterprise_ip_denials", "INSERT"},
-			struct{ table, privilege string }{"enterprise_ip_denials", "UPDATE"}, struct{ table, privilege string }{"enterprise_ip_denials", "DELETE"})
+		rights = append(rights, []tableRight{
+			{"enterprise_ip_policies", "INSERT"}, {"enterprise_ip_policies", "UPDATE"},
+			{"enterprise_ip_denials", "SELECT"}, {"enterprise_ip_denials", "INSERT"}, {"enterprise_ip_denials", "UPDATE"}, {"enterprise_ip_denials", "DELETE"},
+		}...)
 	}
-	var missing []string
-	for _, right := range rights {
-		var held bool
-		err := s.db(ctx).QueryRow(ctx, `SELECT has_table_privilege(current_user, $1, $2)`, "public."+right.table, right.privilege).Scan(&held)
-		var pgErr interface{ SQLState() string }
-		if errors.As(err, &pgErr) && pgErr.SQLState() == "42P01" {
-			held, err = false, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !held {
-			missing = append(missing, right.privilege+" on "+right.table)
-		}
-	}
-	return missing, nil
+	return s.tableRightsMissing(ctx, "public.", rights)
 }
