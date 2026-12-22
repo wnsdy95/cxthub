@@ -142,6 +142,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   closing the page asked, and not for every form.
 - The settings of a repository start with a list of their sections, and the search
   of its sessions is on every tab.
+- Deleting a repository, an organization or an enterprise asks in a box over
+  the page. It says that what is deleted is kept for at least three months and
+  how it can be restored, and its button is "I agree".
 - The web app asks before a member is removed, an invitation cancelled, an
   invite link revoked, a repository's visibility handed over to GitHub, a note
   deleted, or an identity connection, a domain or a recovery code given up. An

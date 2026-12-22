@@ -90,6 +90,32 @@ test('a row asks in place, and the keyboard goes there and back', async ({ page 
   await expect(revoke).toBeFocused();
 });
 
+for (const [kind, path, name] of [['organization', organization('settings'), 'acme-labs'], ['enterprise', enterprise('settings'), 'acme-group']] as const) {
+  test(`deleting an ${kind} on a small phone: the sheet opens at its title, with the focus on Cancel`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 375, height: 600 });
+    // Seven of each, so that the list is as long as it gets.
+    const names = Array.from({ length: 7 }, (_, index) => ({ id: `n${index}`, slug: `a-name-that-is-rather-long-${index}`, name: `n${index}` }));
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+    const unexpected = await installApiFixture(page, (request) => {
+      if (request.pathname === '/api/v1/organizations/org-acme/repositories' || request.pathname === '/api/v1/enterprises/ent-group/organizations') return { body: names };
+      const answer = spacePagesAnswer(request);
+      return request.pathname === '/api/v1/organizations/org-acme' && answer ? { body: { ...answer.body as object, can_delete: true } } : answer;
+    });
+    await settled(page, path);
+    await page.getByRole('listitem').filter({ hasText: `Delete this ${kind}` }).getByRole('button', { name: 'Delete', exact: true }).click();
+    const sheet = page.getByRole('dialog', { name: `Delete ${name}?` });
+    await expect(sheet.getByText('and 2 more')).toBeAttached();
+    await expect(sheet.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+    expect(await sheet.evaluate((el) => el.scrollHeight > el.clientHeight), 'taller than the screen').toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`delete-${kind}-600.png`) });
+    await expect(sheet.getByRole('heading', { name: `Delete ${name}?` })).toBeInViewport({ ratio: 1 });
+    await expectNoAxeViolations(page, `the sheet that deletes an ${kind}`);
+    await sheet.getByRole('button', { name: 'I agree' }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath(`delete-${kind}-600-end.png`) });
+    expect(unexpected).toEqual([]);
+  });
+}
+
 test('a shorter retention period is asked about with what it deletes, and nothing is sent on Cancel', async ({ page }) => {
   await open(page);
   const saves: unknown[] = [];
