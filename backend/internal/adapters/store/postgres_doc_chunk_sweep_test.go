@@ -81,6 +81,20 @@ func (fixture *chunkSweepFixture) conversation(t *testing.T, label string, n int
 	return doc
 }
 
+// conversations makes count conversations and returns them in the order the
+// sweep lists them in, by hash. One that must sort before or after the others
+// is taken from an end: making new ones until a hash falls there has no upper
+// bound, and once took longer than the test may.
+func (fixture *chunkSweepFixture) conversations(t *testing.T, count int) []domain.VerifiedSessionDoc {
+	t.Helper()
+	docs := make([]domain.VerifiedSessionDoc, count)
+	for index := range docs {
+		docs[index] = fixture.conversation(t, fmt.Sprint("doc", index), 20)
+	}
+	sort.Slice(docs, func(left, right int) bool { return docs[left].Hash() < docs[right].Hash() })
+	return docs
+}
+
 func (fixture *chunkSweepFixture) plan(t *testing.T, doc domain.VerifiedSessionDoc) domain.DocChunkPlan {
 	t.Helper()
 	plan, chunked := domain.PlanDocChunks(doc.Bytes())
@@ -1496,15 +1510,13 @@ func TestPGDocChunkSweepReadsALargeRepositoryOverSeveralVisits(t *testing.T) {
 	// Two document objects per visit, listed two per statement.
 	st.chunkSweep.readLimit, st.chunkSweep.page = 2, 2
 
-	var stored []domain.VerifiedSessionDoc
-	for index := 0; index < 5; index++ {
-		doc := fixture.conversation(t, fmt.Sprint("stored", index), 20)
+	docs := fixture.conversations(t, 7)
+	added, stored, abandoned := docs[0], docs[1:6], docs[6]
+	for _, doc := range stored {
 		if _, err := st.PutVerifiedDoc(ctx, repo, doc); err != nil {
 			t.Fatal(err)
 		}
-		stored = append(stored, doc)
 	}
-	sort.Slice(stored, func(left, right int) bool { return stored[left].Hash() < stored[right].Hash() })
 	// The first visit reads the two documents that sort first: one is then
 	// deleted and the other rewritten.
 	removed, rewritten := stored[0], stored[1]
@@ -1526,24 +1538,12 @@ func TestPGDocChunkSweepReadsALargeRepositoryOverSeveralVisits(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A document whose chunks are uploaded now and whose manifest is stored
-	// between visits, sorting before what the first visit read.
-	var added domain.VerifiedSessionDoc
-	for attempt := 0; ; attempt++ {
-		if added = fixture.conversation(t, fmt.Sprint("added", attempt), 20); added.Hash() < rewritten.Hash() {
-			break
-		}
-	}
+	// The chunks of the document that sorts first are uploaded now; its
+	// manifest is stored between visits, before what the first visit read.
 	addedPlan := fixture.plan(t, added)
 	// And an upload nobody finished. It sorts after every stored document, so
 	// that once its manifest is committed the check under the locks reaches it
 	// only on its third page, whatever the hashes of this run.
-	var abandoned domain.VerifiedSessionDoc
-	for attempt := 0; ; attempt++ {
-		if abandoned = fixture.conversation(t, fmt.Sprint("abandoned", attempt), 20); abandoned.Hash() > stored[len(stored)-1].Hash() {
-			break
-		}
-	}
 	abandonedPlan := fixture.plan(t, abandoned)
 	for _, plan := range []domain.DocChunkPlan{addedPlan, abandonedPlan} {
 		if _, _, err := st.PutChunks(ctx, repo, plan.Bodies); err != nil {
