@@ -51,9 +51,10 @@ func (*SessionGitRecords) ReadGitRecords(ctx context.Context, cwd string) (domai
 	if err != nil {
 		return domain.GitRecords{}, nil, err
 	}
-	// None of the reads below needs what another says, so Git is asked all of
-	// them at once: most of the time goes into starting it. Each answer is
-	// taken where it was read before.
+	// These three need nothing of each other, so Git is asked all of them at
+	// once: most of the time goes into starting it. The commits are read last,
+	// after the HEAD logs: a commit made meanwhile that a log names is then
+	// among them.
 	asking, stop := context.WithCancel(ctx)
 	defer stop()
 	remote := gitAsk(func() ([]byte, error) {
@@ -65,7 +66,6 @@ func (*SessionGitRecords) ReadGitRecords(ctx context.Context, cwd string) (domai
 	refStorage := gitAsk(func() ([]byte, error) {
 		return gitRead(asking, roots.WorktreeRoot, nil, "config", "--get", "extensions.refstorage")
 	})
-	commits := gitAsk(func() ([]domain.RecordedCommit, error) { return readCommitObjects(asking, roots.WorktreeRoot) })
 
 	records := domain.GitRecords{Root: roots.SharedRoot, CaseInsensitive: platform.FoldersIgnoreCase}
 	if raw, err := remote(); err == nil {
@@ -115,7 +115,7 @@ func (*SessionGitRecords) ReadGitRecords(ctx context.Context, cwd string) (domai
 		return domain.GitRecords{}, nil, err
 	}
 
-	records.Commits, err = commits()
+	records.Commits, err = readCommitObjects(ctx, roots.WorktreeRoot)
 	if err != nil {
 		return domain.GitRecords{}, nil, err
 	}
@@ -301,7 +301,6 @@ func parseHeadLog(r io.Reader) (before string, moves []domain.HeadMove, made []d
 // or not a ref still names it, and marks the ones a local or remote-tracking
 // branch reaches.
 func readCommitObjects(ctx context.Context, worktree string) ([]domain.RecordedCommit, error) {
-	branches := gitAsk(func() ([]byte, error) { return gitRead(ctx, worktree, nil, "rev-list", "--branches", "--remotes") })
 	listed, err := gitRead(ctx, worktree, nil, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype) %(objectname)")
 	if err != nil {
 		return nil, err
@@ -316,22 +315,30 @@ func readCommitObjects(ctx context.Context, worktree string) ([]domain.RecordedC
 	if shas.Len() == 0 {
 		return nil, nil
 	}
+	// The branches are read after the objects, so that a commit made meanwhile
+	// is not listed as on none. What a commit says never changes, so that is
+	// read beside them.
+	asking, stop := context.WithCancel(ctx)
+	defer stop()
+	described := gitAsk(func() ([]byte, error) {
+		return gitRead(asking, worktree, shas.Bytes(), "log", "--no-walk=unsorted", "--stdin", "--format=%H%x1f%ct%x1f%at%x1f%ae%x1f%P%x1f%(trailers:key=Claude-Session,valueonly,unfold,separator=%x1e)%x1f%s")
+	})
 	onBranch := map[string]struct{}{}
 	// An empty repository has no branch to walk; Git then reports an error and
 	// nothing is reachable.
-	if reached, err := branches(); err == nil {
+	if reached, err := gitRead(ctx, worktree, nil, "rev-list", "--branches", "--remotes"); err == nil {
 		for _, sha := range strings.Fields(string(reached)) {
 			onBranch[sha] = struct{}{}
 		}
 	} else if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	described, err := gitRead(ctx, worktree, shas.Bytes(), "log", "--no-walk=unsorted", "--stdin", "--format=%H%x1f%ct%x1f%at%x1f%ae%x1f%P%x1f%(trailers:key=Claude-Session,valueonly,unfold,separator=%x1e)%x1f%s")
+	texts, err := described()
 	if err != nil {
 		return nil, err
 	}
 	var commits []domain.RecordedCommit
-	for _, line := range strings.Split(string(described), "\n") {
+	for _, line := range strings.Split(string(texts), "\n") {
 		fields := strings.SplitN(line, "\x1f", 7)
 		if len(fields) != 7 {
 			continue

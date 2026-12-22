@@ -104,8 +104,12 @@ together. A line of an unusual shape is left to the full decoder, so the result
 is the same. The search runs its expressions only on the pieces of a text that
 hold a secret name, a key or a long mixed run. `git grep` looks only for the
 strings the filters before it leave and a single pass over the tracked files
-has seen. Git's reads run at the same time, and so do those of the Codex
-history.
+has seen. Git's reads that need nothing of each other run at the same time, and
+so do those of the Codex history.
+
+The settings and the values `.cxtsecrets` lists are read once, and one pass over
+a line looks for all of the listed values. Reading them for every line took
+most of the time in a repository that lists any.
 
 On synthetic data on 4 cores with a warm disk cache, with the same counts:
 
@@ -114,11 +118,13 @@ On synthetic data on 4 cores with a warm disk cache, with the same counts:
 | 28 sessions and 84 sub-agents | 18.5 s | 2.5 s |
 | four sessions of 520 MB together | 30.2 s | 2.7 s |
 
-The first fast version took 7.3 and 4.7 seconds in the two largest of the
-measured repositories. Whether they are now within 1 second is not measured
-yet. The count keeps no index and no cache on disk, so what is left grows with
-the session files on the computer: about 0.6 s of the 2.5 and 2.7 s above is
-reading 4.4 GB of them and the Codex history to find the repository's own.
+On a computer with real sessions, two of four repositories finished within
+1 second before the last of these changes; the two that list values in
+`.cxtsecrets` took 1.3 s. They are not measured again yet. The first run after a
+restart takes longer, because nothing is in the disk cache. The count keeps no
+index and no cache on disk, so what is left grows with the session files on the
+computer: about 0.6 s of the 2.5 and 2.7 s above is reading 4.4 GB of them and
+the Codex history to find the repository's own.
 
 The plan for phase 1 is that the step at upload looks only at the
 sessions being uploaded, which the collector has read already, so that it does

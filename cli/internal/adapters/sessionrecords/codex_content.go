@@ -102,6 +102,14 @@ func (c *CodexContent) ReadSessionParts(ctx context.Context, repoRoot string, re
 			scrubber.wait()
 		}
 	}()
+	// The count asks once what is listed and masks only the items that hold
+	// it; a read to upload reads the list for each item, as it is by then.
+	listed := func([]byte) bool { return true }
+	if c.withoutPatternScrub && len(ids) > 0 {
+		if listed, err = capture.ListedSecrets(repoRoot); err != nil {
+			return domain.SessionPartsRead{}, err
+		}
+	}
 	for index, held := range cut {
 		if err := ctx.Err(); err != nil {
 			return domain.SessionPartsRead{}, err
@@ -112,11 +120,13 @@ func (c *CodexContent) ReadSessionParts(ctx context.Context, repoRoot string, re
 			// The same two masking steps capture applies: the repository's
 			// listed secret values on the tool's bytes, then the pattern scrub
 			// on events.
-			scrubbed, _, err := capture.ScrubSecrets(item.JSON, repoRoot)
-			if err != nil {
-				return domain.SessionPartsRead{}, err
+			if listed(item.JSON) {
+				scrubbed, _, err := capture.ScrubSecrets(item.JSON, repoRoot)
+				if err != nil {
+					return domain.SessionPartsRead{}, err
+				}
+				item.JSON = scrubbed
 			}
-			item.JSON = scrubbed
 			chosen = append(chosen, item)
 		}
 		doc, counts, err := codec.DecodeCodexItemsCounted(chosen, envelope, events)
