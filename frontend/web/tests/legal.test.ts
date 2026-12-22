@@ -4,13 +4,17 @@ import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider, translate, type Locale } from '../src/i18n/index.tsx';
-import { LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, LEGAL_VARS, OPERATOR, legalBlocks, legalDateVars, ownTermsPage, type LegalDocument } from '../src/legal.ts';
+import { DELETION_EFFECTIVE_DATE, LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, OPERATOR, legalBlocks, legalDateVars, legalDayStart, legalVars, ownTermsPage, type LegalDocument } from '../src/legal.ts';
 import { parseRoute } from '../src/route.ts';
 import { LegalPage } from '../src/components/Legal.tsx';
 import { MarketingFooter } from '../src/components/MarketingChrome.tsx';
+import { TermsNotice } from '../src/components/TermsNotice.tsx';
+import { termsNoticeShown } from '../src/termsNotice.ts';
 
 const DOCUMENTS: LegalDocument[] = ['terms', 'refund'];
 const LOCALES: Locale[] = ['ko', 'en'];
+/** A text of the documents as the page fills it in. */
+const filled = (locale: Locale, key: Parameters<typeof translate>[1]) => translate(locale, key, legalVars((k, vars) => translate(locale, k, vars), locale));
 
 /** Text as React writes it into HTML. */
 function html(text: string): string {
@@ -41,7 +45,7 @@ test('both documents are complete in both languages, with every name filled in',
     assert.ok(sections.length > 0, doc);
     for (const key of [title, intro, ...sections.flat()]) {
       for (const locale of LOCALES) {
-        const text = translate(locale, key, LEGAL_VARS);
+        const text = filled(locale, key);
         assert.notEqual(text, key, `${locale} ${key} exists`);
         assert.ok(text.trim().length > 0, `${locale} ${key} is not empty`);
         assert.doesNotMatch(text, /\{\w+\}/, `${locale} ${key} names nothing left unfilled`);
@@ -49,29 +53,29 @@ test('both documents are complete in both languages, with every name filled in',
     }
     // The two languages have the same structure: as many lists and paragraphs.
     for (const [, body] of sections) {
-      const shape = (locale: Locale) => legalBlocks(translate(locale, body, LEGAL_VARS)).map((block) => block.list ? `list:${block.lines.length}` : 'p');
+      const shape = (locale: Locale) => legalBlocks(filled(locale, body)).map((block) => block.list ? `list:${block.lines.length}` : 'p');
       assert.deepEqual(shape('en'), shape('ko'), body);
     }
   }
   assert.equal(translate('ko', 'legal.translationNote'), '', 'the Korean version is the original');
   assert.ok(translate('en', 'legal.translationNote').length > 0, 'the English version says it is a translation');
   for (const locale of LOCALES) {
-    const contact = translate(locale, 'legal.terms.s17Body', LEGAL_VARS);
+    const contact = filled(locale, 'legal.terms.s17Body');
     assert.ok(contact.includes(OPERATOR.contact), `${locale} names where to ask`);
-    assert.ok(translate(locale, 'legal.terms.s11Body', LEGAL_VARS).includes(OPERATOR.privacy), `${locale} names where to ask about personal data`);
-    assert.ok(translate(locale, 'legal.terms.s1Body', LEGAL_VARS).includes(OPERATOR.name), `${locale} names the operator`);
+    assert.ok(filled(locale, 'legal.terms.s11Body').includes(OPERATOR.privacy), `${locale} names where to ask about personal data`);
+    assert.ok(filled(locale, 'legal.terms.s1Body').includes(OPERATOR.name), `${locale} names the operator`);
   }
 });
 
 test('the documents describe the plans on sale: Basic for a repository and Pro for a space by seat, Enterprise', () => {
   for (const locale of LOCALES) {
-    assert.match(translate(locale, 'legal.refund.intro', LEGAL_VARS), /\(Basic, Pro, Enterprise\)/, `${locale} refund policy names the plans on sale`);
+    assert.match(filled(locale, 'legal.refund.intro'), /\(Basic, Pro, Enterprise\)/, `${locale} refund policy names the plans on sale`);
     // Pro is named for a personal space too, and seats as well as bundles grow a plan.
     for (const key of ['legal.terms.s2Body', 'legal.terms.s6Body', 'legal.refund.s1Body'] as const) {
-      assert.match(translate(locale, key, LEGAL_VARS), /Basic/, `${locale} ${key} names Basic`);
-      assert.match(translate(locale, key, LEGAL_VARS), /Pro/, `${locale} ${key} names Pro`);
+      assert.match(filled(locale, key), /Basic/, `${locale} ${key} names Basic`);
+      assert.match(filled(locale, key), /Pro/, `${locale} ${key} names Pro`);
     }
-    assert.match(translate(locale, 'legal.refund.s2Body', LEGAL_VARS), /Basic/, `${locale} says what becomes of a covered Basic`);
+    assert.match(filled(locale, 'legal.refund.s2Body'), /Basic/, `${locale} says what becomes of a covered Basic`);
   }
   assert.match(translate('en', 'legal.terms.s2Body'), /Basic \(one repository, one seat for each person with write access to it\)/);
   assert.match(translate('en', 'legal.terms.s2Body'), /Pro \(one personal space or organization, one seat for each person with write access\)/);
@@ -109,6 +113,32 @@ test('each page shows its sections, the operator, and the other document', () =>
     const effective = translate(locale, 'legal.effective', { date: translate(locale, 'legal.effectiveDate', legalDateVars(LEGAL_EFFECTIVE_DATE, locale)) });
     assert.ok(page.includes(html(effective)), `${doc} shows the effective date`);
   }
+});
+
+test('the clauses on deleted content have a day of their own, which each place names', () => {
+  assert.ok(legalDayStart(DELETION_EFFECTIVE_DATE) >= legalDayStart(LEGAL_EFFECTIVE_DATE));
+  for (const locale of LOCALES) {
+    const day = translate(locale, 'legal.effectiveDate', legalDateVars(DELETION_EFFECTIVE_DATE, locale));
+    for (const key of ['legal.deletionEffective', 'legal.terms.s10Body', 'legal.refund.s2Body', 'legal.noticeTitle'] as const) assert.ok(filled(locale, key).includes(day), `${locale} ${key} names the day`);
+  }
+  for (const doc of DOCUMENTS) {
+    const page = render(createElement(LegalPage, { doc }));
+    assert.ok(LOCALES.some((locale) => page.includes(html(filled(locale, 'legal.deletionEffective')))), `${doc} says at its head that they take effect later`);
+  }
+});
+
+test('the change is announced to people who are signed in, where the terms are this operator\'s own', () => {
+  const [own, origin] = ['https://cxthub.io/legal/terms', 'https://cxthub.io'];
+  const before = Date.parse('2026-12-23T00:00:00Z');
+  assert.ok(termsNoticeShown(own, null, before, origin));
+  assert.ok(termsNoticeShown(own, '2026-12-28', before, origin), 'closing an earlier notice does not close this one');
+  assert.equal(termsNoticeShown(own, DELETION_EFFECTIVE_DATE, before, origin), false, 'closed');
+  assert.equal(termsNoticeShown('', null, before, origin), false, 'no terms published');
+  assert.equal(termsNoticeShown('https://example.com/terms', null, before, origin), false, 'another operator\'s terms');
+  assert.ok(termsNoticeShown(own, null, Date.parse('2027-01-20T00:00:00Z'), origin), 'for those who come later');
+  assert.equal(termsNoticeShown(own, null, Date.parse('2027-02-01T00:00:00Z'), origin), false, 'not forever');
+  // A build without terms of its own renders nothing.
+  assert.equal(render(createElement(TermsNotice, {})), '');
 });
 
 test('the footer names the operator only for this build’s own terms page', () => {

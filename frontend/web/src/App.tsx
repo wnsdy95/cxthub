@@ -26,6 +26,7 @@ import { InvitationPage } from './components/CollaborationInvitations';
 import { MCPConsent } from './components/MCPConsent';
 import { NotFound } from './components/NotFound';
 import { MaintenanceBand, MaintenancePage, useServerStatus } from './components/Maintenance';
+import { TermsNotice } from './components/TermsNotice';
 import { loginReason, markSignIn, signInEntry, type SignInMode } from './signIn';
 import { repositoryRoleLabel } from './accountText';
 import { applyPageMeta, pageMeta } from './pageMeta';
@@ -184,6 +185,7 @@ function Root() {
   return (
     <>
       {down && <MaintenanceBand own={own} />}
+      {authed && !down && <TermsNotice />}
       {content}
       {notice && (
         <div className="toast" role="status" onClick={() => setNotice(null)} title={t('app.dismissToast')}>

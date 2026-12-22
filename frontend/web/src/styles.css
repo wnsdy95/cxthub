@@ -1381,3 +1381,11 @@ details.memory-box > summary { cursor: pointer; color: var(--purple); list-style
   padding: 10px 28px; background: var(--hover); border-bottom: 1px solid var(--line); color: var(--text); font-size: 0.85rem; }
 .maintenance-band p { margin: 0; }
 @media (max-width: 800px) { .maintenance-band { padding: 10px 20px; } }
+
+/* A change of the terms, told to people who are signed in, above the page (TermsNotice.tsx). */
+.terms-notice { padding: 10px 28px 12px; background: var(--hover); border-bottom: 1px solid var(--line); color: var(--text); font-size: 0.85rem; line-height: 1.55; }
+.terms-notice p { margin: 0; max-width: 1040px; }
+.terms-notice strong { color: var(--ink); }
+.terms-notice .terms-notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 6px; }
+.terms-notice a { color: var(--ink); text-decoration: underline; }
+@media (max-width: 800px) { .terms-notice { padding: 10px 20px 12px; } }
