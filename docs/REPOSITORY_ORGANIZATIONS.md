@@ -314,14 +314,24 @@ the e-mails about a deletion link to.
   come back. If the creator of an organization's repository does not, another of
   its owners, or else the organization's first owner, takes their place. A name another took is replaced by one they choose. Enterprise
   groups give and end access again by what the identity provider says then.
-- **What does not come back:** the paid plan, sign-in tokens of the identity
+- **What does not come back:** sign-in tokens of the identity
   provider (SCIM), break-glass grants, invitations, join requests, pending
   transfers, sign-in attempts and unsaved recovery codes. A repository whose
   visibility follows GitHub is private until the next sync. A domain that
   another enterprise verified meanwhile must be verified again.
-- **Without a plan.** A restore charges nothing. What was on a paid plan comes
-  back as after its plan ended: everything can be read, and a space above the
-  limits of Free takes no new uploads until it has a plan again.
+- **The plan.** A deletion suspends the payments at PayPal: nothing is charged
+  while it is deleted, and nothing is refunded. Restored before the period paid
+  for ends, the plan goes on until that same day, and the automatic payment
+  with it; the account that pays is told by e-mail. The payments do not go on
+  when that account has no access to it any more: then the plan stays until the
+  period ends and is not renewed, as when it had been cancelled before. `plans`
+  in the list says what comes back, until when, and whether it renews. A grant
+  of the operator comes back until its own end.
+- **Without a plan.** Once the period paid for is over, the subscription is
+  cancelled at PayPal, and it comes back as after its plan ended: everything
+  can be read, and a space above the limits of Free takes no new uploads until
+  it has a plan again. What is deleted for good is cancelled at PayPal before
+  its content goes.
 - **Deleting for good.** From three calendar months after the deletion on,
   `DELETE /api/v1/deletions/{id}` with the name typed, by an owner; an admin can
   only restore. One owner's decision is enough; the owners are told by e-mail. The content then goes in the

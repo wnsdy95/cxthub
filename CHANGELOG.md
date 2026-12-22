@@ -137,6 +137,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - "Forgot your password?" on the sign-in card: people who signed up with an
   e-mail address and a password get a link to choose a new one. The answer is
   the same for every address, so it never tells whether there is an account.
+- A deletion pauses the paid plans of what it deletes instead of cancelling
+  them: the payments are suspended at PayPal at once, and a restore within the
+  period already paid for lets the plan and its automatic payment go on until
+  and from the same day. Once that period is over, or when it is deleted for
+  good, the subscription is cancelled. The payments do not go on when the
+  account that pays has no access any more. `GET /api/v1/deletions` says in
+  `plans` what comes back, the account that pays is told by e-mail, and
+  `cxt-admin billing-pause` lets the operator decide when PayPal would charge
+  too early. Apply migration 0211 and run `schemas/db/runtime_rights/0211.sql`
+  before starting the API.
 - The server learns what became of its e-mails from a webhook in Resend
   (`RESEND_WEBHOOK_SECRET`, optional). An invitation whose e-mail bounced shows
   it, and the last notice before a deletion's year ends counts only if it did

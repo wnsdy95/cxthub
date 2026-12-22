@@ -2180,7 +2180,7 @@ components:
     Deletion:
       type: object
       description: "A deleted repository, organization or enterprise, with everything that went with it."
-      required: [id, kind, subject_id, name, deleted_by, deleted_at, state, bare, parent_deleted, names, people, holds, final_from, final_by, storage_counted, can_delete_for_good, access_refused, can_release_holds, email_refused]
+      required: [id, kind, subject_id, name, deleted_by, deleted_at, state, bare, parent_deleted, names, people, holds, final_from, final_by, storage_counted, can_delete_for_good, access_refused, can_release_holds, email_refused, plans]
       properties:
         id: { type: string }
         kind: { type: string, enum: [repository, organization, enterprise] }
@@ -2227,6 +2227,19 @@ components:
         access_refused: { type: boolean, description: "The access policy or IP allowlist of the repository's enterprise refuses this credential: `people` is empty, and restoring, deleting for good and releasing holds answer 403." }
         can_release_holds: { type: boolean }
         email_refused: { type: boolean, description: "The caller's own e-mail address refused an e-mail about this deletion; with another address they are told again." }
+        plans:
+          type: array
+          description: "The plans a restore brings back now. Empty when it comes back without one: there was none, or the period paid for is over."
+          items:
+            type: object
+            required: [kind, name, tier, until, renews]
+            properties:
+              kind: { type: string, enum: [repository, organization, enterprise], description: "What the plan is for." }
+              name: { type: string }
+              tier: { type: string, enum: [basic, pro, enterprise] }
+              until: { type: [string, 'null'], format: date-time, description: "Restored before this, the plan goes on until it. Null: a grant without an end." }
+              renews: { type: boolean, description: "The automatic payment goes on after a restore, the next one at until. False: it was cancelled, it is a grant, or the account that pays no longer has access." }
+              renews_with: { type: string, description: "An account ID: left out of the restore (without), the plan is not renewed." }
 
     EnterpriseMembership:
       type: object

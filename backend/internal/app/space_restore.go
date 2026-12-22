@@ -44,6 +44,9 @@ type DeletionView struct {
 	// EmailRefused is an e-mail about this deletion that the caller's own
 	// address refused: they should correct it to be told.
 	EmailRefused bool `json:"email_refused"`
+	// Plans are the plans a restore brings back now; empty when it comes
+	// back without one.
+	Plans []domain.DeletionPlan `json:"plans"`
 }
 
 // DeletionRestored is what a restore did not bring back: how many rows of
@@ -95,6 +98,9 @@ func (s *IdentityService) ListDeletions(ctx context.Context, actor string) ([]De
 				return nil, ctx.Err()
 			}
 			view.AccessRefused, view.People = true, []domain.DeletionPerson{}
+			for i := range view.Plans {
+				view.Plans[i].RenewsWith = ""
+			}
 		}
 		views = append(views, view)
 	}
@@ -123,6 +129,9 @@ func (s *IdentityService) deletionView(ctx context.Context, detail domain.Deleti
 		view.FinalBy = ends
 	}
 	if view.EmailRefused, err = s.deletionMailRefused(ctx, detail.ID, actor); err != nil {
+		return view, err
+	}
+	if view.Plans, err = s.deletionPlansView(ctx, detail, now); err != nil {
 		return view, err
 	}
 	view.StorageCounted = detail.Kind == domain.SpaceRepository && !detail.ParentDeleted && !domain.DeletionStorageWaived(detail.DeletedAt, now)
@@ -258,8 +267,9 @@ func (s *IdentityService) decidableDeletion(ctx context.Context, store outbound.
 // RestoreDeletion brings back what a deletion deleted, for an account that
 // could have deleted it, as long as it is not being deleted for good. names
 // gives new names by ID where another took the old one, and without the
-// accounts that do not come back. Nothing is charged: what had a paid plan
-// comes back without one.
+// accounts that do not come back. A paid plan comes back until the end of the
+// period paid for, and its payments go on; once that is over, it comes back
+// without one.
 func (s *IdentityService) RestoreDeletion(ctx context.Context, actor, id string, names map[string]string, without []string) (DeletionRestored, error) {
 	store, err := s.deletionStore()
 	if err != nil {
@@ -289,6 +299,10 @@ func (s *IdentityService) RestoreDeletion(ctx context.Context, actor, id string,
 			return domain.ErrDeletionNoOwner
 		}
 		now := time.Now().UTC()
+		plans, err := s.pausedPlans(ctx, detail, without, now)
+		if err != nil {
+			return err
+		}
 		left, err := store.RestoreDeletion(ctx, id, chosen, without, now)
 		switch {
 		case errors.Is(err, domain.ErrConflict):
@@ -296,6 +310,9 @@ func (s *IdentityService) RestoreDeletion(ctx context.Context, actor, id string,
 		case errors.Is(err, domain.ErrValidation):
 			return domain.ErrDeletionNoOwner
 		case err != nil:
+			return err
+		}
+		if err := s.restorePlans(ctx, plans, now); err != nil {
 			return err
 		}
 		out = DeletionRestored{Kind: detail.Kind, SubjectID: detail.SubjectID, LeftOut: left}
