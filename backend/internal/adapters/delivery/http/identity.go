@@ -25,6 +25,7 @@ type IdentityBackend interface {
 	ResolveRepositoryConnection(context.Context, string, string) (app.RepositoryConnection, error)
 	ResolveKeptRepositoryConnection(context.Context, string, string) (app.RepositoryConnection, error)
 	ConnectionAddressNames(context.Context, string, string) bool
+	ConnectionAddressNamesAnother(ctx context.Context, actor, address, repositoryID string) bool
 	RepositoryConnectionsForGitOrigin(ctx context.Context, actor, gitOrigin string) ([]app.GitOriginConnection, error)
 	// Session: IDP token exchange → server session issuance/revoke, Bearer interpretation.
 	// LoginAdmitted runs admit with the verified user ID before any write; its error is returned unchanged.
