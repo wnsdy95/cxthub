@@ -803,9 +803,27 @@ jobs:
       - name: Install web dependencies
         working-directory: frontend/web
         run: npm ci
+      # Chromium's fonts are 22 MB of Ubuntu packages. The mirror sent them at 57 kB/s once, which
+      # took more than six of this job's ten minutes. apt takes a package that is already in its
+      # folder from there, and still downloads one with a newer version.
+      - name: Restore Chromium's system packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/chromium-packages
+          key: chromium-packages-${{ runner.os }}-${{ hashFiles('frontend/web/package-lock.json') }}
+          restore-keys: chromium-packages-${{ runner.os }}-
       - name: Install Chromium
         working-directory: frontend/web
-        run: npx playwright install chromium --with-deps
+        run: |
+          packages="$HOME/.cache/chromium-packages"
+          mkdir -p "$packages"
+          find "$packages" -name '*.deb' -exec sudo cp -t /var/cache/apt/archives {} +
+          npx playwright install chromium --with-deps
+          # Keep what apt used now, without versions the mirror no longer has.
+          sudo apt-get autoclean -qq
+          find "$packages" -name '*.deb' -delete
+          find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -t "$packages" {} +
+          ls -l "$packages"
       - name: Browser UI E2E
         working-directory: frontend/web
         run: npm run test:e2e -- --shard=${{ matrix.shard }}/2 --workers=1
