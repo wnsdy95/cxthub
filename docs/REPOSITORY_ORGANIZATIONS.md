@@ -335,9 +335,10 @@ an enterprise with its organizations and theirs, as one deletion.
   enterprise.
 - **Leaving.** Who is removed from the organization with
   `repository_access=revoke`, or deprovisioned by SCIM, loses the access in what
-  was deleted there too, and does not come back with a restore. As in what is
-  there, the creator of a repository and, with SCIM, the last owner of an
-  organization stay; whoever restores it can leave the creator out.
+  was deleted there too, and does not come back with a restore. A
+  repository they created goes to another of its owners at once, or else to the
+  organization's first owner, for a deleted one cannot be transferred. With
+  SCIM the last owner of an organization stays, as in what is there.
 - **Access policy and IP allowlist** of the enterprise apply to its deleted
   repositories as to the others. A credential they refuse still sees that the
   deletion exists (`access_refused`), not who had access.

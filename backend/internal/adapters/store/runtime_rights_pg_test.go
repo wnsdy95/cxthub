@@ -470,7 +470,7 @@ func TestPGRuntimeRights0208KeepTheArchiveClosed(t *testing.T) {
 		}
 	}
 	var open string
-	if err := fixture.observer.QueryRow(fixture.ctx, `SELECT coalesce(string_agg(p.proname, ','), '') FROM pg_proc p WHERE p.proname IN ('cxt_archived_secrets','cxt_reseal_archived','cxt_archive_rows','cxt_restore_rows','cxt_deletion_family','cxt_deletion_above','cxt_deletion_repositories')
+	if err := fixture.observer.QueryRow(fixture.ctx, `SELECT coalesce(string_agg(p.proname, ','), '') FROM pg_proc p WHERE p.proname IN ('cxt_archived_secrets','cxt_reseal_archived','cxt_archive_rows','cxt_restore_rows','cxt_deletion_family','cxt_deletion_above','cxt_deletion_heir','cxt_forget_archived_repositories','cxt_deletion_repositories')
 		AND has_function_privilege($1, p.oid, 'EXECUTE')`, writer).Scan(&open); err != nil || open != "" {
 		t.Fatalf("the writer executes %s, %v", open, err)
 	}

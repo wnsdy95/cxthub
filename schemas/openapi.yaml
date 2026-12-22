@@ -2174,7 +2174,7 @@ components:
         deleted_by: { type: string }
         deleted_at: { type: string, format: date-time }
         state: { type: string, enum: [waiting, finalizing] }
-        bare: { type: boolean, description: "Deleted before its members and settings were kept: only the content comes back, to the account that deleted it and the creator of a repository." }
+        bare: { type: boolean, description: "Deleted before its members and settings were kept: only the content comes back, and only the account that deleted it can restore it. The creator of a repository comes back with it." }
         parent_deleted: { type: boolean, description: "What it belongs to is deleted too; that must be restored first." }
         names:
           type: array
@@ -2188,7 +2188,7 @@ components:
               taken: { type: boolean, description: "Another took it; a restore needs a new one." }
         people:
           type: array
-          description: "Who comes back with a restore."
+          description: "Who comes back with a restore, with their role in what was deleted: owner, admin or member. Who only has a role in something inside it is a member."
           items:
             type: object
             required: [user_id, username, name, role]

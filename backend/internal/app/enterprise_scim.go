@@ -556,12 +556,16 @@ func (s *IdentityService) deprovisionSCIMAccount(ctx context.Context, enterprise
 	// What was deleted in the enterprise and may be restored forgets the
 	// account too.
 	if store, err := s.deletionStore(); err == nil {
-		kept, err := store.ForgetArchivedAccount(ctx, enterpriseID, user)
+		created, err := store.ForgetArchivedAccount(ctx, enterpriseID, user)
 		if err != nil {
 			return err
 		}
-		for _, what := range kept {
-			if err := s.enterpriseAudit(ctx, enterpriseID, actor, "enterprise.scim.deprovision_kept", what+":"+user); err != nil {
+		for _, what := range created {
+			action, target := "enterprise.scim.deprovision_kept", user
+			if what.Heir != "" {
+				action, target = "enterprise.scim.deleted_repository_moved", what.Heir
+			}
+			if err := s.enterpriseAudit(ctx, enterpriseID, actor, action, string(what.Kind)+":"+what.ID+":"+target); err != nil {
 				return err
 			}
 		}

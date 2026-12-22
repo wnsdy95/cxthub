@@ -58,7 +58,7 @@ and offline tooling; production roots do not receive its apply capability.
 This source release requires the complete 207-file SQL bundle, from
 `0001_init.sql` through `0208_deletion_restore.sql` (0186 is not used).
 Its catalog digest is
-`a9c7c399f19bf95d1571017d3e13038c8aa26419393e62a783b0e5ddd6725920`, matching
+`e5fbfe140d0d55ccaf82a86a2d55bf22080849c3a834f6727a05aa7656cbe121`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -961,8 +961,8 @@ the foreign keys from `organization_audit_events` to the account that acted,
 because the operator and the end of the year act too, and no account did. It
 then lists every deletion of an earlier release whose content is still there,
 marked `bare`: its members and settings were not kept, so only the account
-that deleted it can restore it, as its owner, and for a repository also its
-creator. `ALTER TABLE` takes the
+that deleted it can restore it, as its owner; the creator of a repository comes
+back with it. `ALTER TABLE` takes the
 `ACCESS EXCLUSIVE` lock of `repositories` and `organization_audit_events`
 without rewriting them; `lock_timeout` is 5 s.
 
