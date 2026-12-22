@@ -20,6 +20,16 @@ export function acceptedValues(text: string): string[] {
  return out;
 }
 
+/**
+ * Whether ending everybody's verification takes their access away: Require SSO is on, or it cannot be told. And whether
+ * a saved recovery code is the last one of an owner, undefined when it cannot be told. For a question before an act.
+ */
+export function useSsoAtStake(id: string, owner: boolean): { atStake: boolean; lastCode?: boolean } {
+ const { data, isError } = useQuery({ queryKey: ['enterpriseAccessPolicy', id], queryFn: () => api.enterpriseAccessPolicy(id), enabled: owner });
+ if (isError || !data) return { atStake: true };
+ return { atStake: data.available && data.policy.require_sso, lastCode: data.recoverable_owners <= 1 };
+}
+
 /** Require SSO (and Require MFA) for the repositories of the Enterprise's organizations. Owners change it; admins read it. */
 export function EnterpriseAccessPolicy({ id, owner }: { id: string; owner: boolean }) {
  const t = useT();

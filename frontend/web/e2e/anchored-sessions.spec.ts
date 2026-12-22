@@ -1527,3 +1527,47 @@ test('at a commit of several sessions, and at the commit that names the session,
   // The remote calls this commit by another subject than the report does, so the name is still news here.
   await expect(page.locator(`[data-commit="${sha('c')}"] [data-origin]`)).toHaveCount(1);
 });
+
+test('a note being written stays when a session explains its commit meanwhile, and a link or another note asks first', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const member = fixture('member', [], true);
+  const state = { revision: '1.0.0', explained: false };
+  const explaining = { ...summaries[0], session_id: 'later-session', uncommitted: undefined, commits: [{ sha: sha('d'), segment_no: 1, rule: 'printed-number', subject: 'Quiet change', created_at: at(30) }] };
+  const unexpected = await installApiFixture(page, request => {
+    if (request.method === 'GET' && request.pathname === '/api/v1/repos/repo/revision') return { body: { revision: state.revision } };
+    if (request.method === 'GET' && request.pathname === '/api/v1/repos/repo/anchored-sessions' && state.explained) return { body: [...summaries, explaining] };
+    // What the session and its commit hold does not matter here: they answer as those of the first commit do.
+    return member({ ...request, pathname: request.pathname.replace('later-session', 'parent-session').replace(`anchored-commits/${sha('d')}`, `anchored-commits/${sha('b')}`) });
+  });
+  const notes = await stubNotes(page);
+  notes.notes = [{ repo_id: 'repo', id: `note_${'9'.repeat(32)}`, target: { kind: 'commit', commit: sha('d') }, author: 'member', body: 'Applied by hand', created_at: at(31), updated_at: at(31) }];
+  const detail = page.getByRole('region', { name: 'Selected item' });
+  const text = detail.getByRole('textbox', { name: 'Note text' });
+  const question = page.getByRole('dialog', { name: 'Leave without saving?', exact: true });
+  const stay = async () => { await question.getByRole('button', { name: 'Stay here', exact: true }).click(); await expect(question).toHaveCount(0); };
+
+  await page.goto(`/alice/app?tab=sessions&commit=${sha('d')}`);
+  await detail.getByRole('button', { name: 'Write a note' }).click();
+  await text.fill('Made on another computer');
+  // Another note is not opened over it.
+  await detail.getByRole('button', { name: 'Edit', exact: true }).click();
+  await stay();
+  await expect(text).toHaveValue('Made on another computer');
+
+  // The older note goes and a session explains the commit: nothing is left here but what is being written.
+  notes.notes = [];
+  state.explained = true;
+  state.revision = '2.0.0';
+  await expect(page.locator(`[data-commit="${sha('d')}"]`)).not.toContainText('No session', { timeout: 20_000 });
+  await expect(detail.locator('.anchor-note')).toHaveCount(0);
+  await expect(text).toHaveValue('Made on another computer');
+  await page.getByRole('link', { name: /^Members/ }).click();
+  await stay();
+  await expect(text).toHaveValue('Made on another computer');
+  await page.getByRole('link', { name: /^Members/ }).click();
+  await question.getByRole('button', { name: 'Leave without saving', exact: true }).click();
+  await expect(page).toHaveURL(/tab=members/);
+
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});

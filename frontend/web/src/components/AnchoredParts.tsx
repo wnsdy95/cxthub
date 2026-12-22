@@ -1,5 +1,6 @@
 // What the views of the sessions tab are made of: a session in a list, commits with what explains them, a note, and why
 // a commit has no session.
+import { leave } from '../leaving';
 import { useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
 import { createContext, useContext, useState, type ReactNode } from 'react';
@@ -118,9 +119,12 @@ export function Notes({ repo, notes, target, canAdd: nothingExplains }: { repo: 
   const [text, setText] = useState('');
   const own = anchoredNotesFor(notes, target);
   const [ask, sheet] = useAsk();
-  const leaving = useLeaveGuard(editing !== null && text !== (notes.find(note => note.id === editing)?.body ?? ''));
-  if (own.length === 0 && !canAdd) return null;
-  const open = (id: string, body: string) => { save.reset(); remove.reset(); setEditing(id); setText(body); };
+  // Only what is on the screen can ask. A note being written stays there when a session explains the target meanwhile.
+  const edited = own.find(note => note.id === editing);
+  const leaving = useLeaveGuard(editing === 'new' ? text !== '' : edited !== undefined && text !== edited.body);
+  if (own.length === 0 && !canAdd && editing !== 'new') return null;
+  // Opening one drops what is typed in another, so that asks like leaving the page.
+  const open = (id: string, body: string) => leave(() => { save.reset(); remove.reset(); setEditing(id); setText(body); });
   const form = (noteId?: string) => (
     <form className="anchor-note-form" onSubmit={event => {
       event.preventDefault();

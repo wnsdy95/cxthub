@@ -144,7 +144,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of its sessions is on every tab.
 - The web app asks before a member is removed, an invitation cancelled, an
   invite link revoked, a repository's visibility handed over to GitHub, a note
-  deleted, or an identity connection, a domain or a recovery code given up.
+  deleted, or an identity connection, a domain or a recovery code given up. An
+  owner also reads when, with Require SSO on, everybody has to verify again to
+  open the repositories, and is asked before a domain is renewed or a previous
+  signing key retired.
 - An empty repository says how to install `cxt` before it says how to connect a
   clone, search hits are links as a whole, and roles and policies are explained
   in plain words. On a phone the theme is in the account menu.

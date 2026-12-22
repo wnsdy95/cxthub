@@ -7,7 +7,7 @@ import type { OIDCInput, OIDCView } from '../federation';
 import { EnterpriseSAML } from './EnterpriseSAML';
 import { EnterpriseCredentialAssurances } from './EnterpriseCredentialAssurances';
 import { EnterpriseOwnerRecovery } from './EnterpriseOwnerRecovery';
-import { EnterpriseAccessPolicy } from './EnterpriseAccessPolicy';
+import { EnterpriseAccessPolicy, useSsoAtStake } from './EnterpriseAccessPolicy';
 import { ConnectionState } from './EnterpriseConnectionState';
 import { CopyField, Field, SecretInput, Section, Select, useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
@@ -28,7 +28,7 @@ function OIDCIdentity({ id, owner }: { id: string; owner: boolean }) {
  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
  const verify = useMutation({ mutationFn: () => api.oidcAuthorize(id), onSuccess: ({ url }) => { window.location.assign(url); } });
  const disable = useMutation({ mutationFn: (revision: string) => api.oidcDisable(id, revision), ...trackedOutcome('enterprise_setting_changed', { setting: 'oidc', action: 'disabled' }, refresh) });
- const [ask, sheet] = useAsk();
+ const [ask, sheet] = useAsk(); const { atStake } = useSsoAtStake(id, owner);
  const error = query.error || verify.error || disable.error;
  const view = query.data;
  return <Section title={t('enterpriseIdentity.title')}><div className="ds-stack ds-wide">
@@ -39,7 +39,7 @@ function OIDCIdentity({ id, owner }: { id: string; owner: boolean }) {
    <ConnectionState issuer={view.configured ? view.connection?.issuer : undefined} verifiedUntil={view.verified_until} />
    {(view.configured || view.connection) && <div className="ds-row">
     {view.configured && <button type="button" className="ds-btn ds-btn-1" disabled={verify.isPending} onClick={() => verify.mutate()}>{t('enterpriseIdentity.verify')}</button>}
-    {owner && view.connection && <button type="button" className="ds-btn" disabled={disable.isPending} onClick={() => ask({ text: t('enterpriseIdentity.disableConfirm'), action: t('enterpriseIdentity.disable'), run: () => disable.mutate(view.connection!.revision) })}>{t('enterpriseIdentity.disable')}</button>}
+    {owner && view.connection && <button type="button" className="ds-btn" disabled={disable.isPending} onClick={() => ask({ text: t(atStake ? 'enterpriseIdentity.disableConfirmSso' : 'enterpriseIdentity.disableConfirm'), action: t('enterpriseIdentity.disable'), run: () => disable.mutate(view.connection!.revision) })}>{t('enterpriseIdentity.disable')}</button>}
    </div>}
    {owner && <OIDCEditor key={view.connection?.revision ?? 'new'} id={id} view={view} onSaved={refresh} />}
   </>}
