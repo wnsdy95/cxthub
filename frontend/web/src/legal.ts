@@ -1,4 +1,4 @@
-import type { MsgKey } from './i18n';
+import type { MsgKey, Vars } from './i18n';
 
 /**
  * The operator of the hosted service at cxthub.io, as the terms of service
@@ -19,6 +19,18 @@ export const OPERATOR = {
  * takes effect (art. 3). Live payments are not turned on before this day.
  */
 export const LEGAL_EFFECTIVE_DATE = '2026-12-28';
+
+/**
+ * The day the clauses on deleted content take effect: how long it is kept, and
+ * what becomes of its plan. They were announced after the rest, so they have a
+ * day of their own, at least 7 days after they were published (art. 3).
+ */
+export const DELETION_EFFECTIVE_DATE = '2027-01-01';
+
+/** The moment a day of the terms (YYYY-MM-DD) begins, at midnight in Seoul, where the operator is; NaN for what is not one. */
+export function legalDayStart(iso: string): number {
+  return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? Date.parse(`${iso}T00:00:00+09:00`) : Number.NaN;
+}
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -44,8 +56,13 @@ export const LEGAL_PATHS: Record<LegalDocument, string> = {
   refund: '/legal/refund',
 };
 
-/** The values the documents' text names. */
-export const LEGAL_VARS = { operator: OPERATOR.name, contact: OPERATOR.contact, privacy: OPERATOR.privacy };
+/** The values the documents' text names, in the reader's language. */
+export function legalVars(t: (key: MsgKey, vars?: Vars) => string, locale: string) {
+  return {
+    operator: OPERATOR.name, contact: OPERATOR.contact, privacy: OPERATOR.privacy,
+    deletionDate: t('legal.effectiveDate', legalDateVars(DELETION_EFFECTIVE_DATE, locale)),
+  };
+}
 
 /** Each document's title, introduction and sections (heading, then body), in order. */
 export const LEGAL_DOCUMENTS: Record<LegalDocument, { title: MsgKey; intro: MsgKey; sections: readonly (readonly [MsgKey, MsgKey])[] }> = {

@@ -24,6 +24,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   request after an online meeting, and `cxt-admin identity-keys` also reseals
   the secrets of deleted enterprises. Apply migration 0208 and run
   `schemas/db/runtime_rights/0208.sql` before starting the API.
+- The terms of service and the refund policy say what becomes of a deleted
+  repository, organization or enterprise: its content is kept for at least three
+  months and normally up to a year, and its plan ends at once. These clauses take
+  effect on January 1, 2027, after the rest of the terms, and people who are
+  signed in to cxthub.io see an announcement they can close.
 - When the server is down, the web app says so. An address opened meanwhile
   shows a maintenance page and opens by itself when the server is back; a page
   that was open stays as it is under a band, a form keeps its text, and nothing

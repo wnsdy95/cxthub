@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useLocale, useT } from '../i18n';
-import { LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, LEGAL_VARS, OPERATOR, legalBlocks, legalDateVars, type LegalDocument } from '../legal';
+import { LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, OPERATOR, legalBlocks, legalDateVars, legalVars, type LegalDocument } from '../legal';
 import { ConsentLink } from './ConsentBanner';
 import { MarketingFooter, MarketingHeader, MarketingLink, type OpenSignIn } from './MarketingChrome';
 
@@ -35,6 +35,7 @@ export function LegalPage({ doc, onSignIn }: { doc: LegalDocument; onSignIn?: Op
   const other: LegalDocument = doc === 'terms' ? 'refund' : 'terms';
   const note = t('legal.translationNote');
   const [locale] = useLocale();
+  const vars = legalVars(t, locale);
   useEffect(() => { window.scrollTo({ top: 0, left: 0 }); }, [doc]);
   return (
     <div className="landing legal-page">
@@ -42,12 +43,12 @@ export function LegalPage({ doc, onSignIn }: { doc: LegalDocument; onSignIn?: Op
       <main className="legal-main">
         <article className="legal-document" aria-labelledby="legal-title">
           <h1 id="legal-title">{t(document.title)}</h1>
-          <p className="legal-effective">{t('legal.effective', { date: t('legal.effectiveDate', legalDateVars(LEGAL_EFFECTIVE_DATE, locale)) })}</p>
+          <p className="legal-effective">{t('legal.effective', { date: t('legal.effectiveDate', legalDateVars(LEGAL_EFFECTIVE_DATE, locale)) })}<br />{t('legal.deletionEffective', vars)}</p>
           {note && <p className="legal-note" role="note">{note}</p>}
-          <p>{t(document.intro, LEGAL_VARS)}</p>
+          <p>{t(document.intro, vars)}</p>
           {document.sections.map(([title, body]) => <section key={title}>
             <h2>{t(title)}</h2>
-            <Body text={t(body, LEGAL_VARS)} />
+            <Body text={t(body, vars)} />
             {title === PRIVACY_SECTION && <p><ConsentLink /></p>}
           </section>)}
           <OperatorDetails />
