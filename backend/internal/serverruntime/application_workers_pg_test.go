@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -169,17 +170,26 @@ func wave48PGAssertFullRoot(test *testing.T, worker *WorkerRuntime) {
 	}
 }
 
-func wave48PGAssertBindings(test *testing.T, bindings []workerBinding) {
+// wave48PGApplicationWorkers names the workers the full profile adds to the
+// document workers. A worker added to newApplicationWorkers is added here too.
+var wave48PGApplicationWorkers = []string{
+	"remote-git", "notification", "invitation-email", "setting-change-email",
+	"runtime-maintenance", "storage-maintenance", "chunk-maintenance", "replaced-report-maintenance",
+	"deleted-repository-maintenance", "enterprise-retention",
+}
+
+func wave48PGAssertBindings(test *testing.T, bindings []workerBinding, more ...string) {
 	test.Helper()
-	if len(bindings) != 7 {
-		test.Fatal("full worker root must add seven owners to the retained document owners", len(bindings))
-	}
-	seen := make(map[string]bool, len(bindings))
+	var names []string
 	for _, binding := range bindings {
-		if strings.TrimSpace(binding.name) == "" || binding.run == nil || seen[binding.name] {
-			test.Fatal("full worker root contains an absent or duplicate additional binding", binding.name)
+		if binding.run == nil {
+			test.Fatal("full worker root contains a binding without a runner", binding.name)
 		}
-		seen[binding.name] = true
+		names = append(names, binding.name)
+	}
+	want := slices.Sorted(slices.Values(append(more, wave48PGApplicationWorkers...)))
+	if slices.Sort(names); !slices.Equal(names, want) {
+		test.Fatalf("full worker root runs %q, want %q", names, want)
 	}
 }
 
@@ -282,21 +292,9 @@ func TestWave48PGFullRootOptionalGitHubUsesOneExplicitOwner(test *testing.T) {
 		test.Fatal("optional Complete owner assembly on actual PostgreSQL", err)
 	}
 	test.Cleanup(func() { _ = worker.Close() })
-	bindings := worker.bindings()
-	if len(bindings) != 9 || worker.Store != worker.infrastructure.Store {
-		test.Fatal("optional full root lost one-store ownership or the existing worker set", len(bindings))
-	}
-	github := 0
-	for _, binding := range bindings {
-		if binding.name == "github" {
-			github++
-			if binding.run == nil {
-				test.Fatal("optional GitHub owner has no explicit runner")
-			}
-		}
-	}
-	if github != 1 || worker.Ready() {
-		test.Fatal("optional owner duplicated or bypassed compatible-peer readiness", github)
+	wave48PGAssertBindings(test, worker.bindings(), "document-finalization", "github")
+	if worker.Store != worker.infrastructure.Store || worker.Ready() {
+		test.Fatal("optional owner lost one-store ownership or bypassed compatible-peer readiness")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

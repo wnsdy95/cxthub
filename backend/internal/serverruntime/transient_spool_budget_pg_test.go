@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -52,12 +53,14 @@ func executionProfileSpoolUsage(test *testing.T, capability outbound.TransientSp
 	return usage
 }
 
-func executionProfileSpoolDocument(test *testing.T, marker, text string) domain.VerifiedSessionDoc {
+func executionProfileSpoolDocument(test *testing.T, marker string, texts ...string) domain.VerifiedSessionDoc {
 	test.Helper()
 	cir := domain.CIRDocument{
 		Envelope: domain.CIREnvelope{CIRVersion: "1", SessionOriginID: marker},
-		Events: []domain.CIREvent{{Seq: 0, Kind: domain.EventMessage, Role: domain.RoleUser,
-			Blocks: []domain.ContentBlock{{Type: "text", Text: text}}}},
+	}
+	for seq, text := range texts {
+		cir.Events = append(cir.Events, domain.CIREvent{Seq: seq, Kind: domain.EventMessage, Role: domain.RoleUser,
+			Blocks: []domain.ContentBlock{{Type: "text", Text: text}}})
 	}
 	raw, err := domain.CanonicalBytes(cir)
 	if err != nil {
@@ -129,7 +132,14 @@ func TestExecutionProfileSpoolActualRootsApplyRoleBudgetAndRestore(test *testing
 					if _, err := storage.PutRepo(ctx, domain.Repo{ID: repo}); err != nil {
 						test.Fatal(err)
 					}
-					oversized := executionProfileSpoolDocument(test, test.Name()+"/large", strings.Repeat("Q", int(role.SpoolBytes)+1))
+					// The spool holds the searchable text of new events, at most
+					// MaxSearchableEventTextBytes of each, so it takes several
+					// different events to pass the budget.
+					var large []string
+					for size := int64(0); size <= role.SpoolBytes; size += domain.MaxSearchableEventTextBytes {
+						large = append(large, fmt.Sprintf("%08d", len(large))+strings.Repeat("Q", domain.MaxSearchableEventTextBytes-8))
+					}
+					oversized := executionProfileSpoolDocument(test, test.Name()+"/large", large...)
 					if created, err := storage.PutVerifiedDoc(ctx, repo, oversized); created || !errors.Is(err, domain.ErrResourceOverloaded) || errors.Is(err, domain.ErrIntegrity) {
 						test.Fatal("actual PostgreSQL writes ignored role.SpoolBytes or weakened the error contract", created, err)
 					}
