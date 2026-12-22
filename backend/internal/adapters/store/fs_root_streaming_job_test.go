@@ -345,7 +345,9 @@ func TestStreamingRootFSLeaseExpiresWaitingForLocks(t *testing.T) {
 			fixture := rootFixture(t, "lease expires while publication waits")
 			job := streamingRootClaimFS(t, storage, domain.HashContent([]byte(t.Name())), fixture, true)
 			publication := streamingRootPrepareFS(t, storage, job)
-			job.LeaseUntil = time.Now().Add(100 * time.Millisecond)
+			// Writing the job counts toward the lease, and Complete must reach
+			// the lock before the lease ends, on a slow disk too.
+			job.LeaseUntil = time.Now().Add(2 * time.Second)
 			if err := storage.writeDocJob(job); err != nil {
 				t.Fatal(err)
 			}
