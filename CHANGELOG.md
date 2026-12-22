@@ -9,6 +9,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A privacy policy at `/legal/privacy`, in Korean and English, linked in the
+  footer of the public pages and from article 11 of the terms.
 - "Forgot your password?" on the sign-in card: people who signed up with an
   e-mail address and a password get a link to choose a new one. The answer is
   the same for every address, so it never tells whether there is an account.

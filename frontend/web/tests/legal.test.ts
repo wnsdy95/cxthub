@@ -4,7 +4,7 @@ import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider, translate, type Locale } from '../src/i18n/index.tsx';
-import { DELETION_EFFECTIVE_DATE, LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, OPERATOR, legalBlocks, legalDateVars, legalDayStart, legalVars, ownTermsPage, type LegalDocument } from '../src/legal.ts';
+import { DELETION_EFFECTIVE_DATE, LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, OPERATOR, PRIVACY_EFFECTIVE_DATE, legalBlocks, legalDateVars, legalDayStart, legalVars, ownTermsPage, type LegalDocument } from '../src/legal.ts';
 import { pageMeta, SITE_ORIGIN } from '../src/pageMeta.ts';
 import { parseRoute } from '../src/route.ts';
 import { LegalPage } from '../src/components/Legal.tsx';
@@ -12,7 +12,7 @@ import { MarketingFooter } from '../src/components/MarketingChrome.tsx';
 import { TermsNotice } from '../src/components/TermsNotice.tsx';
 import { termsNoticeShown } from '../src/termsNotice.ts';
 
-const DOCUMENTS: LegalDocument[] = ['terms', 'refund'];
+const DOCUMENTS: LegalDocument[] = ['terms', 'refund', 'privacy'];
 const LOCALES: Locale[] = ['ko', 'en'];
 /** A text of the documents as the page fills it in. */
 const filled = (locale: Locale, key: Parameters<typeof translate>[1]) => translate(locale, key, legalVars((k, vars) => translate(locale, k, vars), locale));
@@ -39,14 +39,14 @@ test('each document has its own address, and nothing else under /legal is a page
   for (const value of ['', 'KO', 'ja', 'ko-KR', '<b>']) assert.deepEqual(parseRoute('/legal/terms', `?lang=${encodeURIComponent(value)}`), { kind: 'legal', doc: 'terms' });
   assert.deepEqual(parseRoute('/pricing', '?lang=ko'), { kind: 'pricing' });
   assert.equal(pageMeta(parseRoute('/legal/terms', '?lang=ko')).canonical, `${SITE_ORIGIN}/legal/terms`);
-  for (const path of ['/legal', '/legal/privacy', '/legal/terms/extra', '/legal/%2e%2e']) {
+  for (const path of ['/legal', '/legal/cookies', '/legal/terms/extra', '/legal/%2e%2e']) {
     assert.deepEqual(parseRoute(path, ''), { kind: 'notFound' }, path);
   }
   // legal is reserved: no space can take the address.
   assert.deepEqual(parseRoute('/legal', ''), { kind: 'notFound' });
 });
 
-test('both documents are complete in both languages, with every name filled in', () => {
+test('every document is complete in both languages, with every name filled in', () => {
   for (const doc of DOCUMENTS) {
     const { title, intro, sections } = LEGAL_DOCUMENTS[doc];
     assert.ok(sections.length > 0, doc);
@@ -102,7 +102,7 @@ test('a body reads as paragraphs and lists', () => {
   ]);
 });
 
-test('each page shows its sections, the operator, and the other document', () => {
+test('each page shows its sections, the operator, and the other documents', () => {
   for (const doc of DOCUMENTS) {
     const page = render(createElement(LegalPage, { doc }));
     const { title, sections } = LEGAL_DOCUMENTS[doc];
@@ -117,10 +117,9 @@ test('each page shows its sections, the operator, and the other document', () =>
     for (const value of [OPERATOR.name, OPERATOR.registration, `mailto:${OPERATOR.contact}`, `mailto:${OPERATOR.privacy}`, translate(locale, 'legal.address')]) {
       assert.ok(page.includes(html(value)), `${doc} shows ${value}`);
     }
-    const other = doc === 'terms' ? 'refund' : 'terms';
-    assert.ok(page.includes(`href="${LEGAL_PATHS[other]}"`), `${doc} links to ${other}`);
+    for (const other of DOCUMENTS.filter((name) => name !== doc)) assert.ok(page.includes(`href="${LEGAL_PATHS[other]}"`), `${doc} links to ${other}`);
     // The effective date comes from the one constant.
-    const effective = translate(locale, 'legal.effective', { date: translate(locale, 'legal.effectiveDate', legalDateVars(LEGAL_EFFECTIVE_DATE, locale)) });
+    const effective = translate(locale, 'legal.effective', { date: translate(locale, 'legal.effectiveDate', legalDateVars(doc === 'privacy' ? PRIVACY_EFFECTIVE_DATE : LEGAL_EFFECTIVE_DATE, locale)) });
     assert.ok(page.includes(html(effective)), `${doc} shows the effective date`);
   }
 });
@@ -131,7 +130,7 @@ test('the clauses on deleted content have a day of their own, which each place n
     const day = translate(locale, 'legal.effectiveDate', legalDateVars(DELETION_EFFECTIVE_DATE, locale));
     for (const key of ['legal.deletionEffective', 'legal.terms.s10Body', 'legal.refund.s2Body', 'legal.noticeTitle'] as const) assert.ok(filled(locale, key).includes(day), `${locale} ${key} names the day`);
   }
-  for (const doc of DOCUMENTS) {
+  for (const doc of ['terms', 'refund'] as const) {
     const page = render(createElement(LegalPage, { doc }));
     assert.ok(LOCALES.some((locale) => page.includes(html(filled(locale, 'legal.deletionEffective')))), `${doc} says at its head that they take effect later`);
   }
@@ -167,8 +166,26 @@ test('the footer names the operator only for this build’s own terms page', () 
   assert.equal(ownTermsPage('', 'https://cxthub.io'), false);
   // This build sets no legal links: no links and no operator in the footer.
   const footer = render(createElement(MarketingFooter));
-  assert.doesNotMatch(footer, /legal\/terms|legal\/refund/);
+  assert.doesNotMatch(footer, /legal\/(terms|refund|privacy)/);
   assert.ok(!footer.includes(OPERATOR.registration));
+});
+
+test('the privacy policy says what the terms say about keeping data, and where to write', () => {
+  for (const locale of LOCALES) {
+    const body = (n: number) => filled(locale, `legal.privacy.s${n}Body` as Parameters<typeof translate>[1]);
+    for (const n of [7, 10, 11]) assert.ok(body(n).includes(OPERATOR.privacy), `${locale} section ${n} names the address`);
+    assert.ok(body(12).includes(translate(locale, 'legal.effectiveDate', legalDateVars(PRIVACY_EFFECTIVE_DATE, locale))), `${locale} names its day`);
+    // Every company named as a processor is also among the transfers abroad.
+    for (const company of ['Render', 'Vercel', 'Google (Firebase)', 'Resend', 'Sentry', 'PostHog']) {
+      const name = locale === 'ko' ? company.replace(' (', '(') : company;
+      for (const n of [4, 5]) assert.ok(body(n).includes(`- ${name}:`), `${locale} section ${n} names ${company}`);
+    }
+  }
+  assert.match(filled('en', 'legal.privacy.s2Body'), /at least three months and normally up to a year/);
+  assert.match(filled('en', 'legal.terms.s10Body'), /at least three months/);
+  const page = (doc: LegalDocument) => render(createElement(LegalPage, { doc, lang: 'en' }));
+  const article = page('terms').split('id="s11"')[1]!.split('<section')[0]!;
+  assert.ok(article.includes(`href="${LEGAL_PATHS.privacy}"`), 'article 11 leads to the policy');
 });
 
 test('the effective date is set in one place, as a real day, and reads in each language', () => {

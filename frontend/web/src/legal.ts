@@ -27,6 +27,12 @@ export const LEGAL_EFFECTIVE_DATE = '2026-12-28';
  */
 export const DELETION_EFFECTIVE_DATE = '2027-01-01';
 
+/**
+ * The day the privacy policy takes effect. Set it to the day it is published,
+ * or later, before the page is merged.
+ */
+export const PRIVACY_EFFECTIVE_DATE = '2027-01-01';
+
 /** The moment a day of the terms (YYYY-MM-DD) begins, at midnight in Seoul, where the operator is; NaN for what is not one. */
 export function legalDayStart(iso: string): number {
   return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? Date.parse(`${iso}T00:00:00+09:00`) : Number.NaN;
@@ -48,12 +54,13 @@ export function legalDateVars(iso: string, locale: string): { year: number; mont
   return { year, month: locale === 'en' ? MONTH_NAMES[month - 1] : month, day };
 }
 
-export type LegalDocument = 'terms' | 'refund';
+export type LegalDocument = 'terms' | 'refund' | 'privacy';
 
 /** Where each document is published. */
 export const LEGAL_PATHS: Record<LegalDocument, string> = {
   terms: '/legal/terms',
   refund: '/legal/refund',
+  privacy: '/legal/privacy',
 };
 
 /** The values the documents' text names, in the reader's language. */
@@ -61,6 +68,7 @@ export function legalVars(t: (key: MsgKey, vars?: Vars) => string, locale: strin
   return {
     operator: OPERATOR.name, contact: OPERATOR.contact, privacy: OPERATOR.privacy,
     deletionDate: t('legal.effectiveDate', legalDateVars(DELETION_EFFECTIVE_DATE, locale)),
+    privacyDate: t('legal.effectiveDate', legalDateVars(PRIVACY_EFFECTIVE_DATE, locale)),
   };
 }
 
@@ -98,6 +106,24 @@ export const LEGAL_DOCUMENTS: Record<LegalDocument, { title: MsgKey; intro: MsgK
       ['legal.refund.s3Title', 'legal.refund.s3Body'],
       ['legal.refund.s4Title', 'legal.refund.s4Body'],
       ['legal.refund.s5Title', 'legal.refund.s5Body'],
+    ],
+  },
+  privacy: {
+    title: 'legal.privacy.title',
+    intro: 'legal.privacy.intro',
+    sections: [
+      ['legal.privacy.s1Title', 'legal.privacy.s1Body'],
+      ['legal.privacy.s2Title', 'legal.privacy.s2Body'],
+      ['legal.privacy.s3Title', 'legal.privacy.s3Body'],
+      ['legal.privacy.s4Title', 'legal.privacy.s4Body'],
+      ['legal.privacy.s5Title', 'legal.privacy.s5Body'],
+      ['legal.privacy.s6Title', 'legal.privacy.s6Body'],
+      ['legal.privacy.s7Title', 'legal.privacy.s7Body'],
+      ['legal.privacy.s8Title', 'legal.privacy.s8Body'],
+      ['legal.privacy.s9Title', 'legal.privacy.s9Body'],
+      ['legal.privacy.s10Title', 'legal.privacy.s10Body'],
+      ['legal.privacy.s11Title', 'legal.privacy.s11Body'],
+      ['legal.privacy.s12Title', 'legal.privacy.s12Body'],
     ],
   },
 };
