@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"slices"
 	"strings"
 	"time"
 
@@ -152,6 +153,10 @@ func (s *IdentityService) pausedPlans(ctx context.Context, detail domain.Deletio
 	if err != nil {
 		return nil, err
 	}
+	base, err := s.membersGetRepository(ctx, deletions, detail)
+	if err != nil {
+		return nil, err
+	}
 	var plans []pausedPlan
 	for _, pause := range pauses {
 		if pause.State != domain.BillingPausePaused || pause.Over(now) {
@@ -171,8 +176,8 @@ func (s *IdentityService) pausedPlans(ctx context.Context, detail domain.Deletio
 			if len(accounts) == 1 {
 				account = &accounts[0]
 			}
-			plan.renews = domain.BuyerReturns(detail, buyer, account, without)
-			if plan.renews && !domain.BuyerReturns(detail, buyer, account, []string{buyer}) {
+			plan.renews = domain.BuyerReturns(detail, buyer, account, base, without)
+			if plan.renews && !domain.BuyerReturns(detail, buyer, account, base, []string{buyer}) {
 				plan.with = buyer
 			}
 		}
@@ -198,32 +203,68 @@ func (s *IdentityService) deletionPlansView(ctx context.Context, detail domain.D
 	return views, err
 }
 
-// buyerReaches says whether the account that pays has access to what its
-// plan is for, now that it is back.
+// membersGetRepository says whether a deleted repository is in an organization
+// that gives each of its members a role in its repositories.
+func (s *IdentityService) membersGetRepository(ctx context.Context, deletions outbound.SpaceDeletionStore, detail domain.DeletionDetail) (bool, error) {
+	if detail.Kind != domain.SpaceRepository {
+		return false, nil
+	}
+	organization, _, err := deletions.DeletionParents(ctx, detail.ID)
+	if err != nil || organization == "" {
+		return false, err
+	}
+	policy, err := s.organization.GetOrganizationPolicy(ctx, organization)
+	if errors.Is(err, domain.ErrNotFound) {
+		return false, nil
+	}
+	return domain.ValidRole(policy.DefaultRepositoryRole), err
+}
+
+// buyerReaches says whether the account that pays holds a role in what its
+// plan is for, now that it is back, directly or through the space above. A
+// failed read is an error, never a no: a no cancels the subscription, and
+// PayPal cannot take that back.
 func (s *IdentityService) buyerReaches(ctx context.Context, subject domain.BillingSubject, buyer string) (bool, error) {
 	switch subject.Kind {
 	case domain.BillingSubjectRepository:
-		_, ok := s.RoleOf(ctx, subject.ID, buyer)
-		return ok, nil
+		repository, err := s.repositories.GetRepository(ctx, subject.ID)
+		if err != nil {
+			return false, err
+		}
+		_, ok, err := repositoryRoleFor(ctx, s.repositories, repository, buyer)
+		return ok, err
 	case domain.BillingSubjectNamespace:
 		namespace, err := s.organization.GetNamespace(ctx, subject.ID)
 		if err != nil {
 			return false, err
 		}
-		if _, ok := s.OrganizationRoleOf(ctx, namespace.OrganizationID, buyer); ok {
+		member, err := s.organization.GetOrganizationMembership(ctx, namespace.OrganizationID, buyer)
+		if err == nil && domain.ValidOrganizationRole(member.Role) {
 			return true, nil
+		}
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return false, err
 		}
 		enterprise, err := s.organizationEnterprise(ctx, namespace.OrganizationID)
 		if err != nil || enterprise == nil {
 			return false, err
 		}
-		_, ok := s.EnterpriseRoleOf(ctx, enterprise.ID, buyer)
-		return ok, nil
+		return s.enterpriseMember(ctx, enterprise.ID, buyer)
 	case domain.BillingSubjectEnterprise:
-		_, ok := s.EnterpriseRoleOf(ctx, subject.ID, buyer)
-		return ok, nil
+		return s.enterpriseMember(ctx, subject.ID, buyer)
 	}
-	return false, nil
+	return false, domain.ErrValidation
+}
+
+func (s *IdentityService) enterpriseMember(ctx context.Context, enterprise, account string) (bool, error) {
+	store, err := s.enterpriseStore()
+	if err != nil {
+		return false, err
+	}
+	members, err := store.ListEnterpriseMembers(ctx, enterprise)
+	return slices.ContainsFunc(members, func(m domain.EnterpriseMembership) bool {
+		return m.UserID == account && domain.ValidEnterpriseRole(m.Role)
+	}), err
 }
 
 // restorePlans brings back, in the restore's transaction, the plans whose
@@ -347,7 +388,7 @@ func (s *IdentityService) QueueBillingPauseNotice(ctx context.Context, pause dom
 		if sub.CurrentPeriodEnd != nil {
 			stays = fmt.Sprintf("Its %s plan, paid for until %s, is not renewed", plan, day(*sub.CurrentPeriodEnd))
 		}
-		text = []string{fmt.Sprintf("%s %s. The automatic payment by PayPal is cancelled, and nothing more is charged.", restored, stays)}
+		text = []string{fmt.Sprintf("%s %s. The automatic payment by PayPal is cancelled, and nothing more will be charged.", restored, stays)}
 	}
 	body := "<h1>" + html.EscapeString(subject) + "</h1>"
 	for _, paragraph := range text {
