@@ -914,7 +914,8 @@ people a mapping adds, or how many lose access when it is removed.
   ending access, and can be removed.
 - A deleted team turns its mappings into mappings of the organization alone.
   An organization that leaves the Enterprise loses its mappings and keeps its
-  people, as given by hand. A mapping to a deleted organization stays in the
+  people, as given by hand; the answer and the audit event say how many
+  people of groups that is. A mapping to a deleted organization stays in the
   database and gives nothing.
 - A group has at most 20 mappings.
 

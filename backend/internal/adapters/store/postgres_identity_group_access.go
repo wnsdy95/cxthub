@@ -65,20 +65,22 @@ func (s *PostgresStore) DeleteIdentityGroupMapping(ctx context.Context, enterpri
 	return err
 }
 
-func (s *PostgresStore) DropIdentityGroupMappingsOf(ctx context.Context, organizationID string) error {
+func (s *PostgresStore) DropIdentityGroupMappingsOf(ctx context.Context, organizationID string) (int, error) {
 	if err := s.requireIdentityTx(ctx); err != nil {
-		return err
+		return 0, err
 	}
-	if _, err := s.db(ctx).Exec(ctx, `DELETE FROM identity_group_grants WHERE organization_id=$1`, organizationID); err != nil {
-		return err
+	var people int
+	if err := s.db(ctx).QueryRow(ctx, `WITH gone AS (DELETE FROM identity_group_grants WHERE organization_id=$1 RETURNING user_id, manual_at)
+		SELECT count(DISTINCT user_id) FILTER (WHERE manual_at IS NULL) FROM gone`, organizationID).Scan(&people); err != nil {
+		return 0, err
 	}
 	// Nothing is restored in an organization that left.
 	if _, err := s.db(ctx).Exec(ctx, `DELETE FROM identity_group_ended e USING identity_group_changes c, enterprise_organizations o
 		WHERE o.organization_id=$1 AND c.enterprise_id=o.enterprise_id AND e.change_id=c.id AND e.organization_id=$1`, organizationID); err != nil {
-		return err
+		return 0, err
 	}
 	_, err := s.db(ctx).Exec(ctx, `DELETE FROM identity_group_mappings WHERE organization_id=$1`, organizationID)
-	return err
+	return people, err
 }
 
 func (s *PostgresStore) ForgetIdentityGroupTeam(ctx context.Context, teamID string) error {
