@@ -45,9 +45,11 @@ const (
 type IdentityGroup struct {
 	ID           string
 	EnterpriseID string
-	Source       IdentityGroupSource
-	SourceID     string
-	DisplayName  string
+	// OrganizationID is set for a GitHub team, EnterpriseID for others.
+	OrganizationID string
+	Source         IdentityGroupSource
+	SourceID       string
+	DisplayName    string
 	// Members is sorted and has no repeats. nil: not read.
 	Members   []string
 	Version   int64

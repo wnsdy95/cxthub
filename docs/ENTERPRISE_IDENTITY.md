@@ -949,7 +949,9 @@ does not end them again: a restored membership stays while no mapped group
 gives it. Once a group gives it again, the group manages it again and ends it
 when the person leaves. People who are members already, whom the company
 deactivated, who are no longer in the Enterprise, or whose team or
-organization is gone are skipped and counted. A change that is still taking
+organization is gone are skipped and counted. For a GitHub team, so are people
+who left the organization by themselves or unlinked their GitHub account; an
+active SCIM token does not keep the others out. A change that is still taking
 effect answers 409 until it is done. In the settings one button repeats the
 request until everything is back and shows how far it came; after a reload it
 goes on from there when asked. When one change ends the access of 20

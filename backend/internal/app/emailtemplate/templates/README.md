@@ -8,6 +8,7 @@ commit. `frontend/web/public/email-logo.png` is `emails/logo.png` of the same
 commit. Only what the server sends is here.
 
 Not from that commit yet: `deletion-deleted-paid`, `payments-continue`,
-`payments-stopped` and `payments-stopped-no-access`. Their words were agreed for
+`payments-stopped`, `payments-stopped-no-access`, `github-team-joined`,
+`github-teams-unreadable` and `access-lost-github`. Their words were agreed for
 the server first, from the parts of the design. The files of the design system
 replace them once it has them.

@@ -42,6 +42,7 @@ const (
 	runtimeRights0210 = "../../../../schemas/db/runtime_rights/0210.sql"
 	runtimeRights0211 = "../../../../schemas/db/runtime_rights/0211.sql"
 	runtimeRights0212 = "../../../../schemas/db/runtime_rights/0212.sql"
+	runtimeRights0213 = "../../../../schemas/db/runtime_rights/0213.sql"
 )
 
 var (
@@ -775,6 +776,21 @@ func TestRuntimeRights0207NameTheTablesTheMigrationCreates(t *testing.T) {
 		t.Fatalf("the script lets readers read %v of %v", writersOnly, want)
 	}
 	checkRuntimeRightsDeletes(t, runtimeRights0207)
+}
+
+// The rights script of migration 0213 names the one table 0213 creates, lets
+// writers delete from it, and gives an account that only reads repos nothing
+// on it.
+func TestRuntimeRights0213NameTheTableTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 213, 213)
+	got := runtimeRightsTables(t, runtimeRights0213)
+	if len(want) != 1 || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	if writersOnly := runtimeRightsWritersOnly(t, runtimeRights0213); !slices.Equal(writersOnly, want) {
+		t.Fatalf("the script lets readers read %v of %v", writersOnly, want)
+	}
+	checkRuntimeRightsDeletes(t, runtimeRights0213)
 }
 
 // The rights script of migration 0212 names the one table 0212 creates, lets

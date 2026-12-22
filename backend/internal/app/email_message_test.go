@@ -208,3 +208,58 @@ func TestInvitationWithoutInviter(t *testing.T) {
 		t.Fatal(err, job.Message.Text)
 	}
 }
+
+// What the e-mails about GitHub teams say: how to leave, why the teams cannot
+// be read and when access ends.
+func TestGitHubTeamEmailWords(t *testing.T) {
+	s := emailService(t)
+	lost := time.Date(2026, time.December, 22, 16, 43, 0, 0, time.UTC)
+	organization := domain.Organization{ID: "org_1", Name: "Acme <Labs>"}
+	enterprise := domain.Enterprise{Name: "Acme Group", Slug: "acme-group"}
+	unreadable := func(reason string) (domain.EmailMessage, error) {
+		return s.githubTeamsLostMessage(enterprise, organization, domain.GitHubGroupSource{LostAt: &lost, LostReason: reason}, false, "owner@example.test")
+	}
+	for _, c := range []struct {
+		name    string
+		write   func() (domain.EmailMessage, error)
+		subject string
+		text    []string
+	}{
+		{"joined", func() (domain.EmailMessage, error) {
+			return s.githubTeamJoinedMessage(organization, "R&D", "person@example.test")
+		}, "You are now a member of an organization", []string{"You are now a member of Acme <Labs>\n", "is in the GitHub team R&D, and", "http://localhost:5173/settings/organizations\n", "Leave this organization:\nhttp://localhost:5173/settings/organizations?leave=org_1\n"}},
+		{"removed", func() (domain.EmailMessage, error) { return unreadable("removed") }, "GitHub teams cannot be read",
+			[]string{"Install it again and connect. Nobody has lost access yet.", "give ends. " + githubComebackText(false) + "\n", "Since: December 22, 2026, 4:43 PM UTC\nAccess ends: December 29, 2026, 4:43 PM UTC\n", "http://localhost:5173/connect/github\n", "http://localhost:5173/enterprises/acme-group?tab=settings#group-changes\n", "owner or admin of Acme Group."}},
+		{"removed, with an identity provider", func() (domain.EmailMessage, error) {
+			return s.githubTeamsLostMessage(enterprise, organization, domain.GitHubGroupSource{LostAt: &lost, LostReason: "removed"}, true, "owner@example.test")
+		}, "GitHub teams cannot be read", []string{"give ends. When we can read the teams again, it comes back by itself only for the people your identity provider has named. An enterprise owner can undo the change within 30 days, which brings back the others too.\n"}},
+		{"lost", func() (domain.EmailMessage, error) {
+			return s.groupLossMessage(enterprise, domain.IdentityGroupChange{ID: "idgchg_1", Source: domain.IdentityGroupGitHub, GroupName: "Platform", Ended: 24, CreatedAt: lost}, "owner@example.test")
+		}, "People lost access in your enterprise", []string{"in Acme Group through the GitHub team Platform, and a change ended it.", "GitHub team: Platform\nPeople: at least 24\n"}},
+	} {
+		m, err := c.write()
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if m.Subject != c.subject {
+			t.Errorf("%s: subject %q", c.name, m.Subject)
+		}
+		for _, want := range c.text {
+			if !strings.Contains(m.Text, want) {
+				t.Errorf("%s lacks %q:\n%s", c.name, want, m.Text)
+			}
+		}
+		if strings.Contains(m.HTML, "<Labs>") {
+			t.Errorf("%s: a name is not escaped", c.name)
+		}
+	}
+	for _, reason := range []string{"disconnected", "suspended", "removed", "refused", "unreachable"} {
+		if githubLossText[reason] == "" {
+			t.Errorf("nothing says what %s means", reason)
+		}
+		if _, err := unreadable(reason); err != nil {
+			t.Errorf("%s: %v", reason, err)
+		}
+	}
+}

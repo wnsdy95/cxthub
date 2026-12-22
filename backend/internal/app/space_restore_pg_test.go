@@ -31,7 +31,7 @@ var restoredTables = []string{
 var untouchedTables = []string{
 	"enterprise_access_policies", "enterprise_audit_sinks", "enterprise_ip_policies", "enterprise_retention_policies",
 	"enterprise_scim_users", "identity_group_changes", "identity_group_ended", "identity_group_leavers", "identity_group_mappings", "identity_group_members",
-	"identity_groups", "repos", "repository_legal_holds",
+	"identity_group_sources", "identity_groups", "repos", "repository_legal_holds",
 }
 
 // otherTables are the rest of the tables that name a space, each with why

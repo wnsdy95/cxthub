@@ -176,7 +176,7 @@ func TestPGGitHubGroupGivesOnlyToPeopleWhoAgreed(t *testing.T) {
 		t.Fatal("a GitHub team made somebody a member of the enterprise")
 	}
 	for name, want := range map[string]string{"agreed": "Platform", "asked": "", "left": ""} {
-		if got, err := f.st.GroupManaging(ctx, f.team.organization.ID, f.team.team.ID, f.people[name].ID); err != nil || got != want {
+		if got, _, err := f.st.GroupManaging(ctx, f.team.organization.ID, f.team.team.ID, f.people[name].ID); err != nil || got != want {
 			t.Fatalf("who manages %s: %q %v", name, got, err)
 		}
 	}
@@ -398,7 +398,7 @@ func TestPGGitHubGroupsOfARestoredOrganization(t *testing.T) {
 }
 
 // An organization deleted for good takes its GitHub teams, what they changed
-// and who left it with it. The enterprise keeps what its identity provider's
+// who left it and how reading went with it. The enterprise keeps what its identity provider's
 // groups and its other organizations' teams did.
 func TestPGGitHubGroupsOfAnOrganizationDeletedForGood(t *testing.T) {
 	f := newGitHubGroupFixture(t, "stays", "left")
@@ -416,6 +416,7 @@ func TestPGGitHubGroupsOfAnOrganizationDeletedForGood(t *testing.T) {
 	g := f.githubTeam(t, "Platform", "stays", "left")
 	f.mapTeam(t, g, f.team.team.ID)
 	f.leave(t, g, "left")
+	f.exec(t, `INSERT INTO identity_group_sources (organization_id, account_id, read_at, next_read_at) VALUES ($1,1,now(),'infinity'), ($2,1,now(),'infinity')`, org.ID, other.ID)
 	kept := domain.IdentityGroup{ID: domain.NewID("idgrp_")}
 	f.exec(t, `INSERT INTO identity_groups (id, source, organization_id, source_id, display_name, version, created_at, updated_at) VALUES ($1,'github',$2,'7','Kept',1,now(),now())`, kept.ID, other.ID)
 	for _, id := range []string{org.ID, other.ID} {
@@ -426,15 +427,15 @@ func TestPGGitHubGroupsOfAnOrganizationDeletedForGood(t *testing.T) {
 		if err := f.pool.QueryRow(ctx, `SELECT concat_ws(' ',
 			(SELECT count(*) FROM identity_groups WHERE organization_id=$1), (SELECT count(*) FROM identity_group_members WHERE group_id=$3),
 			(SELECT count(*) FROM identity_group_mappings WHERE group_id=$3), (SELECT least(count(*),1) FROM identity_group_changes WHERE group_id=$3),
-			(SELECT least(count(*),1) FROM identity_group_ended WHERE organization_id=$1), (SELECT count(*) FROM identity_group_leavers WHERE organization_id=$1),
+			(SELECT least(count(*),1) FROM identity_group_ended WHERE organization_id=$1), (SELECT count(*) FROM identity_group_leavers WHERE organization_id=$1), (SELECT count(*) FROM identity_group_sources WHERE organization_id=$1),
 			'|', (SELECT count(*) FROM identity_groups WHERE id IN ($4,$5)), (SELECT least(count(*),1) FROM identity_group_changes WHERE group_id=$4),
-			(SELECT count(*) FROM identity_group_leavers WHERE organization_id=$2))`, org.ID, other.ID, g.ID, provider.ID, kept.ID).Scan(&got); err != nil {
+			(SELECT count(*) FROM identity_group_leavers WHERE organization_id=$2), (SELECT count(*) FROM identity_group_sources WHERE organization_id=$2))`, org.ID, other.ID, g.ID, provider.ID, kept.ID).Scan(&got); err != nil {
 			t.Fatal(err)
 		}
 		return got
 	}
 	id := f.deleteOrganization(t)
-	if got := counts(); got != "1 1 1 1 1 1 | 2 1 1" {
+	if got := counts(); got != "1 1 1 1 1 1 1 | 2 1 1 1" {
 		t.Fatalf("deleted, not for good: %s", got)
 	}
 	store, _ := f.s.spaceDeletionStore()
@@ -452,7 +453,7 @@ func TestPGGitHubGroupsOfAnOrganizationDeletedForGood(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := counts(); got != "0 0 0 0 0 0 | 2 1 1" {
+	if got := counts(); got != "0 0 0 0 0 0 0 | 2 1 1 1" {
 		t.Fatalf("deleted for good: %s", got)
 	}
 }

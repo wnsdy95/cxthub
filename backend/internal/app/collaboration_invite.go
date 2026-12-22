@@ -251,6 +251,11 @@ func (s *IdentityService) ActOnCollaborationInvitation(ctx context.Context, acto
 					return CollaborationInvitation{}, err
 				}
 			}
+			if i.Kind == "organization" {
+				if _, err := s.forgetLeaver(ctx, i.SpaceID, actor); err != nil {
+					return CollaborationInvitation{}, err
+				}
+			}
 			i.Status, i.AcceptedBy = "accepted", actor
 		case "decline":
 			if !invitationRecipient(i, u) {
