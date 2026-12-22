@@ -23,7 +23,7 @@ var (
 var fsAnchoredNoteLocks fsKeyedLocks
 
 func (s *FSStore) anchoredNoteLock(repo domain.ContentHash) *sync.Mutex {
-	return fsAnchoredNoteLocks.lock(s.dataDir+"\x00"+string(repo))
+	return fsAnchoredNoteLocks.lock(s.dataDir + "\x00" + string(repo))
 }
 
 // readRepoJSON reads one of a repository's whole-file lists. A file that is

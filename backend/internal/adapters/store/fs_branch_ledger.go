@@ -19,7 +19,7 @@ var _ outbound.BranchLedgerStore = (*FSStore)(nil)
 var fsBranchLedgerLocks fsKeyedLocks
 
 func (s *FSStore) branchLedgerLock(repo domain.ContentHash) *sync.Mutex {
-	return fsBranchLedgerLocks.lock(s.dataDir+"\x00"+string(repo))
+	return fsBranchLedgerLocks.lock(s.dataDir + "\x00" + string(repo))
 }
 
 // The development store keeps a repository's whole ledger in one file.

@@ -92,7 +92,7 @@ func validateAnchoredSession(session domain.AnchoredSession) error {
 }
 
 func (s *FSStore) anchoredSessionLock(repo domain.ContentHash) *sync.Mutex {
-	return fsAnchoredSessionLocks.lock(s.dataDir+"\x00"+string(repo))
+	return fsAnchoredSessionLocks.lock(s.dataDir + "\x00" + string(repo))
 }
 
 func (s *FSStore) anchoredSessionDir(repo domain.ContentHash, provider domain.ProviderKind) string {
