@@ -169,6 +169,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   tab is called "Members", like its heading.
 - On a phone, what each repository role may do is a list of the roles with what
   each adds, not a table that runs off the screen.
+- On a phone the list of the account pages is one closed line that opens it, and an
+  organization or enterprise shows its whole head on the first tab only, so that a
+  page begins with its own content.
 - The web app asks before a member is removed, an invitation cancelled, an
   invite link revoked, a repository's visibility handed over to GitHub, a note
   deleted, or an identity connection, a domain or a recovery code given up. An

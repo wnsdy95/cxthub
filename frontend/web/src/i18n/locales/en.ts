@@ -73,6 +73,7 @@ export const en: Messages = {
   addressTaken: 'This address is already taken. Choose another.',
   menu: 'Profile menu',
   navigation: 'Personal navigation',
+  allPages: 'All account pages',
   profile: 'My profile',
   organizations: 'My organizations',
   enterprises: 'My enterprises',

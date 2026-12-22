@@ -92,7 +92,7 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
  const named = (organization: { name: string; slug: string; id: string }) => <div>{memberOf.has(organization.id)
   ? <AppLink className="ds-name" href={`/${encodeURIComponent(organization.slug)}`}>{organization.name}</AppLink>
   : <p className="ds-name">{organization.name}</p>}<p className="ds-mono ds-soft ds-any">/{organization.slug}</p></div>;
- return <SpaceShell space={enterprise} kind={t('enterprise.label')} facts={<p className="ds-meta">{t('enterprise.note')}</p>} tab={tab} onTab={select} tabsLabel={t('enterprise.tabsAria')}
+ return <SpaceShell space={enterprise} kind={t('enterprise.label')} role={role && spaceRoleLabel(t, role)} facts={<p className="ds-meta">{t('enterprise.note')}</p>} tab={tab} onTab={select} tabsLabel={t('enterprise.tabsAria')}
   tabs={tabs.map((item) => ({ id: item, label: t(`enterprise.${item}`), href: address(item) }))}>
    {canAdmin && tab !== 'settings' && <EnterpriseAuditSinkBanner id={enterprise.id} onOpen={() => select('settings')} />}
    {tab === 'identity' && <EnterpriseIdentity id={enterprise.id} owner={role === 'owner'} admin={canAdmin} />}
