@@ -9,6 +9,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The server learns what became of its e-mails from a webhook in Resend
+  (`RESEND_WEBHOOK_SECRET`, optional). An invitation whose e-mail bounced shows
+  it, and the last notice before a deletion's year ends counts only if it did
+  not fail to arrive. The steps are in `docs/INSTALLATION.md`. Apply migration
+  0209 and run `schemas/db/runtime_rights/0209.sql` before starting the API.
 - Deleted repositories, organizations and enterprises can be restored, with
   everybody who had access, by whoever could delete them, until they are
   deleted for good. That is possible for its owners from three calendar
@@ -118,6 +123,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The e-mails that an audit sink was suspended, and that a group's change ended
+  many people's access, are queued and tried again; each was sent once.
 - E-mails that Resend refuses because the day's or the month's quota is used up
   wait until midnight UTC instead of being given up. When 80 of the Free plan's
   100 a day are used, the e-mails about requests to change a setting wait too,

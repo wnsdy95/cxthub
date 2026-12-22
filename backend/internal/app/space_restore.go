@@ -42,6 +42,9 @@ type DeletionView struct {
 	AccessRefused bool `json:"access_refused"`
 	// CanReleaseHolds is a legal hold the caller may release.
 	CanReleaseHolds bool `json:"can_release_holds"`
+	// EmailRefused is an e-mail about this deletion that the caller's own
+	// address refused: they should correct it to be told.
+	EmailRefused bool `json:"email_refused"`
 }
 
 // DeletionRestored is what a restore did not bring back: how many rows of
@@ -114,11 +117,14 @@ func (s *IdentityService) deletionView(ctx context.Context, detail domain.Deleti
 		return view, err
 	}
 	told := now
-	if notice.AcceptedAt != nil {
-		told = *notice.AcceptedAt
+	if notice != nil {
+		told = *notice
 	}
 	if ends := domain.DeletionNoticeEnds(told); view.FinalBy.Before(ends) {
 		view.FinalBy = ends
+	}
+	if view.EmailRefused, err = s.deletionMailRefused(ctx, detail.ID, actor); err != nil {
+		return view, err
 	}
 	view.StorageCounted = detail.Kind == domain.SpaceRepository && !detail.ParentDeleted && !domain.DeletionStorageWaived(detail.DeletedAt, now)
 	for _, hold := range detail.Holds {
@@ -134,12 +140,37 @@ func (s *IdentityService) deletionView(ctx context.Context, detail domain.Deleti
 	return view, nil
 }
 
-func (s *IdentityService) lastNotice(ctx context.Context, id string) (domain.DeletionMailState, error) {
+// lastNotice is when the first last notice that arrived was accepted, or nil.
+func (s *IdentityService) lastNotice(ctx context.Context, id string) (*time.Time, error) {
 	store, err := s.deletionStore()
 	if err != nil {
-		return domain.DeletionMailState{}, err
+		return nil, err
 	}
-	return store.DeletionMail(ctx, id, domain.DeletionMailLast)
+	mails, err := store.DeletionMails(ctx, id, domain.DeletionMailLast)
+	return domain.DeletionNoticeAt(mails), err
+}
+
+// deletionMailRefused says whether the address the account has now refused
+// an e-mail about the deletion.
+func (s *IdentityService) deletionMailRefused(ctx context.Context, id, actor string) (bool, error) {
+	store, err := s.deletionStore()
+	if err != nil {
+		return false, err
+	}
+	mails, err := store.DeletionMails(ctx, id, "")
+	if err != nil {
+		return false, err
+	}
+	mails = slices.DeleteFunc(mails, func(m domain.DeletionMail) bool { return m.RecipientID != actor || !m.Outcome.AddressRefused() })
+	if len(mails) == 0 {
+		return false, nil
+	}
+	user, err := s.repositories.GetUser(ctx, actor)
+	if err != nil {
+		return false, err
+	}
+	address, err := domain.NormalizeInvitationEmail(user.Email)
+	return err == nil && slices.ContainsFunc(mails, func(m domain.DeletionMail) bool { return m.Address == address }), nil
 }
 
 // checkDeletedRepositoryAccess applies the access policy and the IP
@@ -572,7 +603,8 @@ func (s *IdentityService) DeleteForGoodByOperator(ctx context.Context, request O
 
 // queueDeletionMail puts an e-mail to each owner into the outbox and answers
 // how many; cause says why it is deleted for good, and ends when it will be.
-// Without a mailer it queues none.
+// Without a mailer it queues none. A last notice goes to the owners it is due
+// for (domain.DeletionNoticeDue).
 func (s *IdentityService) queueDeletionMail(ctx context.Context, store outbound.SpaceDeletionStore, d domain.SpaceDeletion, kind domain.DeletionMailKind, cause string, now, ends time.Time) (int, error) {
 	if s.invitationEmail == nil {
 		return 0, nil
@@ -580,6 +612,12 @@ func (s *IdentityService) queueDeletionMail(ctx context.Context, store outbound.
 	accounts, err := store.DeletionAccounts(ctx, d.ID, "")
 	if err != nil {
 		return 0, err
+	}
+	var before []domain.DeletionMail
+	if kind == domain.DeletionMailLast {
+		if before, err = store.DeletionMails(ctx, d.ID, kind); err != nil {
+			return 0, err
+		}
 	}
 	var emails []domain.DeletionEmail
 	for _, account := range accounts {
@@ -594,7 +632,7 @@ func (s *IdentityService) queueDeletionMail(ctx context.Context, store outbound.
 			return 0, err
 		}
 		address, err := domain.NormalizeInvitationEmail(user.Email)
-		if err != nil {
+		if err != nil || !domain.DeletionNoticeDue(before, account.UserID, address, now) {
 			continue
 		}
 		emails = append(emails, domain.DeletionEmail{DeletionID: d.ID, Kind: kind, RecipientID: account.UserID, Message: s.deletionMessage(d, kind, cause, ends, address)})
@@ -743,8 +781,8 @@ func (w *DeletionWorker) age(ctx context.Context, d domain.WaitingDeletion, now 
 		return w.finalize(ctx, d, domain.DeletionWithParent, "deleted for good after what it belonged to", now)
 	}
 	if now.Before(domain.DeletionLastNotice(d.DeletedAt)) {
-		ready, err := w.store.DeletionMail(ctx, d.ID, domain.DeletionMailReady)
-		if err != nil || ready.Queued > 0 {
+		ready, err := w.store.DeletionMails(ctx, d.ID, domain.DeletionMailReady)
+		if err != nil || len(ready) > 0 {
 			return err
 		}
 		return w.service.withIdentity(ctx, func(ctx context.Context) error {
@@ -755,13 +793,9 @@ func (w *DeletionWorker) age(ctx context.Context, d domain.WaitingDeletion, now 
 	return w.lastMonth(ctx, d, now)
 }
 
-// deletionNoticeAgain is how long after a last notice that reached nobody it
-// is sent again.
-const deletionNoticeAgain = 7 * 24 * time.Hour
-
 // lastMonth tells the owners when a deletion will be deleted for good and
-// does it then. Without a notice the provider accepted a month before, it
-// waits and tells the operator; one whose owners' accounts are all gone goes
+// does it then. Without a notice that was accepted a month before and, as far
+// as the provider told, arrived, it waits and tells the operator; one whose owners' accounts are all gone goes
 // at the end of the year.
 func (w *DeletionWorker) lastMonth(ctx context.Context, d domain.WaitingDeletion, now time.Time) error {
 	accounts, err := w.store.DeletionAccounts(ctx, d.ID, "")
@@ -771,12 +805,13 @@ func (w *DeletionWorker) lastMonth(ctx context.Context, d domain.WaitingDeletion
 	owned := slices.ContainsFunc(accounts, func(a domain.DeletionAccount) bool { return a.Owns(d.Kind) })
 	ends := domain.DeletionYearEnds(d.DeletedAt)
 	if owned {
-		notice, err := w.store.DeletionMail(ctx, d.ID, domain.DeletionMailLast)
+		mails, err := w.store.DeletionMails(ctx, d.ID, domain.DeletionMailLast)
 		if err != nil {
 			return err
 		}
-		if notice.AcceptedAt == nil {
-			if notice.Open == 0 && (notice.Queued == 0 || now.Sub(notice.QueuedAt) >= deletionNoticeAgain) {
+		notice := domain.DeletionNoticeAt(mails)
+		if notice == nil {
+			if !slices.ContainsFunc(mails, func(m domain.DeletionMail) bool { return m.Open }) {
 				// The date they are told is never less than a month away.
 				told := domain.DeletionNoticeEnds(now.Add(24 * time.Hour))
 				if told.Before(ends) {
@@ -791,7 +826,7 @@ func (w *DeletionWorker) lastMonth(ctx context.Context, d domain.WaitingDeletion
 					return err
 				}
 				if queued == 0 {
-					w.tell(d.ID, now, "its owners cannot be told by e-mail (no mail provider, or no address)")
+					w.tell(d.ID, now, "its owners cannot be told by e-mail (no mail provider, no address, or the last notice did not arrive)")
 				}
 			}
 			if !now.Before(ends) {
@@ -799,7 +834,7 @@ func (w *DeletionWorker) lastMonth(ctx context.Context, d domain.WaitingDeletion
 			}
 			return nil
 		}
-		if noticed := domain.DeletionNoticeEnds(*notice.AcceptedAt); ends.Before(noticed) {
+		if noticed := domain.DeletionNoticeEnds(*notice); ends.Before(noticed) {
 			ends = noticed
 		}
 	}
@@ -830,36 +865,37 @@ func (w *DeletionWorker) tell(id string, now time.Time, why string) {
 	log.Printf("deletions: %s is not deleted for good by itself: %s", id, why)
 }
 
-// deletionMailAttempts is how often one e-mail is tried, over about a day.
-const deletionMailAttempts = 12
-
 // Send sends at most one due e-mail and answers whether there was one.
 func (w *DeletionWorker) Send(ctx context.Context) (bool, error) {
 	if w.service.invitationEmail == nil {
 		return false, nil
 	}
-	e, err := w.store.ClaimDeletionEmail(ctx)
+	e, err := w.store.ClaimDeletionEmail(ctx, claimEmailDelivery)
 	if errors.Is(err, domain.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	_, sendErr := w.service.invitationEmail.sender.Send(sendCtx, "deletion/"+e.DeletionID+"/"+string(e.Kind)+"/"+domain.HashToken(e.RecipientID), e.Message)
-	cancel()
-	if sendErr == nil {
-		return true, w.store.SettleDeletionEmail(ctx, e, true, nil)
+	if e.State == "sending" {
+		message, attempt := e.Message, e.EmailDelivery
+		message.Priority = domain.EmailLow
+		if e.Kind == domain.DeletionMailLast {
+			// The end of the year waits for it.
+			message.Priority = domain.EmailUrgent
+		}
+		sendCtx, cancel := context.WithTimeout(ctx, emailSendTimeout)
+		providerID, sendErr := w.service.invitationEmail.sender.Send(sendCtx, emailDeliveryKey("deletion/"+e.DeletionID+"/"+string(e.Kind)+"/"+domain.HashToken(e.RecipientID), attempt), message)
+		cancel()
+		if err := finishEmailDelivery(&e.EmailDelivery, attempt, providerID, sendErr); err != nil {
+			return true, err
+		}
+		if err := w.store.FinishDeletionEmail(ctx, e, attempt.Attempts); err != nil {
+			return true, err
+		}
 	}
-	failure := &outbound.EmailDeliveryError{Reason: "transport_failed", Retryable: true}
-	var classified *outbound.EmailDeliveryError
-	if errors.As(sendErr, &classified) {
-		failure = classified
+	if e.State == "attention" {
+		log.Printf("deletions: the %s e-mail about %s to one owner was given up: %s", e.Kind, e.DeletionID, e.Reason)
 	}
-	if !failure.Retryable || e.Attempts >= deletionMailAttempts {
-		log.Printf("deletions: the %s e-mail about %s to one owner was given up: %s", e.Kind, e.DeletionID, failure.Reason)
-		return true, w.store.SettleDeletionEmail(ctx, e, false, nil)
-	}
-	delay := max(min(time.Duration(1<<min(e.Attempts, 10))*30*time.Second, 4*time.Hour), failure.RetryAfter)
-	return true, w.store.SettleDeletionEmail(ctx, e, false, &delay)
+	return true, nil
 }

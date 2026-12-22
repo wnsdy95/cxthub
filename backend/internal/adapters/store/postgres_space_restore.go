@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
+	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
 // The server's account has no right on the archive of the deletions
@@ -143,8 +144,9 @@ func (s *PostgresStore) RecountSpaceStorage(ctx context.Context, namespaceID, de
 func (s *PostgresStore) QueueDeletionEmails(ctx context.Context, emails []domain.DeletionEmail, at time.Time) error {
 	for _, e := range emails {
 		if _, err := s.db(ctx).Exec(ctx, `INSERT INTO deletion_emails(deletion_id,kind,recipient_id,message,queued_at,next_attempt) VALUES($1,$2,$3,$4,$5,$5)
-			ON CONFLICT(deletion_id,kind,recipient_id) DO UPDATE SET message=EXCLUDED.message, state='queued', attempts=0, queued_at=EXCLUDED.queued_at, next_attempt=EXCLUDED.next_attempt, accepted_at=NULL
-			WHERE deletion_emails.state='attention'`,
+			ON CONFLICT(deletion_id,kind,recipient_id) DO UPDATE SET message=EXCLUDED.message, state='queued', attempts=0, queued_at=EXCLUDED.queued_at, next_attempt=EXCLUDED.next_attempt, accepted_at=NULL,
+				reason='', provider_id='', first_attempt=NULL, unanswered=false, key_round=deletion_emails.key_round+1
+			WHERE deletion_emails.state IN ('accepted','attention')`,
 			e.DeletionID, string(e.Kind), e.RecipientID, e.Message, at.UTC()); err != nil {
 			return mapPGConstraint(err)
 		}
@@ -157,37 +159,59 @@ func (s *PostgresStore) DropDeletionEmails(ctx context.Context, id string, kind 
 	return err
 }
 
-func (s *PostgresStore) DeletionMail(ctx context.Context, id string, kind domain.DeletionMailKind) (domain.DeletionMailState, error) {
-	var state domain.DeletionMailState
-	err := s.db(ctx).QueryRow(ctx, `SELECT count(*), coalesce(max(queued_at),'epoch'), count(*) FILTER (WHERE state IN ('queued','sending','retrying')), min(accepted_at)
-		FROM deletion_emails WHERE deletion_id=$1 AND kind=$2`, id, string(kind)).Scan(&state.Queued, &state.QueuedAt, &state.Open, &state.AcceptedAt)
-	return state, err
-}
-
-func (s *PostgresStore) ClaimDeletionEmail(ctx context.Context) (domain.DeletionEmail, error) {
-	var e domain.DeletionEmail
-	err := s.db(ctx).QueryRow(ctx, `UPDATE deletion_emails SET state='sending', attempts=attempts+1, next_attempt=clock_timestamp()+interval '2 minutes'
-		WHERE (deletion_id,kind,recipient_id) = (SELECT deletion_id,kind,recipient_id FROM deletion_emails
-			WHERE state IN ('queued','retrying','sending') AND next_attempt<=clock_timestamp() ORDER BY next_attempt LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING deletion_id,kind,recipient_id,message,attempts`).Scan(&e.DeletionID, &e.Kind, &e.RecipientID, &e.Message, &e.Attempts)
-	return e, mapNoRows(err)
-}
-
-func (s *PostgresStore) SettleDeletionEmail(ctx context.Context, e domain.DeletionEmail, accepted bool, retry *time.Duration) error {
-	state, wait := "attention", time.Duration(0)
-	if accepted {
-		state = "accepted"
-	} else if retry != nil {
-		state, wait = "retrying", *retry
+func (s *PostgresStore) DeletionMails(ctx context.Context, id string, kind domain.DeletionMailKind) ([]domain.DeletionMail, error) {
+	rows, err := s.db(ctx).Query(ctx, `SELECT e.recipient_id, coalesce(e.message->'to'->>0,''), e.queued_at, e.state IN ('queued','sending','retrying'), e.accepted_at, coalesce(o.outcome,'')
+		FROM deletion_emails e LEFT JOIN email_outcomes o ON e.state='accepted' AND o.provider_id=e.provider_id
+		WHERE e.deletion_id=$1 AND ($2='' OR e.kind=$2) ORDER BY e.recipient_id, e.queued_at`, id, string(kind))
+	if err != nil {
+		return nil, err
 	}
-	if e.Kind == domain.DeletionMailFinal && state != "retrying" {
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[domain.DeletionMail])
+}
+
+func (s *PostgresStore) ClaimDeletionEmail(ctx context.Context, claim outbound.EmailClaim) (domain.DeletionEmail, error) {
+	var e domain.DeletionEmail
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var now time.Time
+		var first *time.Time
+		if err := tx.QueryRow(ctx, `SELECT deletion_id,kind,recipient_id,message,state,reason,provider_id,attempts,first_attempt,next_attempt,unanswered,key_round,clock_timestamp()
+			FROM deletion_emails WHERE state IN ('queued','retrying','sending') AND next_attempt<=clock_timestamp()
+			ORDER BY next_attempt LIMIT 1 FOR UPDATE SKIP LOCKED`).
+			Scan(&e.DeletionID, &e.Kind, &e.RecipientID, &e.Message, &e.State, &e.Reason, &e.ProviderID, &e.Attempts, &first, &e.NextAttempt, &e.Unanswered, &e.KeyRound, &now); err != nil {
+			return mapNoRows(err)
+		}
+		if first != nil {
+			e.FirstAttempt = *first
+		}
+		before := e.State
+		claim(&e.EmailDelivery, now)
+		return writeDeletionEmail(ctx, tx, e, before, nil)
+	})
+	return e, err
+}
+
+func (s *PostgresStore) FinishDeletionEmail(ctx context.Context, e domain.DeletionEmail, attempt int) error {
+	return writeDeletionEmail(ctx, s.db(ctx), e, "sending", &attempt)
+}
+
+// writeDeletionEmail stores how an e-mail stands, if it still stands as the
+// caller knows it.
+func writeDeletionEmail(ctx context.Context, db interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, e domain.DeletionEmail, state string, attempt *int) error {
+	if e.Kind == domain.DeletionMailFinal && (e.State == "accepted" || e.State == "attention") {
 		// Nothing names what is deleted for good any more.
-		_, err := s.db(ctx).Exec(ctx, `DELETE FROM deletion_emails WHERE deletion_id=$1 AND kind=$2 AND recipient_id=$3 AND state='sending' AND attempts=$4`, e.DeletionID, string(e.Kind), e.RecipientID, e.Attempts)
+		_, err := db.Exec(ctx, `DELETE FROM deletion_emails WHERE deletion_id=$1 AND kind=$2 AND recipient_id=$3 AND state=$4 AND ($5::int IS NULL OR attempts=$5)`, e.DeletionID, string(e.Kind), e.RecipientID, state, attempt)
 		return err
 	}
-	_, err := s.db(ctx).Exec(ctx, `UPDATE deletion_emails SET state=$5, accepted_at=CASE WHEN $5='accepted' THEN clock_timestamp() END, next_attempt=clock_timestamp()+make_interval(secs=>$6)
-		WHERE deletion_id=$1 AND kind=$2 AND recipient_id=$3 AND state='sending' AND attempts=$4`,
-		e.DeletionID, string(e.Kind), e.RecipientID, e.Attempts, state, wait.Seconds())
+	var first *time.Time
+	if !e.FirstAttempt.IsZero() {
+		first = &e.FirstAttempt
+	}
+	_, err := db.Exec(ctx, `UPDATE deletion_emails SET state=$6, reason=$7, provider_id=$8, attempts=$9, first_attempt=$10, next_attempt=$11, unanswered=$12, key_round=$13,
+			accepted_at=CASE WHEN $6='accepted' THEN clock_timestamp() END
+		WHERE deletion_id=$1 AND kind=$2 AND recipient_id=$3 AND state=$4 AND ($5::int IS NULL OR attempts=$5)`,
+		e.DeletionID, string(e.Kind), e.RecipientID, state, attempt, e.State, e.Reason, e.ProviderID, e.Attempts, first, e.NextAttempt, e.Unanswered, e.KeyRound)
 	return mapPGConstraint(err)
 }
 

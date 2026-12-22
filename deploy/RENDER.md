@@ -65,8 +65,9 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0201.sql`,
 `schemas/db/runtime_rights/0202.sql`,
 `schemas/db/runtime_rights/0206.sql`,
-`schemas/db/runtime_rights/0207.sql` and
-`schemas/db/runtime_rights/0208.sql`), verify,
+`schemas/db/runtime_rights/0207.sql`,
+`schemas/db/runtime_rights/0208.sql` and
+`schemas/db/runtime_rights/0209.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -388,6 +389,17 @@ and for `deleted repository purge failed` (taken again a minute later).
 Deleted content cannot be recovered except from a backup taken before its
 purge (from 0208 on, before that it can be restored in the product); Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
+
+### Upgrading a 0208 database to 0209
+
+Migration 0209 adds two empty tables for what became of e-mails and for
+notices. After `--apply`, run `schemas/db/runtime_rights/0209.sql` as the
+migration principal (or the rights job, which runs every script), then start
+the services; the API does not start without it. Set up [Resend's
+webhook](../docs/INSTALLATION.md#what-became-of-an-e-mail) afterwards, any day:
+its address is `https://api.cxthub.io/api/v1/email/resend/webhook`, the API's
+own domain, and `RESEND_WEBHOOK_SECRET` belongs to `cxthub-api` only. See
+[Upgrading to 0209](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0209).
 
 ### Upgrading a 0207 database to 0208
 

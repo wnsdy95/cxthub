@@ -176,17 +176,51 @@ type DeletionEmail struct {
 	Kind        DeletionMailKind
 	RecipientID string
 	Message     EmailMessage
-	Attempts    int
+	EmailDelivery
 }
 
-// DeletionMailState is what became of the e-mails of one kind: how many were
-// queued, when the last was, how many may still go out, and when the first
-// was accepted by the provider.
-type DeletionMailState struct {
-	Queued     int
-	QueuedAt   time.Time
-	Open       int
+// DeletionMail is what became of the last e-mail of one kind to one owner.
+type DeletionMail struct {
+	RecipientID string
+	Address     string
+	QueuedAt    time.Time
+	// Open is one that may still go out.
+	Open       bool
 	AcceptedAt *time.Time
+	// Outcome is empty while the provider has not told it.
+	Outcome EmailOutcomeKind
+}
+
+// DeletionNoticeAgain is how long after a last notice that never went out, or
+// failed for a reason that is not the address, it is sent again.
+const DeletionNoticeAgain = 30 * 24 * time.Hour
+
+// DeletionNoticeDue says whether an owner is sent the last notice (again) at
+// this address, after the mails before. An address that refused one gets no
+// other: that would not reach anybody, and costs our sender its reputation.
+func DeletionNoticeDue(before []DeletionMail, recipientID, address string, now time.Time) bool {
+	for _, m := range before {
+		if m.RecipientID != recipientID {
+			continue
+		}
+		if m.Outcome.AddressRefused() {
+			return m.Address != address
+		}
+		return !m.Open && now.Sub(m.QueuedAt) >= DeletionNoticeAgain
+	}
+	return true
+}
+
+// DeletionNoticeAt is when the first notice that arrived, as far as we know,
+// was accepted, or nil.
+func DeletionNoticeAt(mails []DeletionMail) *time.Time {
+	var first *time.Time
+	for _, m := range mails {
+		if m.AcceptedAt != nil && !m.Outcome.NotArrived() && (first == nil || m.AcceptedAt.Before(*first)) {
+			first = m.AcceptedAt
+		}
+	}
+	return first
 }
 
 // ErrDeletionTooEarly is a final deletion before the grace ends.

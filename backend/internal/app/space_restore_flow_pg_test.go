@@ -20,15 +20,27 @@ import (
 // refuses everything while down.
 type deletionMailbox struct {
 	down bool
-	sent []domain.EmailMessage
+	// quota refuses for a used-up quota.
+	quota bool
+	sent  []domain.EmailMessage
+	// ids are the provider's IDs of what was sent, by address.
+	ids map[string]string
 }
 
 func (m *deletionMailbox) Send(_ context.Context, _ string, message domain.EmailMessage) (string, error) {
 	if m.down {
 		return "", &outbound.EmailDeliveryError{Reason: "refused"}
 	}
+	if m.quota {
+		return "", &outbound.EmailDeliveryError{Reason: "daily_quota_exceeded", Retryable: true, Refused: true, Quota: true, RetryAfter: time.Hour}
+	}
 	m.sent = append(m.sent, message)
-	return "id", nil
+	id := domain.NewID("mail_")
+	if m.ids == nil {
+		m.ids = map[string]string{}
+	}
+	m.ids[message.To[0]] = id
+	return id, nil
 }
 
 // take answers the subjects of what one address got since the last call.
@@ -236,7 +248,7 @@ func TestPGDeletionAfterAYear(t *testing.T) {
 		t.Fatalf("deleted for good without a notice: %s", got)
 	}
 	f.mail.down = false
-	f.exec(`UPDATE deletion_emails SET queued_at=now()-interval '8 days' WHERE deletion_id=$1`, d.ID)
+	f.exec(`UPDATE deletion_emails SET queued_at=now()-interval '31 days' WHERE deletion_id=$1`, d.ID)
 	f.pass()
 	if got := f.mail.take(f.owner.Email); got != "CXTHub: a deleted organization is deleted for good soon" {
 		t.Fatalf("the notice after the provider came back: %q", got)
@@ -252,6 +264,85 @@ func TestPGDeletionAfterAYear(t *testing.T) {
 	}
 	if got := f.text(`SELECT actor_id||':'||reason FROM organization_audit_events WHERE organization_id=$1 AND action='organization.deleted_for_good'`, f.org.ID); got != "system:deleted for good one year after the deletion" {
 		t.Errorf("the audit event: %s", got)
+	}
+}
+
+// A last notice that bounced is no notice. The address gets no other, a new
+// one does at once, and the month counts from the notice that arrived.
+func TestPGDeletionWaitsForANoticeThatArrives(t *testing.T) {
+	f := newDeletionFlow(t)
+	outcome := func(kind domain.EmailOutcomeKind) {
+		t.Helper()
+		if err := f.st.PutEmailOutcome(f.ctx, domain.EmailOutcome{ProviderID: f.mail.ids[f.owner.Email], Outcome: kind, At: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const notice = "CXTHub: a deleted organization is deleted for good soon"
+	d := f.deleteOrganization()
+	f.pass()
+	f.age(d.ID, 11, 5)
+	// A used-up quota costs no attempt.
+	f.mail.quota = true
+	f.mail.take("")
+	f.pass()
+	if got := f.text(`SELECT state||':'||attempts||':'||key_round FROM deletion_emails WHERE deletion_id=$1 AND kind='last'`, d.ID); got != "queued:0:1" {
+		t.Fatalf("after a used-up quota: %s", got)
+	}
+	f.mail.quota = false
+	f.exec(`UPDATE deletion_emails SET next_attempt=now() WHERE deletion_id=$1`, d.ID)
+	f.pass()
+	for _, m := range f.mail.sent {
+		if (m.Subject == notice) != (m.Priority == domain.EmailUrgent) {
+			t.Fatalf("%q has priority %d", m.Subject, m.Priority)
+		}
+	}
+	if got := f.mail.take(f.owner.Email); got != notice {
+		t.Fatalf("the notice: %q", got)
+	}
+	if f.waiting().EmailRefused {
+		t.Fatal("refused before the provider said so")
+	}
+	outcome(domain.EmailBounced)
+	if !f.waiting().EmailRefused {
+		t.Fatal("the owner does not hear that their address refused the notice")
+	}
+	f.age(d.ID, 14, 0)
+	f.exec(`UPDATE deletion_emails SET accepted_at=now()-interval '90 days', queued_at=now()-interval '90 days' WHERE deletion_id=$1`, d.ID)
+	f.pass()
+	if got, mail := f.state(d.ID), f.mail.take(f.owner.Email); got != "waiting:" || mail != "" {
+		t.Fatalf("after a notice that bounced: %s, sent %q", got, mail)
+	}
+	// The owner corrects the address.
+	f.owner.Email = "corrected-" + f.owner.Email
+	f.exec(`UPDATE users SET email=$2 WHERE id=$1`, f.owner.ID, f.owner.Email)
+	if f.waiting().EmailRefused {
+		t.Fatal("still refused with another address")
+	}
+	f.pass()
+	if got := f.mail.take(f.owner.Email); got != notice {
+		t.Fatalf("the notice to the new address: %q", got)
+	}
+	// It failed at the provider: sent again to the same address in a month.
+	outcome(domain.EmailFailed)
+	f.pass()
+	if got := f.mail.take(f.owner.Email); got != "" {
+		t.Fatalf("sent again at once: %q", got)
+	}
+	f.exec(`UPDATE deletion_emails SET queued_at=now()-interval '31 days' WHERE deletion_id=$1`, d.ID)
+	f.pass()
+	if got := f.mail.take(f.owner.Email); got != notice {
+		t.Fatalf("the notice a month after it failed: %q", got)
+	}
+	// One its reader called spam arrived.
+	outcome(domain.EmailComplained)
+	f.pass()
+	if got := f.state(d.ID); got != "waiting:" {
+		t.Fatalf("less than a month after the notice: %s", got)
+	}
+	f.exec(`UPDATE deletion_emails SET accepted_at=now()-interval '32 days' WHERE deletion_id=$1 AND kind='last'`, d.ID)
+	f.pass()
+	if got := f.state(d.ID); got != "finalizing:expired" {
+		t.Fatalf("a month after a notice that arrived: %s", got)
 	}
 }
 

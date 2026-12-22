@@ -327,7 +327,9 @@ an enterprise with its organizations and theirs, as one deletion.
   an online meeting ([how](DATABASE_MIGRATIONS.md#upgrading-to-0208)).
 - **After a year.** What nobody decided about is deleted for good twelve
   calendar months after the deletion, but never less than a month after an
-  owner was told by e-mail. If no account of an owner is left, nobody is told.
+  owner was told by e-mail. An e-mail that is known not to have arrived does
+  not count; its address gets no other, and `email_refused` tells its owner in
+  the list. If no account of an owner is left, nobody is told.
   A legal hold stops this and its e-mails; the month begins after the release.
 - **Inside a deleted space.** A repository deleted before its organization waits
   with it, whatever its own dates: it can be restored after the organization

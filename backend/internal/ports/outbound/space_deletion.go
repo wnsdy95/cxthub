@@ -51,16 +51,20 @@ type SpaceDeletionStore interface {
 	// (RecountSpaceStorage, outside the identity transaction).
 	WaiveDeletionStorage(ctx context.Context, id string, waived bool) ([]string, error)
 	RecountSpaceStorage(ctx context.Context, namespaceID, deletionID string) error
-	// QueueDeletionEmails replaces the e-mails of one kind about a deletion.
+	// QueueDeletionEmails queues e-mails about a deletion. One replaces the
+	// last of its kind to the same owner, unless that may still go out.
 	QueueDeletionEmails(ctx context.Context, emails []domain.DeletionEmail, at time.Time) error
 	// DropDeletionEmails forgets the e-mails of one kind about a deletion.
 	DropDeletionEmails(ctx context.Context, id string, kind domain.DeletionMailKind) error
-	DeletionMail(ctx context.Context, id string, kind domain.DeletionMailKind) (domain.DeletionMailState, error)
-	// ClaimDeletionEmail takes the next due e-mail for a short time;
-	// domain.ErrNotFound when none is due. SettleDeletionEmail records what
-	// became of it: accepted, tried again at retry, or given up.
-	ClaimDeletionEmail(ctx context.Context) (domain.DeletionEmail, error)
-	SettleDeletionEmail(ctx context.Context, email domain.DeletionEmail, accepted bool, retry *time.Duration) error
+	// DeletionMails answers what became of the last e-mail of a kind to each
+	// owner; of every kind with kind "".
+	DeletionMails(ctx context.Context, id string, kind domain.DeletionMailKind) ([]domain.DeletionMail, error)
+	// ClaimDeletionEmail takes the next due e-mail, as claim changes it at
+	// the storage's time; domain.ErrNotFound when none is due.
+	// FinishDeletionEmail records what became of the attempt, unless another
+	// has taken over since.
+	ClaimDeletionEmail(ctx context.Context, claim EmailClaim) (domain.DeletionEmail, error)
+	FinishDeletionEmail(ctx context.Context, email domain.DeletionEmail, attempt int) error
 	// DeleteRepositoryRecord deletes a repository and what grants anything
 	// on it. Its content goes once it is deleted for good
 	// (FinalizeDeletion, PurgeNextDeletedRepository).

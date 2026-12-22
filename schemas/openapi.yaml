@@ -2069,7 +2069,7 @@ components:
       required: [id, kind, space_id, email, role, status, created_by, created_at, expires_at, updated_at, space_name, space_path]
       properties:
         email_enabled: {type: boolean, description: Whether this server is configured to send invitation email.}
-        email_status: {type: string, enum: [not_sent, queued, sending, retrying, accepted, attention, cancelled], description: accepted means Resend acknowledged the send request; it does not confirm inbox delivery.}
+        email_status: {type: string, enum: [not_sent, queued, sending, retrying, accepted, attention, cancelled], description: 'accepted means Resend acknowledged the send request; it does not confirm inbox delivery. attention: it was given up, or it was accepted and Resend told later that it did not arrive (email_reason bounced, suppressed or failed).'}
         email_reason: {type: string, description: Sanitized diagnostic code; never raw provider response text.}
         id: {type: string, pattern: '^ci_[a-f0-9]{32}$'}
         kind: {type: string, enum: [organization, enterprise]}
@@ -2165,7 +2165,7 @@ components:
     Deletion:
       type: object
       description: "A deleted repository, organization or enterprise, with everything that went with it."
-      required: [id, kind, subject_id, name, deleted_by, deleted_at, state, bare, parent_deleted, names, people, holds, final_from, final_by, storage_counted, can_delete_for_good, access_refused, can_release_holds]
+      required: [id, kind, subject_id, name, deleted_by, deleted_at, state, bare, parent_deleted, names, people, holds, final_from, final_by, storage_counted, can_delete_for_good, access_refused, can_release_holds, email_refused]
       properties:
         id: { type: string }
         kind: { type: string, enum: [repository, organization, enterprise] }
@@ -2211,6 +2211,7 @@ components:
         can_delete_for_good: { type: boolean, description: "The caller is an owner. Only an owner may delete it for good, from final_from on; an admin may restore it." }
         access_refused: { type: boolean, description: "The access policy or IP allowlist of the repository's enterprise refuses this credential: `people` is empty, and restoring, deleting for good and releasing holds answer 403." }
         can_release_holds: { type: boolean }
+        email_refused: { type: boolean, description: "The caller's own e-mail address refused an e-mail about this deletion; with another address they are told again." }
 
     EnterpriseMembership:
       type: object
@@ -5005,6 +5006,34 @@ paths:
         '413': { description: Payload exceeds 256 KiB. }
         '502': { description: PayPal did not answer; PayPal delivers the event again. }
         '503': { $ref: '#/components/responses/BillingUnavailable' }
+  /email/resend/webhook:
+    post:
+      tags: [identity]
+      summary: Receive what became of the e-mails Resend accepted
+      description: 'No session: the signature over the exact body is checked with the configured signing secret, and its timestamp may be at most 5 minutes from now. The newest event of an e-mail is kept, with no address and no text. Handled events are email.delivered, email.bounced, email.complained, email.suppressed and email.failed; others are acknowledged.'
+      security: []
+      parameters:
+        - { in: header, name: svix-id, required: true, schema: { type: string } }
+        - { in: header, name: svix-timestamp, required: true, schema: { type: string } }
+        - { in: header, name: svix-signature, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: Kept, known already, or an event that is not handled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted: { type: boolean }
+        '400': { description: The signature or its time is not right (email_event_unverified). }
+        '404': { description: No signing secret is configured. }
+        '413': { description: Payload exceeds 64 KiB. }
+        '500': { description: It could not be kept; Resend delivers the event again. }
   /me/storage:
     get:
       summary: Read namespace retained storage and monthly excess usage
