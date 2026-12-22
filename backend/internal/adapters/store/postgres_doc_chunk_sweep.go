@@ -886,8 +886,7 @@ func (s *PostgresStore) SweepNextDocChunks(ctx context.Context, cleanup domain.D
 		return s.sweepOrphanDocChunks(ctx, due, cleanup)
 	}
 	if passReady {
-		var next string
-		err := s.pool.QueryRow(ctx, `SELECT repo_id FROM repo_blobs WHERE kind='chunk' AND repo_id>$1 ORDER BY repo_id LIMIT 1`, sweeper.cursor).Scan(&next)
+		next, err := s.nextChunkSweepRepo(ctx, sweeper.cursor)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			sweeper.cursor, sweeper.interrupted, sweeper.passAfter = "", "", now.Add(docChunkSweepPass)
@@ -911,6 +910,24 @@ func (s *PostgresStore) SweepNextDocChunks(ctx context.Context, cleanup domain.D
 		return s.sweepOrphanDocChunks(ctx, due, cleanup)
 	}
 	return domain.DocChunkSweep{}, nil
+}
+
+// nextChunkSweepRepo is the first repository after after, in identifier
+// order, that owns chunks and is not deleted: a deleted one's content stays as
+// it is until its grace ends.
+func (s *PostgresStore) nextChunkSweepRepo(ctx context.Context, after string) (string, error) {
+	for {
+		var next string
+		var deleted bool
+		if err := s.pool.QueryRow(ctx, `SELECT c.repo_id, EXISTS (SELECT 1 FROM repos r JOIN repositories w ON w.id=r.repository_id WHERE r.id=c.repo_id AND w.deleted_at IS NOT NULL)
+ FROM (SELECT repo_id FROM repo_blobs WHERE kind='chunk' AND repo_id>$1 ORDER BY repo_id LIMIT 1) c`, after).Scan(&next, &deleted); err != nil {
+			return "", err
+		}
+		if !deleted {
+			return next, nil
+		}
+		after = next
+	}
 }
 
 // docChunkSweepResize picks the next batch size from what the last deletion

@@ -335,6 +335,11 @@ func (s *Server) createRepo(w http.ResponseWriter, r *http.Request) {
 	}
 	u, _ := userFrom(r.Context())
 	out, err := s.b.EnsureRepo(r.Context(), u.ID, repo)
+	if errors.Is(err, domain.ErrNotFound) {
+		if stored, storedErr := s.b.GetRepo(r.Context(), repo.ID); storedErr == nil {
+			err = s.gone(r.Context(), stored, repo.RemoteURL, err)
+		}
+	}
 	s.respond(w, out, err)
 }
 
@@ -457,6 +462,22 @@ func (s *Server) checkConnectionAddress(ctx context.Context, repo domain.Repo, r
 		message: fmt.Sprintf("%s now belongs to another repository; the repository this clone uploads to is at %s — run cxt update, then cxt setup %s (to connect this clone to the repository now at %s instead: cxt remote remove origin, then cxt setup %s)", address, current, current, address, address)}
 }
 
+// gone answers a request for a content store whose repository was deleted: not
+// found. When the address the clone is connected through names a new
+// repository the caller may see, it also says how to connect the clone to
+// that one, which cxt setup alone does not do. Anyone else learns nothing.
+func (s *Server) gone(ctx context.Context, repo domain.Repo, address string, cause error) error {
+	code, status := mapError(cause)
+	refused := &httpAccessError{status: status, code: code, message: cause.Error(), cause: cause}
+	if address == "" {
+		address = repo.RemoteURL
+	}
+	if u, authed := userFrom(ctx); authed && s.id.ConnectionAddressNamesAnother(ctx, u.ID, address, repo.RepositoryID) {
+		refused.message = fmt.Sprintf("%s now names another repository than the one this clone is connected to — to connect this clone to it, run cxt update, then cxt remote remove origin, then cxt setup %s", address, address)
+	}
+	return refused
+}
+
 func (s *Server) authorizeRepoRole(ctx context.Context, repoID domain.ContentHash, min domain.MemberRole) (domain.Repo, domain.Repository, error) {
 	repo, err := s.b.GetRepo(ctx, repoID)
 	if err != nil {
@@ -469,6 +490,9 @@ func (s *Server) authorizeRepoRole(ctx context.Context, repoID domain.ContentHas
 			message: "repository is not bound to a repository — verify that <namespace>/<repository>/<repository> in the remote URL matches an existing repository, then reconnect with cxt setup <url>"}
 	}
 	repositoryRecord, werr := s.id.GetRepository(ctx, repo.RepositoryID)
+	if errors.Is(werr, domain.ErrNotFound) {
+		return domain.Repo{}, domain.Repository{}, s.gone(ctx, repo, requestOrigin(ctx), werr)
+	}
 	if werr != nil {
 		code, status := mapError(werr)
 		return domain.Repo{}, domain.Repository{}, &httpAccessError{status: status, code: code, message: werr.Error(), cause: werr}

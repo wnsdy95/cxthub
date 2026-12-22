@@ -72,6 +72,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The content of a deleted repository, also one deleted with its organization or
+  enterprise, is kept on the server for three calendar months, and longer under a
+  legal hold; it was deleted about a minute later. It is out of everybody's reach
+  at once, as before. Nobody can restore it themselves yet, and it counts toward
+  its space's storage. The deletion dialogs say so.
 - The server hides computer names from other readers by default. A hidden
   computer is `computer-<number>-<12 hex>`: the computer's number, given in
   the order the server first saw it and never changed, and a digest keyed with
@@ -88,6 +93,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Deleting a repository no longer makes the MCP tools fail for every account
+  until the deleted repository's content is gone, and neither does a repository
+  whose record cannot be read.
+- When a repository was deleted and created again under the same name, an upload
+  from a clone of the deleted one is answered with how to connect the clone to
+  the new one (`cxt remote remove origin`, then `cxt setup <address>`) instead
+  of only `not found`.
 - A conversation continued as a Codex session (`cxt fork … --to codex`, or a
   Codex session without `--to`) opens in Codex. The new session's file had no
   start time, so Codex neither listed nor opened it. A message without a time

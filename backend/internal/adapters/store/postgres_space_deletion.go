@@ -15,7 +15,8 @@ import (
 
 // Deleting a repository, organization or enterprise (migration 0196) keeps
 // its row as a tombstone and scrubs its name, in the identity transaction;
-// the content of a deleted repository goes afterwards, a batch at a time
+// the content of a deleted repository stays until its grace ends
+// (domain.DeletionGraceEnds) and then goes, a batch at a time
 // (PurgeNextDeletedRepository).
 
 var (
@@ -36,6 +37,10 @@ const (
 	deletedRepositoryPurgeLockTimeout = "500ms"
 )
 
+// deletionGraceEnds is domain.DeletionGraceEnds of the column deleted_at. The
+// months are counted in UTC, not in the time zone of the connection.
+var deletionGraceEnds = fmt.Sprintf(`((deleted_at AT TIME ZONE 'UTC') + interval '%d months') AT TIME ZONE 'UTC'`, domain.DeletionGraceMonths)
+
 // requireIdentityTransaction refuses a deletion outside WithinIdentity: the
 // authority it was decided on holds only under the identity lock.
 func (s *PostgresStore) requireIdentityTransaction(ctx context.Context) error {
@@ -49,7 +54,7 @@ func (s *PostgresStore) requireIdentityTransaction(ctx context.Context) error {
 // DeleteRepositoryRecord tombstones a repository: it answers 404 from then
 // on, its address can be used again at once, and what granted anything on it
 // (memberships, team grants, invites, old addresses, pending notifications)
-// is deleted. Its content stays until the purge.
+// is deleted. Its content stays, out of reach, until the grace ends.
 func (s *PostgresStore) DeleteRepositoryRecord(ctx context.Context, repositoryID, actor string, at time.Time) error {
 	if err := domain.ValidateRepositoryID(repositoryID); err != nil {
 		return err
@@ -175,8 +180,11 @@ func (s *PostgresStore) DropDeletedEnterpriseAuditSinks(ctx context.Context, now
 }
 
 // PurgeNextDeletedRepository takes one step of the purge of the first
-// deleted repository after after, in identifier order, whose content is not
-// purged yet: one transaction that deletes at most
+// deleted repository after after, in identifier order, whose grace has ended,
+// which no legal hold keeps and whose content is not purged yet. Any hold
+// counts, also one of an enterprise deleted since: the deletion takes away
+// the links that say whether the hold still applies (repositoryLegallyHeld).
+// One step is one transaction that deletes at most
 // deletedRepositoryPurgeBatch rows and waits at most
 // deletedRepositoryPurgeLockTimeout for a lock. The steps, per content store
 // (repos row) of the repository: its blob grants, with each blob no
@@ -188,7 +196,8 @@ func (s *PostgresStore) DropDeletedEnterpriseAuditSinks(ctx context.Context, now
 func (s *PostgresStore) PurgeNextDeletedRepository(ctx context.Context, after string) (domain.DeletedRepositoryPurge, error) {
 	var purge domain.DeletedRepositoryPurge
 	err := s.db(ctx).QueryRow(ctx, `SELECT id, deleted_at FROM repositories
-		WHERE deleted_at IS NOT NULL AND purged_at IS NULL AND id>$1 ORDER BY id LIMIT 1`, after).Scan(&purge.Repository, &purge.DeletedAt)
+		WHERE deleted_at IS NOT NULL AND purged_at IS NULL AND id>$1 AND `+deletionGraceEnds+`<=now()
+		  AND NOT EXISTS (SELECT 1 FROM repository_legal_holds h WHERE h.repository_id=repositories.id) ORDER BY id LIMIT 1`, after).Scan(&purge.Repository, &purge.DeletedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.DeletedRepositoryPurge{}, nil
 	}

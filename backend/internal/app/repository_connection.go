@@ -106,16 +106,31 @@ func (s *IdentityService) ConnectionAddressNames(ctx context.Context, address, r
 }
 
 func (s *IdentityService) addressNames(ctx context.Context, address, repositoryID string) bool {
+	repository, err := s.repositoryAtAddress(ctx, address)
+	return err == nil && repository.ID == repositoryID
+}
+
+// ConnectionAddressNamesAnother says whether a connection address leads to
+// another repository than the one given, and to one the actor may see.
+func (s *IdentityService) ConnectionAddressNamesAnother(ctx context.Context, actor, address, repositoryID string) bool {
+	repository, err := s.repositoryAtAddress(ctx, address)
+	if err != nil || repository.ID == repositoryID {
+		return false
+	}
+	role, ok := s.RoleOf(ctx, repository.ID, actor)
+	return ok && role.AtLeast(domain.RoleViewer)
+}
+
+func (s *IdentityService) repositoryAtAddress(ctx context.Context, address string) (domain.Repository, error) {
 	u, err := url.Parse(address)
 	if err != nil {
-		return false
+		return domain.Repository{}, domain.ErrValidation
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	if len(parts) < 2 || len(parts) > 3 {
-		return false
+		return domain.Repository{}, domain.ErrNotFound
 	}
-	repository, err := s.repositoryByNamespacePath(ctx, parts[0], strings.Join(parts[1:], "/"))
-	return err == nil && repository.ID == repositoryID
+	return s.repositoryByNamespacePath(ctx, parts[0], strings.Join(parts[1:], "/"))
 }
 
 // GitOriginConnection is a CXTHub repository whose connected Git origin is

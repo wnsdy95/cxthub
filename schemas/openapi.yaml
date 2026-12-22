@@ -5302,7 +5302,9 @@ paths:
         A personal repository's user, or, for an organization repository, one who holds an admin-level role over it
         (its effective owner, an Organization Admin or Owner, an Enterprise Owner or Admin of the organization's
         enterprise) and belongs to the organization or to the repository (can_delete on Repository). Its sessions,
-        notes, documents, members, settings and secrets go; the content is purged in the background.
+        notes, documents, members, settings and secrets are out of everybody's reach at once. The content is kept
+        for three calendar months and counts toward the space's storage meanwhile; a legal hold keeps it longer.
+        Nothing restores it yet.
         Every paid plan of what it deletes is cancelled at once (PayPal: no refund of the rest of the
         period; an operator's grant ends), and its billing rows stay as history. Nothing is emailed.
       tags: [repositories]

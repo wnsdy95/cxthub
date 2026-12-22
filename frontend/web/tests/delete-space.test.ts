@@ -43,7 +43,7 @@ test('the repository control is there when allowed, disabled until the name is t
   assert.match(shown, /Delete this repository/);
   assert.match(shown, /Type &quot;acme\/app&quot; to confirm/);
   assert.match(shown, /sessions, notes, members and settings/);
-  assert.match(shown, /cannot be undone/);
+  assert.match(shown, /cannot restore it yourself yet\. Its content is kept for three months and counts toward storage/);
   assert.match(shown, /cancelled at once, and the rest of the paid period is not refunded/);
   assert.match(shown, /name can be used again right away/);
   assert.match(shown, /<button type="button" class="danger-btn" disabled="">Delete permanently<\/button>/, 'nothing typed yet');
