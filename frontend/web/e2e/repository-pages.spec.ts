@@ -101,7 +101,7 @@ test('a danger row opens its box in place, and Cancel folds it and gives focus b
 for (const [width, locale, words] of [[1440, 'en-US', en], [375, 'ko-KR', ko]] as const) {
   test.describe(`deleting at ${width}px in ${locale}`, () => {
     test.use({ locale, viewport: { width, height: 812 } });
-    test('asks in a sheet that says how long it can be restored, and deletes only once the name is typed', async ({ page }, testInfo) => {
+    test('asks in a sheet that says how long it can be restored, and deletes only what is agreed to', async ({ page }, testInfo) => {
       const done = await open(page, PAGES.settings);
       const sent: unknown[] = [];
       await page.route('**/api/v1/repositories/r1', async (route) => {
@@ -114,24 +114,24 @@ for (const [width, locale, words] of [[1440, 'en-US', en], [375, 'ko-KR', ko]] a
       await button.click();
       const sheet = page.getByRole('dialog', { name: words.namespace.deleteAsk.replace('{name}', name) });
       const cancel = sheet.getByRole('button', { name: words.common.cancel, exact: true });
+      await expect(sheet.getByRole('textbox')).toHaveCount(0);
       const agree = sheet.getByRole('button', { name: words.namespace.deleteAgree, exact: true });
       await expect(cancel).toBeFocused();
       await expect(sheet.getByText(words.deletions.wait)).toBeInViewport({ ratio: 1 });
-      await expect(agree).toBeDisabled();
       for (const colorScheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme });
         await expectNoSidewaysScroll(page, `the delete sheet ${width}`);
         await expectAccessible(page, `the delete sheet ${width} ${colorScheme}`);
         await page.screenshot({ path: testInfo.outputPath(`delete-${width}-${colorScheme}.png`) });
       }
-      await sheet.getByRole('textbox').fill('acme-labs/checkout');
-      await expect(agree).toBeDisabled();
+      // Enter on what has the focus deletes nothing, and neither does Escape.
+      await page.keyboard.press('Enter');
+      await expect(sheet).toHaveCount(0);
+      await button.click();
       await page.keyboard.press('Escape');
       await expect(sheet).toHaveCount(0);
       await expect(button).toBeFocused();
       await button.click();
-      await expect(sheet.getByRole('textbox')).toHaveValue('');
-      await sheet.getByRole('textbox').fill(name);
       expect(sent).toEqual([]);
       await agree.click();
       await expect(page).toHaveURL('/');

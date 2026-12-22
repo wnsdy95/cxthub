@@ -20,7 +20,10 @@ export function Sheet({ title, onClose, children }: { title: ReactNode; onClose:
     const gutter = root.style.scrollbarGutter;
     if (window.innerWidth > root.clientWidth) root.style.scrollbarGutter = 'stable';
     dialog.showModal();
-    (dialog.querySelector<HTMLElement>('[data-first]') ?? dialog.querySelector<HTMLElement>(FIELD) ?? dialog).focus();
+    const first = dialog.querySelector<HTMLElement>('[data-first]');
+    (first ?? dialog.querySelector<HTMLElement>(FIELD) ?? dialog).focus({ preventScroll: Boolean(first) });
+    // `data-first` is a way out under what is asked: on a small screen the question is read first. showModal scrolls too.
+    if (first) dialog.scrollTop = 0;
     return () => { dialog.close(); root.style.scrollbarGutter = gutter; focusOpener(opener); };
   }, []);
   // React sends events of a portal on to the parts around it: a form sent in here is not the form behind it.

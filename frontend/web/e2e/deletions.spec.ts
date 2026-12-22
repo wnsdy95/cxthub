@@ -154,7 +154,6 @@ test('the real server: a deleted organization is listed with its people and come
   await page.getByRole('listitem').filter({ hasText: 'Delete this organization' }).getByRole('button', { name: 'Delete', exact: true }).click();
   const sheet = page.getByRole('dialog', { name: `Delete ${slug}?` });
   await expect(sheet).toContainText('Repositories deleted with it: 1');
-  await sheet.getByRole('textbox').fill(slug);
   await sheet.getByRole('button', { name: 'I agree' }).click();
   await expect(page).toHaveURL('/');
 

@@ -1,5 +1,6 @@
 // Deleting a repository, an organization or an enterprise: the server offers it (can_delete) only to those who may,
-// and asks for the name typed again. Nothing is shown unless it says so.
+// and wants its name with the request. Nothing is shown unless it says so. No name is typed here, because what is
+// deleted can be restored; deleting for good asks for it (Deletions.tsx).
 import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
@@ -8,18 +9,14 @@ import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import { navigate } from '../route';
 import type { Enterprise, Organization, Repository } from '../types';
-import { Field } from './Form';
 import { Sheet } from './Sheet';
 import { ErrorText } from './SpaceParts';
 
 /** How many names a dialog lists before it counts the rest. */
 export const DELETE_LISTED = 5;
 
-/** The name typed to confirm a repository: its address. */
+/** The name that confirms a repository: its address. */
 export const repositoryDeleteName = (repository: Pick<Repository, 'owner_username' | 'slug'>): string => `${repository.owner_username}/${repository.slug}`;
-
-/** The delete button works only once the whole name is typed, exactly. */
-export const deleteReady = (name: string, typed: string): boolean => name !== '' && typed === name;
 
 /** A count and the first few names. */
 function Listed({ label, count, names }: { label: string; count: number; names: string[] }) {
@@ -30,7 +27,7 @@ function Listed({ label, count, names }: { label: string; count: number; names: 
   </div>;
 }
 
-type DeleteProps = { kind: 'repository' | 'organization' | 'enterprise'; name: string; remove: (confirm: string) => Promise<unknown>; children?: ReactNode };
+type DeleteProps = { kind: 'repository' | 'organization' | 'enterprise'; name: string; remove: () => Promise<unknown>; children?: ReactNode };
 
 /** A row of the danger zone whose button opens the sheet below. */
 export function DeleteForm(props: DeleteProps) {
@@ -43,34 +40,32 @@ export function DeleteForm(props: DeleteProps) {
   </li>;
 }
 
-/** What is deleted and kept, the typed name and the button; `remove` sends the request with the typed name. */
-export function DeleteBox({ kind, name, remove, children, close, onBusy }: DeleteProps & { close: () => void; onBusy?: (busy: boolean) => void }) {
-  const t = useT(); const qc = useQueryClient(); const [confirm, setConfirm] = useState('');
-  const mutation = useMutation({ mutationFn: () => remove(confirm), ...trackedOutcome('space_deleted', { kind }),
+/** What is deleted and kept, and the button. */
+export function DeleteBox({ kind, remove, children, close, onBusy }: DeleteProps & { close: () => void; onBusy?: (busy: boolean) => void }) {
+  const t = useT(); const qc = useQueryClient();
+  const mutation = useMutation({ mutationFn: remove, ...trackedOutcome('space_deleted', { kind }),
     onMutate: () => onBusy?.(true), onSettled: () => onBusy?.(false), onSuccess: async () => {
       // Home first: asking again for the page just deleted would answer 404.
       navigate('/');
       await qc.invalidateQueries();
     } });
-  const ready = deleteReady(name, confirm) && !mutation.isPending;
-  return <form className="ds-form" onSubmit={(event) => { event.preventDefault(); if (ready) mutation.mutate(); }}>
+  return <div className="ds-form">
     <p className="ds-read">{t(`namespace.deleteLost_${kind}`)}</p>
     <p className="ds-read">{t('deletions.wait')}</p>
     {children}
     {kind === 'enterprise' && <p className="ds-small">{t('namespace.deleteKeepOrganization')}</p>}
     <p className="ds-small ds-read">{t('namespace.deleteBilling')} {t('namespace.deleteReuse')}</p>
-    <Field label={t('namespace.deleteConfirm', { name })}>{(control) => <input {...control} className="ds-input" value={confirm} disabled={mutation.isPending} onChange={(event) => setConfirm(event.target.value)} autoComplete="off" spellCheck={false} />}</Field>
     <ErrorText error={mutation.error} />
     <div className="ds-row">
-      <button className="ds-btn ds-btn-l" disabled={!ready} aria-busy={mutation.isPending || undefined}>{t(mutation.isPending ? 'namespace.deleting' : 'namespace.deleteAgree')}</button>
+      <button type="button" className="ds-btn ds-btn-l" disabled={mutation.isPending} aria-busy={mutation.isPending || undefined} onClick={() => mutation.mutate()}>{t(mutation.isPending ? 'namespace.deleting' : 'namespace.deleteAgree')}</button>
       <button type="button" className="ds-btn ds-btn-1 ds-btn-l" data-first disabled={mutation.isPending} onClick={close}>{t('common.cancel')}</button>
     </div>
-  </form>;
+  </div>;
 }
 
 export function DeleteRepository({ repository }: { repository: Repository }) {
   if (repository.can_delete !== true) return null;
-  return <DeleteForm key={repository.id} kind="repository" name={repositoryDeleteName(repository)} remove={(confirm) => api.deleteRepository(repository.id, confirm)} />;
+  return <DeleteForm key={repository.id} kind="repository" name={repositoryDeleteName(repository)} remove={() => api.deleteRepository(repository.id, repositoryDeleteName(repository))} />;
 }
 
 export function DeleteOrganization({ organization }: { organization: Organization }) {
@@ -78,7 +73,7 @@ export function DeleteOrganization({ organization }: { organization: Organizatio
   return <DeleteOrganizationForm organization={organization} />;
 }
 function DeleteOrganizationForm({ organization }: { organization: Organization }) {
-  return <DeleteForm key={organization.id} kind="organization" name={organization.slug} remove={(confirm) => api.deleteOrganization(organization.id, confirm)}><OrganizationLosses organization={organization} /></DeleteForm>;
+  return <DeleteForm key={organization.id} kind="organization" name={organization.slug} remove={() => api.deleteOrganization(organization.id, organization.slug)}><OrganizationLosses organization={organization} /></DeleteForm>;
 }
 /** The repositories that go with an organization. */
 export function OrganizationLosses({ organization }: { organization: Organization }) {
@@ -95,7 +90,7 @@ export function DeleteEnterprise({ enterprise }: { enterprise: Enterprise }) {
   return <DeleteEnterpriseForm enterprise={enterprise} />;
 }
 function DeleteEnterpriseForm({ enterprise }: { enterprise: Enterprise }) {
-  return <DeleteForm key={enterprise.id} kind="enterprise" name={enterprise.slug} remove={(confirm) => api.deleteEnterprise(enterprise.id, confirm)}><EnterpriseLosses enterprise={enterprise} /></DeleteForm>;
+  return <DeleteForm key={enterprise.id} kind="enterprise" name={enterprise.slug} remove={() => api.deleteEnterprise(enterprise.id, enterprise.slug)}><EnterpriseLosses enterprise={enterprise} /></DeleteForm>;
 }
 /** The organizations that go with an enterprise, and how many repositories they hold. */
 export function EnterpriseLosses({ enterprise }: { enterprise: Enterprise }) {
