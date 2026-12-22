@@ -26,6 +26,7 @@ type fakeSCIM struct {
 	users      map[string]domain.SCIMUser
 	patched    []domain.SCIMPatchOperation
 	ifMatch    string
+	group      domain.IdentityGroup
 }
 
 func (f *fakeSCIM) SCIMBaseURL(id string) string {
@@ -153,7 +154,7 @@ func TestSCIMServiceOverHTTP(t *testing.T) {
 			t.Fatalf("want a SCIM %d %s, got %d %v %v", want, scimType, status, h, body)
 		}
 	}
-	for _, path := range []string{"/Users", "/ServiceProviderConfig", "/Schemas", "/ResourceTypes", "/Groups"} {
+	for _, path := range []string{"/Users", "/ServiceProviderConfig", "/Schemas", "/ResourceTypes", "/Groups", "/Bulk"} {
 		status, h, body := scimCall(t, "", http.MethodGet, base+path, "", "")
 		scimError(t, status, h, body, http.StatusUnauthorized, "")
 		if !strings.HasPrefix(h.Get("WWW-Authenticate"), "Bearer") {
@@ -162,7 +163,7 @@ func TestSCIMServiceOverHTTP(t *testing.T) {
 	}
 	status, h, body := scimCall(t, fake.raw, http.MethodGet, ts.URL+"/api/v1/scim/v2/enterprises/ep_"+strings.Repeat("c", 32)+"/Users", "", "")
 	scimError(t, status, h, body, http.StatusUnauthorized, "")
-	status, h, body = scimCall(t, fake.raw, http.MethodGet, base+"/Groups", "", "")
+	status, h, body = scimCall(t, fake.raw, http.MethodGet, base+"/Bulk", "", "")
 	scimError(t, status, h, body, http.StatusNotFound, "")
 	status, _, body = scimCall(t, fake.raw, http.MethodGet, base+"/ServiceProviderConfig", "", "")
 	if status != 200 || body["patch"].(map[string]any)["supported"] != true || body["bulk"].(map[string]any)["supported"] != false || body["etag"].(map[string]any)["supported"] != true {

@@ -58,8 +58,13 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0193.sql`,
 `schemas/db/runtime_rights/0195.sql`,
 `schemas/db/runtime_rights/0196.sql`,
-`schemas/db/runtime_rights/0197.sql` and
-`schemas/db/runtime_rights/0199.sql`), verify,
+`schemas/db/runtime_rights/0197.sql`,
+`schemas/db/runtime_rights/0198.sql`,
+`schemas/db/runtime_rights/0199.sql`,
+`schemas/db/runtime_rights/0200.sql`,
+`schemas/db/runtime_rights/0201.sql`,
+`schemas/db/runtime_rights/0202.sql` and
+`schemas/db/runtime_rights/0206.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -68,7 +73,7 @@ lines, then delete the job. An unprepared or mismatched schema refuses startup.
 This is a release requirement, not an automatically provisioned Render service
 or pre-deploy hook. No new resources or credential grants are activated here.
 
-Use the complete **181-migration** bundle and digest in the
+Use the complete **205-migration** bundle and digest in the
 [current release catalog](../docs/DATABASE_MIGRATIONS.md#current-release-catalog).
 Bounded API, MCP, and worker roles use process admission **protocol 7**. The
 historical schema-152 and protocol-v2/v3 qualifications are not current release
@@ -381,6 +386,18 @@ and for `deleted repository purge failed` (taken again a minute later).
 Deleted content cannot be recovered except from a backup taken before its
 purge; Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
+
+### Upgrading a 0205 database to 0206
+
+Migration 0206 adds the tables of SCIM Groups (an identity provider's groups
+and who is in them); it changes no row. The window is the one for 0200 with
+this release's rights step: after `--apply`, run
+`schemas/db/runtime_rights/0206.sql` as the migration principal (or the rights
+job, which runs every script), then start the services. The API checks those
+rights at start and does not start without them (its log names the script).
+Nothing new is configured. See
+[Upgrading to 0206](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0206) and
+[SCIM Groups](../docs/ENTERPRISE_IDENTITY.md#scim-groups).
 
 ### Upgrading a 0203 database to 0204
 

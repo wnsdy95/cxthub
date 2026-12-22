@@ -378,9 +378,10 @@ func scimSameProfile(a, b domain.SCIMProfile) bool {
 }
 
 // DeleteSCIMUser deletes an identity: its account's access in the
-// enterprise is removed first, as for deactivation.
+// enterprise is removed first, as for deactivation, and it leaves its
+// groups.
 func (s *IdentityService) DeleteSCIMUser(ctx context.Context, token domain.SCIMToken, id, ifMatch string) error {
-	st, err := s.scimStore()
+	st, groups, err := s.scimGroupStore()
 	if err != nil {
 		return err
 	}
@@ -399,6 +400,9 @@ func (s *IdentityService) DeleteSCIMUser(ctx context.Context, token domain.SCIMT
 			if err := s.deprovisionSCIMAccount(ctx, token.EnterpriseID, scimActorOf(token), old.ID, old.LinkedUserID); err != nil {
 				return err
 			}
+		}
+		if err := groups.RemoveIdentityGroupSubject(ctx, token.EnterpriseID, domain.IdentityGroupSCIM, id, time.Now().UTC()); err != nil {
+			return err
 		}
 		if err := st.DeleteSCIMUser(ctx, token.EnterpriseID, id); err != nil {
 			return err

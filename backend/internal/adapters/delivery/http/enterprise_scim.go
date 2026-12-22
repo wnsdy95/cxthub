@@ -27,6 +27,12 @@ type scimBackend interface {
 	ReplaceSCIMUser(ctx context.Context, token domain.SCIMToken, id, ifMatch string, in domain.SCIMUser) (domain.SCIMUser, error)
 	PatchSCIMUser(ctx context.Context, token domain.SCIMToken, id, ifMatch string, ops []domain.SCIMPatchOperation) (domain.SCIMUser, error)
 	DeleteSCIMUser(ctx context.Context, token domain.SCIMToken, id, ifMatch string) error
+	ListSCIMGroups(ctx context.Context, token domain.SCIMToken, filter domain.SCIMFilter, startIndex, count int, members bool) ([]domain.IdentityGroup, int, error)
+	GetSCIMGroup(ctx context.Context, token domain.SCIMToken, id string, members bool) (domain.IdentityGroup, error)
+	CreateSCIMGroup(ctx context.Context, token domain.SCIMToken, in domain.SCIMGroupInput) (domain.IdentityGroup, error)
+	ReplaceSCIMGroup(ctx context.Context, token domain.SCIMToken, id, ifMatch string, in domain.SCIMGroupInput) (domain.IdentityGroup, error)
+	PatchSCIMGroup(ctx context.Context, token domain.SCIMToken, id, ifMatch string, ops []domain.SCIMPatchOperation) (domain.IdentityGroup, error)
+	DeleteSCIMGroup(ctx context.Context, token domain.SCIMToken, id, ifMatch string) error
 }
 
 // scimRequestsPerMinute is how many SCIM requests one enterprise's identity
@@ -53,8 +59,14 @@ func (s *Server) registerSCIMRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/scim/v2/enterprises/{enterpriseID}/Users/{id}", s.scimService(s.scimReplaceUser))
 	mux.HandleFunc("PATCH /api/v1/scim/v2/enterprises/{enterpriseID}/Users/{id}", s.scimService(s.scimPatchUser))
 	mux.HandleFunc("DELETE /api/v1/scim/v2/enterprises/{enterpriseID}/Users/{id}", s.scimService(s.scimDeleteUser))
+	mux.HandleFunc("GET /api/v1/scim/v2/enterprises/{enterpriseID}/Groups", s.scimService(s.scimListGroups))
+	mux.HandleFunc("POST /api/v1/scim/v2/enterprises/{enterpriseID}/Groups", s.scimServiceLimited(domain.SCIMMaxGroupBody, s.scimCreateGroup))
+	mux.HandleFunc("GET /api/v1/scim/v2/enterprises/{enterpriseID}/Groups/{id}", s.scimService(s.scimGetGroup))
+	mux.HandleFunc("PUT /api/v1/scim/v2/enterprises/{enterpriseID}/Groups/{id}", s.scimServiceLimited(domain.SCIMMaxGroupBody, s.scimReplaceGroup))
+	mux.HandleFunc("PATCH /api/v1/scim/v2/enterprises/{enterpriseID}/Groups/{id}", s.scimServiceLimited(domain.SCIMMaxGroupBody, s.scimPatchGroup))
+	mux.HandleFunc("DELETE /api/v1/scim/v2/enterprises/{enterpriseID}/Groups/{id}", s.scimService(s.scimDeleteGroup))
 	mux.HandleFunc("/api/v1/scim/v2/enterprises/{enterpriseID}/{rest...}", s.scimService(func(w http.ResponseWriter, r *http.Request, _ scimBackend, _ domain.SCIMToken) {
-		s.scimError(w, &domain.SCIMError{Status: http.StatusNotFound, Detail: "this SCIM service serves Users only"})
+		s.scimError(w, &domain.SCIMError{Status: http.StatusNotFound, Detail: "this SCIM service serves Users and Groups only"})
 	}))
 }
 
@@ -119,6 +131,11 @@ type scimHandler func(http.ResponseWriter, *http.Request, scimBackend, domain.SC
 // scimService admits a SCIM request: within the enterprise's allowance,
 // with an unrevoked token of that enterprise. Session cookies are ignored.
 func (s *Server) scimService(fn scimHandler) http.HandlerFunc {
+	return s.scimServiceLimited(domain.SCIMMaxBody, fn)
+}
+
+// scimServiceLimited is scimService with a body of at most maxBody bytes.
+func (s *Server) scimServiceLimited(maxBody int64, fn scimHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		b, ok := s.id.(scimBackend)
@@ -146,13 +163,13 @@ func (s *Server) scimService(fn scimHandler) http.HandlerFunc {
 			s.scimError(w, err)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, domain.SCIMMaxBody)
+		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		fn(w, r, b, token)
 	}
 }
 
-// scimBody reads a request body: SCIM's or plain JSON, at most
-// SCIMMaxBody bytes.
+// scimBody reads a request body: SCIM's or plain JSON, at most as large as
+// its service allows.
 func (s *Server) scimBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	ct := strings.ToLower(strings.TrimSpace(strings.SplitN(r.Header.Get("Content-Type"), ";", 2)[0]))
 	if ct != "application/scim+json" && ct != "application/json" {
@@ -162,7 +179,7 @@ func (s *Server) scimBody(w http.ResponseWriter, r *http.Request) ([]byte, bool)
 	raw, err := io.ReadAll(r.Body)
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		s.scimError(w, &domain.SCIMError{Status: http.StatusRequestEntityTooLarge, Detail: "the request body is larger than " + strconv.Itoa(domain.SCIMMaxBody) + " bytes"})
+		s.scimError(w, &domain.SCIMError{Status: http.StatusRequestEntityTooLarge, Detail: "the request body is larger than " + strconv.FormatInt(tooLarge.Limit, 10) + " bytes"})
 		return nil, false
 	}
 	if err != nil {
@@ -346,17 +363,31 @@ func scimUserResourceType(b scimBackend, enterpriseID string) map[string]any {
 		"meta": scimMeta(b, enterpriseID, "ResourceType", "/ResourceTypes/User")}
 }
 
+func scimGroupResourceType(b scimBackend, enterpriseID string) map[string]any {
+	return map[string]any{"schemas": []string{domain.SCIMSchemaResourceType}, "id": "Group", "name": "Group", "endpoint": "/Groups",
+		"description": "A group of the identity provider and the people in it", "schema": domain.SCIMSchemaGroup,
+		"meta": scimMeta(b, enterpriseID, "ResourceType", "/ResourceTypes/Group")}
+}
+
+// scimWriteAll answers every resource of a list that has one page.
+func scimWriteAll(w http.ResponseWriter, resources ...any) {
+	scimWrite(w, http.StatusOK, map[string]any{"schemas": []string{domain.SCIMSchemaListResponse}, "totalResults": len(resources), "startIndex": 1,
+		"itemsPerPage": len(resources), "Resources": resources})
+}
+
 func (s *Server) scimResourceTypes(w http.ResponseWriter, r *http.Request, b scimBackend, token domain.SCIMToken) {
-	scimWrite(w, http.StatusOK, map[string]any{"schemas": []string{domain.SCIMSchemaListResponse}, "totalResults": 1, "startIndex": 1, "itemsPerPage": 1,
-		"Resources": []any{scimUserResourceType(b, token.EnterpriseID)}})
+	scimWriteAll(w, scimUserResourceType(b, token.EnterpriseID), scimGroupResourceType(b, token.EnterpriseID))
 }
 
 func (s *Server) scimResourceType(w http.ResponseWriter, r *http.Request, b scimBackend, token domain.SCIMToken) {
-	if r.PathValue("name") != "User" {
+	switch r.PathValue("name") {
+	case "User":
+		scimWrite(w, http.StatusOK, scimUserResourceType(b, token.EnterpriseID))
+	case "Group":
+		scimWrite(w, http.StatusOK, scimGroupResourceType(b, token.EnterpriseID))
+	default:
 		s.scimError(w, domain.ErrNotFound)
-		return
 	}
-	scimWrite(w, http.StatusOK, scimUserResourceType(b, token.EnterpriseID))
 }
 
 func scimAttribute(name, kind string, required, caseExact bool, mutability, uniqueness string, sub ...map[string]any) map[string]any {
@@ -390,15 +421,35 @@ func scimUserSchema(b scimBackend, enterpriseID string) map[string]any {
 		"meta": scimMeta(b, enterpriseID, "Schema", "/Schemas/"+domain.SCIMSchemaUser)}
 }
 
+func scimGroupSchema(b scimBackend, enterpriseID string) map[string]any {
+	ref := scimAttribute("$ref", "reference", false, true, "readOnly", "none")
+	ref["referenceTypes"] = []string{"User"}
+	kind := scimAttribute("type", "string", false, false, "immutable", "none")
+	kind["canonicalValues"] = []string{"User"}
+	members := scimAttribute("members", "complex", false, false, "readWrite", "none",
+		scimAttribute("value", "string", true, true, "immutable", "none"), ref, kind)
+	members["multiValued"] = true
+	return map[string]any{"schemas": []string{domain.SCIMSchemaSchema}, "id": domain.SCIMSchemaGroup, "name": "Group",
+		"description": "A group of the identity provider. Its members are Users of this service, never groups; a group gives no access by itself.",
+		"attributes": []map[string]any{
+			scimAttribute("displayName", "string", true, false, "readWrite", "server"),
+			scimAttribute("externalId", "string", false, true, "readWrite", "server"),
+			members,
+		},
+		"meta": scimMeta(b, enterpriseID, "Schema", "/Schemas/"+domain.SCIMSchemaGroup)}
+}
+
 func (s *Server) scimSchemas(w http.ResponseWriter, r *http.Request, b scimBackend, token domain.SCIMToken) {
-	scimWrite(w, http.StatusOK, map[string]any{"schemas": []string{domain.SCIMSchemaListResponse}, "totalResults": 1, "startIndex": 1, "itemsPerPage": 1,
-		"Resources": []any{scimUserSchema(b, token.EnterpriseID)}})
+	scimWriteAll(w, scimUserSchema(b, token.EnterpriseID), scimGroupSchema(b, token.EnterpriseID))
 }
 
 func (s *Server) scimSchema(w http.ResponseWriter, r *http.Request, b scimBackend, token domain.SCIMToken) {
-	if r.PathValue("name") != domain.SCIMSchemaUser {
+	switch r.PathValue("name") {
+	case domain.SCIMSchemaUser:
+		scimWrite(w, http.StatusOK, scimUserSchema(b, token.EnterpriseID))
+	case domain.SCIMSchemaGroup:
+		scimWrite(w, http.StatusOK, scimGroupSchema(b, token.EnterpriseID))
+	default:
 		s.scimError(w, domain.ErrNotFound)
-		return
 	}
-	scimWrite(w, http.StatusOK, scimUserSchema(b, token.EnterpriseID))
 }
