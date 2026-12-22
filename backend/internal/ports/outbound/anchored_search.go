@@ -30,6 +30,10 @@ type ConversationTextStore interface {
 	// ListConversationBlocks lists the blocks of those of the documents that the repository holds and that are indexed,
 	// in their order.
 	ListConversationBlocks(ctx context.Context, repo domain.ContentHash, docs []domain.ContentHash) (map[domain.ContentHash][]domain.ConversationBlock, error)
+	// FindConversationBlocks lists which of the documents hold one of the blocks, and where, in the order of each document.
+	// It does not say whether a document that is not in the answer is indexed. It answers domain.ErrSearchTooBroad when
+	// that takes too long.
+	FindConversationBlocks(ctx context.Context, docs []domain.ContentHash, blocks []string) (map[domain.ContentHash][]domain.ConversationBlock, error)
 	// ReadConversationBlocks reads the texts of the blocks. A block that is not stored any more is left out.
 	ReadConversationBlocks(ctx context.Context, blocks []string) ([]domain.ConversationBlockText, error)
 	// MatchConversationBlocks finds the query, in lower case, in the blocks of every repository: the caller keeps the

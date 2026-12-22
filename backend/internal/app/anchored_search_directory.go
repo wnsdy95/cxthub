@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"context"
 	"log"
+	"maps"
 	"sort"
 	"sync"
 	"time"
@@ -47,11 +48,14 @@ type anchoredSearchDirectory struct {
 	revision domain.RepositoryRevision
 	checked  time.Time
 	reports  []*anchoredSearchReport
-	// blocks lists where the texts of each conversation document are. A
-	// document that is not here is not indexed. It is nil until a search
-	// needs it.
-	blocks map[domain.ContentHash][]domain.ConversationBlock
-	size   int
+	// blocks lists where the texts of each conversation document are. It is
+	// nil until a search needs it. unlisted names the documents of older
+	// conversations it does not say it of yet: finding out takes a look at
+	// each document, which right after a start the database reads from its
+	// disk. A document in neither is not indexed.
+	blocks   map[domain.ContentHash][]domain.ConversationBlock
+	unlisted map[domain.ContentHash]struct{}
+	size     int
 }
 
 const (
@@ -64,6 +68,13 @@ const (
 	// in its own transaction, so this is only for a change made around the
 	// server.
 	anchoredSearchDirectoryFresh = time.Minute
+	// conversationDocsListed is how many documents a search asks for the
+	// places of before it answers, the newest first. The others are listed
+	// after it, as many at a time (listConversations).
+	conversationDocsListed = 64
+	// anchoredUnlistedBytes is about how much memory a document takes that is
+	// not listed yet.
+	anchoredUnlistedBytes = 48
 )
 
 // anchoredSearchDirectories keeps the directories of the repositories
@@ -94,6 +105,10 @@ func (d *anchoredSearchDirectories) get(repo domain.ContentHash) *anchoredSearch
 func (d *anchoredSearchDirectories) put(repo domain.ContentHash, directory *anchoredSearchDirectory) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.putLocked(repo, directory)
+}
+
+func (d *anchoredSearchDirectories) putLocked(repo domain.ContentHash, directory *anchoredSearchDirectory) {
 	if element, kept := d.entries[repo]; kept {
 		d.drop(element)
 	}
@@ -107,6 +122,17 @@ func (d *anchoredSearchDirectories) put(repo domain.ContentHash, directory *anch
 	d.size += directory.size
 	for d.size > anchoredSearchDirectoryBytes {
 		d.drop(d.recent.Back())
+	}
+}
+
+// listed adds what was found out about documents the directory kept of the
+// repository does not list yet.
+func (d *anchoredSearchDirectories) listed(repo domain.ContentHash, docs []domain.ContentHash, blocks map[domain.ContentHash][]domain.ConversationBlock) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if element, kept := d.entries[repo]; kept {
+		directory := element.Value.(anchoredSearchDirectoryEntry).directory
+		d.putLocked(repo, directory.withListed(docs, blocks))
 	}
 }
 
@@ -146,7 +172,14 @@ func (s *Service) anchoredSearchStore(ctx context.Context) (outbound.AnchoredSea
 // nothing changed in reads one row, and after a change only the reports that
 // changed are read. ctx is a read of the repository, so what is kept is what
 // was stored at the revision it is kept under.
-func (s *Service) anchoredSearchReports(ctx context.Context, repo domain.ContentHash) (*anchoredSearchDirectory, error) {
+func (s *Service) anchoredSearchReports(ctx context.Context, repo domain.ContentHash, took *anchoredSearchTimes) (*anchoredSearchDirectory, error) {
+	began := time.Now()
+	directory, err := s.readAnchoredSearchReports(ctx, repo, took)
+	took.reports = time.Since(began) - took.places
+	return directory, err
+}
+
+func (s *Service) readAnchoredSearchReports(ctx context.Context, repo domain.ContentHash, took *anchoredSearchTimes) (*anchoredSearchDirectory, error) {
 	sessions, err := s.anchoredSessionStore()
 	if err != nil {
 		return nil, err
@@ -183,7 +216,7 @@ func (s *Service) anchoredSearchReports(ctx context.Context, repo domain.Content
 		}
 		// Made when the sessions were listed (seedAnchoredSearch).
 		listed := *before
-		if err := listed.listBlocks(ctx, marked, repo, nil); err != nil {
+		if err := listed.listBlocks(ctx, marked, repo, nil, s.docsListed(), took); err != nil {
 			return nil, err
 		}
 		s.searchDirectories.put(repo, &listed)
@@ -217,7 +250,7 @@ func (s *Service) anchoredSearchReports(ctx context.Context, repo domain.Content
 	if err != nil {
 		return nil, err
 	}
-	if err := directory.listBlocks(ctx, marked, repo, before); err != nil {
+	if err := directory.listBlocks(ctx, marked, repo, before, s.docsListed(), took); err != nil {
 		return nil, err
 	}
 	directory.revision, directory.checked = revision, now
@@ -323,11 +356,20 @@ func newAnchoredSearchDirectory(ctx context.Context, same []*anchoredSearchRepor
 	return directory, nil
 }
 
+func (s *Service) docsListed() int {
+	if s.searchListed > 0 {
+		return s.searchListed
+	}
+	return conversationDocsListed
+}
+
 // listBlocks says where the texts of the conversations are. What a document
 // holds never changes, so only the documents before does not name are asked
-// for: the new ones, and those that were not indexed then.
-func (d *anchoredSearchDirectory) listBlocks(ctx context.Context, texts outbound.ConversationTextStore, repo domain.ContentHash, before *anchoredSearchDirectory) error {
-	d.blocks = map[domain.ContentHash][]domain.ConversationBlock{}
+// for: the new ones, and those that were not indexed then. At most a number
+// of them are, the ones of the newest conversations; the others stay
+// unlisted, as those of before do.
+func (d *anchoredSearchDirectory) listBlocks(ctx context.Context, texts outbound.ConversationTextStore, repo domain.ContentHash, before *anchoredSearchDirectory, most int, took *anchoredSearchTimes) error {
+	d.blocks, d.unlisted = map[domain.ContentHash][]domain.ConversationBlock{}, map[domain.ContentHash]struct{}{}
 	var docs []domain.ContentHash
 	asked := map[domain.ContentHash]struct{}{}
 	for _, report := range d.reports {
@@ -336,19 +378,28 @@ func (d *anchoredSearchDirectory) listBlocks(ctx context.Context, texts outbound
 			continue
 		}
 		for _, part := range content.Parts {
+			later := false
 			if before != nil {
 				if blocks, listed := before.blocks[part.Doc]; listed {
 					d.blocks[part.Doc] = blocks
 					continue
 				}
+				_, later = before.unlisted[part.Doc]
 			}
-			if _, twice := asked[part.Doc]; !twice {
-				asked[part.Doc] = struct{}{}
-				docs = append(docs, part.Doc)
+			if _, twice := asked[part.Doc]; twice {
+				continue
 			}
+			if later || len(docs) >= most {
+				d.unlisted[part.Doc] = struct{}{}
+				continue
+			}
+			asked[part.Doc] = struct{}{}
+			docs = append(docs, part.Doc)
 		}
 	}
+	began := time.Now()
 	listed, err := texts.ListConversationBlocks(ctx, repo, docs)
+	took.places += time.Since(began)
 	if err != nil {
 		return err
 	}
@@ -356,9 +407,55 @@ func (d *anchoredSearchDirectory) listBlocks(ctx context.Context, texts outbound
 		d.blocks[doc] = blocks
 	}
 	for _, blocks := range d.blocks {
-		d.size += 160 + 112*len(blocks)
+		d.size += anchoredListedBytes(blocks)
 	}
+	d.size += anchoredUnlistedBytes * len(d.unlisted)
 	return nil
+}
+
+// anchoredListedBytes is about how much memory a listed document takes.
+func anchoredListedBytes(blocks []domain.ConversationBlock) int { return 160 + 112*len(blocks) }
+
+// withListed is the directory with what was found out about documents it did
+// not list: where their texts are, or that they are not indexed.
+func (d *anchoredSearchDirectory) withListed(docs []domain.ContentHash, listed map[domain.ContentHash][]domain.ConversationBlock) *anchoredSearchDirectory {
+	more := *d
+	more.blocks, more.unlisted = maps.Clone(d.blocks), maps.Clone(d.unlisted)
+	for _, doc := range docs {
+		if _, unlisted := more.unlisted[doc]; !unlisted {
+			continue
+		}
+		delete(more.unlisted, doc)
+		more.size -= anchoredUnlistedBytes
+		if blocks, indexed := listed[doc]; indexed {
+			more.blocks[doc] = blocks
+			more.size += anchoredListedBytes(blocks)
+		}
+	}
+	return &more
+}
+
+// nextUnlisted names documents that are not listed yet, those of the newest
+// conversations first and as many as asked for.
+func (d *anchoredSearchDirectory) nextUnlisted(count int) []domain.ContentHash {
+	var docs []domain.ContentHash
+	named := map[domain.ContentHash]struct{}{}
+	for _, report := range d.reports {
+		if content := report.session.Body.Content; !report.missing && content != nil {
+			for _, part := range content.Parts {
+				_, unlisted := d.unlisted[part.Doc]
+				if _, twice := named[part.Doc]; !unlisted || twice {
+					continue
+				}
+				if len(docs) == count {
+					return docs
+				}
+				named[part.Doc] = struct{}{}
+				docs = append(docs, part.Doc)
+			}
+		}
+	}
+	return docs
 }
 
 // newestBlocks lists the first blocks of the newest conversations, as many as

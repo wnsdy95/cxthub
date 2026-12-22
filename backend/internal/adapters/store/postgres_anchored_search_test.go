@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
 
@@ -55,6 +57,15 @@ func TestPGConversationTexts(t *testing.T) {
 	hashes := []string{"gone"}
 	for _, block := range blocks {
 		hashes = append(hashes, block.Hash)
+	}
+	if found, err := storage.FindConversationBlocks(ctx, []domain.ContentHash{other, doc.Hash}, hashes); err != nil || !reflect.DeepEqual(found, map[domain.ContentHash][]domain.ConversationBlock{doc.Hash: blocks}) {
+		t.Fatal("the documents of the blocks", found, err)
+	}
+	if found, err := storage.FindConversationBlocks(ctx, []domain.ContentHash{doc.Hash}, []string{blocks[1].Hash, "gone"}); err != nil || !reflect.DeepEqual(found, map[domain.ContentHash][]domain.ConversationBlock{doc.Hash: blocks[1:2]}) {
+		t.Fatal("the document of one block", found, err)
+	}
+	if found, err := storage.FindConversationBlocks(ctx, []domain.ContentHash{other}, hashes); err != nil || len(found) != 0 {
+		t.Fatal("documents that hold none of the blocks", found, err)
 	}
 	texts, err := storage.ReadConversationBlocks(ctx, hashes)
 	if err != nil || len(texts) != len(blocks) {
@@ -114,8 +125,9 @@ func TestPGConversationTexts(t *testing.T) {
 }
 
 // Earlier versions of the conversations stay in the table of the blocks,
-// hundreds of rows for each of the current ones. The blocks of many documents
-// are still looked up by document, never by reading the whole table.
+// hundreds of rows for each of the current ones. The blocks of many documents,
+// and the documents of many blocks, are still looked up one by one, never by
+// reading the whole table.
 func TestPGConversationBlocksPassOverEarlierVersions(t *testing.T) {
 	ctx := context.Background()
 	storage, _ := chunkReusePG(t)
@@ -133,24 +145,31 @@ func TestPGConversationBlocksPassOverEarlierVersions(t *testing.T) {
 	for _, statement := range []string{`SET LOCAL session_replication_role = replica`,
 		`INSERT INTO doc_read_block_locations_v3(doc_hash,first_event,byte_offset,block_hash)
  SELECT 'sha256:'||encode(sha256(('earlier '||d)::bytea),'hex'), e*128, e, 'sha256:'||encode(sha256(('block '||e)::bytea),'hex') FROM generate_series(1,400) d, generate_series(0,179) e`,
-		`ANALYZE doc_read_block_locations_v3`} {
+		`ANALYZE doc_read_block_locations_v3`,
+		// As after a vacuum, which cannot run here.
+		`UPDATE pg_class SET relallvisible=relpages WHERE oid='doc_read_block_locations_v3'::regclass`} {
 		if _, err := tx.Exec(ctx, statement); err != nil {
 			t.Fatal(err)
 		}
 	}
-	rows, err := tx.Query(ctx, `EXPLAIN `+conversationBlocksQuery, string(repo), docs)
-	if err != nil {
-		t.Fatal(err)
+	blocks := make([]string, 180)
+	for index := range blocks {
+		blocks[index] = string(domain.HashContent(fmt.Appendf(nil, "block %d", index)))
 	}
-	var plan []string
-	for rows.Next() {
-		var line string
-		if err := rows.Scan(&line); err != nil {
+	for _, plan := range []struct {
+		index, query string
+		arguments    []any
+	}{
+		{"doc_read_block_locations_v3_pkey", conversationBlocksQuery, []any{string(repo), docs}},
+		{"Index Only Scan using doc_read_block_owners_v3", conversationOwnersQuery, []any{docs, blocks}},
+	} {
+		rows, err := tx.Query(ctx, `EXPLAIN `+plan.query, plan.arguments...)
+		if err != nil {
 			t.Fatal(err)
 		}
-		plan = append(plan, line)
-	}
-	if text := strings.Join(plan, "\n"); rows.Err() != nil || strings.Contains(text, "Seq Scan on doc_read_block_locations_v3") || !strings.Contains(text, "doc_read_block_locations_v3_pkey") {
-		t.Fatalf("the plan reads the whole table: %v\n%s", rows.Err(), text)
+		lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if text := strings.Join(lines, "\n"); err != nil || strings.Contains(text, "Seq Scan on doc_read_block_locations_v3") || !strings.Contains(text, plan.index) {
+			t.Fatalf("the plan reads the whole table: %v\n%s", err, text)
+		}
 	}
 }
