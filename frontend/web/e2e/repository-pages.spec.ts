@@ -336,3 +336,43 @@ test('the details sheets are accessible at 375 px, and a passphrase is shown and
   await expect(show).toHaveText('Hide');
   done();
 });
+
+test('the section list of the settings leads to a section and asks nothing; the search and signing out ask', async ({ page }) => {
+  const done = await open(page, PAGES.settings);
+  await page.route('**/api/v1/repos/repo/anchored-search**', (route) => route.fulfill({ json: { hits: [] } }));
+  const webhook = page.getByLabel('Notification webhook', { exact: true });
+  const sheet = page.getByRole('dialog', { name: 'Leave without saving?', exact: true });
+  await webhook.fill('https://hooks.example.com/1');
+  const list = page.getByRole('navigation', { name: 'On this page', exact: true });
+  await expect(list.getByRole('link')).toHaveCount(7);
+  await list.getByRole('link', { name: 'Danger zone', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Danger zone', exact: true })).toBeInViewport();
+  await expect(sheet).toHaveCount(0);
+  await expect(webhook).toHaveValue('https://hooks.example.com/1');
+  // Back to where the page was before the link: still the same page, so still no question.
+  await page.goBack({ waitUntil: 'commit' });
+  await expect(page).toHaveURL(/tab=settings$/);
+  await expect(sheet).toHaveCount(0);
+  const search = page.getByRole('search').getByRole('searchbox');
+  await search.press('Enter');
+  await expect(sheet).toHaveCount(0);
+  await expect(page).toHaveURL(/tab=settings$/);
+  await search.fill('ledger');
+  await search.press('Enter');
+  await sheet.getByRole('button', { name: 'Stay here', exact: true }).click();
+  await expect(webhook).toHaveValue('https://hooks.example.com/1');
+  await page.locator('.app-account > button').click();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Stay here', exact: true }).click();
+  await expect(webhook).toHaveValue('https://hooks.example.com/1');
+  await search.press('Enter');
+  await sheet.getByRole('button', { name: 'Leave without saving', exact: true }).click();
+  await expect(page).toHaveURL(/tab=sessions.*ledger/);
+  done();
+});
+
+test('an address with a section opens the settings there', async ({ page }) => {
+  const done = await open(page, `${PAGES.settings}#danger`);
+  await expect(page.getByRole('region', { name: 'Danger zone', exact: true })).toBeInViewport();
+  done();
+});

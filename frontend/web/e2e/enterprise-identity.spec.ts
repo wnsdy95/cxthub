@@ -162,6 +162,7 @@ test('SAML settings keep metadata edits revisioned and show supported scope', as
  await page.reload();
  await expect(signing).toContainText('This does not prove that the provider enforces request signatures.');
  await signing.getByRole('button', { name: 'Retire previous key' }).click();
+ await page.getByRole('dialog', { name: 'Retire the previous key?', exact: true }).getByRole('button', { name: 'Retire previous key', exact: true }).click();
  await expect(signing.getByRole('button', { name: 'Prepare new certificate' })).toBeVisible();
  expect(connection!.rotation).toBeUndefined();
  await section.screenshot({ path: testInfo.outputPath('enterprise-saml.png') });

@@ -47,7 +47,7 @@ export function OrganizationTeams({ organizationId, canCreate }: { organizationI
  };
  const [ask, sheet] = useAsk();
  const roleOptions = <><option value="member">{t('teams.member')}</option><option value="maintainer">{t('teams.maintainer')}</option></>;
- const remove = (what: string, run: () => void) => <button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={run}>{t('common.remove')}<span className="ds-vh"> {what}</span></button>;
+ const remove = (what: string, run: () => void) => <button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => ask({ text: t('teams.removeConfirm', { name: what }), action: t('common.remove'), run })}>{t('common.remove')}<span className="ds-vh"> {what}</span></button>;
  return <div className="ds-stack ds-stack-l ds-wide">
   <div className="ds-stack ds-wide"><h2>{t('teams.title')}</h2>
   <p className="ds-meta ds-read">{t('teams.note')}</p>
@@ -75,7 +75,7 @@ export function OrganizationTeams({ organizationId, canCreate }: { organizationI
     <section className="ds-stack ds-wide" aria-labelledby="team-members"><h3 id="team-members">{t('teams.members')}</h3>
      {team.can_manage && <form className="ds-form" onSubmit={(event) => { event.preventDefault(); mutation.mutate(countedRun('team_changed', { action: 'member_added' }, () => api.setTeamMember(organizationId, teamId, person, memberRole))); }}>
       <Field label={t('teams.chooseMember')}>{control => <Select {...control} value={person} onChange={(event) => setPerson(event.target.value)} required><option value="">{t('teams.chooseMember')}</option>{people.data?.filter((item) => !members.data?.some((member) => member.user_id === item.user_id)).map((item) => <option key={item.user_id} value={item.user_id}>{personLabel(item.user_id)}</option>)}</Select>}</Field>
-      <Field label={t('dashboard.roleChangeAria')} narrow>{control => <Select {...control} value={memberRole} onChange={(event) => setMemberRole(event.target.value as TeamMembership['role'])}>{roleOptions}</Select>}</Field>
+      <Field label={t('teams.role')} narrow>{control => <Select {...control} value={memberRole} onChange={(event) => setMemberRole(event.target.value as TeamMembership['role'])}>{roleOptions}</Select>}</Field>
       <button className="ds-btn" disabled={busy || !person}>{t('teams.addMember')}</button>
      </form>}
      {Boolean(members.data?.length) && <ul className="ds-rows">{members.data!.map((member) => { const label = personLabel(member.user_id); return <li key={member.user_id}><p className="ds-row"><span className="ds-name">{label}</span>{member.source === 'github' && <span className="ds-b" title={t('teams.syncedFromGitHub')}>GitHub</span>}</p><div className="ds-acts">{team.can_manage ? <Select small aria-label={`${label} ${t('dashboard.roleChangeAria')}`} value={member.role} disabled={busy} onChange={(event) => { const role = event.target.value as TeamMembership['role']; mutation.mutate(countedRun('team_changed', { action: 'updated' }, () => api.setTeamMember(organizationId, teamId, member.user_id, role))); }}>{roleOptions}</Select> : <span className="ds-b">{t(member.role === 'maintainer' ? 'teams.maintainer' : 'teams.member')}</span>}{team.can_manage && member.source !== 'github' && remove(label, () => mutation.mutate(countedRun('team_changed', { action: 'member_removed' }, () => api.removeTeamMember(organizationId, teamId, member.user_id))))}</div></li>; })}</ul>}
@@ -83,7 +83,7 @@ export function OrganizationTeams({ organizationId, canCreate }: { organizationI
     <section className="ds-stack ds-wide" aria-labelledby="team-repositories"><h3 id="team-repositories">{t('teams.repository')}</h3>
      {team.can_manage && <form className="ds-form" onSubmit={(event) => { event.preventDefault(); mutation.mutate(countedRun('team_changed', { action: 'updated' }, () => api.setTeamRepository(organizationId, teamId, repositoryId, grantRole))); }}>
       <Field label={t('teams.chooseRepository')}>{control => <Select {...control} value={repositoryId} onChange={(event) => setRepositoryId(event.target.value)} required><option value="">{t('teams.chooseRepository')}</option>{repositories.data?.filter((item) => item.effective_role === 'owner').map((item) => <option key={item.id} value={item.id}>{item.owner_username}/{item.slug}</option>)}</Select>}</Field>
-      <Field label={t('dashboard.roleChangeAria')} narrow>{control => <Select {...control} value={grantRole} onChange={(event) => setGrantRole(event.target.value as Role)}>{ROLES.map((role) => <option key={role} value={role}>{repositoryRoleLabel(t, role)}</option>)}</Select>}</Field>
+      <Field label={t('teams.role')} narrow>{control => <Select {...control} value={grantRole} onChange={(event) => setGrantRole(event.target.value as Role)}>{ROLES.map((role) => <option key={role} value={role}>{repositoryRoleLabel(t, role)}</option>)}</Select>}</Field>
       <button className="ds-btn" disabled={busy || !repositoryId}>{t('teams.grant')}</button>
      </form>}
      {Boolean(grants.data?.length) && <ul className="ds-rows">{grants.data!.map((grant) => {

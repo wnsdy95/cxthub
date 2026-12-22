@@ -11,10 +11,14 @@ DNS names (punycode is accepted), not URLs or wildcards. A verified parent does
 not automatically verify a child, or vice versa.
 
 Challenges last 24 hours. A successful DNS lookup creates a 30-day observation.
-Renew by generating a new challenge and checking DNS again; existing verification
-remains valid until its original expiry while renewal is pending. The server
-returns the current state and deadlines. An expired observation is not ownership
-proof. Release removes the active claim and records an audit event; a fresh
+Renew by generating a new challenge and checking DNS again. The domain stays
+verified until its original expiry while renewal is pending, so people can still
+verify with the connection that uses it. Evidence they already have is bound to
+the domain's revision, and both steps change it: generating the challenge and a
+successful DNS check each require everybody to verify again. While Require SSO is
+on, they are refused until they do. The server returns the current state and
+deadlines. An expired observation is not ownership proof. Release removes the
+active claim, refuses the same evidence and records an audit event; a fresh
 challenge can be created later. Each Enterprise may hold at most 20 claims.
 
 This verifies DNS control only. It does not claim that an email belongs to a

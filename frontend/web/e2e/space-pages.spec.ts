@@ -337,3 +337,99 @@ test('an undo that fails part way says so and goes on when asked', async ({ page
   await expect(row.getByText(en.enterpriseGroups.undone, { exact: true })).toBeVisible();
   await expect(row.getByRole('alert')).toHaveCount(0);
 });
+
+test('an enterprise page asks before it takes something away, and before typed networks are dropped', async ({ page }) => {
+  const writes: string[] = [];
+  await open(page);
+  page.on('request', (request) => { if (request.method() !== 'GET' && request.url().includes('/enterprises/')) writes.push(request.url()); });
+  const asks = async (button: string | RegExp, question: RegExp) => {
+    await page.getByRole('main').getByRole('button', { name: button }).first().click();
+    const sheet = page.getByRole('dialog', { name: question });
+    await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(sheet).toHaveCount(0);
+  };
+  await settled(page, enterprise('members'));
+  await asks(/^Remove /, /^Remove .* from this enterprise\?$/);
+  await settled(page, enterprise('identity'));
+  await asks('Disable identity connection', /^Disable this identity connection\?$/);
+  await settled(page, enterprise('settings'));
+  await asks('Release domain claim', /^Release acme\.example\?$/);
+  const networks = page.getByRole('region', { name: en.enterpriseIPAllowlist.title, exact: true }).getByRole('textbox');
+  await networks.fill('203.0.113.0/24 Office');
+  await page.getByRole('link', { name: 'Shared policies', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Leave without saving?', exact: true }).getByRole('button', { name: 'Stay here', exact: true }).click();
+  await expect(networks).toHaveValue('203.0.113.0/24 Office');
+  await settled(page, organization('teams'));
+  await asks(/^Remove /, /^Remove .* from this team\?$/);
+  expect(writes).toEqual([]);
+});
+
+for (const sso of ['on', 'off', 'unknown'] as const) {
+  test(`with Require SSO ${sso}, a question says whether everybody loses access`, async ({ page }) => {
+    const writes: string[] = [];
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.clock.setFixedTime(new Date(NOW));
+    await installApiFixture(page, (request) => {
+      const answer = spacePagesAnswer(request);
+      if (request.method !== 'GET') { writes.push(request.pathname); return answer ?? { status: 409, body: { error: { code: 'conflict', message: 'conflict' } } }; }
+      const body = answer?.body as Record<string, object> | undefined;
+      if (request.pathname.endsWith('/access-policy')) return sso === 'unknown' ? { status: 503, body: { error: { code: 'unavailable', message: 'off' } } } : { body: { ...body, policy: { ...body!.policy, require_sso: sso === 'on' } } };
+      // A key that was changed and tried, so that the previous one can be retired.
+      if (request.pathname.endsWith('/saml')) return { body: { ...body, connection: { ...body!.connection, rotation: { id: 'rot', state: 'active', certificate: 'y', created_at: NOW, verified_at: NOW } } } };
+      if (request.pathname.endsWith('/credential-assessment')) return { body: { state: 'verified', protocol: 'oidc', authenticated_at: NOW, verified_until: new Date(Date.parse(NOW) + 3_600_000).toISOString() } };
+      return answer;
+    });
+    const loses = /While Require SSO is on, everybody who (?:has verified|verified with .*), you included, loses access/;
+    const asks = async (part: string, button: string, question: string, more?: RegExp) => {
+      await page.getByRole('region', { name: part, exact: true }).getByRole('button', { name: button, exact: true }).first().click();
+      const sheet = page.getByRole('dialog', { name: question, exact: true });
+      await expect(sheet).toBeVisible();
+      if (more) await expect(sheet).toContainText(more);
+      else if (sso === 'off') await expect(sheet).not.toContainText(loses);
+      else await expect(sheet).toContainText(loses);
+      // "Cancel" beside "Cancel preparation" could be misread.
+      await sheet.getByRole('button', { name: question === 'Make everybody verify again?' ? 'Change nothing' : 'Cancel', exact: true }).click();
+      await expect(sheet).toHaveCount(0);
+    };
+    await settled(page, enterprise('identity'));
+    if (sso === 'unknown') await expect(page.getByRole('region', { name: en.enterpriseAccess.title, exact: true }).getByRole('alert')).toBeVisible({ timeout: 15_000 });
+    await asks(en.enterpriseIdentity.title, 'Disable identity connection', 'Disable this identity connection?');
+    await asks(en.enterpriseSAML.title, 'Disable identity connection', 'Disable this identity connection?');
+    await asks(en.enterpriseSAML.title, 'Retire previous key', 'Retire the previous key?');
+    if (sso !== 'off') {
+      const again = 'Make everybody verify again?';
+      await asks(en.enterpriseSAML.title, 'Restore previous certificate', again);
+      const oidc = page.getByRole('region', { name: en.enterpriseIdentity.title, exact: true });
+      await oidc.getByText('Configure OpenID Connect', { exact: true }).click();
+      await oidc.getByLabel('Client secret', { exact: true }).fill('synthetic-browser-secret');
+      await asks(en.enterpriseIdentity.title, 'Save identity connection', again);
+      const saml = page.getByRole('region', { name: en.enterpriseSAML.title, exact: true });
+      await saml.getByText('Configure SAML', { exact: true }).click();
+      await saml.getByLabel(en.enterpriseSAML.metadata, { exact: true }).fill('<synthetic/>');
+      await asks(en.enterpriseSAML.title, 'Save identity connection', again);
+      const approvals = page.getByRole('region', { name: en.credentialAssurance.title, exact: true });
+      await approvals.getByText('Maximum approval duration', { exact: true }).click();
+      const saves = approvals.getByRole('button', { name: en.credentialAssurance.save, exact: true });
+      await expect(saves).toBeDisabled(); // nothing has changed
+      await approvals.getByLabel('Hours', { exact: true }).fill('4');
+      await asks(en.credentialAssurance.title, en.credentialAssurance.save, again);
+      // What was typed has been seen; it is left behind.
+      await page.reload();
+      await page.waitForLoadState('networkidle');
+    }
+    await asks(en.ownerRecovery.title, en.ownerRecovery.revoke, 'Revoke the recovery code?',
+      { on: /the last saved code of an owner/, off: /You can prepare a new one/, unknown: /no other owner has a saved code/ }[sso]);
+    await settled(page, enterprise('settings'));
+    await asks(en.enterpriseDomains.title, 'Release domain claim', 'Release acme.example?');
+    if (sso !== 'off') {
+      await asks(en.enterpriseDomains.title, 'Generate new challenge', 'Generate a new challenge for acme.example?');
+      await asks(en.enterpriseDomains.title, 'Verify DNS record', 'Verify the DNS record of acme.example again?');
+    }
+    expect(writes).toEqual([]);
+    // Nobody has verified with a domain that no connection uses, so nothing is asked.
+    const unused = page.getByRole('region', { name: en.enterpriseDomains.title, exact: true }).getByRole('article').filter({ hasText: 'field.example' });
+    await unused.getByRole('button', { name: 'Generate new challenge', exact: true }).click();
+    await expect.poll(() => writes).toHaveLength(1);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+}

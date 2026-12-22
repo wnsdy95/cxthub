@@ -1,5 +1,8 @@
 // What the views of the sessions tab are made of: a session in a list, commits with what explains them, a note, and why
 // a commit has no session.
+import { leave } from '../leaving';
+import { useLeaveGuard } from './Form';
+import { useAsk } from './Sheet';
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import type { AnchoredSelection } from '../route';
 import type { AnchoredNote, AnchoredNoteTarget, AnchoredSessionSummary, PushCollector, RemotePull, Repo } from '../types';
@@ -115,8 +118,13 @@ export function Notes({ repo, notes, target, canAdd: nothingExplains }: { repo: 
   const [editing, setEditing] = useState<string | null>(null);
   const [text, setText] = useState('');
   const own = anchoredNotesFor(notes, target);
-  if (own.length === 0 && !canAdd) return null;
-  const open = (id: string, body: string) => { save.reset(); remove.reset(); setEditing(id); setText(body); };
+  const [ask, sheet] = useAsk();
+  // Only what is on the screen can ask. A note being written stays there when a session explains the target meanwhile.
+  const edited = own.find(note => note.id === editing);
+  const leaving = useLeaveGuard(editing === 'new' ? text !== '' : edited !== undefined && text !== edited.body);
+  if (own.length === 0 && !canAdd && editing !== 'new') return null;
+  // Opening one drops what is typed in another, so that asks like leaving the page.
+  const open = (id: string, body: string) => leave(() => { save.reset(); remove.reset(); setEditing(id); setText(body); });
   const form = (noteId?: string) => (
     <form className="anchor-note-form" onSubmit={event => {
       event.preventDefault();
@@ -150,7 +158,7 @@ export function Notes({ repo, notes, target, canAdd: nothingExplains }: { repo: 
               {note.author === me?.id && (
                 <div className="anchor-note-actions">
                   <button className="ds-btn ds-btn-s" onClick={() => open(note.id, note.body)}>{t('common.edit')}</button>
-                  <button className="ds-btn ds-btn-s" disabled={remove.isPending} onClick={() => remove.mutate({ repoId: repo.id, noteId: note.id })}>{t('common.delete')}</button>
+                  <button className="ds-btn ds-btn-s" disabled={remove.isPending} onClick={() => ask({ text: t('anchored.noteDeleteConfirm'), action: t('common.delete'), run: () => remove.mutate({ repoId: repo.id, noteId: note.id }) })}>{t('common.delete')}</button>
                 </div>
               )}
             </>
@@ -164,6 +172,7 @@ export function Notes({ repo, notes, target, canAdd: nothingExplains }: { repo: 
         </p>
       )}
       {editing === 'new' && form()}
+      {sheet}{leaving}
     </section>
   );
 }

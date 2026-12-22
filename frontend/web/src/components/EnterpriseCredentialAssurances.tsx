@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import type { AssurancePolicy, CredentialApprovalInput } from '../federation';
+import { useAskToVerifyAgain } from './EnterpriseAccessPolicy';
 import { Field, Note, Section } from './Form';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 
@@ -52,11 +53,13 @@ export function EnterpriseCredentialAssurances({ id, owner }: { id: string; owne
 function AssurancePolicyEditor({ id, policy, onSaved }: { id: string; policy: AssurancePolicy; onSaved: () => Promise<unknown> }) {
  const t = useT(); const [hours, setHours] = useState(policy.max_age_hours);
  const save = useMutation({ mutationFn: () => api.assurancePolicy(id, { revision: policy.revision, max_age_hours: hours }), ...trackedOutcome('enterprise_setting_changed', { setting: 'credential_assurance', action: 'configured' }, onSaved) });
+ const [again, againSheet] = useAskToVerifyAgain(id, 'any');
  return <details className="ds-stack-details"><summary>{t('credentialAssurance.duration')}</summary>
-  <form className="ds-form" onSubmit={e => { e.preventDefault(); save.mutate(); }}>
+  <form className="ds-form" onSubmit={e => { e.preventDefault(); again(t('credentialAssurance.save'), () => save.mutate()); }}>
    <Field label={t('credentialAssurance.hours')} hint={t('credentialAssurance.policyNote')}>{control => <input {...control} className="ds-input" type="number" min={1} max={24} step={1} value={hours} required onChange={e => setHours(Number(e.target.value))} disabled={save.isPending} />}</Field>
    <button className="ds-btn ds-btn-1" disabled={save.isPending || hours === policy.max_age_hours}>{t('credentialAssurance.save')}</button>
    <ErrorText error={save.error} />
+   {againSheet}
   </form>
  </details>;
 }

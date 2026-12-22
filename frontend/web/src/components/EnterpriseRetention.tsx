@@ -7,7 +7,7 @@ import {
   MAX_ENTERPRISE_RETENTION_DAYS, MIN_ENTERPRISE_RETENTION_DAYS, parseEnterpriseRetentionDays, retentionDeletesMore, retentionRepositoryName,
   type RetentionPreview, type RetentionView,
 } from '../enterpriseRetention';
-import { Field, Note, Section } from './Form';
+import { Field, Note, Section, useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 
@@ -34,6 +34,7 @@ export function EnterpriseRetention({ id, owner }: { id: string; owner: boolean 
     ...trackedOutcome('enterprise_setting_changed', { setting: 'retention', action: 'configured' }, refresh),
   });
   const [ask, sheet] = useAsk();
+  const leaving = useLeaveGuard(draft !== null && draft !== (data?.days ? String(data.days) : ''));
   // Saving first counts what the period deletes. When that is more than now, the owner is asked with those counts,
   // and a change they do not confirm is never sent. A count that fails is a save that failed.
   const begin = useMutation({
@@ -106,6 +107,6 @@ export function EnterpriseRetention({ id, owner }: { id: string; owner: boolean 
       </ul>}
       {data.more_repositories && <p className="ds-meta">{t('enterpriseRetention.holdsMore')}</p>}
     </div>}
-    {sheet}
+    {sheet}{leaving}
   </div></Section>;
 }

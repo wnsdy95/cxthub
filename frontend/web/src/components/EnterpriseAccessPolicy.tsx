@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type EnterpriseAccessRefusal } from '../api';
 import { useT } from '../i18n';
@@ -6,7 +6,7 @@ import { trackedOutcome } from '../telemetry/events';
 import { useUiStore } from '../store';
 import type { EnterpriseAccessPolicyInput, EnterpriseAccessPolicyView } from '../federation';
 import { AppLink } from './AppLink';
-import { Check, Field, Note, Section } from './Form';
+import { Check, Field, Note, Section, useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 
@@ -18,6 +18,25 @@ export function acceptedValues(text: string): string[] {
   if (value && !out.includes(value)) out.push(value);
  }
  return out;
+}
+
+/**
+ * Whether ending everybody's verification takes their access away: Require SSO is on, or it cannot be told. And whether
+ * a saved recovery code is the last one of an owner, undefined when it cannot be told. For a question before an act.
+ */
+export function useSsoAtStake(id: string, owner: boolean): { atStake: boolean; lastCode?: boolean } {
+ const { data, isError } = useQuery({ queryKey: ['enterpriseAccessPolicy', id], queryFn: () => api.enterpriseAccessPolicy(id), enabled: owner });
+ if (isError || !data) return { atStake: true };
+ return { atStake: data.available && data.policy.require_sso, lastCode: data.recoverable_owners <= 1 };
+}
+
+/**
+ * For an act of an owner after which everybody has to verify again, with one connection or with any: asks first when that
+ * takes their access away, and acts at once when it does not. `button` is what the button says. Draw what it returns: the question.
+ */
+export function useAskToVerifyAgain(id: string, who: 'connection' | 'any'): [(button: string, run: () => void) => void, ReactNode] {
+ const t = useT(); const [ask, sheet] = useAsk(); const { atStake } = useSsoAtStake(id, true);
+ return [(button, run) => (atStake ? ask({ text: t(who === 'any' ? 'enterpriseAccess.againAnyConfirm' : 'enterpriseAccess.againConfirm'), action: button, keep: t('enterpriseAccess.againKeep'), run }) : run()), sheet];
 }
 
 /** Require SSO (and Require MFA) for the repositories of the Enterprise's organizations. Owners change it; admins read it. */
@@ -55,6 +74,7 @@ function AccessPolicyEditor({ id, view }: { id: string; view: EnterpriseAccessPo
   if (sso && !policy.require_sso) ask({ text: t('enterpriseAccess.confirmOn'), action: t('enterpriseAccess.save'), run: () => save.mutate(input(sso)) });
   else save.mutate(input(sso));
  };
+ const leaving = useLeaveGuard(sso !== policy.require_sso || mfa !== policy.require_mfa || amr !== policy.accepted_amr.join('\n') || acr !== policy.accepted_acr.join('\n'));
  const verified = view.credential.state === 'verified';
  const evidence = [...(view.evidence_amr ?? []), ...(view.evidence_acr ? [view.evidence_acr] : [])];
  const repairing = !!view.repair_until && new Date(view.repair_until).getTime() > Date.now();
@@ -83,6 +103,7 @@ function AccessPolicyEditor({ id, view }: { id: string; view: EnterpriseAccessPo
    <ErrorText error={save.error} />
   </form>
   {sheet}
+  {leaving}
  </>;
 }
 

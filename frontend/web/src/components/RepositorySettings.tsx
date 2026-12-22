@@ -10,7 +10,7 @@ import { sanitizeRemoteUrl } from '../urls';
 import { DangerButtons, DangerRow } from './DangerZone';
 import { DeleteRepository } from './DeleteSpace';
 import { Failure } from './Failure';
-import { Check, Field, Note, SaveBar, Section, Select } from './Form';
+import { Check, Field, Note, SaveBar, Section, SectionList, Select } from './Form';
 import { RepositoryGitHub } from './GitHubConnections';
 import { TransferNamespace } from './NamespaceAdministration';
 import { NotificationHistory } from './NotificationHistory';
@@ -264,11 +264,20 @@ export function RepositorySettings({ repositoryMetadata: repository }: { reposit
   // Every form starts from what is saved, so another repository starts it again.
   return (
     <div className="repository-settings" key={repository.id}>
+      <SectionList sections={[
+        ['visibility', t('settings.visibility')],
+        ['github', t('github.settingsTitle')],
+        ['permissions', t('settings.permissions')],
+        ['passphrase', t('secrets.tpLabel')],
+        ['notifications', t('notifications.title')],
+        ['storage', t('repositoryStorage.title')],
+        ['danger', t('settings.dangerZone')],
+      ]} />
       {repository.archived && <Note word={t('settings.archivedWord')}><p>{t('settings.archivedDesc')}</p></Note>}
-      <Section title={t('settings.visibility')}><VisibilityForm repository={repository} /></Section>
-      <Section title={t('github.settingsTitle')}><RepositoryGitHub repository={repository} repos={repos} /></Section>
-      <Section title={t('settings.permissions')}><PermissionsForm repository={repository} /></Section>
-      <Section title={t('secrets.tpLabel')}>
+      <Section anchor="visibility" title={t('settings.visibility')}><VisibilityForm repository={repository} /></Section>
+      <Section anchor="github" title={t('github.settingsTitle')}><RepositoryGitHub repository={repository} repos={repos} /></Section>
+      <Section anchor="permissions" title={t('settings.permissions')}><PermissionsForm repository={repository} /></Section>
+      <Section anchor="passphrase" title={t('secrets.tpLabel')}>
         <div className="ds-stack ds-wide">
           <p className="ds-soft ds-read"><Rich>{t('secrets.tpHint')}</Rich></p>
           {repos.length === 0 ? <p>{t('secrets.tpNoRepo')}</p> : <ul className="ds-rows">{repos.map((repo) => (
@@ -276,9 +285,9 @@ export function RepositorySettings({ repositoryMetadata: repository }: { reposit
           ))}</ul>}
         </div>
       </Section>
-      <Section title={t('notifications.title')}><NotificationHistory repository={repository.id} /></Section>
-      <Section title={t('repositoryStorage.title')}><RepositoryStorageUsage repositoryId={repository.id} isPublic={repository.visibility === 'public'} /></Section>
-      <Section title={t('settings.dangerZone')} lead={t('settings.dangerZoneHint')}>
+      <Section anchor="notifications" title={t('notifications.title')}><NotificationHistory repository={repository.id} /></Section>
+      <Section anchor="storage" title={t('repositoryStorage.title')}><RepositoryStorageUsage repositoryId={repository.id} isPublic={repository.visibility === 'public'} /></Section>
+      <Section anchor="danger" title={t('settings.dangerZone')} lead={t('settings.dangerZoneHint')}>
         <ul className="ds-rows">
           <SlugRow repository={repository} />
           {repository.can_transfer_ownership && <PrimaryOwnerRow repository={repository} members={members} />}

@@ -10,6 +10,10 @@ main.ds-wrap { width: 100%; }
 .ds-one-column > * { justify-self: stretch; }
 .app-notices { margin-bottom: var(--space-6); }
 .app-notices:empty { display: none; }
+.enterprise-scim-identities tbody th { overflow-wrap: anywhere; }
+.enterprise-scim-identities td:last-child { white-space: nowrap; }
+.section-list { padding-bottom: var(--space-5); }
+.section-list ul { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); }
 .repository-settings > .ds-note { margin-bottom: var(--space-6); }
 /* Fields side by side in a form. */
 .ds-row-fields { align-items: start; gap: var(--space-4); }
