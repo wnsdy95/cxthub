@@ -1,8 +1,6 @@
 package http
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,25 +21,8 @@ func (s *Server) anchoredSessions(w http.ResponseWriter) (inbound.AnchoredSessio
 // putAnchoredSession stores the report a member's CLI computed for one
 // session. The uploader is the signed-in account, never a body field.
 func (s *Server) putAnchoredSession(w http.ResponseWriter, r *http.Request) {
-	if !isJSONBody(r) {
-		s.writeError(w, http.StatusUnsupportedMediaType, "bad_request", "Content-Type must be application/json")
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, domain.AnchoredSessionBodyLimit)
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
 	var body domain.AnchoredSessionBody
-	if err := decoder.Decode(&body); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			s.writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds transport limit")
-			return
-		}
-		s.writeDecodeError(w, err)
-		return
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		s.writeError(w, http.StatusBadRequest, "bad_request", "expected a single JSON object")
+	if !s.decodeSingleJSON(w, r, domain.AnchoredSessionBodyLimit, &body) {
 		return
 	}
 	service, ok := s.anchoredSessions(w)
@@ -113,25 +94,8 @@ func (s *Server) anchoredSummaries(w http.ResponseWriter) (inbound.AnchoredSumma
 // putAnchoredSummary stores the summary a member's CLI made of one of that
 // member's sessions at a commit.
 func (s *Server) putAnchoredSummary(w http.ResponseWriter, r *http.Request) {
-	if !isJSONBody(r) {
-		s.writeError(w, http.StatusUnsupportedMediaType, "bad_request", "Content-Type must be application/json")
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, domain.AnchoredSummaryBodyLimit)
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
 	var body domain.AnchoredSummaryBody
-	if err := decoder.Decode(&body); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			s.writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds transport limit")
-			return
-		}
-		s.writeDecodeError(w, err)
-		return
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		s.writeError(w, http.StatusBadRequest, "bad_request", "expected a single JSON object")
+	if !s.decodeSingleJSON(w, r, domain.AnchoredSummaryBodyLimit, &body) {
 		return
 	}
 	service, ok := s.anchoredSummaries(w)
@@ -176,23 +140,11 @@ func (s *Server) readAnchoredMemory(w http.ResponseWriter, r *http.Request) {
 // setAnchoredSessionArchive archives a session or restores it. The body says
 // which: {"archived": true} or {"archived": false}.
 func (s *Server) setAnchoredSessionArchive(w http.ResponseWriter, r *http.Request) {
-	if !isJSONBody(r) {
-		s.writeError(w, http.StatusUnsupportedMediaType, "bad_request", "Content-Type must be application/json")
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
 	var request struct {
 		Archived *bool `json:"archived"`
 	}
-	if err := decoder.Decode(&request); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			s.writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds transport limit")
-			return
-		}
-		s.writeDecodeError(w, err)
+	decoder, ok := s.decodeKnownFields(w, r, 1<<10, &request)
+	if !ok {
 		return
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF || request.Archived == nil {

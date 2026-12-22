@@ -2,8 +2,6 @@ package http
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -132,22 +130,8 @@ func (s *Server) billingQuantity(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) decodeBilling(w http.ResponseWriter, r *http.Request, v any) bool {
-	if !isJSONBody(r) {
-		s.writeError(w, http.StatusUnsupportedMediaType, "bad_request", "Content-Type must be application/json")
-		return false
-	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, billingBodyLimit))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(v); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			s.writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds transport limit")
-			return false
-		}
-		s.writeDecodeError(w, err)
-		return false
-	}
-	return true
+	_, ok := s.decodeKnownFields(w, r, billingBodyLimit, v)
+	return ok
 }
 
 // billingWebhook receives PayPal's deliveries. It has no session: PayPal is

@@ -1,9 +1,7 @@
 package http
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"time"
 
@@ -28,25 +26,8 @@ func (s *Server) anchoredUsage(w http.ResponseWriter) (inbound.AnchoredUsage, bo
 // putAnchoredSessionUsage stores the token usage a member's CLI counted for
 // one of that member's sessions, against the stored report it names.
 func (s *Server) putAnchoredSessionUsage(w http.ResponseWriter, r *http.Request) {
-	if !isJSONBody(r) {
-		s.writeError(w, http.StatusUnsupportedMediaType, "bad_request", "Content-Type must be application/json")
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, domain.AnchoredSessionBodyLimit)
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
 	var usage domain.AnchoredSessionUsage
-	if err := decoder.Decode(&usage); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			s.writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds transport limit")
-			return
-		}
-		s.writeDecodeError(w, err)
-		return
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		s.writeError(w, http.StatusBadRequest, "bad_request", "expected a single JSON object")
+	if !s.decodeSingleJSON(w, r, domain.AnchoredSessionBodyLimit, &usage) {
 		return
 	}
 	service, ok := s.anchoredUsage(w)

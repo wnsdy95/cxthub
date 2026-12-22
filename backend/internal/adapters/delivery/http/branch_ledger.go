@@ -1,9 +1,6 @@
 package http
 
 import (
-	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -24,27 +21,10 @@ func (s *Server) branchLedger(w http.ResponseWriter) (inbound.BranchLedger, bool
 // putBranchIDs registers the IDs a member's CLI keeps for branches that are
 // on the remote. The registering account is the signed-in one.
 func (s *Server) putBranchIDs(w http.ResponseWriter, r *http.Request) {
-	if !isJSONBody(r) {
-		s.writeError(w, http.StatusUnsupportedMediaType, "bad_request", "Content-Type must be application/json")
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, branchRegistrationBodyLimit)
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
 	var body struct {
 		Branches []domain.BranchRegistration `json:"branches"`
 	}
-	if err := decoder.Decode(&body); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			s.writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds transport limit")
-			return
-		}
-		s.writeDecodeError(w, err)
-		return
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		s.writeError(w, http.StatusBadRequest, "bad_request", "expected a single JSON object")
+	if !s.decodeSingleJSON(w, r, branchRegistrationBodyLimit, &body) {
 		return
 	}
 	if body.Branches == nil {
