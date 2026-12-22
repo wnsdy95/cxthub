@@ -135,7 +135,7 @@ variable "resend_secret_id" {
 variable "resend_from" {
   description = "Sender address on a Resend-verified domain."
   type        = string
-  default     = "CXTHub <noreply@cxthub.com>"
+  default     = "CXTHub <noreply@mail.cxthub.io>"
 }
 
 variable "github_app" {

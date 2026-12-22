@@ -17,7 +17,7 @@ func configureInvitationEmail(s *app.IdentityService, addr, publicURL string) er
 	}
 	from := strings.TrimSpace(os.Getenv("RESEND_FROM"))
 	if from == "" {
-		from = "CXTHub <noreply@cxthub.com>"
+		from = "CXTHub <noreply@mail.cxthub.io>"
 	}
 	origin := strings.TrimSpace(os.Getenv("CXT_WEB_URL"))
 	if origin == "" {

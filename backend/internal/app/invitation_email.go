@@ -14,6 +14,11 @@ import (
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
+// invitationEmailDaily is the most invitation e-mails one account causes in
+// 24 hours, because an invitation writes to a stranger in our name. Beyond it
+// the invitation is made without an e-mail, and the inviter copies its link.
+const invitationEmailDaily = 20
+
 type invitationEmailConfig struct {
 	sender        outbound.InvitationMailer
 	from, baseURL string
@@ -45,6 +50,13 @@ func (s *IdentityService) ConfigureInvitationEmail(sender outbound.InvitationMai
 func (s *IdentityService) enqueueInvitationEmail(ctx context.Context, i domain.CollaborationInvite) error {
 	if s.invitationEmail == nil {
 		return nil
+	}
+	counter, ok := s.repositories.(outbound.InvitationEmailCounter)
+	if !ok {
+		return fmt.Errorf("invitation email storage unavailable")
+	}
+	if queued, err := counter.CountInvitationEmails(ctx, i.CreatedBy, i.CreatedAt.Add(-24*time.Hour)); err != nil || queued >= invitationEmailDaily {
+		return err
 	}
 	view, err := s.invitationView(ctx, i)
 	if err != nil {

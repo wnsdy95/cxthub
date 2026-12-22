@@ -1,5 +1,6 @@
 // Package resend implements only outbound email delivery; invitation authority
-// and retry policy belong to the application layer.
+// and retry policy belong to the application layer. It says how long the
+// account's quota refuses e-mail, because only the provider's answers tell.
 package resend
 
 import (
@@ -19,12 +20,17 @@ import (
 type Mailer struct {
 	key    string
 	client *http.Client
+	now    func() time.Time
+	quota  quota
 }
 
 func New(key string) *Mailer {
-	return &Mailer{key: strings.TrimSpace(key), client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &Mailer{key: strings.TrimSpace(key), now: time.Now, client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 func (m *Mailer) Send(ctx context.Context, key string, message domain.EmailMessage) (string, error) {
+	if refusal := m.quota.closed(m.now(), message.Priority); refusal != nil {
+		return "", refusal
+	}
 	raw, err := json.Marshal(message)
 	if err != nil {
 		return "", &outbound.EmailDeliveryError{Reason: "invalid_message"}
@@ -50,9 +56,15 @@ func (m *Mailer) Send(ctx context.Context, key string, message domain.EmailMessa
 		if decodeErr != nil || strings.TrimSpace(result.ID) == "" {
 			return "", &outbound.EmailDeliveryError{Reason: "invalid_response", Retryable: true}
 		}
+		m.quota.observe(resp.Header, m.now())
 		return result.ID, nil
 	}
-	e := &outbound.EmailDeliveryError{Reason: "provider_rejected"}
+	if resp.StatusCode == http.StatusTooManyRequests && (result.Name == "daily_quota_exceeded" || result.Name == "monthly_quota_exceeded") {
+		return "", m.quota.refused(key, result.Name, m.now(), message.Priority)
+	}
+	// 408 and 409 can be the answer about a request that is still going on.
+	e := &outbound.EmailDeliveryError{Reason: "provider_rejected",
+		Refused: resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != 408 && resp.StatusCode != 409}
 	switch {
 	case resp.StatusCode == 401:
 		e.Reason = "invalid_api_key"
