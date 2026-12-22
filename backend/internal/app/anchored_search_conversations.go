@@ -3,9 +3,12 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log"
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -33,7 +36,14 @@ type anchoredTextHit struct {
 	// event is what was read of it: known at once in a document that is not
 	// indexed.
 	event *domain.DocEventIndex
+	// packed is the place of the event when a pack found it: neither block
+	// nor ordinal is known then.
+	packed *searchPackPlace
 }
+
+// indexed reports whether the event was found by the read index of its
+// document.
+func (h *anchoredTextHit) indexed() bool { return h.block.Hash != "" || h.packed != nil }
 
 // searchAnchoredConversations looks for the query in the conversations, the
 // newest first, until a page of hits is found. The documents are read by the
@@ -49,16 +59,53 @@ func (s *Service) searchAnchoredConversations(ctx context.Context, repo domain.C
 		return nil, true, nil
 	}
 	reads := inbound.WithSystemActor(ctx)
-	page := anchoredTextPage{service: s, repo: repo, query: query, found: found, deadline: time.Now().Add(anchoredSearchTextBudget)}
 	store, err := s.anchoredSearchStore(ctx)
 	if err != nil {
 		return nil, false, err
 	}
-	if store != nil {
-		page.texts = &conversationSearch{service: s, store: store, query: query, ahead: page.blocksInOrder()}
+	deadline := time.Now().Add(anchoredSearchTextBudget)
+	collect := func() ([]domain.AnchoredSearchHit, bool, error) {
+		page := &anchoredTextPage{service: s, repo: repo, query: query, found: found, deadline: deadline}
+		return page.collect(reads, store, took)
 	}
-	for index := range found.sessions {
-		if done, err := page.search(reads, &found.sessions[index]); err != nil {
+	hits, truncated, err := collect()
+	if errors.Is(err, errSearchPacks) {
+		// Packs were put together since they were listed: the search begins
+		// again with the ones there are now.
+		packs, readErr := s.searchPacks(reads, repo, found.packs)
+		if readErr != nil {
+			return nil, false, readErr
+		}
+		if packs != found.packs {
+			found = found.withPacks(packs)
+			hits, truncated, err = collect()
+		}
+	}
+	if errors.Is(err, errSearchPacks) {
+		log.Printf("session search: repository %s is searched without its packs: %v", repo, err)
+		found = found.withPacks(nil)
+		hits, truncated, err = collect()
+	}
+	return hits, truncated, err
+}
+
+// collect goes through the conversations until the page is full, and reads
+// what the answer says of the hits.
+func (page *anchoredTextPage) collect(reads context.Context, store outbound.AnchoredSearchStore, took *anchoredSearchTimes) ([]domain.AnchoredSearchHit, bool, error) {
+	s := page.service
+	if page.found.packs != nil {
+		words, tells := domain.NewConversationWordQuery(page.query)
+		if tells {
+			page.packs = newPackedSearch(store.(outbound.SearchPackStore), page, words)
+		} else {
+			page.found = page.found.withPacks(nil)
+		}
+	}
+	if store != nil {
+		page.texts = &conversationSearch{service: s, store: store, query: page.query, ahead: page.blocksInOrder()}
+	}
+	for index := range page.found.sessions {
+		if done, err := page.search(reads, index); err != nil {
 			return nil, false, err
 		} else if done {
 			break
@@ -67,7 +114,7 @@ func (s *Service) searchAnchoredConversations(ctx context.Context, repo domain.C
 	if page.texts != nil {
 		defer func() {
 			page.texts.finish()
-			s.listConversations(store, repo)
+			s.listConversations(store, page.repo)
 		}()
 		took.places += page.placing
 		took.reading, took.matching, took.blocks = page.texts.reading, page.texts.matching, page.texts.reads
@@ -76,6 +123,9 @@ func (s *Service) searchAnchoredConversations(ctx context.Context, repo domain.C
 			return nil, false, err
 		}
 		took.events = time.Since(began)
+		if page.packs != nil {
+			took.words, took.groups, took.held, took.looked = page.packs.reading, page.packs.groups, page.packs.confirming, len(page.packs.texts)
+		}
 	}
 	began := time.Now()
 	hits := page.answer(reads)
@@ -85,10 +135,13 @@ func (s *Service) searchAnchoredConversations(ctx context.Context, repo domain.C
 
 // anchoredTextPage collects the conversation hits of one search.
 type anchoredTextPage struct {
-	service   *Service
-	repo      domain.ContentHash
-	query     string
-	found     anchoredSearchFound
+	service *Service
+	repo    domain.ContentHash
+	query   string
+	found   anchoredSearchFound
+	// packs finds the query in the documents the packs hold, and texts in
+	// the others.
+	packs     *packedSearch
 	texts     *conversationSearch
 	deadline  time.Time
 	hits      []anchoredTextHit
@@ -163,7 +216,7 @@ func (p *anchoredTextPage) older(ctx context.Context, doc domain.ContentHash) (b
 	}
 	if !p.byPage {
 		blocks = p.placed[doc]
-		if len(blocks) == 0 {
+		if _, indexed := p.found.unpacked[doc]; len(blocks) == 0 && !indexed {
 			// It holds no match, or it is not indexed.
 			p.truncated = true
 		}
@@ -233,7 +286,8 @@ func anchoredBlockEnd(blocks []domain.ConversationBlock, number, events int) int
 
 // search looks in one conversation, and answers true when the page needs no
 // more of them.
-func (p *anchoredTextPage) search(ctx context.Context, session *anchoredSearchSession) (bool, error) {
+func (p *anchoredTextPage) search(ctx context.Context, number int) (bool, error) {
+	session := &p.found.sessions[number]
 	kept, first := 0, 0
 	// add takes one matching event, and answers false when this session gives
 	// no more hits.
@@ -254,6 +308,36 @@ func (p *anchoredTextPage) search(ctx context.Context, session *anchoredSearchSe
 	for _, part := range session.parts {
 		begins := first
 		first += part.Events
+		if place, packed := p.packs.place(part.Doc); packed {
+			events, err := p.packs.matches(ctx, place)
+			if err != nil {
+				return false, err
+			}
+			for _, event := range events {
+				if kept == domain.AnchoredSearchSessionHits && p.truncated {
+					// The session gives no more, and the answer says already
+					// that there is more.
+					return p.full(), nil
+				}
+				hit := anchoredTextHit{session: session, doc: part.Doc, index: begins + event, begins: begins, packed: &searchPackPlace{pack: place.pack, event: place.doc.First + event}}
+				if _, _, open := session.view.Body.EventPart(hit.index); !open {
+					continue
+				}
+				holds, known, err := p.packs.holds(ctx, number, part.Doc, event, p.full() || time.Now().After(p.deadline))
+				if err != nil {
+					return false, err
+				}
+				if !known {
+					// There is more to look in than is worth reading.
+					p.truncated = true
+					return true, nil
+				}
+				if holds && !add(hit) {
+					return p.full(), nil
+				}
+			}
+			continue
+		}
 		blocks, indexed := p.found.blocks[part.Doc]
 		whole := true
 		if _, unlisted := p.found.unlisted[part.Doc]; unlisted && p.texts != nil {
@@ -346,22 +430,38 @@ func (p *anchoredTextPage) searchDocument(ctx context.Context, session *anchored
 // hold any more is not in the answer.
 func (p *anchoredTextPage) readEvents(ctx context.Context, store outbound.ConversationTextStore) error {
 	var refs []domain.ConversationEventRef
-	var places []int
+	var packed []domain.ConversationEventPlace
+	var places, packedPlaces []int
 	for place, hit := range p.hits {
-		if hit.event == nil {
+		switch {
+		case hit.packed != nil:
+			packed = append(packed, domain.ConversationEventPlace{Doc: hit.doc, Event: hit.index - hit.begins})
+			packedPlaces = append(packedPlaces, place)
+		case hit.event == nil:
 			refs = append(refs, domain.ConversationEventRef{Doc: hit.doc, Block: hit.block, Ordinal: hit.ordinal})
 			places = append(places, place)
 		}
 	}
-	if len(refs) == 0 {
-		return nil
+	if len(refs) > 0 {
+		events, err := store.ReadConversationEvents(ctx, p.repo, refs)
+		if err != nil {
+			return err
+		}
+		for number, event := range events {
+			p.hits[places[number]].event = event
+		}
 	}
-	events, err := store.ReadConversationEvents(ctx, p.repo, refs)
-	if err != nil {
-		return err
-	}
-	for number, event := range events {
-		p.hits[places[number]].event = event
+	if len(packed) > 0 {
+		events, err := p.packs.store.ReadConversationEventsAt(ctx, p.repo, packed)
+		if err != nil {
+			return err
+		}
+		for number, event := range events {
+			if event != nil && !strings.Contains(strings.ToLower(event.Text), p.query) {
+				return fmt.Errorf("%w: an event does not hold the words a pack says it does", errSearchPacks)
+			}
+			p.hits[packedPlaces[number]].event = event
+		}
 	}
 	held := p.hits[:0]
 	for _, hit := range p.hits {
@@ -389,11 +489,11 @@ func (p *anchoredTextPage) answer(ctx context.Context) []domain.AnchoredSearchHi
 		snippet, _ := domain.AnchoredSnippet(hit.event.Text, p.query)
 		// A hit is dated by when its message was recorded; when that cannot
 		// be read, by the end of the part it is in.
-		at := marks[number].at
+		at := marks[number].At
 		if at == nil {
 			at = view.Body.PartEndedAt(segmentNo, rest)
 		}
-		hits[number] = domain.AnchoredSearchHit{Kind: domain.AnchoredHitSegment, Title: speaker(domain.Role(hit.event.Role), marks[number].agent, marks[number].author, hit.event.Text),
+		hits[number] = domain.AnchoredSearchHit{Kind: domain.AnchoredHitSegment, Title: speaker(domain.Role(hit.event.Role), marks[number].Agent, marks[number].Author, hit.event.Text),
 			Snippet: snippet, Provider: view.Provider, SessionID: view.SessionID, SegmentNo: segmentNo, Rest: rest, Event: &index, At: at}
 	}
 	return hits
@@ -402,10 +502,12 @@ func (p *anchoredTextPage) answer(ctx context.Context) []domain.AnchoredSearchHi
 // marks reads what the events say about their speakers and when they were
 // recorded. The search index keeps only the role and the text, so the
 // beginning of each message that is not a system or developer message is read
-// for its agent fields, with each document opened once. Where they cannot be
-// read, the messages are named by role and text alone.
-func (p *anchoredTextPage) marks(ctx context.Context) []conversationMark {
-	marks := make([]conversationMark, len(p.hits))
+// for its agent fields, with each document opened once, unless a pack says
+// what it would. Where they cannot be read, the messages are named by role and
+// text alone.
+func (p *anchoredTextPage) marks(ctx context.Context) []domain.ConversationMark {
+	marks := make([]domain.ConversationMark, len(p.hits))
+	p.packs.keepMarks(ctx, p.service, p.hits)
 	unread := map[domain.ContentHash][]int{}
 	for number, hit := range p.hits {
 		if role := domain.Role(hit.event.Role); role == domain.RoleSystem || role == domain.RoleDeveloper {
@@ -429,13 +531,12 @@ func (p *anchoredTextPage) marks(ctx context.Context) []conversationMark {
 			for place, number := range numbers {
 				events[place] = p.hits[number].event
 			}
-			indexed := p.hits[numbers[0]].block.Hash != ""
+			indexed := p.hits[numbers[0]].indexed()
 			for place, start := range p.service.conversationEventStarts(ctx, p.repo, doc, events, indexed) {
 				if start == nil {
 					continue
 				}
-				mark := conversationMark{at: domain.CIREventTime(start)}
-				mark.agent, mark.author = domain.CIREventAgentMarks(start)
+				mark := domain.ConversationEventMark(start)
 				marks[numbers[place]] = mark
 				p.service.searchMarks.put(events[place].Hash, mark)
 			}

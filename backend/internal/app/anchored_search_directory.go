@@ -6,6 +6,7 @@ import (
 	"log"
 	"maps"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,9 +23,27 @@ type anchoredSearchReport struct {
 	session domain.AnchoredSession
 	stored  []domain.AnchoredPublishedRange
 	open    *domain.AnchoredSession
+	// commits holds the numbers and subjects of all its commits, in lower
+	// case.
+	commits string
 	// missing is a stored report this server does not accept as it is.
 	missing bool
 	size    int
+}
+
+// hold puts the session, as ForSearch returns it, in the report.
+func (r *anchoredSearchReport) hold(session domain.AnchoredSession) {
+	r.session, r.missing = session, false
+	var commits strings.Builder
+	for _, segment := range session.Body.Segments {
+		for _, commit := range segment.Commits {
+			commits.WriteString(commit.SHA)
+			commits.WriteByte('\n')
+			commits.WriteString(strings.ToLower(commit.Subject))
+			commits.WriteByte('\n')
+		}
+	}
+	r.commits = commits.String()
 }
 
 // view returns the session as the reader may read it, as anchoredReader.listed
@@ -52,16 +71,23 @@ type anchoredSearchDirectory struct {
 	// nil until a search needs it. unlisted names the documents of older
 	// conversations it does not say it of yet: finding out takes a look at
 	// each document, which right after a start the database reads from its
-	// disk. A document in neither is not indexed.
+	// disk. A document in none of the three is not indexed.
 	blocks   map[domain.ContentHash][]domain.ConversationBlock
 	unlisted map[domain.ContentHash]struct{}
-	size     int
+	// packs holds the words of most of the documents, or is nil. Those are
+	// in neither of the others: they are searched there.
+	packs *searchPackSet
+	size  int
+	// changed is how many reports are not as they were in the directory it
+	// was made from (currentAnchoredReports).
+	changed int
 }
 
 const (
 	// anchoredSearchDirectoryBytes bounds what the directories kept take
-	// together. One larger than that is made for each search and not kept.
-	anchoredSearchDirectoryBytes = 32 << 20
+	// together, with their packs. One larger than that is made for each
+	// search and not kept.
+	anchoredSearchDirectoryBytes = 48 << 20
 	// anchoredSearchDirectoryFresh is how long a directory is used without
 	// asking the store for the marks of the reports again. Every write that
 	// changes a report or what is open of it moves the repository's revision
@@ -208,19 +234,52 @@ func (s *Service) readAnchoredSearchReports(ctx context.Context, repo domain.Con
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now()
 	before := s.searchDirectories.get(repo)
-	if before != nil && before.revision == revision && now.Sub(before.checked) < anchoredSearchDirectoryFresh {
-		if before.blocks != nil {
-			return before, nil
-		}
-		// Made when the sessions were listed (seedAnchoredSearch).
-		listed := *before
-		if err := listed.listBlocks(ctx, marked, repo, nil, s.docsListed(), took); err != nil {
+	var packed *searchPackSet
+	if before != nil {
+		packed = before.packs
+	}
+	began := time.Now()
+	packs, err := s.searchPacks(ctx, repo, packed)
+	took.packs = time.Since(began)
+	if err != nil {
+		return nil, err
+	}
+	directory := before
+	if before == nil || before.revision != revision || time.Since(before.checked) >= anchoredSearchDirectoryFresh {
+		if directory, err = s.currentAnchoredReports(ctx, marked, repo, revision, before); err != nil {
 			return nil, err
 		}
-		s.searchDirectories.put(repo, &listed)
-		return &listed, nil
+	} else if before.blocks != nil && before.packs == packs {
+		return before, nil
+	}
+	if directory == before {
+		// Its reports are as they were: it may have been made when the
+		// sessions were listed (seedAnchoredSearch), or before the packs.
+		same := *before
+		directory = &same
+	}
+	directory.packs = packs
+	if err := directory.listBlocks(ctx, marked, repo, before, s.docsListed(), took); err != nil {
+		return nil, err
+	}
+	s.searchDirectories.put(repo, directory)
+	return directory, nil
+}
+
+// currentAnchoredReports makes the directory of the reports of a repository at
+// its revision, without where their texts are. Only the reports that are not
+// the same in the directory before are read; when there is none, that is the
+// one stored with the packs, so that a server that has just started does not
+// read them all. ctx is a read of the repository.
+func (s *Service) currentAnchoredReports(ctx context.Context, marked outbound.AnchoredSearchStore, repo domain.ContentHash, revision domain.RepositoryRevision, before *anchoredSearchDirectory) (*anchoredSearchDirectory, error) {
+	now := time.Now()
+	stored := before == nil
+	if stored {
+		var err error
+		if before, err = s.storedSearchReports(ctx, repo); err != nil {
+			return nil, err
+		}
 	}
 	marks, err := marked.ListAnchoredSessionMarks(ctx, repo)
 	if err != nil {
@@ -242,6 +301,12 @@ func (s *Service) readAnchoredSearchReports(ctx context.Context, repo domain.Con
 			}
 		}
 	}
+	if !stored && len(changed) == 0 && len(same) == len(before.reports) {
+		// What is open of a session rests on the reports alone.
+		again := *before
+		again.revision, again.checked, again.changed = revision, now, 0
+		return &again, nil
+	}
 	reports, publications, err := marked.ReadMarkedAnchoredSessions(ctx, repo, changed)
 	if err != nil {
 		return nil, err
@@ -250,11 +315,10 @@ func (s *Service) readAnchoredSearchReports(ctx context.Context, repo domain.Con
 	if err != nil {
 		return nil, err
 	}
-	if err := directory.listBlocks(ctx, marked, repo, before, s.docsListed(), took); err != nil {
-		return nil, err
+	directory.revision, directory.checked, directory.changed = revision, now, len(reports)
+	if before != nil {
+		directory.changed += len(before.reports) - len(same)
 	}
-	directory.revision, directory.checked = revision, now
-	s.searchDirectories.put(repo, directory)
 	return directory, nil
 }
 
@@ -282,6 +346,9 @@ func (s *Service) seedAnchoredSearch(ctx context.Context, repo domain.ContentHas
 		return false, err
 	}
 	directory.revision, directory.checked = revision, time.Now()
+	for _, report := range directory.reports {
+		directory.size += report.size
+	}
 	s.searchDirectories.put(repo, directory)
 	return true, nil
 }
@@ -301,7 +368,7 @@ func newAnchoredSearchDirectory(ctx context.Context, same []*anchoredSearchRepor
 			report = &anchoredSearchReport{mark: domain.AnchoredSessionMark{Provider: key.provider, SessionID: key.id}}
 			fresh[key] = report
 		}
-		report.session, report.missing = session.ForSearch(), false
+		report.hold(session.ForSearch())
 	}
 	for _, publication := range publications {
 		if report := fresh[anchoredKey{publication.Provider, publication.SessionID}]; report != nil {
@@ -341,7 +408,6 @@ func newAnchoredSearchDirectory(ctx context.Context, same []*anchoredSearchRepor
 			}
 		}
 		report.size = report.bytes()
-		directory.size += report.size
 	}
 	sort.Slice(all, func(left, right int) bool {
 		one, other := all[left].session, all[right].session
@@ -367,7 +433,7 @@ func (s *Service) docsListed() int {
 // holds never changes, so only the documents before does not name are asked
 // for: the new ones, and those that were not indexed then. At most a number
 // of them are, the ones of the newest conversations; the others stay
-// unlisted, as those of before do.
+// unlisted, as those of before do. Those the packs hold are passed over.
 func (d *anchoredSearchDirectory) listBlocks(ctx context.Context, texts outbound.ConversationTextStore, repo domain.ContentHash, before *anchoredSearchDirectory, most int, took *anchoredSearchTimes) error {
 	d.blocks, d.unlisted = map[domain.ContentHash][]domain.ConversationBlock{}, map[domain.ContentHash]struct{}{}
 	var docs []domain.ContentHash
@@ -378,6 +444,9 @@ func (d *anchoredSearchDirectory) listBlocks(ctx context.Context, texts outbound
 			continue
 		}
 		for _, part := range content.Parts {
+			if d.packs.holds(part.Doc) {
+				continue
+			}
 			later := false
 			if before != nil {
 				if blocks, listed := before.blocks[part.Doc]; listed {
@@ -406,10 +475,13 @@ func (d *anchoredSearchDirectory) listBlocks(ctx context.Context, texts outbound
 	for doc, blocks := range listed {
 		d.blocks[doc] = blocks
 	}
+	d.size = d.packs.bytes() + anchoredUnlistedBytes*len(d.unlisted)
+	for _, report := range d.reports {
+		d.size += report.size
+	}
 	for _, blocks := range d.blocks {
 		d.size += anchoredListedBytes(blocks)
 	}
-	d.size += anchoredUnlistedBytes * len(d.unlisted)
 	return nil
 }
 
@@ -481,7 +553,7 @@ func (d *anchoredSearchDirectory) newestBlocks(count int) []string {
 
 // bytes is about how much memory the report takes.
 func (r *anchoredSearchReport) bytes() int {
-	size := 1024 + 128*len(r.stored)
+	size := 1024 + 128*len(r.stored) + len(r.commits)
 	views := []*domain.AnchoredSession{&r.session}
 	if r.open != nil {
 		views = append(views, r.open)

@@ -146,33 +146,25 @@ func (c *conversationTexts) keep(used []*conversationText) {
 	}
 }
 
-// conversationMark is what an event itself says about its speaker, and when
-// it was recorded.
-type conversationMark struct {
-	agent  bool
-	author string
-	at     *time.Time
-}
-
 // conversationMarks keeps the marks of the events found last, by the hash of
 // the event. The zero value is ready for use.
 type conversationMarks struct {
 	mu      sync.Mutex
-	entries map[domain.ContentHash]conversationMark
+	entries map[domain.ContentHash]domain.ConversationMark
 }
 
-func (c *conversationMarks) get(event domain.ContentHash) (conversationMark, bool) {
+func (c *conversationMarks) get(event domain.ContentHash) (domain.ConversationMark, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	mark, kept := c.entries[event]
 	return mark, kept
 }
 
-func (c *conversationMarks) put(event domain.ContentHash, mark conversationMark) {
+func (c *conversationMarks) put(event domain.ContentHash, mark domain.ConversationMark) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.entries == nil || len(c.entries) >= conversationMarksKept {
-		c.entries = map[domain.ContentHash]conversationMark{}
+		c.entries = map[domain.ContentHash]domain.ConversationMark{}
 	}
 	c.entries[event] = mark
 }
