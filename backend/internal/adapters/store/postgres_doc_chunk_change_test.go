@@ -184,22 +184,14 @@ func TestPGDocChunkSweepListsALargeRepositoryOverSeveralVisits(t *testing.T) {
 	fixture := newChunkSweepFixture(t)
 	st, ctx, repo := fixture.store, fixture.ctx, fixture.repo
 	st.chunkSweep.page = 2
-	var docs []domain.VerifiedSessionDoc
-	for index := 0; index < 7; index++ {
-		doc := fixture.conversation(t, fmt.Sprint("doc", index), 20)
+	docs := fixture.conversations(t, 8)
+	// The conversation that sorts before every stored document: its chunks
+	// are uploaded now, and its manifest is stored while the listing is under
+	// way, behind its position.
+	behind, docs := docs[0], docs[1:]
+	for _, doc := range docs {
 		if _, err := st.PutVerifiedDoc(ctx, repo, doc); err != nil {
 			t.Fatal(err)
-		}
-		docs = append(docs, doc)
-	}
-	sort.Slice(docs, func(left, right int) bool { return docs[left].Hash() < docs[right].Hash() })
-	// A conversation that sorts before every stored document, whose chunks
-	// are uploaded now and whose manifest is stored while the listing is
-	// under way, behind its position.
-	var behind domain.VerifiedSessionDoc
-	for attempt := 0; ; attempt++ {
-		if behind = fixture.conversation(t, fmt.Sprint("behind", attempt), 20); behind.Hash() < docs[0].Hash() {
-			break
 		}
 	}
 	plan := fixture.plan(t, behind)
