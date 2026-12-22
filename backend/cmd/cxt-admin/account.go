@@ -30,10 +30,12 @@ set as the nickname. --meeting is the day of the online meeting, and
 --sign-in-deleted when the account was deleted in Firebase, at least two hours
 ago. It cancels what the person pays for at PayPal, deletes the personal
 repositories for good and empties the account. It cannot be undone; after a
-failure the same command goes on. --done-on repeats a deletion that was done
-on that day, after an older backup was restored. Requires CXT_POSTGRES_DSN with
-the migration credential, and the PAYPAL_ variables of the API when the person
-pays for a plan.`
+failure the same command goes on. With --code and without --apply it says
+whether everything is ready; delete the account in Firebase only after "ready".
+--done-on repeats a deletion that was done on that day, and is only for a
+database restored from an older backup. Requires CXT_POSTGRES_DSN with the
+migration credential. Cancel the person's subscriptions in PayPal's dashboard
+first, or give the PAYPAL_ variables of the API.`
 
 type accountOptions struct {
 	username string
@@ -143,15 +145,33 @@ func runAccount(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	if err := encoder.Encode(report); err != nil {
 		return err
 	}
+	if options.request.Code != "" {
+		line := "ready"
+		if open := plan.NotReady(options.request.Code, environment != ""); len(open) > 0 {
+			line = "not ready: " + strings.Join(open, "; ")
+		}
+		if _, err := fmt.Fprintln(stderr, line); err != nil {
+			return err
+		}
+	}
 	if !options.apply {
 		_, err = fmt.Fprintln(stderr, "nothing was changed; this is what --apply does")
 		return err
+	}
+	if options.request.DoneOn != "" {
+		if _, err := fmt.Fprintln(stderr, "WARNING: --done-on asks for no proof. It is only for a database restored from a backup, and an account in the list of finished deletions."); err != nil {
+			return err
+		}
 	}
 	handle, err := service.RemoveAccount(ctx, options.request, environment)
 	if err != nil {
 		return fmt.Errorf("account: not finished, and the same command goes on (a refusal at the start changed nothing): %w", err)
 	}
-	_, err = fmt.Fprintf(stderr, "the account is empty and shown as %q (%s); the API's worker deletes the content of its repositories within minutes.\nWrite down outside the database: %s, %s\n",
-		domain.DeletedAccountName, handle, id, time.Now().UTC().Format(time.DateOnly))
+	line := id + ", deleted " + time.Now().UTC().Format(time.DateOnly)
+	if options.request.Meeting != "" {
+		line += ", meeting " + options.request.Meeting
+	}
+	_, err = fmt.Fprintf(stderr, "the account is empty and shown as %q (%s); the API's worker deletes the content of its repositories within minutes.\nWrite down outside the database: %s\n",
+		domain.DeletedAccountName, handle, line)
 	return err
 }

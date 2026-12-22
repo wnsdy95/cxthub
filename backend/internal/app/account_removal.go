@@ -144,6 +144,26 @@ func (p AccountRemovalPlan) CodeMatches(code string) bool {
 	return len(code) >= 8 && strings.TrimSpace(p.User.Nickname) == code
 }
 
+// NotReady answers what must be solved before the account is deleted at the
+// identity provider: the person cannot sign in to solve it afterwards.
+// cancels says whether the command can cancel at PayPal.
+func (p AccountRemovalPlan) NotReady(code string, cancels bool) []string {
+	open := slices.Clone(p.Refusals)
+	if !p.CodeMatches(code) {
+		open = append(open, "the nickname of the account is not the code")
+	}
+	for _, sub := range p.Subscriptions {
+		if !cancels && renewsAtPayPal(sub) {
+			open = append(open, fmt.Sprintf("subscription %s still renews: cancel it at PayPal", sub.ID))
+		}
+	}
+	return open
+}
+
+func renewsAtPayPal(sub domain.AccountRemovalSubscription) bool {
+	return sub.Provider == domain.BillingProviderPayPal && liveBillingStatus(sub.Status)
+}
+
 func (r AccountRemovalRequest) check(plan AccountRemovalPlan, now time.Time) error {
 	if len(plan.Refusals) > 0 {
 		return fmt.Errorf("%w: %s", domain.ErrConflict, strings.Join(plan.Refusals, "; "))
@@ -154,6 +174,8 @@ func (r AccountRemovalRequest) check(plan AccountRemovalPlan, now time.Time) err
 	if r.DoneOn != "" {
 		if day, err := time.Parse(time.DateOnly, r.DoneOn); err != nil || day.After(now) {
 			return fmt.Errorf("%w: the day it was done is a past day, as 2026-12-31", domain.ErrValidation)
+		} else if !plan.User.CreatedAt.Before(day) {
+			return fmt.Errorf("%w: the account is not older than that day, so it cannot have been deleted on it", domain.ErrConflict)
 		}
 		return nil
 	}
@@ -189,9 +211,11 @@ func (s *IdentityService) RemoveAccount(ctx context.Context, request AccountRemo
 	if err := s.endAccountSubscriptions(ctx, plan.Subscriptions, environment, now); err != nil {
 		return "", err
 	}
-	reason := "account deleted on request, after the meeting of " + request.Meeting
+	// Owners of organizations read it: the day of the meeting is not theirs
+	// to know.
+	reason := "account deleted on request"
 	if request.DoneOn != "" {
-		reason = "account deleted on request on " + request.DoneOn + ", repeated after a backup was restored"
+		reason += ", repeated after a backup was restored"
 	}
 	var deleted []string
 	for _, repository := range plan.PersonalRepositories {
@@ -211,7 +235,7 @@ func (s *IdentityService) RemoveAccount(ctx context.Context, request AccountRemo
 			return err
 		}
 		if len(plan.PersonalRepositories) > 0 || slices.ContainsFunc(plan.Subscriptions, func(sub domain.AccountRemovalSubscription) bool {
-			return sub.Provider == domain.BillingProviderPayPal && liveBillingStatus(sub.Status) || sub.Own
+			return renewsAtPayPal(sub) || sub.Own
 		}) {
 			return fmt.Errorf("%w: a repository or a subscription appeared meanwhile; run it again", domain.ErrConflict)
 		}
@@ -259,15 +283,12 @@ func (s *IdentityService) endAccountSubscriptions(ctx context.Context, subscript
 	if !ok {
 		return domain.ErrBillingUnavailable
 	}
-	live := func(sub domain.AccountRemovalSubscription) bool {
-		return sub.Provider == domain.BillingProviderPayPal && liveBillingStatus(sub.Status)
-	}
 	for _, sub := range subscriptions {
-		if !live(sub) {
+		if !renewsAtPayPal(sub) {
 			continue
 		}
 		if s.deletionBilling == nil {
-			return fmt.Errorf("%w: PayPal is not configured, and the account pays for a plan", domain.ErrBillingUnavailable)
+			return fmt.Errorf("%w: subscription %s still renews: cancel it at PayPal first", domain.ErrBillingUnavailable, sub.ID)
 		}
 		// PayPal does not know a subscription of its other environment, and
 		// one it does not know counts as cancelled.
@@ -276,7 +297,7 @@ func (s *IdentityService) endAccountSubscriptions(ctx context.Context, subscript
 		}
 	}
 	for _, sub := range subscriptions {
-		if live(sub) {
+		if renewsAtPayPal(sub) {
 			if err := s.deletionBilling.CancelForDeletion(ctx, sub.ID); err != nil {
 				return err
 			}
