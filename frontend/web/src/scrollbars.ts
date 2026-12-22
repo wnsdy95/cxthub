@@ -10,9 +10,14 @@ const OWN = 'own-bars';
 /** Rows of tabs and chips have no thumb, it would lie on their words; a text field keeps the browser's bar. */
 const WITHOUT = '.app-tabs, .ds-segsw-list, textarea, input, select';
 
+/** The number in a token's value: pixels of a size, milliseconds of a time. The build shortens `800ms` to `.8s`. */
+export function amount(value: string): number {
+  return (parseFloat(value) || 0) * (/\ds\s*$/.test(value) ? 1000 : 1);
+}
+
 /** A token as a number: pixels of a size, milliseconds of a duration (0 under reduced motion). */
 export function token(name: string): number {
-  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || 0;
+  return amount(getComputedStyle(document.documentElement).getPropertyValue(name));
 }
 
 export interface Tokens { width: number; length: number; inset: number; halo: number; linger: number; fade: number }
