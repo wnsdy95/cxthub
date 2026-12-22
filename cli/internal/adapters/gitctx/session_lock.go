@@ -119,21 +119,10 @@ func (l *sessionLock) Sends() uint64 { return readSends(l.sends) }
 // another handle) and replaced whole, so that a run reading it without the
 // lock reads one value or the other.
 func (l *sessionLock) Sending() error {
-	temp, err := os.CreateTemp(filepath.Dir(l.sends), ".sends-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(temp.Name())
-	if _, err := temp.WriteString(strconv.FormatUint(l.Sends()+1, 10) + "\n"); err != nil {
-		temp.Close()
-		return err
-	}
-	if err := temp.Close(); err != nil {
-		return err
-	}
 	// On Windows a rename fails while another process has the file open,
-	// as a run reading the counters may; platform.Rename tries again.
-	return platform.Rename(temp.Name(), l.sends)
+	// as a run reading the counters may; platform.Rename, which this uses,
+	// tries again.
+	return platform.ReplacePrivateFile(l.sends, ".sends-", []byte(strconv.FormatUint(l.Sends()+1, 10)+"\n"))
 }
 
 func (l *sessionLock) Unlock() {

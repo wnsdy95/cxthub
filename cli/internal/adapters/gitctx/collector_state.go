@@ -71,23 +71,7 @@ func (*CollectorFiles) SaveCollectorState(ctx context.Context, cwd string, state
 	if err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(dir, "."+collectorStateFile+".tmp-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(temp.Name())
-	if _, err := temp.Write(raw); err != nil {
-		temp.Close()
-		return err
-	}
-	if err := temp.Chmod(0o600); err != nil {
-		temp.Close()
-		return err
-	}
-	if err := temp.Close(); err != nil {
-		return err
-	}
-	return platform.Rename(temp.Name(), filepath.Join(dir, collectorStateFile))
+	return platform.ReplacePrivateFile(filepath.Join(dir, collectorStateFile), "."+collectorStateFile+".tmp-", raw)
 }
 
 // WithCollectorLock runs use as the repository's one running collector and
