@@ -365,7 +365,7 @@ func (s *IdentityService) changeSCIMUser(ctx context.Context, token domain.SCIMT
 			return domain.SCIMUser{}, err
 		}
 		if next.Active && next.LinkedUserID != "" && (!old.Active || next.LinkedUserID != old.LinkedUserID) {
-			return next, s.personGroupAccess(ctx, token.EnterpriseID, scimActorOf(token), next.LinkedUserID)
+			return next, s.personGroupAccess(ctx, token.EnterpriseID, scimActorOf(token), next.LinkedUserID, false)
 		}
 		return next, nil
 	})
@@ -686,7 +686,7 @@ func (s *IdentityService) linkSCIMBinding(ctx context.Context, binding domain.Fe
 	if err := s.auditSCIMLink(ctx, binding.UserID, old, u); err != nil || !u.Active {
 		return err
 	}
-	return s.personGroupAccess(ctx, binding.EnterpriseID, scimActor{audit: binding.UserID, account: binding.UserID}, binding.UserID)
+	return s.personGroupAccess(ctx, binding.EnterpriseID, scimActor{audit: binding.UserID, account: binding.UserID}, binding.UserID, false)
 }
 
 // federationAdmits says whether the account may start or complete an OIDC

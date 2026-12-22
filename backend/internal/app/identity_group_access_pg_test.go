@@ -278,16 +278,97 @@ func TestPGGroupUndoRestoresWhatAChangeEnded(t *testing.T) {
 		t.Fatalf("an undo by a member: %v", err)
 	}
 	out, err := f.s.RestoreIdentityGroupChange(ctx, owner, f.enterprise.ID, c.ID)
-	if err != nil || out != (domain.IdentityGroupRestored{Organizations: 2, Teams: 2, Already: 1, Deactivated: 1}) {
+	if err != nil || out != (domain.IdentityGroupRestored{Organizations: 2, Teams: 2, Already: 1, Deactivated: 1, Total: 6}) {
 		t.Fatalf("the undo %+v %v", out, err)
+	}
+	if got := f.lastChange(t, domain.IdentityGroupMembersChanged); got.UndoStartedAt == nil || got.UndoneAt == nil || got.UndoTotal != 6 || got.UndoLeft != 0 {
+		t.Fatalf("the change after its undo %+v", got)
 	}
 	f.want(t, "restored", map[string]string{"a": "member/member", "b": "member/member", "c": "member/-", "gone": "-/-"})
 	if _, err := f.s.RestoreIdentityGroupChange(ctx, owner, f.enterprise.ID, c.ID); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("the undo twice: %v", err)
 	}
-	f.set(t, g, "a", "b", "c")
+	// While no group gives it, nothing ends what was restored, and nobody
+	// of them stayed behind.
+	f.set(t, g, "b")
 	f.set(t, g)
-	f.want(t, "emptied again", map[string]string{"a": "member/member", "b": "-/-", "c": "member/-"})
+	f.want(t, "synchronized while empty", map[string]string{"a": "member/member", "b": "-/-", "c": "member/-"})
+	if stays := f.view(t).Stays; len(stays) != 0 {
+		t.Fatalf("who stayed: %+v", stays)
+	}
+	// Filled again, the group manages them again; a role changed by hand
+	// after the undo stays by hand.
+	if err := f.s.ChangeOrganizationMemberRole(ctx, owner, org, f.people["a"].ID, domain.OrganizationAdmin); err != nil {
+		t.Fatal(err)
+	}
+	f.set(t, g, "a", "b", "c")
+	f.set(t, g, "b")
+	f.want(t, "two taken out", map[string]string{"a": "admin/member", "b": "member/-", "c": "-/-"})
+	if stays := f.view(t).Stays; len(stays) != 1 || stays[0].UserID != f.people["a"].ID {
+		t.Fatalf("who stayed after that: %+v", stays)
+	}
+}
+
+// Whom an admin removed from the enterprise by hand gets nothing from its
+// groups, although the provider still lists them, until they are back.
+func TestPGGroupGivesNothingWithoutEnterpriseMembership(t *testing.T) {
+	f := newGroupAccessFixture(t, "inside", "later")
+	ctx, owner, ep := systemTestContext(), f.team.owner.ID, f.enterprise.ID
+	g := f.group(t, "Everyone", "inside")
+	f.mapTo(t, g, f.team.team.ID)
+	for _, name := range []string{"inside", "later"} {
+		if err := f.s.RemoveEnterpriseMember(ctx, owner, ep, f.people[name].ID); err != nil {
+			t.Fatal(name, err)
+		}
+	}
+	f.want(t, "removed", map[string]string{"inside": "-/-", "later": "-/-"})
+	c := f.lastChange(t, domain.IdentityGroupIdentity)
+	if out, err := f.s.RestoreIdentityGroupChange(ctx, owner, ep, c.ID); err != nil || out.Deactivated != 2 {
+		t.Fatalf("an undo of the removal: %+v %v", out, err)
+	}
+	f.set(t, g, "inside", "later")
+	f.want(t, "added to the group", map[string]string{"inside": "-/-", "later": "-/-"})
+	if p, err := f.s.PreviewIdentityGroupMapping(ctx, owner, ep, f.group(t, "Preview", "inside", "later").ID, f.team.organization.ID, ""); err != nil || p.Waiting != 2 || p.Joining != 0 {
+		t.Fatalf("the preview: %+v %v", p, err)
+	}
+	if err := f.s.UpdateEnterpriseMember(ctx, owner, ep, f.people["later"].ID, domain.EnterpriseMember); err != nil {
+		t.Fatal(err)
+	}
+	f.want(t, "back in the enterprise", map[string]string{"inside": "-/-", "later": "member/member"})
+}
+
+// After a deleted organization is restored with its records, the groups as
+// they are now decide, also when a record's group is gone.
+func TestPGGroupRestoredOrganizationIsBroughtUpToDate(t *testing.T) {
+	f := newGroupAccessFixture(t, "stays", "left", "joined", "orphan", "hand")
+	ctx, owner, org := systemTestContext(), f.team.owner.ID, f.team.organization.ID
+	g := f.group(t, "Everyone", "stays", "left")
+	f.mapTo(t, g, "")
+	if err := f.s.UpdateOrganizationMember(ctx, owner, org, f.people["hand"].ID, domain.OrganizationMember); err != nil {
+		t.Fatal(err)
+	}
+	// As a restore leaves it: memberships and records of then, groups of now.
+	for _, sql := range []string{
+		`INSERT INTO organization_memberships (organization_id, user_id, role, created_at) VALUES ($1, $2, 'member', now())`,
+		`INSERT INTO identity_group_grants (enterprise_id, organization_id, user_id, given_at) SELECT enterprise_id, $1, $2, now() FROM enterprise_organizations WHERE organization_id=$1`,
+	} {
+		if _, err := f.pool.Exec(ctx, sql, org, f.people["orphan"].ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE identity_group_members SET subject=$3 WHERE group_id=$1 AND subject=$2`, g.ID, f.ids["left"], f.ids["joined"]); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.withIdentity(ctx, func(ctx context.Context) error {
+		return f.s.QueueRestoredOrganizationGroups(ctx, owner, f.enterprise.ID, org)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	worker, _ := f.s.IdentityGroupWorker()
+	if err := worker.Process(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.want(t, "brought up to date", map[string]string{"stays": "member/-", "left": "-/-", "joined": "member/-", "orphan": "-/-", "hand": "member/-"})
 }
 
 // Safeguard B: whose role was raised by hand stays, and is listed until an
@@ -541,7 +622,7 @@ func TestPGGroupLossOfManyIsTold(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, m := range mail.sent {
-			if strings.Contains(m.Text, f.enterprise.Name) && strings.Contains(m.Text, `20 people lost access`) && strings.Contains(m.Text, `"Sales"`) && strings.Contains(m.Text, "/restore") && !strings.Contains(m.Text+m.HTML, "https://") {
+			if strings.Contains(m.Text, f.enterprise.Name) && strings.Contains(m.Text, `At least 20 people lost access`) && strings.Contains(m.Text, `"Sales"`) && strings.Contains(m.Text, "/restore") && !strings.Contains(m.Text+m.HTML, "https://") {
 				n++
 			}
 		}
@@ -555,8 +636,23 @@ func TestPGGroupLossOfManyIsTold(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if n := told(); n != 0 {
+		t.Fatal("told while more may follow")
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE identity_group_changes SET changed_at=changed_at-$2::interval WHERE enterprise_id=$1`, f.enterprise.ID, domain.IdentityGroupQuiet); err != nil {
+		t.Fatal(err)
+	}
 	if first, second := told(), told(); first != 1 || second != 1 {
 		t.Fatalf("told %d times, then %d: %+v", first, second, mail.sent)
+	}
+	// What follows the e-mail is another change, so it is told on its own.
+	before := f.lastChange(t, domain.IdentityGroupMembersChanged)
+	f.set(t, g)
+	if _, err := f.s.ReplaceSCIMGroup(ctx, f.token, g.ID, "", scimGroupIn(t, "Sales", people...)); err != nil {
+		t.Fatal(err)
+	}
+	if after := f.lastChange(t, domain.IdentityGroupMembersChanged); after.ID == before.ID {
+		t.Fatalf("the told change went on: %+v", after)
 	}
 }
 
@@ -589,4 +685,49 @@ func TestPGGroupMappingOfADeletedOrganizationGivesNothing(t *testing.T) {
 	if m := f.view(t).Groups[0].Mappings; len(m) != 1 || m[0].OrganizationID != f.team.organization.ID {
 		t.Fatalf("the mappings listed: %+v", m)
 	}
+}
+
+// How far an undo came is stored: after a reload, or for another owner, the
+// settings show it, and what the group ends meanwhile is another change.
+func TestPGGroupUndoKeepsItsProgress(t *testing.T) {
+	f := newGroupAccessFixture(t, "a", "b", "c")
+	ctx, owner := systemTestContext(), f.team.owner.ID
+	g := f.group(t, "Everyone", "a", "b", "c")
+	f.mapTo(t, g, f.team.team.ID)
+	if name := f.view(t).Groups[0].Mappings[0].TeamName; name != f.team.team.Name {
+		t.Fatalf("the mapped team's name: %q", name)
+	}
+	f.set(t, g, "c")
+	c := f.lastChange(t, domain.IdentityGroupMembersChanged)
+	st, err := f.s.groupAccessStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	undo := func(limit int) (out domain.IdentityGroupRestored) {
+		t.Helper()
+		if err := f.s.withIdentity(ctx, func(ctx context.Context) error {
+			now, err := st.GetIdentityGroupChange(ctx, f.enterprise.ID, c.ID)
+			if err == nil {
+				out, _, err = st.RestoreIdentityGroupChange(ctx, now, owner, limit, time.Now().UTC())
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := undo(2); out.Total != 4 || out.Left != 2 || !out.More {
+		t.Fatalf("the first step %+v", out)
+	}
+	if got := f.lastChange(t, domain.IdentityGroupMembersChanged); got.UndoStartedAt == nil || got.UndoneAt != nil || got.UndoTotal != 4 || got.UndoLeft != 2 {
+		t.Fatalf("the change after one step %+v", got)
+	}
+	f.set(t, g)
+	if later := f.lastChange(t, domain.IdentityGroupMembersChanged); later.ID == c.ID || later.Ended != 1 {
+		t.Fatalf("the later loss %+v", later)
+	}
+	if out, err := f.s.RestoreIdentityGroupChange(ctx, owner, f.enterprise.ID, c.ID); err != nil || out.Total != 4 || out.Left != 0 || out.More {
+		t.Fatalf("the rest %+v %v", out, err)
+	}
+	f.want(t, "restored", map[string]string{"a": "member/member", "b": "member/member", "c": "-/-"})
 }

@@ -184,8 +184,9 @@ func (s *IdentityService) startIdentityGroups(ctx context.Context, st outbound.I
 }
 
 // personGroupAccess gives an account the access of the groups its identity
-// is in, when it is linked or activated.
-func (s *IdentityService) personGroupAccess(ctx context.Context, enterpriseID string, by scimActor, user string) error {
+// is in, when it is linked or activated or joins the enterprise, and ends it
+// when an admin removes the account from the enterprise (ends).
+func (s *IdentityService) personGroupAccess(ctx context.Context, enterpriseID string, by scimActor, user string, ends bool) error {
 	st, err := s.groupAccessStore()
 	if errors.Is(err, domain.ErrSCIMUnavailable) {
 		return nil
@@ -193,11 +194,28 @@ func (s *IdentityService) personGroupAccess(ctx context.Context, enterpriseID st
 	if err != nil {
 		return err
 	}
-	queued, err := st.QueueIdentityGroupPerson(ctx, newGroupChange(domain.IdentityGroup{EnterpriseID: enterpriseID}, domain.IdentityGroupIdentity, by), user)
+	queued, err := st.QueueIdentityGroupPerson(ctx, newGroupChange(domain.IdentityGroup{EnterpriseID: enterpriseID}, domain.IdentityGroupIdentity, by), user, ends)
 	if err != nil {
 		return err
 	}
 	_, err = s.startIdentityGroups(ctx, st, enterpriseID, queued)
+	return err
+}
+
+// QueueRestoredOrganizationGroups brings the access by groups up to date
+// after a deleted organization of the enterprise was restored with its
+// memberships and records: the groups may have changed meanwhile. It runs in
+// the restore's identity transaction, last; the worker does the rest.
+func (s *IdentityService) QueueRestoredOrganizationGroups(ctx context.Context, actor, enterpriseID, organizationID string) error {
+	st, err := s.groupAccessStore()
+	if errors.Is(err, domain.ErrSCIMUnavailable) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	change := newGroupChange(domain.IdentityGroup{EnterpriseID: enterpriseID}, domain.IdentityGroupOrganizationRestored, scimActor{audit: actor, account: actor})
+	_, err = st.QueueIdentityGroupOrganization(ctx, change, organizationID)
 	return err
 }
 
@@ -450,8 +468,9 @@ func (s *IdentityService) UnmapIdentityGroup(ctx context.Context, actor, enterpr
 }
 
 // RestoreIdentityGroupChange gives back the memberships that a change ended
-// in the last 30 days, in the organizations the owner owns, as given by hand:
-// a later synchronization does not end them. Who the company deactivated,
+// in the last 30 days, in the organizations the owner owns. A later
+// synchronization does not end them while no group gives them; a group that
+// gives one again manages it again. Who the company deactivated or removed,
 // who is a member already and whose team is gone are skipped and counted.
 func (s *IdentityService) RestoreIdentityGroupChange(ctx context.Context, actor, enterpriseID, changeID string) (domain.IdentityGroupRestored, error) {
 	var total domain.IdentityGroupRestored
@@ -504,7 +523,7 @@ func (s *IdentityService) RestoreIdentityGroupChange(ctx context.Context, actor,
 		}
 		total.Organizations, total.Teams, total.Already = total.Organizations+step.Organizations, total.Teams+step.Teams, total.Already+step.Already
 		total.Deactivated, total.Gone = total.Deactivated+step.Deactivated, total.Gone+step.Gone
-		total.NotOwned, total.More = step.NotOwned, step.More
+		total.NotOwned, total.More, total.Total, total.Left = step.NotOwned, step.More, step.Total, step.Left
 		memberships = nextIdentityGroupStep(memberships, took)
 		if !step.More || time.Now().After(until) || ctx.Err() != nil {
 			return total, nil
@@ -635,9 +654,9 @@ func (s *IdentityService) notifyGroupLoss(ctx context.Context, c domain.Identity
 func (s *IdentityService) groupLossMessage(e domain.Enterprise, c domain.IdentityGroupChange, to string) domain.EmailMessage {
 	when := c.CreatedAt.UTC().Format(time.RFC3339)
 	undo := "POST /api/v1/enterprises/" + e.ID + "/group-changes/" + c.ID + "/restore"
-	text := fmt.Sprintf("%d people lost access in the enterprise %s through its identity provider's group \"%s\" (change %s, started %s).\n\nIf this was a mistake, an enterprise owner can restore the access within 30 days through the API: %s. Repeat the request while its answer has \"more\": true.",
+	text := fmt.Sprintf("At least %d people lost access in the enterprise %s through its identity provider's group \"%s\" (change %s, started %s). If more follow, that is another change.\n\nIf this was a mistake, an enterprise owner can restore the access within 30 days through the API: %s. Repeat the request while its answer has \"more\": true.",
 		c.Ended, e.Name, c.GroupName, c.ID, when, undo)
-	body := fmt.Sprintf(`<h1>People lost access in CXTHub</h1><p>%d people lost access in the enterprise <strong>%s</strong> through its identity provider's group <strong>%s</strong> (change <code>%s</code>, started %s).</p><p>If this was a mistake, an enterprise owner can restore the access within 30 days through the API: <code>%s</code>. Repeat the request while its answer has <code>"more": true</code>.</p>`,
+	body := fmt.Sprintf(`<h1>People lost access in CXTHub</h1><p>At least %d people lost access in the enterprise <strong>%s</strong> through its identity provider's group <strong>%s</strong> (change <code>%s</code>, started %s). If more follow, that is another change.</p><p>If this was a mistake, an enterprise owner can restore the access within 30 days through the API: <code>%s</code>. Repeat the request while its answer has <code>"more": true</code>.</p>`,
 		c.Ended, html.EscapeString(e.Name), html.EscapeString(c.GroupName), html.EscapeString(c.ID), html.EscapeString(when), html.EscapeString(undo))
 	return domain.EmailMessage{From: s.invitationEmail.from, To: []string{to}, Subject: "CXTHub: people lost access through a group", Text: text, HTML: body}
 }
