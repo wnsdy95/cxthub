@@ -123,9 +123,24 @@ func TestClaudeFileFoldersAcrossChunks(t *testing.T) {
 		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		folders, ok := claudeFileFolders(path)
+		folders, ok := claudeFileFolders(path, nil)
 		if !ok || !reflect.DeepEqual(folders, []string{key(folder)}) {
 			t.Fatalf("cut %d: %v %v", cut, folders, ok)
+		}
+	}
+}
+
+// A folder that is enough ends the scan; without one every folder is given.
+func TestClaudeFileFoldersStopsAtAFolderThatIsEnough(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	raw := `{"cwd":"/work/other"}` + "\n" + `{"cwd":"/work/app"}` + "\n" + `{"cwd":"/work/third"}` + "\n"
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for enough, want := range map[string]int{"/work/app": 1, "/work/none": 3} {
+		folders, ok := claudeFileFolders(path, func(folder string) bool { return folder == key(enough) })
+		if !ok || len(folders) != want || want == 1 && folders[0] != key(enough) {
+			t.Fatalf("%s: %v %v", enough, folders, ok)
 		}
 	}
 }

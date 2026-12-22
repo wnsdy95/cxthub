@@ -234,6 +234,10 @@ type claudeBlock struct {
 	ToolUseID string          `json:"tool_use_id"`
 	Content   json.RawMessage `json:"content"`
 	Input     claudeToolInput `json:"input"`
+	// tokens is claudeResultTokens of the content, when tokensRead says it
+	// was read with the line (strictLine) and Content was not kept.
+	tokens     []string
+	tokensRead bool
 }
 
 // claudeToolInput is what is read of a tool call's input: the command a Bash
@@ -857,6 +861,9 @@ type claudeParsedLine struct {
 	usage        *domain.RecordedUsage
 	blocks       []claudeBlock
 	peek         claudePeek
+	// looked is what a search for suspected strings made of the line, when
+	// one was asked for (claude_look.go).
+	looked claudeLooked
 }
 
 func parseClaudeLine(line []byte) claudeParsedLine {
@@ -987,7 +994,9 @@ func (f *claudeFold) take(number int, line claudeParsedLine) {
 			}
 			delete(f.pending, block.ToolUseID)
 			started.EndedMs = item.AtMs
-			if f.later != nil {
+			if block.tokensRead {
+				started.Tokens = block.tokens
+			} else if f.later != nil {
 				f.later(block.Content, len(out.items), len(item.Commands))
 			} else {
 				started.Tokens = claudeResultTokens(block.Content)

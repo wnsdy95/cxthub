@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 
@@ -27,17 +29,23 @@ import (
 var claudeCwdKey = []byte(`"cwd"`)
 
 // claudeScanChunk is how much of a file a scan holds at once.
-const claudeScanChunk = 4 << 20
+const claudeScanChunk = 1 << 20
 
 // claudeScanMaxValue bounds a folder's length: a longer one is no folder,
 // and the file is decoded instead.
 const claudeScanMaxValue = 64 << 10
 
+var claudeScanBuffers = sync.Pool{New: func() any {
+	buf := make([]byte, claudeScanChunk+claudeScanMaxValue)
+	return &buf
+}}
+
 // claudeFileFolders returns the distinct folders the "cwd" keys of a
 // session file name, as platform.FolderKey writes them; ok is false when
 // the file could not be read to its end, a value could not be read, or no
-// key was found.
-func claudeFileFolders(path string) (folders []string, ok bool) {
+// key was found. When enough, if set, says a folder decides the file, it is
+// returned alone and the rest of the file is not read.
+func claudeFileFolders(path string, enough func(folder string) bool) (folders []string, ok bool) {
 	file, err := providerfs.OpenRegularFile(path)
 	if err != nil {
 		return nil, false
@@ -45,11 +53,14 @@ func claudeFileFolders(path string) (folders []string, ok bool) {
 	defer file.Close()
 	seen := map[string]bool{}
 	var last []byte
-	buf := make([]byte, 0, claudeScanChunk+claudeScanMaxValue)
-	chunk := make([]byte, claudeScanChunk)
+	pooled := claudeScanBuffers.Get().(*[]byte)
+	defer claudeScanBuffers.Put(pooled)
+	// What is kept from one read to the next is at most claudeScanMaxValue.
+	buf := (*pooled)[:0]
 	for {
-		n, readErr := io.ReadFull(file, chunk)
-		buf = append(buf, chunk[:n]...)
+		held := len(buf)
+		n, readErr := io.ReadFull(file, buf[held:held+claudeScanChunk])
+		buf = buf[:held+n]
 		end := readErr != nil
 		if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
 			return nil, false
@@ -73,6 +84,11 @@ func claudeFileFolders(path string) (folders []string, ok bool) {
 			case claudeScanFound:
 				if !bytes.Equal(value, last) {
 					last = append(last[:0], value...)
+					if enough != nil && !seen[string(value)] && bytes.IndexByte(value, '\\') < 0 {
+						if folder := platform.FolderKey(string(value)); enough(folder) {
+							return []string{folder}, true
+						}
+					}
 					seen[string(value)] = true
 				}
 			}
@@ -165,13 +181,29 @@ func claudeScanValue(buf []byte, from int) (value []byte, next int, state claude
 }
 
 // claudeScanFiles scans the files, several at a time, and returns each
-// one's folders in the order of paths.
-func claudeScanFiles(paths []string) (folders [][]string, ok []bool) {
+// one's folders in the order of paths, or a folder that is enough. The
+// largest files come first, so that none is left to one processor at the end.
+func claudeScanFiles(paths []string, enough func(folder string) bool) (folders [][]string, ok []bool) {
 	folders, ok = make([][]string, len(paths)), make([]bool, len(paths))
+	order := claudeLargestFirst(paths)
 	claudeEach(len(paths), func(index int) {
-		folders[index], ok[index] = claudeFileFolders(paths[index])
+		index = order[index]
+		folders[index], ok[index] = claudeFileFolders(paths[index], enough)
 	})
 	return folders, ok
+}
+
+// claudeLargestFirst orders the files by size, the largest first.
+func claudeLargestFirst(paths []string) []int {
+	order, sizes := make([]int, len(paths)), make([]int64, len(paths))
+	claudeEach(len(paths), func(index int) {
+		order[index] = index
+		if info, err := os.Lstat(paths[index]); err == nil {
+			sizes[index] = info.Size()
+		}
+	})
+	sort.SliceStable(order, func(i, j int) bool { return sizes[order[i]] > sizes[order[j]] })
+	return order
 }
 
 // narrowClaudeFiles keeps the session files of every session one of whose
@@ -181,7 +213,7 @@ func claudeScanFiles(paths []string) (folders [][]string, ok []bool) {
 // returns the ones whose scan places them outside the repository.
 func narrowClaudeFiles(sessions, subs []string, inScope *scopeMemo) (kept []string, skipSub map[string]bool) {
 	all := append(append([]string{}, sessions...), subs...)
-	folders, ok := claudeScanFiles(all)
+	folders, ok := claudeScanFiles(all, inScope.scope.Holds)
 	maybe := func(index int) bool {
 		if !ok[index] {
 			return true

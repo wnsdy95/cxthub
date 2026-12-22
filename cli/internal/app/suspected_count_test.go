@@ -129,3 +129,43 @@ func TestSuspectedCountCountsEveryToolsSessions(t *testing.T) {
 		t.Fatalf("tracked asked about %v", trackedAsked)
 	}
 }
+
+// What was found while the records were read is taken as it is; a session it
+// does not tell of is read for Find, and one it fails for is unread.
+func TestSuspectedCountTakesWhatWasFoundWhileReading(t *testing.T) {
+	session := func(id string, second int) domain.RecordedSession {
+		return domain.RecordedSession{Provider: domain.ProviderClaude, ID: id, Scope: domain.SessionScopeFolder,
+			Items: []domain.RecordedItem{{ID: id + "-1", Turn: "t1", AtMs: collectorDay(second), Folder: "/work/app", Branch: "main"}}}
+	}
+	git := &segmentGitFake{records: domain.GitRecords{Root: "/work/app", Worktrees: []domain.RecordedWorktree{{Root: "/work/app", Main: true, Current: "main"}}}}
+	claude := &segmentSourceFake{batch: domain.SessionRecordBatch{Sessions: []domain.RecordedSession{session("known", 1), session("other", 2), session("broken", 3)}}}
+	content := &suspectedContentFake{text: map[string]string{"other": "beta"}}
+	service := NewSuspectedCountService(NewSegmentReportService(git, claude), map[domain.ProviderKind]outbound.SessionContentSource{domain.ProviderClaude: content}, SuspectedFilters{
+		Find: func(doc domain.CIRDocument, _ string) map[string]SuspectedHit {
+			return map[string]SuspectedHit{doc.Events[0].Blocks[0].Text: {Kind: "run", From: "user"}}
+		},
+		Read: func(_ context.Context, root string, session domain.SessionRecordRanges, ids []string) (map[string]SuspectedHit, bool, error) {
+			if root != "/work/app" || !reflect.DeepEqual(ids, []string{session.ID + "-1"}) {
+				t.Errorf("asked at %q for %q", root, ids)
+			}
+			switch session.ID {
+			case "known":
+				return map[string]SuspectedHit{"alpha": {Kind: "run", From: "agent"}}, true, nil
+			case "broken":
+				return nil, false, errors.New("unreadable")
+			}
+			return nil, false, nil
+		},
+		Kinds: []string{"run"}, Sources: []string{"user", "agent"},
+	})
+	count, err := service.CountSuspected(context.Background(), "/work/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count.Sessions != 2 || count.Unread != 1 || count.Total.Found != 2 || count.Total.Sessions != 2 {
+		t.Fatalf("%+v", count)
+	}
+	if len(content.asked) != 1 || !strings.Contains(content.asked[0], "other") {
+		t.Fatalf("read again: %q", content.asked)
+	}
+}

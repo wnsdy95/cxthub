@@ -21,12 +21,25 @@ const claudeWindow = 32 << 20
 // claudeRunBytes is about how much one worker decodes at a time.
 const claudeRunBytes = 256 << 10
 
+var claudeWindowBuffers sync.Pool
+
 // claudeWindows reads a file from where it stands in windows of whole lines
 // of about size bytes, each a fresh slice of lines. The end of the file after
 // its last newline is still being written and is not passed on.
 // keeps says that window keeps the lines; the memory is used again when not.
+// The buffer it reads into is taken from one it used before.
 func claudeWindows(file io.Reader, size int, keeps bool, window func(lines [][]byte) error) error {
 	var rest, buf []byte
+	if !keeps {
+		if pooled, ok := claudeWindowBuffers.Get().(*[]byte); ok {
+			buf = *pooled
+		}
+		defer func() {
+			if cap(buf) <= 2*claudeWindow {
+				claudeWindowBuffers.Put(&buf)
+			}
+		}()
+	}
 	for {
 		if need := len(rest) + size; keeps || cap(buf) < need {
 			held := rest
@@ -101,6 +114,10 @@ func claudeEachLine(lines [][]byte, do func(index int)) {
 type ClaudeLineIndex struct {
 	mu    sync.Mutex
 	files map[string]claudeIndexedFile
+	// look, when set, is what is looked for in the lines as they are read,
+	// and root the repository it is looked for as (LookAs).
+	look *claudeLook
+	root string
 }
 
 // NewClaudeLineIndex creates an empty index.
@@ -115,6 +132,8 @@ type claudeIndexedFile struct {
 	size  int64
 	sizes []int
 	peeks []claudePeek
+	// looks is what was found in each line, when the index looks.
+	looks []claudeLooked
 }
 
 // of returns what is remembered of a file that is as it was.
@@ -195,10 +214,14 @@ func readClaudeFileInWindows(path string, wanted map[string]struct{}, remember *
 	fold.later = func(content json.RawMessage, item, command int) {
 		outputs = append(outputs, output{content, item, command})
 	}
+	var look *claudeLook
+	if remember != nil {
+		look = remember.look
+	}
 	number := 0
 	err = claudeWindows(file, size, false, func(lines [][]byte) error {
 		parsed := make([]claudeParsedLine, len(lines))
-		claudeEachLine(lines, func(index int) { parsed[index] = parseClaudeLine(lines[index]) })
+		claudeEachLine(lines, func(index int) { parsed[index] = readClaudeLine(lines[index], look) })
 		for index := range parsed {
 			number++
 			fold.take(number, parsed[index])
@@ -206,6 +229,9 @@ func readClaudeFileInWindows(path string, wanted map[string]struct{}, remember *
 				indexed.size += int64(len(lines[index]))
 				indexed.sizes = append(indexed.sizes, len(lines[index]))
 				indexed.peeks = append(indexed.peeks, parsed[index].peek)
+				if look != nil {
+					indexed.looks = append(indexed.looks, parsed[index].looked)
+				}
 			}
 		}
 		tokens := make([][]string, len(outputs))

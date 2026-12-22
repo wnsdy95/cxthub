@@ -131,6 +131,23 @@ func scrubValues(raw []byte, secrets []string, repoRoot string) []byte {
 	return raw
 }
 
+// ListedSecrets returns a check for raw bytes that ScrubSecrets would change
+// in repoRoot. The bytes of a file can be asked about line by line: a listed
+// value holds no line end.
+func ListedSecrets(repoRoot string) (holds func(raw []byte) bool, err error) {
+	secrets, err := LoadSecrets(repoRoot)
+	if err != nil {
+		return nil, err
+	}
+	return func(raw []byte) bool {
+		if len(secrets) == 0 {
+			return false
+		}
+		_, n := scrubListed(raw, secrets, repoRoot)
+		return n > 0
+	}, nil
+}
+
 func scrubListed(raw []byte, secrets []string, repoRoot string) ([]byte, int) {
 	if len(secrets) == 0 {
 		return raw, 0

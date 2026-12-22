@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"math/rand"
 	"strings"
 	"testing"
 )
@@ -158,5 +159,36 @@ func TestWithoutLocalPathsWritesWhatThePlainExpressionsWrite(t *testing.T) {
 		if got, want := WithoutLocalPaths(text, "/Users/alex"), withoutLocalPathsPlain(text, "/Users/alex"); got != want {
 			t.Fatalf("%q: %q, the plain expressions %q", text, got, want)
 		}
+	}
+}
+
+// usersFolderAt finds what looking at every place finds.
+func TestUsersFolderAtFindsTheFirst(t *testing.T) {
+	plain := func(text string) int {
+		for i := 0; i+5 < len(text); i++ {
+			if strings.EqualFold(text[i:i+5], "users") && !strings.Contains(text[i:i+5], "\u017f") && (text[i+5] == '/' || text[i+5] == '\\') {
+				return i
+			}
+		}
+		return -1
+	}
+	random := rand.New(rand.NewSource(4))
+	pieces := []string{"u", "s", "e", "r", "s", "U", "S", "users", "Users", "USERS", "user", "/", "\\", "x", " ", "é", "sers/", "\u0013", "\u0015sers/"}
+	found := 0
+	for range 300000 {
+		var b strings.Builder
+		for range random.Intn(12) {
+			b.WriteString(pieces[random.Intn(len(pieces))])
+		}
+		got, want := usersFolderAt(b.String()), plain(b.String())
+		if got != want {
+			t.Fatalf("%q: %d, want %d", b.String(), got, want)
+		}
+		if want >= 0 {
+			found++
+		}
+	}
+	if found == 0 {
+		t.Fatal("no text held one")
 	}
 }

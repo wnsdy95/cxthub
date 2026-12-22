@@ -51,21 +51,37 @@ func (*SessionGitRecords) ReadGitRecords(ctx context.Context, cwd string) (domai
 	if err != nil {
 		return domain.GitRecords{}, nil, err
 	}
+	// None of the reads below needs what another says, so Git is asked all of
+	// them at once: most of the time goes into starting it. Each answer is
+	// taken where it was read before.
+	asking, stop := context.WithCancel(ctx)
+	defer stop()
+	remote := gitAsk(func() ([]byte, error) {
+		return gitRead(asking, roots.WorktreeRoot, nil, "config", "--get", "remote."+FollowedRemote(asking, roots.WorktreeRoot)+".url")
+	})
+	worktrees := gitAsk(func() ([]byte, error) {
+		return gitRead(asking, roots.WorktreeRoot, nil, "worktree", "list", "--porcelain")
+	})
+	refStorage := gitAsk(func() ([]byte, error) {
+		return gitRead(asking, roots.WorktreeRoot, nil, "config", "--get", "extensions.refstorage")
+	})
+	commits := gitAsk(func() ([]domain.RecordedCommit, error) { return readCommitObjects(asking, roots.WorktreeRoot) })
+
 	records := domain.GitRecords{Root: roots.SharedRoot, CaseInsensitive: platform.FoldersIgnoreCase}
-	if raw, err := gitRead(ctx, roots.WorktreeRoot, nil, "config", "--get", "remote."+FollowedRemote(ctx, roots.WorktreeRoot)+".url"); err == nil {
+	if raw, err := remote(); err == nil {
 		records.Origin = NormalizeRemoteURL(string(raw))
 	} else if ctx.Err() != nil {
 		return domain.GitRecords{}, nil, ctx.Err()
 	}
 
-	listed, err := gitRead(ctx, roots.WorktreeRoot, nil, "worktree", "list", "--porcelain")
+	listed, err := worktrees()
 	if err != nil {
 		return domain.GitRecords{}, nil, err
 	}
 	records.Worktrees = parseWorktreeList(string(listed))
 	logs := headLogPaths(common, records.Worktrees)
 	var unread []domain.UnreadSessionRecord
-	if format, _ := gitRead(ctx, roots.WorktreeRoot, nil, "config", "--get", "extensions.refstorage"); strings.TrimSpace(string(format)) == "reftable" {
+	if format, _ := refStorage(); strings.TrimSpace(string(format)) == "reftable" {
 		// HEAD logs are files only in the files backend. Report instead of
 		// silently reading no branch moves and no commits made here.
 		unread = append(unread, domain.UnreadSessionRecord{Source: filepath.Join(common, "logs", "HEAD"), Reason: "Git HEAD logs are stored as reftable and are not read"})
@@ -99,11 +115,26 @@ func (*SessionGitRecords) ReadGitRecords(ctx context.Context, cwd string) (domai
 		return domain.GitRecords{}, nil, err
 	}
 
-	records.Commits, err = readCommitObjects(ctx, roots.WorktreeRoot)
+	records.Commits, err = commits()
 	if err != nil {
 		return domain.GitRecords{}, nil, err
 	}
 	return records, unread, nil
+}
+
+// gitAsk starts do and returns what waits for its answer.
+func gitAsk[T any](do func() (T, error)) func() (T, error) {
+	var answer T
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		answer, err = do()
+	}()
+	return func() (T, error) {
+		<-done
+		return answer, err
+	}
 }
 
 func gitCommonDir(ctx context.Context, worktree string) (string, error) {
@@ -270,6 +301,7 @@ func parseHeadLog(r io.Reader) (before string, moves []domain.HeadMove, made []d
 // or not a ref still names it, and marks the ones a local or remote-tracking
 // branch reaches.
 func readCommitObjects(ctx context.Context, worktree string) ([]domain.RecordedCommit, error) {
+	branches := gitAsk(func() ([]byte, error) { return gitRead(ctx, worktree, nil, "rev-list", "--branches", "--remotes") })
 	listed, err := gitRead(ctx, worktree, nil, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype) %(objectname)")
 	if err != nil {
 		return nil, err
@@ -287,7 +319,7 @@ func readCommitObjects(ctx context.Context, worktree string) ([]domain.RecordedC
 	onBranch := map[string]struct{}{}
 	// An empty repository has no branch to walk; Git then reports an error and
 	// nothing is reachable.
-	if reached, err := gitRead(ctx, worktree, nil, "rev-list", "--branches", "--remotes"); err == nil {
+	if reached, err := branches(); err == nil {
 		for _, sha := range strings.Fields(string(reached)) {
 			onBranch[sha] = struct{}{}
 		}

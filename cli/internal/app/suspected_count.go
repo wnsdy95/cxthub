@@ -27,6 +27,10 @@ type SuspectedFilters struct {
 	// several places is given once, with the first kind of Kinds and the
 	// first place of Sources.
 	Find func(doc domain.CIRDocument, root string) map[string]SuspectedHit
+	// Read, when set, is asked first for what Find finds in the records ids
+	// of a session; read is false when it cannot tell, and the conversation
+	// is then read for Find.
+	Read func(ctx context.Context, root string, session domain.SessionRecordRanges, ids []string) (hits map[string]SuspectedHit, read bool, err error)
 	// Kinds lists the kinds in the order they are reported, and Sources the
 	// places.
 	Kinds   []string
@@ -169,6 +173,17 @@ func (s *SuspectedCountService) look(ctx context.Context, root string, records [
 				}
 				if len(ids) == 0 {
 					continue
+				}
+				if s.filters.Read != nil {
+					hits, read, err := s.filters.Read(ctx, root, session, ids)
+					if err != nil {
+						results[index].unread = true
+						continue
+					}
+					if read {
+						results[index] = result{hits: hits, read: true}
+						continue
+					}
 				}
 				source := s.content[session.Provider]
 				if source == nil {

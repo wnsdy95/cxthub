@@ -58,36 +58,56 @@ func suspectedLettersAndDigits(s string) bool {
 // match (suspectedEnvMatches, suspectedAssignmentMatches,
 // suspectedEntropyRuns), as running them over all of a long text is slow.
 func FindSuspected(s string, found map[string]SuspectedKind) {
-	if s == "" {
+	finder := suspectedFinder{found: found}
+	finder.look(s)
+	finder.end()
+}
+
+// suspectedFinder finds the suspected strings of one text, given whole or
+// piece by piece.
+type suspectedFinder struct {
+	found map[string]SuspectedKind
+	// assigned are the values the assignment rules found: a run that holds
+	// one is the same secret with its name, as in NAME=value, and is not
+	// counted again. So runs wait until all of the text is looked through.
+	assigned, runs []string
+}
+
+func (f *suspectedFinder) add(value string, kind SuspectedKind) {
+	if value == "" || strings.Contains(value, scrubMark) {
 		return
 	}
-	// The values the assignment rules found in s: a run that holds one is the
-	// same secret with its name, as in NAME=value, and is not counted again.
-	var assigned []string
-	add := func(value string, kind SuspectedKind) {
-		if value == "" || strings.Contains(value, scrubMark) {
-			return
-		}
-		if kind != SuspectedEntropy {
-			assigned = append(assigned, value)
-		}
-		if earlier, ok := found[value]; ok && suspectedRank(earlier) <= suspectedRank(kind) {
-			return
-		}
-		found[value] = kind
+	if kind != SuspectedEntropy {
+		f.assigned = append(f.assigned, value)
 	}
+	if earlier, ok := f.found[value]; ok && suspectedRank(earlier) <= suspectedRank(kind) {
+		return
+	}
+	// A copy: the text may be large, or in memory that is used again.
+	f.found[strings.Clone(value)] = kind
+}
+
+func (f *suspectedFinder) look(s string) {
 	for _, at := range suspectedEnvMatches(s) {
 		// The value follows the name, its = and an optional quote.
-		add(s[at[5]:at[1]], SuspectedEnv)
+		f.add(s[at[5]:at[1]], SuspectedEnv)
 	}
 	for _, at := range suspectedAssignmentMatches(s) {
 		if value := s[at[2]:at[3]]; suspectedLettersAndDigits(value) {
-			add(value, SuspectedAssignment)
+			f.add(value, SuspectedAssignment)
 		}
 	}
 	for _, run := range suspectedEntropyRuns(s) {
-		if isLikelySecretRun(run) && !suspectedHoldsAny(run, assigned) {
-			add(run, SuspectedEntropy)
+		if isLikelySecretRun(run) {
+			f.runs = append(f.runs, run)
+		}
+	}
+}
+
+func (f *suspectedFinder) end() {
+	for _, run := range f.runs {
+		if !suspectedHoldsAny(run, f.assigned) {
+			f.add(run, SuspectedEntropy)
 		}
 	}
 }
@@ -160,33 +180,20 @@ func suspectedSpace(c byte) bool {
 var suspectedAssignmentAt = regexp.MustCompile(`^` + suspectedAssignmentRe.String())
 
 // suspectedAssignmentMatches returns what suspectedAssignmentRe finds in s,
-// as FindAllStringSubmatchIndex gives it. Every match begins with one of its
-// keys, so the expression is tried, held to begin there, only where a key
-// begins and \b holds, from left to right and past each match as the whole
-// search goes. The keys are found in the ASCII lower case of s; a text with
-// the two letters outside ASCII that (?i) also takes for s and k is searched
-// whole.
+// as FindAllStringSubmatchIndex gives it. Every match has one of its keys
+// before a : or =, so the expression is tried, held to begin there, only
+// where such a key begins and \b holds, from left to right and past each
+// match as the whole search goes. A text with the two letters outside ASCII
+// that (?i) also takes for s and k is searched whole.
 func suspectedAssignmentMatches(s string) [][]int {
-	if strings.Contains(s, "\u017f") || strings.Contains(s, "\u212a") {
+	if suspectedOddFold(s) {
 		return suspectedAssignmentRe.FindAllStringSubmatchIndex(s, -1)
 	}
-	lower := strings.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' {
-			return r + 'a' - 'A'
-		}
-		return r
-	}, s)
 	var starts []int
-	for _, key := range []string{"pass", "pwd", "secret", "token", "api", "access", "client", "auth", "private"} {
-		for at := 0; ; {
-			i := strings.Index(lower[at:], key)
-			if i < 0 {
-				break
-			}
-			starts = append(starts, at+i)
-			at += i + 1
-		}
-	}
+	suspectedSeparators(s, func(at int) bool {
+		starts = suspectedKeyStarts(s, at, starts)
+		return true
+	})
 	if len(starts) == 0 {
 		return nil
 	}
@@ -195,9 +202,6 @@ func suspectedAssignmentMatches(s string) [][]int {
 	end := 0
 	for index, start := range starts {
 		if start < end || index > 0 && start == starts[index-1] {
-			continue
-		}
-		if start > 0 && suspectedWord(s[start-1]) {
 			continue
 		}
 		at := suspectedAssignmentAt.FindStringSubmatchIndex(s[start:])
@@ -215,6 +219,82 @@ func suspectedAssignmentMatches(s string) [][]int {
 	return out
 }
 
+// suspectedOddFold reports whether s holds one of the two letters outside
+// ASCII that (?i) takes for s and k.
+func suspectedOddFold(s string) bool {
+	return strings.Contains(s, "\u017f") || strings.Contains(s, "\u212a")
+}
+
+// suspectedSeparators calls do with the place of every = and then every : in
+// s, until do answers false.
+func suspectedSeparators(s string, do func(at int) bool) {
+	for _, separator := range []byte{'=', ':'} {
+		for from := 0; ; {
+			at := strings.IndexByte(s[from:], separator)
+			if at < 0 {
+				break
+			}
+			if !do(from + at) {
+				return
+			}
+			from += at + 1
+		}
+	}
+}
+
+// suspectedAssignmentKeys are the keys of suspectedAssignmentRe in lower
+// case, without the separator some have before their last word (second).
+var suspectedAssignmentKeys = []struct{ first, second string }{
+	{"password", ""}, {"passwd", ""}, {"pwd", ""}, {"secret", ""}, {"token", ""},
+	{"api", "key"}, {"access", "key"}, {"client", "secret"}, {"auth", "token"}, {"private", "key"},
+}
+
+// suspectedKeyStarts adds to starts where the keys begin that the separator
+// at follows, with a quote and white space between them or not, and that no
+// word character comes before.
+func suspectedKeyStarts(s string, at int, starts []int) []int {
+	end := at
+	for end > 0 && suspectedSpace(s[end-1]) {
+		end--
+	}
+	if end > 0 && (s[end-1] == '"' || s[end-1] == '\'') {
+		end--
+	}
+	if end < 3 {
+		return starts
+	}
+	// Every key ends with one of these letters.
+	switch s[end-1] | 0x20 {
+	case 'd', 't', 'n', 'y':
+	default:
+		return starts
+	}
+	add := func(start int) {
+		if start == 0 || !suspectedWord(s[start-1]) {
+			starts = append(starts, start)
+		}
+	}
+	for _, key := range suspectedAssignmentKeys {
+		if key.second == "" {
+			if start := end - len(key.first); start >= 0 && suspectedHasFold(s[start:], key.first) {
+				add(start)
+			}
+			continue
+		}
+		second := end - len(key.second)
+		if second < 0 || !suspectedHasFold(s[second:], key.second) {
+			continue
+		}
+		if start := second - len(key.first); start >= 0 && suspectedHasFold(s[start:], key.first) {
+			add(start)
+		}
+		if start := second - 1 - len(key.first); start >= 0 && (s[second-1] == '_' || s[second-1] == '-') && suspectedHasFold(s[start:], key.first) {
+			add(start)
+		}
+	}
+	return starts
+}
+
 // suspectedWord is a word character as \b means it.
 func suspectedWord(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
@@ -224,21 +304,46 @@ func suspectedWord(c byte) bool {
 // stretch of 40 or more of its characters, all of them ASCII.
 func suspectedEntropyRuns(s string) []string {
 	var out []string
-	start := -1
-	for i := 0; i <= len(s); i++ {
-		if i < len(s) && suspectedRunByte(s[i]) {
-			if start < 0 {
-				start = i
-			}
-			continue
-		}
-		if start >= 0 && i-start >= 40 {
-			out = append(out, s[start:i])
-		}
-		start = -1
-	}
+	suspectedLongRuns(s, func(run string) bool {
+		out = append(out, run)
+		return true
+	})
 	return out
 }
+
+// suspectedLongRuns calls do with each longest stretch of 40 or more run
+// characters, until do answers false. Such a stretch holds one of every 40
+// characters in a row, so most of s is passed over.
+func suspectedLongRuns(s string, do func(run string) bool) {
+	const long = 40
+	for from := 0; from+long <= len(s); {
+		last := from + long - 1
+		at := last
+		for at >= from && suspectedRunByteAt[s[at]] {
+			at--
+		}
+		if at >= from {
+			// Not all of them are: the next stretch begins after that one.
+			from = at + 1
+			continue
+		}
+		end := last + 1
+		for end < len(s) && suspectedRunByteAt[s[end]] {
+			end++
+		}
+		if !do(s[from:end]) {
+			return
+		}
+		from = end + 1
+	}
+}
+
+var suspectedRunByteAt = func() (is [256]bool) {
+	for c := range is {
+		is[c] = suspectedRunByte(byte(c))
+	}
+	return is
+}()
 
 func suspectedRunByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '/' || c == '_' || c == '=' || c == '-'
@@ -286,11 +391,15 @@ type SuspectedHit struct {
 	From SuspectedSource
 }
 
-// suspectedSourceOf is the place an event's text is in: a person's message,
+// SuspectedSourceOf is the place an event's text is in: a person's message,
 // the agent's own text, the input of a tool that writes files, what a
 // command printed, what a tool that reads files returned, or what any other
-// tool took or gave. calls names the tool of each call seen so far.
-func suspectedSourceOf(ev domain.Event, calls map[string]string) SuspectedSource {
+// tool took or gave. calls names the tool of each call seen so far; the
+// call an event makes is added to it.
+func SuspectedSourceOf(ev domain.Event, calls map[string]string) SuspectedSource {
+	if ev.Kind == domain.EventToolCall && ev.CallID != "" {
+		calls[ev.CallID] = ev.ToolName
+	}
 	switch ev.Kind {
 	case domain.EventMessage:
 		switch ev.Role {
@@ -327,10 +436,7 @@ func suspectedSourceOf(ev domain.Event, calls map[string]string) SuspectedSource
 // that found it and the first place, in the order of SuspectedSources, it
 // was seen in.
 func SuspectedInDoc(cir domain.CIRDocument, repoRoot string) map[string]SuspectedHit {
-	var paths *domain.UploadPaths
-	if !LoadScrubOptions(repoRoot).KeepLocalPaths {
-		paths = UploadPathsFor(repoRoot)
-	}
+	looker := NewSuspectedLooker(repoRoot)
 	// Each event's place is known from the calls before it, so the events
 	// are first put in order with their places; what each holds is then
 	// looked at on its own, several at a time.
@@ -343,12 +449,10 @@ func SuspectedInDoc(cir domain.CIRDocument, repoRoot string) map[string]Suspecte
 	var walk func([]domain.Event)
 	walk = func(list []domain.Event) {
 		for _, ev := range list {
-			if ev.Kind == domain.EventToolCall && ev.CallID != "" {
-				calls[ev.CallID] = ev.ToolName
-			}
+			from := SuspectedSourceOf(ev, calls)
 			replacement := ev.Replacement
 			ev.Replacement = nil
-			events = append(events, placed{ev, suspectedSourceOf(ev, calls)})
+			events = append(events, placed{ev, from})
 			walk(replacement)
 		}
 	}
@@ -363,29 +467,12 @@ func SuspectedInDoc(cir domain.CIRDocument, repoRoot string) map[string]Suspecte
 			defer wg.Done()
 			hits := map[string]SuspectedHit{}
 			found := map[string]SuspectedKind{}
-			var from SuspectedSource
-			look := func(s string) string {
-				hide := paths != nil && !dataURI(s)
-				if hide {
-					s = paths.HideRoots(s)
-				}
-				if !suspectedMayFind(s) {
-					return s
-				}
-				if hide {
-					s = paths.HideHomes(s)
-				}
-				clear(found)
-				FindSuspected(maskString(s, ScrubStandard), found)
-				for value, kind := range found {
-					suspectedAddHit(hits, value, SuspectedHit{Kind: kind, From: from})
-				}
-				return s
-			}
-			m := masks{text: look, media: func(s string) string { return s }}
 			for index := worker; index < len(events); index += workers {
-				from = events[index].from
-				scrubEvents([]domain.Event{events[index].ev}, m)
+				clear(found)
+				looker.Event(events[index].ev, found)
+				for value, kind := range found {
+					AddSuspectedHit(hits, value, SuspectedHit{Kind: kind, From: events[index].from})
+				}
 			}
 			results[worker] = hits
 		}()
@@ -394,15 +481,161 @@ func SuspectedInDoc(cir domain.CIRDocument, repoRoot string) map[string]Suspecte
 	hits := results[0]
 	for _, more := range results[1:] {
 		for value, hit := range more {
-			suspectedAddHit(hits, value, hit)
+			AddSuspectedHit(hits, value, hit)
 		}
 	}
 	return hits
 }
 
-// suspectedAddHit keeps, of a string found again, the first kind and the
+// SuspectedLooker looks for suspected strings in text as a repository
+// uploads it. Several goroutines can use one.
+type SuspectedLooker struct {
+	paths *domain.UploadPaths
+	// piece is about how long the pieces of a text are, and cuts whether a
+	// text is cut into them: not where a hidden folder holds a line end.
+	piece int
+	cuts  bool
+}
+
+// NewSuspectedLooker reads what the repository at repoRoot hides.
+func NewSuspectedLooker(repoRoot string) *SuspectedLooker {
+	looker := &SuspectedLooker{piece: suspectedPiece, cuts: true}
+	if !LoadScrubOptions(repoRoot).KeepLocalPaths {
+		looker.paths = UploadPathsFor(repoRoot)
+		looker.cuts = !looker.paths.HoldLineEnd()
+	}
+	return looker
+}
+
+// Text adds to found the suspected strings in one text of an event, each
+// with the first kind that found it. It keeps nothing of s itself.
+func (l *SuspectedLooker) Text(s string, found map[string]SuspectedKind) {
+	finder := suspectedFinder{found: found}
+	hide := l.paths != nil && !dataURI(s)
+	// Hiding, masking and searching take longer than finding out that a
+	// piece of a text holds nothing to find, and most pieces do not.
+	l.pieces(s, func(piece string) {
+		if hide {
+			piece = l.paths.HideRoots(piece)
+		}
+		if !suspectedMayFind(piece) {
+			return
+		}
+		if hide {
+			piece = l.paths.HideHomes(piece)
+		}
+		if suspectedMayMask(piece) {
+			piece = maskString(piece, ScrubStandard)
+		}
+		finder.look(piece)
+	})
+	finder.end()
+}
+
+// suspectedMasked are, for the first character of each, the literal texts one
+// of which every match of a standard pattern holds (scrubStandardPatterns),
+// bearer in lower case.
+var suspectedMasked = [256][]string{
+	'-': {"-----BEGIN "}, 'A': {"AKIA"}, 'c': {"cxt_up_"}, 'g': {"github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"},
+	's': {"sk-"}, 'x': {"xoxb-", "xoxa-", "xoxp-", "xoxr-", "xoxs-"}, 'e': {"eyJ"}, 'b': {"bearer"}, 'B': {"bearer"}, ':': {"://"},
+}
+
+// suspectedMayMask reports whether maskString could change s at the standard
+// tier. A pattern this does not know makes it say so of every text.
+func suspectedMayMask(s string) bool {
+	if !suspectedMaskedKnown {
+		return true
+	}
+	for i := 0; i < len(s); i++ {
+		for _, held := range suspectedMasked[s[i]] {
+			if strings.HasPrefix(s[i:], held) || held == "bearer" && suspectedHasFold(s[i:], held) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// suspectedMaskedKnown says whether the standard patterns are the ones
+// suspectedMasked was written for.
+var suspectedMaskedKnown = func() bool {
+	known := []string{"«redacted:private-key»", "«redacted:aws-key»", "«redacted:cxthub-upload-token»", "«redacted:github-token»", "«redacted:github-token»",
+		"«redacted:api-key»", "«redacted:slack-token»", "«redacted:jwt»", "${1}«redacted:bearer»", "${1}«redacted:password»@"}
+	if len(known) != len(scrubStandardPatterns) {
+		return false
+	}
+	for index, pattern := range scrubStandardPatterns {
+		if pattern.repl != known[index] {
+			return false
+		}
+	}
+	return true
+}()
+
+// suspectedPiece is about how long the pieces of a text are.
+const suspectedPiece = 512
+
+// pieces calls do with the pieces of s, in order, cut so that each gives
+// alone what it gives in s. They are cut at line ends that no rule reaches
+// across: a checkout, a home and every expression but three hold no line
+// end, and take one before or after them for the edge of a text. The three
+// are a private key, whose text is not cut at all; the word bearer, which may
+// be followed by one; and an assignment, which may have one before or after
+// its : or =. A checkout that begins a line is taken out, and what follows it
+// then begins the line, so no text is cut before one either.
+func (l *SuspectedLooker) pieces(s string, do func(piece string)) {
+	size := l.piece
+	if len(s) <= size || !l.cuts || strings.Contains(s, "-----BEGIN ") {
+		do(s)
+		return
+	}
+	start := 0
+	for from := size; from < len(s); {
+		at := strings.IndexByte(s[from:], '\n')
+		if at < 0 {
+			break
+		}
+		at += from
+		if !l.cutAt(s, at) {
+			from = at + 1
+			continue
+		}
+		do(s[start:at])
+		start, from = at+1, at+1+size
+	}
+	do(s[start:])
+}
+
+// cutAt says whether s can be cut at the line end at.
+func (l *SuspectedLooker) cutAt(s string, at int) bool {
+	before, after := at, at+1
+	for before > 0 && suspectedSpace(s[before-1]) {
+		before--
+	}
+	for after < len(s) && suspectedSpace(s[after]) {
+		after++
+	}
+	if before > 0 && (s[before-1] == ':' || s[before-1] == '=') || after < len(s) && (s[after] == ':' || s[after] == '=') {
+		return false
+	}
+	if before >= len("bearer") && suspectedHasFold(s[before-len("bearer"):], "bearer") {
+		return false
+	}
+	return l.paths == nil || !l.paths.RootBegins(s[after:])
+}
+
+// Event adds to found the suspected strings in every text of an event the
+// scrub masks.
+func (l *SuspectedLooker) Event(ev domain.Event, found map[string]SuspectedKind) {
+	scrubEvents([]domain.Event{ev}, masks{
+		text:  func(s string) string { l.Text(s, found); return s },
+		media: func(s string) string { return s },
+	})
+}
+
+// AddSuspectedHit keeps, of a string found again, the first kind and the
 // first place, whatever order they were found in.
-func suspectedAddHit(hits map[string]SuspectedHit, value string, hit SuspectedHit) {
+func AddSuspectedHit(hits map[string]SuspectedHit, value string, hit SuspectedHit) {
 	kept, seen := hits[value]
 	if !seen {
 		hits[value] = hit
@@ -420,48 +653,56 @@ func suspectedAddHit(hits map[string]SuspectedHit, value string, hit SuspectedHi
 // suspectedMayFind reports whether FindSuspected could find anything in s
 // once its home folders are hidden and the standard patterns are masked
 // (UploadPaths.HideHomes, maskString). Both only take out text and write in
-// its place text that starts with ~, <, « or the separator before it, so
-// neither makes a name, a key or a longer run of run characters. FindSuspected
-// needs one of the names of scrubStrictPatterns[0], or one of the keys of
-// suspectedAssignmentRe, or a run of 40 or more run characters with an upper
-// case letter, a lower case letter and a digit (isLikelySecretRun); a text
-// with none of them is not searched. The names and keys are looked for
-// without case, which finds every name too; a text with the two letters
-// outside ASCII that (?i) also takes for s and k may hold a key and is
-// searched.
+// its place text that starts with ~, <, « or the separator before it, and
+// none of it takes out a word character and leaves the one after it. So
+// neither makes a name or a key before a separator, or a longer run of run
+// characters. FindSuspected needs a name of scrubStrictPatterns[0] right
+// before a =, or a key of suspectedAssignmentRe before a : or =, or a run of
+// 40 or more run characters with an upper case letter, a lower case letter
+// and a digit (isLikelySecretRun); a text with none of them is not searched.
+// A text with the two letters outside ASCII that (?i) also takes for s and k
+// may hold a key and is searched.
 func suspectedMayFind(s string) bool {
-	if strings.Contains(s, "\u017f") || strings.Contains(s, "\u212a") {
-		return true
-	}
-	run, upper, lower, digit := 0, false, false, false
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if suspectedRunByte(c) {
-			run++
+	may := false
+	suspectedLongRuns(s, func(run string) bool {
+		upper, lower, digit := false, false, false
+		for i := 0; i < len(run); i++ {
+			c := run[i]
 			upper = upper || c >= 'A' && c <= 'Z'
 			lower = lower || c >= 'a' && c <= 'z'
 			digit = digit || c >= '0' && c <= '9'
-			if run >= 40 && upper && lower && digit {
-				return true
-			}
-		} else {
-			run, upper, lower, digit = 0, false, false, false
 		}
-		switch c | 0x20 {
-		case 'p', 's', 't', 'a', 'c':
-			for _, key := range suspectedKeys {
-				if suspectedHasFold(s[i:], key) {
-					return true
-				}
-			}
+		may = upper && lower && digit
+		return !may
+	})
+	if may {
+		return true
+	}
+	var held [4]int
+	suspectedSeparators(s, func(at int) bool {
+		may = s[at] == '=' && suspectedEnvNameBefore(s, at) || len(suspectedKeyStarts(s, at, held[:0])) > 0
+		return !may
+	})
+	return may || suspectedOddFold(s)
+}
+
+// suspectedEnvNameBefore reports whether a name of scrubStrictPatterns[0]
+// ends at at.
+func suspectedEnvNameBefore(s string, at int) bool {
+	start := at
+	for start > 0 && (s[start-1] >= 'A' && s[start-1] <= 'Z' || s[start-1] >= '0' && s[start-1] <= '9' || s[start-1] == '_') {
+		start--
+	}
+	if at-start < 5 {
+		return false
+	}
+	for _, name := range suspectedEnvNames {
+		if strings.Contains(s[start:at], name) {
+			return true
 		}
 	}
 	return false
 }
-
-// suspectedKeys are the beginnings of the names of scrubStrictPatterns[0]
-// and of the keys of suspectedAssignmentRe, in lower case.
-var suspectedKeys = []string{"pass", "pwd", "secret", "token", "api", "access", "client", "auth", "private", "credential"}
 
 // suspectedHasFold reports whether s begins with key, a lower case ASCII
 // word, in any case.

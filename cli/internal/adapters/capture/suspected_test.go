@@ -224,6 +224,61 @@ func suspectedReference(doc domain.CIRDocument, repoRoot string) map[string]Susp
 // The count's shortcuts (suspectedMayFind, the hiding of paths in two
 // steps, the finders) find what the plain search finds, in texts with the
 // repository's folders, home folders, names, keys and runs.
+// What every match of a standard pattern holds is written down for the
+// patterns there are: a changed or added one is to be looked at there.
+func TestSuspectedMayMaskKnowsThePatterns(t *testing.T) {
+	want := []string{`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----`, `\bAKIA[0-9A-Z]{16}\b`, `\bcxt_up_[0-9a-f]{64}\b`,
+		`\bgithub_pat_[A-Za-z0-9_]{22,}\b`, `\bgh[pousr]_[A-Za-z0-9]{36,}\b`, `\bsk-[A-Za-z0-9_-]{20,}\b`, `\bxox[baprs]-[A-Za-z0-9-]{10,}\b`,
+		`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`, `(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{16,}`, "\\b([a-z][a-z0-9+.-]*://[^/\\s:@\"'`]+:)[^@/\\s\"'`]+@"}
+	var got []string
+	for _, pattern := range scrubStandardPatterns {
+		got = append(got, pattern.re.String())
+	}
+	if !reflect.DeepEqual(got, want) || !suspectedMaskedKnown {
+		t.Fatalf("the standard patterns changed; write what they hold into suspectedMasked:\n%q", got)
+	}
+}
+
+// Cutting a text into pieces changes nothing of what is found in it.
+func TestSuspectedPiecesGiveWhatTheWholeTextGives(t *testing.T) {
+	long, mixed := suspectedTestValue("long", 30), suspectedTestValue("mixed", 44)
+	pieces := []string{"\n", "\n", "\n", "\n", " ", "\r\n", "\t", "=", ":", "\"", "'", "/Users/dev/my.repo", "/Users/dev/my.repo/", "/Users/dev/my.repo/.claude/worktrees/x/", "/tmp/wt-2/", "/Users/dev/",
+		"~/my.repo/", "/Users/other/x", "/home/someone", "C:\\Users\\dev", "/x-Users-dev-my-repo", "TOKEN=", "API_KEY=", "password", "password:", "token", "Bearer", "bearer ", "api_key", "pwd =", "\u017fecret:", "\u212aey",
+		"-----BEGIN " + "PRIVATE KEY-----", "-----END " + "PRIVATE KEY-----", "https://app:" + suspectedTestValue("pw", 12) + "@", "sk" + "-" + suspectedTestValue("sk", 24), suspectedTestValue("bearer", 20),
+		long, mixed, long[:20], mixed[:25], strings.Repeat("ab12", 11), "«", "x", "gh" + "o_" + suspectedTestValue("gh", 36), "AK" + "IA" + "ABCDEFGH01234567", "xo" + "xb-" + suspectedTestValue("xo", 12), "cxt" + "_up_" + strings.Repeat("0a", 32),
+		"ey" + "J" + suspectedTestValue("a", 9) + "." + suspectedTestValue("b", 9) + "." + suspectedTestValue("c", 9), "github" + "_pat_" + suspectedTestValue("pat", 24)}
+	seed := sha256.Sum256([]byte("pieces"))
+	next := func(n int) int {
+		seed = sha256.Sum256(seed[:])
+		return (int(seed[0])<<8 | int(seed[1])) % n
+	}
+	paths := domain.NewUploadPaths([]string{"/Users/dev/my.repo", "/tmp/wt-2"}, "/Users/dev")
+	cut, held := 0, 0
+	for range 20000 {
+		var b strings.Builder
+		for range 1 + next(16) {
+			b.WriteString(pieces[next(len(pieces))])
+		}
+		text := b.String()
+		want := map[string]SuspectedKind{}
+		FindSuspected(maskString(hidePaths(paths, text), ScrubStandard), want)
+		for _, size := range []int{0, 7, 40} {
+			looker := &SuspectedLooker{paths: paths, piece: size, cuts: true}
+			looker.pieces(text, func(string) { cut++ })
+			cut--
+			got := map[string]SuspectedKind{}
+			looker.Text(text, got)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("%q in pieces of %d: %v, want %v", text, size, got, want)
+			}
+		}
+		held += len(want)
+	}
+	if cut < 5000 || held < 5000 {
+		t.Fatalf("%d cuts, %d strings", cut, held)
+	}
+}
+
 func TestSuspectedInDocFindsWhatThePlainSearchFinds(t *testing.T) {
 	paths, options := LoadLocalPaths, LoadScrubOptions
 	t.Cleanup(func() { LoadLocalPaths, LoadScrubOptions = paths, options })
@@ -234,13 +289,14 @@ func TestSuspectedInDocFindsWhatThePlainSearchFinds(t *testing.T) {
 		"/Users/other/x", "/home/someone/y", "C:\\Users\\dev\\z", "-Users-dev-my-repo", "~/", "=", "+", "/", "-", "_", ".", " ", "\n", "\"",
 		"TOKEN=", "API_KEY=", "password: ", "token", "Secret", "ſecret", "«redacted:x»", "gh" + "p_" + suspectedTestValue("gh", 36),
 		"https://app:" + suspectedTestValue("pw", 12) + "@host/x", "Bearer " + suspectedTestValue("bearer", 20),
+		":", "'", "\t", "client", "-secret:", "access_key", "x", "api", "key", "\u212aey", "MY_SECRET", "PASSWORD9", "pwd = ", "\"token\" : \"", "AUTH-TOKEN=", "word9word1", "-----BEGIN " + "PRIVATE KEY-----", "-----END " + "PRIVATE KEY-----", "/root/", "«",
 		long, mixed, long[:20], mixed[:25], "abcdefghij", "ABCDEFGHIJ", "0123456789", strings.Repeat("ab12", 11)}
 	seed := sha256.Sum256([]byte("in doc"))
 	next := func(n int) int {
 		seed = sha256.Sum256(seed[:])
 		return (int(seed[0])<<8 | int(seed[1])) % n
 	}
-	for round := 0; round < 3000; round++ {
+	for round := 0; round < 6000; round++ {
 		var texts []string
 		for range 1 + next(4) {
 			var b strings.Builder

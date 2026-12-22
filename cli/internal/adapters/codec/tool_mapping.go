@@ -23,6 +23,10 @@ const (
 	toolUpdatePlan = "update_plan"
 )
 
+// CanonicalToolName is the canonical name an event of a call to the named
+// provider tool carries.
+func CanonicalToolName(providerName string) string { return canonicalToolName(providerName) }
+
 // canonicalToolName converts the provider original tool name to the CIR canonical tool name (provider compatibility rules = source of truth).
 //
 //	claude Bash→shell, Edit/MultiEdit/Write/NotebookEdit→apply_patch, Read→read_file, Glob/LS→list_dir,

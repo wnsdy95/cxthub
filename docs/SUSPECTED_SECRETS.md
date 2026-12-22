@@ -87,33 +87,38 @@ give none or a few. One session is not enough to say so; see
 
 ### Time budget
 
-**Decided:** `cxt secrets suspected --count` in the busiest repository on a
-computer finishes within 3 seconds, and every step of this design that runs at
-a hook or at upload stays within the same budget.
+**Decided:** `cxt secrets suspected --count` finishes within 1 second in every
+repository, and every step of this design that runs at a hook or at upload
+stays within the same budget. The target was 3 seconds first.
 
 Most of the first count's 30 to 40 seconds went to finding a repository's
 sessions: every Claude Code session file on the computer was decoded, whatever
 folder it worked in. The count now decodes only the files whose working
 folders (their `"cwd"` fields, found by a scan of the bytes) are in the
-repository, and reads the sessions several at a time. The search runs its
-expressions only where they can match, and skips a text that holds no secret
-name, no key and no long mixed run.
+repository, and stops the scan of a file at the first folder that is.
 
-On the same computer that left two of the four repositories over the budget, at
-8.8 and 4.7 seconds. What was left went to three things, each changed since:
+A file of the repository is read once. Each line is parsed in one pass, several
+lines at a time, and looked through for suspected strings while it is there;
+the sessions are then cut, and what was found in the records that count is put
+together. A line of an unusual shape is left to the full decoder, so the result
+is the same. The search runs its expressions only on the pieces of a text that
+hold a secret name, a key or a long mixed run. `git grep` looks only for the
+strings the filters before it leave and a single pass over the tracked files
+has seen. Git's reads run at the same time, and so do those of the Codex
+history.
 
-- one large session file was decoded on one processor, twice. Its lines are now
-  decoded several at a time, and what the first read learns of each line is
-  kept in memory for the second;
-- `git grep` looked for every string found. It now looks only for those that
-  are left by the filters before it and that a search of the tracked files, one
-  pass for all strings, has seen;
-- the Codex history is read in several ranges of rows at the same time.
+On synthetic data on 4 cores with a warm disk cache, with the same counts:
 
-The count keeps no index and no cache on disk. On synthetic data on 4 cores,
-28 sessions with 84 sub-agents took 18.5 s before these changes and 10.4 s
-after, and four sessions of 520 MB together 30 s and 14 to 16 s, with the same
-counts.
+| | First fast version | Now |
+|---|---:|---:|
+| 28 sessions and 84 sub-agents | 18.5 s | 2.5 s |
+| four sessions of 520 MB together | 30.2 s | 2.7 s |
+
+The first fast version took 7.3 and 4.7 seconds in the two largest of the
+measured repositories. Whether they are now within 1 second is not measured
+yet. The count keeps no index and no cache on disk, so what is left grows with
+the session files on the computer: about 0.6 s of the 2.5 and 2.7 s above is
+reading 4.4 GB of them and the Codex history to find the repository's own.
 
 The plan for phase 1 is that the step at upload looks only at the
 sessions being uploaded, which the collector has read already, so that it does

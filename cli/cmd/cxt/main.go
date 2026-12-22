@@ -229,6 +229,9 @@ func run(args []string) error {
 			timings = delivcli.NewSuspectedTimings()
 			timed = timings.Add
 		}
+		// The count is a short run that reads much and keeps little, so
+		// memory is collected less often than usual.
+		debug.SetGCPercent(400)
 		counter, err := newSuspectedCounter(timed)
 		if err != nil {
 			return err
