@@ -177,7 +177,25 @@ type object struct {
 
 func newObject() *object { return &object{vals: map[string]json.RawMessage{}} }
 
+// errEndsEarly is what is said of a file that was cut off. Go names it in
+// several ways, which differ from one version to the next.
+var errEndsEarly = errors.New("the file ends too early")
+
+func endsEarly(err error) bool {
+	var syntax *json.SyntaxError
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.As(err, &syntax) && syntax.Error() == "unexpected end of JSON input"
+}
+
 func parseObject(data []byte) (*object, error) {
+	out, err := readObject(data)
+	if endsEarly(err) {
+		return nil, errEndsEarly
+	}
+	return out, err
+}
+
+func readObject(data []byte) (*object, error) {
 	out := newObject()
 	if len(bytes.TrimSpace(data)) == 0 {
 		return out, nil
