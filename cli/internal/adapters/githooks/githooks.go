@@ -48,15 +48,24 @@ var earlierHookNames = []string{"reference-transaction"}
 
 // hooksDir returns the git hooks directory of repoRoot (worktree/custom hooksPath handling).
 func hooksDir(repoRoot string) (string, error) {
-	out, err := exec.Command("git", "-C", repoRoot, "rev-parse", "--git-path", "hooks").Output()
+	dir, err := gitPath(repoRoot, "hooks")
 	if err != nil {
 		return "", fmt.Errorf("not a git repo (%s): initialize git first to install hooks", repoRoot)
 	}
-	dir := strings.TrimSpace(string(out))
-	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(repoRoot, dir)
-	}
 	return dir, nil
+}
+
+// gitPath returns where Git keeps name for the repository at repoRoot.
+func gitPath(repoRoot, name string) (string, error) {
+	out, err := exec.Command("git", "-C", repoRoot, "rev-parse", "--git-path", name).Output()
+	if err != nil {
+		return "", err
+	}
+	path := strings.TrimSpace(string(out))
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(repoRoot, path)
+	}
+	return path, nil
 }
 
 func shellQuote(value string) string {
@@ -339,13 +348,9 @@ func EnsureGitignore(repoRoot string) ([]string, error) {
 // EnsureExcluded registers .cxt/ in .git/info/exclude as well (.gitignore local augmentation —
 // even if user deletes from .gitignore, this remains). Idempotent.
 func EnsureExcluded(repoRoot string) error {
-	out, err := exec.Command("git", "-C", repoRoot, "rev-parse", "--git-path", "info/exclude").Output()
+	path, err := gitPath(repoRoot, "info/exclude")
 	if err != nil {
 		return err
-	}
-	path := strings.TrimSpace(string(out))
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(repoRoot, path)
 	}
 	b, _ := providerfs.ReadRegularFile(path)
 	if strings.Contains(string(b), ".cxt/") && strings.Contains(string(b), ".cxtsecrets") {
