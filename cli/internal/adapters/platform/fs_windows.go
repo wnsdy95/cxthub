@@ -44,13 +44,13 @@ func renameNoReplace(oldpath, newpath string) error {
 	})
 }
 
-// retryWhileHeld runs move until it succeeds, fails otherwise than on a held
+// retryWhileHeld runs try until it succeeds, fails otherwise than on a held
 // file, or renameRetryFor has passed.
-func retryWhileHeld(move func() error) error {
+func retryWhileHeld(try func() error) error {
 	deadline := time.Now().Add(renameRetryFor)
 	pause := time.Millisecond
 	for {
-		err := move()
+		err := try()
 		if err == nil || !heldForAMoment(err) || time.Now().Add(pause).After(deadline) {
 			return err
 		}

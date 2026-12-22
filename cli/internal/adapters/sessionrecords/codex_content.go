@@ -29,6 +29,9 @@ type CodexContent struct {
 	// withoutPatternScrub leaves the pattern scrub out
 	// (WithoutPatternScrub).
 	withoutPatternScrub bool
+	// others read back the suspected strings of other tools' sessions
+	// (LearningFrom).
+	others []suspectedPlaceReader
 }
 
 // NewCodexContent reads the databases under the Codex home directory.
@@ -96,7 +99,11 @@ func (c *CodexContent) ReadSessionParts(ctx context.Context, repoRoot string, re
 	// The pattern scrub of each part runs beside the conversion of the parts
 	// after it; the parts are returned once every one is scrubbed.
 	parts := make([]domain.SessionPartRead, len(cut))
-	scrubber := newPartScrubber(parts, repoRoot, scrubWorkers(c.scrubWorkers, len(cut)), c.withoutPatternScrub)
+	step, err := openSuspectedStep(ctx, repoRoot, records, c.withoutPatternScrub, append([]suspectedPlaceReader{c}, c.others...), len(cut))
+	if err != nil {
+		return domain.SessionPartsRead{}, err
+	}
+	scrubber := newPartScrubber(parts, repoRoot, scrubWorkers(c.scrubWorkers, len(cut)), c.withoutPatternScrub).withSuspected(step)
 	defer func() {
 		if scrubber != nil {
 			scrubber.wait()
@@ -142,6 +149,26 @@ func (c *CodexContent) ReadSessionParts(ctx context.Context, repoRoot string, re
 	done := scrubber
 	scrubber = nil
 	done.wait()
+	if step != nil {
+		out.Suspected, out.Again, err = step.finish(ctx, parts, func(part, event int) domain.SuspectedPlace {
+			first := 0
+			for _, held := range cut[:part] {
+				first += held
+			}
+			for index, count := range parts[part].Counts {
+				if event < count {
+					return domain.SuspectedPlace{Record: ids[first+index]}
+				}
+				event -= count
+			}
+			return domain.SuspectedPlace{}
+		}, from, func(forms [][]byte) (bool, error) {
+			return codexHoldsBefore(items, ids, forms), nil
+		})
+		if err != nil || out.Again {
+			return domain.SessionPartsRead{Again: out.Again}, err
+		}
+	}
 	out.Parts = parts
 	return out, nil
 }

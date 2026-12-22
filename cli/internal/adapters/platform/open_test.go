@@ -4,8 +4,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // symlinkOrSkip makes a symbolic link, or skips the test where this user may
@@ -128,6 +130,49 @@ func TestOpenSharedLetsOthersRenameAndRemove(t *testing.T) {
 	}
 	if _, err := OpenShared(""); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("no name: %v", err)
+	}
+}
+
+// ReadFile reads a file that is replaced again and again meanwhile: whole, one
+// content or the other, and never refused.
+func TestReadFileWhileTheFileIsReplaced(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	bodies := []string{strings.Repeat("a", 5000), strings.Repeat("b", 9000)}
+	if err := os.WriteFile(path, []byte(bodies[0]), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	replaced := make(chan error, 1)
+	go func() {
+		for n := range 200 {
+			next := filepath.Join(dir, "next")
+			if err := os.WriteFile(next, []byte(bodies[n%2]), 0o600); err != nil {
+				replaced <- err
+				return
+			}
+			if err := Rename(next, path); err != nil {
+				replaced <- err
+				return
+			}
+		}
+		replaced <- nil
+	}()
+	for reads := 0; ; reads++ {
+		raw, err := ReadFile(path)
+		if err != nil || string(raw) != bodies[0] && string(raw) != bodies[1] {
+			t.Fatalf("read %d: %d bytes, %v", reads, len(raw), err)
+		}
+		select {
+		case err := <-replaced:
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ReadFile(filepath.Join(dir, "missing")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("a missing file: %v", err)
+			}
+			return
+		case <-time.After(time.Millisecond): // the file is not held all the time
+		}
 	}
 }
 

@@ -1,0 +1,181 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/wnsdy95/cxthub-cli/internal/domain"
+)
+
+type suspectedQuestionsFake struct {
+	asked   []domain.SuspectedAsked
+	answers []string
+}
+
+func (f *suspectedQuestionsFake) Suspected(_ context.Context, _, code string) (domain.SuspectedAskedList, error) {
+	list := domain.SuspectedAskedList{Asked: f.asked, Questions: len(f.asked)}
+	for _, asked := range f.asked {
+		list.Strings += len(asked.Strings)
+	}
+	return list, nil
+}
+
+func (f *suspectedQuestionsFake) Reveal(context.Context, string, string) (domain.SuspectedAsked, map[int]string, error) {
+	return f.asked[0], map[int]string{1: "in-full-one", 2: "in-full-two"}, nil
+}
+
+func (f *suspectedQuestionsFake) Answer(_ context.Context, _, code string, number int, answer domain.SuspectedAnswer) (int, error) {
+	f.answers = append(f.answers, fmt.Sprintf("%s.%d=%s", code, number, answer))
+	return 1, nil
+}
+
+func suspectedAskedForTest() []domain.SuspectedAsked {
+	return []domain.SuspectedAsked{
+		{Code: "S-AAAA", Session: domain.SessionUploadKey{Provider: "claude", SessionID: "one"}, Turn: 12, At: "2031-01-02T14:32:09Z", Prompt: "check the deploy settings", Source: "output of `cat .env`",
+			Opens: domain.SuspectedMayOpen, Commit: "a1b2c3d4e5f6",
+			Strings: []domain.SuspectedAskedString{{Number: 1, Kind: "env_assignment", Length: 14, Shown: "●●●", Line: 2, Context: "DB_PASSWORD=●●●"},
+				{Number: 2, Kind: "entropy_run", Length: 64, Shown: "Hq3m…0dLs", Line: 5, Context: "blob Hq3m…0dLs", Others: 2}}},
+		{Code: "S-BBBB", Session: domain.SessionUploadKey{Provider: "claude", SessionID: "two"}, Gone: true, Strings: []domain.SuspectedAskedString{{Number: 1, Kind: "entropy_run", Length: 40, Shown: "●●●"}}},
+	}
+}
+
+func TestSuspectedQuestionsAreAnsweredAtATerminal(t *testing.T) {
+	for name, c := range map[string]struct {
+		typed    string
+		want     []string
+		released int
+	}{
+		"later":                       {"\n\n", nil, 0},
+		"mask all, then not a secret": {"m\nn\n", []string{"S-AAAA.0=mask", "S-BBBB.1=not_secret"}, 1},
+		"one by one":                  {"O\nn\nm\n\n", []string{"S-AAAA.1=not_secret", "S-AAAA.2=mask"}, 1},
+		"another word asks again":     {"n\nyes\nm\n\n", []string{"S-AAAA.0=mask"}, 0},
+		"nobody there any more":       {"m", nil, 0},
+	} {
+		fake, out := &suspectedQuestionsFake{asked: suspectedAskedForTest()}, &bytes.Buffer{}
+		released, err := askSuspected(context.Background(), fake, "/work", suspectedTerminal{in: strings.NewReader(c.typed), out: out, person: true, answers: true})
+		if err != nil || released != c.released || !reflect.DeepEqual(fake.answers, c.want) {
+			t.Errorf("%s: %d released, %v, answers %v, want %v\n%s", name, released, err, fake.answers, c.want, out)
+		}
+	}
+}
+
+// Without a person the list is printed and what stands on standard input is
+// no answer.
+func TestSuspectedQuestionsTakeNoAnswerWithoutAPerson(t *testing.T) {
+	fake, out := &suspectedQuestionsFake{asked: suspectedAskedForTest()}, &bytes.Buffer{}
+	terminal := suspectedTerminal{in: strings.NewReader("o\nn\nn\nn\n"), out: out}
+	if _, err := askSuspected(context.Background(), fake, "/work", terminal); err != nil || fake.answers != nil {
+		t.Fatalf("answers %v, %v", fake.answers, err)
+	}
+	for _, want := range []string{"2 suspected secrets from one source (S-AAAA)", `Turn 12 · `, `"check the deploy settings"`, "Source: output of `cat .env`",
+		"  S-AAAA.1  line 2  DB_PASSWORD=●●● (assignment, 14 characters)", "(random-looking, 64 characters; also in 2 other sessions)", "in commit a1b2c3d, may open once pushed",
+		"All 2 are masked", "1 suspected secret (S-BBBB)", "no longer on this computer", "3 suspected strings wait", "a coding agent must not answer"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	if _, err := showSuspected(context.Background(), fake, "/work", "s-aaaa", true, terminal); err == nil || strings.Contains(out.String(), "in-full") {
+		t.Fatalf("a string was shown in full without a person: %v", err)
+	}
+	terminal.person = true
+	if _, err := showSuspected(context.Background(), fake, "/work", "s-aaaa.2", true, terminal); err != nil || strings.Contains(out.String(), "in-full-one") || !strings.Contains(out.String(), "S-AAAA.2  in-full-two") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestOneShownSuspectedQuestionIsAnsweredToo(t *testing.T) {
+	fake := &suspectedQuestionsFake{asked: suspectedAskedForTest()[1:]}
+	terminal := suspectedTerminal{in: strings.NewReader("n\n"), out: &bytes.Buffer{}, person: true, answers: true}
+	if released, err := showSuspected(context.Background(), fake, "/work", "S-BBBB", false, terminal); err != nil || released != 1 || !reflect.DeepEqual(fake.answers, []string{"S-BBBB.1=not_secret"}) {
+		t.Fatalf("%d released, %v, %v", released, err, fake.answers)
+	}
+}
+
+func TestACodingAgentIsNoPerson(t *testing.T) {
+	for _, name := range []string{"CLAUDECODE", "CODEX_THREAD_ID", "CODEX_SANDBOX"} {
+		if !startedByAgent(func(asked string) string { return map[string]string{name: "1"}[asked] }) {
+			t.Errorf("%s is not taken for an agent's", name)
+		}
+	}
+	if startedByAgent(func(string) string { return "" }) {
+		t.Error("a plain shell is taken for an agent's")
+	}
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Close()
+	defer write.Close()
+	if terminal := terminalOf(read, write); terminal.person || terminal.answers {
+		t.Error("a pipe is taken for a terminal")
+	}
+}
+
+func TestSecretsSuspectedIsTurnedOffByAPersonOnly(t *testing.T) {
+	value, held, lost := "", 0, false
+	inUse, inUseErr := true, error(nil)
+	c := &Container{SuspectedSetting: &SuspectedSetting{
+		Get:   func(string) string { return value },
+		On:    func(context.Context, string) error { value = "ask"; return nil },
+		Off:   func(context.Context, string) (int, bool, error) { value = ""; return held, lost, nil },
+		InUse: func(string) (bool, error) { return inUse, inUseErr },
+	}}
+	out := &bytes.Buffer{}
+	set := func(to string, person bool) error {
+		out.Reset()
+		return configSecretsSuspected(context.Background(), c, "/work", to, true, suspectedTerminal{out: out, person: person})
+	}
+	if err := set("ask", false); err != nil || value != "ask" || !strings.Contains(out.String(), "secrets.suspected = ask") {
+		t.Fatalf("%v %q\n%s", err, value, out)
+	}
+	if err := set("off", false); err == nil || value != "ask" {
+		t.Fatalf("an agent turned it off: %v %q", err, value)
+	}
+	held = 3
+	if err := set("off", true); err != nil || value != "" || !strings.Contains(out.String(), "stay masked as suspected secrets: 3.") {
+		t.Fatalf("%v %q\n%s", err, value, out)
+	}
+	lost = true
+	if err := set("default", true); err != nil || !strings.Contains(out.String(), "goes on being masked") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if err := set("yes", true); err == nil {
+		t.Fatal("another value was taken")
+	}
+	// The tests run without a terminal, as an agent does.
+	if err := scrubOffNeedsAPerson(c, "/work", "off"); err == nil {
+		t.Error("the scrub is turned off without a person")
+	}
+	if err := scrubOffNeedsAPerson(c, "/work", "strict"); err != nil {
+		t.Error(err)
+	}
+	inUse = false
+	if err := scrubOffNeedsAPerson(c, "/work", "off"); err != nil {
+		t.Error(err)
+	}
+	inUseErr = errors.New("unreadable")
+	if err := scrubOffNeedsAPerson(c, "/work", "off"); err == nil {
+		t.Error("an unreadable state lets the scrub be turned off")
+	}
+}
+
+func TestSuspectedTurnsOfTodayGiveTheHourOnly(t *testing.T) {
+	asked := suspectedAskedForTest()[0]
+	out := &bytes.Buffer{}
+	writeSuspectedAsked(out, asked, time.UTC, time.Date(2031, 1, 2, 20, 0, 0, 0, time.UTC))
+	if !strings.Contains(out.String(), "Turn 12 · 14:32 · ") {
+		t.Error(out)
+	}
+	out.Reset()
+	writeSuspectedAsked(out, asked, time.UTC, time.Date(2031, 1, 5, 20, 0, 0, 0, time.UTC))
+	if !strings.Contains(out.String(), "Turn 12 · 2031-01-02 14:32 · ") {
+		t.Error(out)
+	}
+}

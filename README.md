@@ -320,7 +320,9 @@ the clone. `cxt setup` does not create that file: create it yourself, or run
 `cxt init` once in that folder, which, when the file does not exist yet, fills
 it with the values of 4 or more characters from the folder's `.env`. The CLI
 masks those values, and then applies the pattern scrub of the configured tier,
-before a conversation is uploaded. Save the file as UTF-8 (a byte order mark
+before a conversation is uploaded. With `cxt config secrets.suspected ask` it
+also masks text that only looks like a secret, until you say in a terminal what
+it is (`cxt secrets suspected`). Save the file as UTF-8 (a byte order mark
 is fine) or as UTF-16 with a byte order mark, which Windows PowerShell 5.1
 writes with `>`. When the file exists but cannot be read, because another
 program holds it, it is a link or a folder, or it is in another encoding such

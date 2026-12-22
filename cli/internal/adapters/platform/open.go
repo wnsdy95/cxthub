@@ -18,6 +18,12 @@ func OpenNoFollow(name string, flag int, perm os.FileMode) (*os.File, error) {
 // renames a file this one reads, would fail meanwhile.
 func OpenShared(name string) (*os.File, error) { return openShared(name) }
 
+// ReadFile reads the whole file name, as os.ReadFile does, while others may
+// replace it with Rename. On Windows it opens the file as OpenShared does, and
+// tries again, for as long as Rename does, while the system refuses it because
+// the file is being replaced. A file that is not there fails at once.
+func ReadFile(name string) ([]byte, error) { return readFile(name) }
+
 // OpenSharedNoFollow is OpenShared that refuses what OpenNoFollow refuses:
 // a symbolic link at the last component of name, and on Windows any other
 // reparse point that is not a plain file.

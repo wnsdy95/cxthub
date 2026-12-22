@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 )
 
@@ -135,6 +136,39 @@ func TestReplacingAFileOpenShared(t *testing.T) {
 	}
 	defer f.Close()
 	t.Logf("os.Rename onto a file OpenShared holds: %v", os.Rename(next, path))
+}
+
+// ReadFile reads a file that is open with DELETE access, as MoveFileEx has the
+// file it puts at a name, and does not wait for one that is not there. That
+// os.ReadFile is refused meanwhile is recorded, not required.
+func TestReadFileOfAFileBeingRenamed(t *testing.T) {
+	const accessDelete = 0x10000 // DELETE
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte("state"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	name, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := syscall.CreateFile(name, accessDelete|syscall.SYNCHRONIZE, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
+		nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.CloseHandle(held)
+	_, err = os.ReadFile(path)
+	t.Logf("os.ReadFile of a file open with DELETE access: %v", err)
+	if raw, err := ReadFile(path); err != nil || string(raw) != "state" {
+		t.Fatalf("%q, %v", raw, err)
+	}
+	start := time.Now()
+	if _, err := ReadFile(path + ".missing"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a missing file: %v", err)
+	}
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Errorf("a file that is not there took %v", took)
+	}
 }
 
 // OpenSharedNoFollow refuses a junction, a link to a folder, with ELOOP, as

@@ -41,6 +41,8 @@ type SuspectedFilters struct {
 	Shapes      []string
 	PathLike    func(value string) bool
 	Placeholder func(value string) bool
+	// Wordy says a string of a kind is a name made of words.
+	Wordy func(kind, value string) bool
 	// Tracked answers which values occur in a file the repository tracks.
 	Tracked func(ctx context.Context, root string, values []string) (map[string]bool, error)
 	// Registered answers which values .cxtsecrets lists.
@@ -121,7 +123,7 @@ func (s *SuspectedCountService) CountSuspected(ctx context.Context, cwd string) 
 	// the others, tally asks neither.
 	left := make([]string, 0, len(values))
 	for _, value := range values {
-		if s.dropped(value) == "" {
+		if s.dropped(found[value].hit.Kind, value) == "" {
 			left = append(left, value)
 		}
 	}
@@ -267,16 +269,19 @@ func suspectedBucketOf(buckets map[string]*suspectedBucket, name string) *suspec
 const (
 	suspectedPathLike = "path-like"
 	suspectedStandIn  = "stand-in"
+	suspectedWords    = "words"
 )
 
-// dropped names the filter that leaves a string out by its text alone, or
-// nothing.
-func (s *SuspectedCountService) dropped(value string) string {
+// dropped names the filter that leaves a string out by its kind and text
+// alone, or nothing.
+func (s *SuspectedCountService) dropped(kind, value string) string {
 	switch {
 	case s.filters.PathLike != nil && s.filters.PathLike(value):
 		return suspectedPathLike
 	case s.filters.Placeholder != nil && s.filters.Placeholder(value):
 		return suspectedStandIn
+	case s.filters.Wordy != nil && s.filters.Wordy(kind, value):
+		return suspectedWords
 	}
 	return ""
 }
@@ -301,7 +306,7 @@ func (s *SuspectedCountService) tally(out *domain.SuspectedCount, values []strin
 				each.sessions[session] = true
 			}
 		}
-		dropped := s.dropped(value)
+		dropped := s.dropped(seen.hit.Kind, value)
 		if dropped == suspectedPathLike {
 			continue
 		}
@@ -312,6 +317,11 @@ func (s *SuspectedCountService) tally(out *domain.SuspectedCount, values []strin
 		}
 		t.count.AfterPlaceholder++
 		total.count.AfterPlaceholder++
+		if dropped == suspectedWords {
+			continue
+		}
+		t.count.AfterWords++
+		total.count.AfterWords++
 		if tracked[value] {
 			continue
 		}

@@ -298,7 +298,7 @@ func (c *ClaudeContent) lookConvertedRun(ctx context.Context, repoRoot, session 
 	for at, index := range mine {
 		named[at] = ids[index]
 	}
-	doc, counts, err := convertClaudePart(ctx, repoRoot, session, named, raw, decoder, domain.Envelope{}, 0)
+	doc, counts, _, err := convertClaudePart(ctx, repoRoot, session, named, raw, decoder, domain.Envelope{}, 0)
 	if err != nil {
 		return err
 	}

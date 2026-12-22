@@ -237,7 +237,7 @@ var usageSamples = map[string]string{
 	"session id": "session-1", "commit": "abc1234", "name": "topic", "event": "Stop",
 	"repository-url": "https://example.test/acme/app", "remote-url": "https://example.test/acme/app",
 	"https-api-endpoint": "https://api.example.test", "server-url": "https://example.test",
-	"token": "token-value", "passphrase": "passphrase-value", "index": "0",
+	"code": "S-7Q4K", "token": "token-value", "passphrase": "passphrase-value", "index": "0",
 	"key": "segments.auto", "value": "true",
 	"tool": "claude", "session": "session-1", "command": "push",
 	"owner": "acme", "repository": "app", "url": "https://example.test/acme/app",

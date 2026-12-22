@@ -42,6 +42,10 @@ type fileConfig struct {
 	SecretsMinLen int `json:"secrets_minlen,omitempty"`
 	// SecretsScrub is the pattern scrub tier (off|standard|strict, default is standard).
 	SecretsScrub string `json:"secrets_scrub,omitempty"`
+	// SecretsSuspected is "ask" when text that looks like a secret is masked
+	// until the person says what it is. Absent (default) = off; "off" is
+	// written only when strings were held masked as it was turned off.
+	SecretsSuspected string `json:"secrets_suspected,omitempty"`
 	// SegmentsAuto is "off" when session reports are uploaded only on request.
 	// Absent (default) = hooks wake the collector.
 	SegmentsAuto string `json:"segments_auto,omitempty"`
@@ -148,6 +152,48 @@ func SetSecretsScrub(ctx context.Context, repoRoot, tier string) error {
 		return fmt.Errorf("secrets.scrub must be off|standard|strict: %q", tier)
 	}
 	return setField(ctx, repoRoot, "secrets_scrub", tier)
+}
+
+// SecretsSuspected returns whether suspected strings are masked and asked
+// about: "ask", or "off" or "" for off, and "unknown" when the settings
+// cannot be read.
+func SecretsSuspected(repoRoot string) string {
+	fc, err := loadFile(repoRoot)
+	if err != nil {
+		return "unknown"
+	}
+	return fc.SecretsSuspected
+}
+
+// SetSecretsSuspected sets it ("" = default off).
+func SetSecretsSuspected(ctx context.Context, repoRoot, value string) error {
+	switch value {
+	case "", "ask", "off":
+	default:
+		return fmt.Errorf("secrets.suspected must be ask|off: %q", value)
+	}
+	return setField(ctx, repoRoot, "secrets_suspected", value)
+}
+
+// MaskingSettings are the settings that say how a conversation is masked, as
+// the functions named after them return each, read together.
+type MaskingSettings struct {
+	SecretsRedact        string
+	SecretsMinLen        int
+	SecretsScrub         string
+	SecretsSuspected     string
+	SegmentsPeerMessages bool
+	SegmentsHidePaths    bool
+}
+
+// Masking reads the masking settings of a repository once.
+func Masking(repoRoot string) MaskingSettings {
+	fc, err := loadFile(repoRoot)
+	if err != nil {
+		return MaskingSettings{SecretsSuspected: "unknown", SegmentsHidePaths: true}
+	}
+	return MaskingSettings{SecretsRedact: fc.SecretsRedact, SecretsMinLen: fc.SecretsMinLen, SecretsScrub: fc.SecretsScrub, SecretsSuspected: fc.SecretsSuspected,
+		SegmentsPeerMessages: fc.SegmentsPeerMessages != "off", SegmentsHidePaths: fc.SegmentsHidePaths != "off"}
 }
 
 // SegmentsAuto reports whether hooks wake the session report collector

@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"io"
 	"os"
 	"strings"
 	"syscall"
@@ -48,6 +49,27 @@ func refuseReparsePoint(f *os.File, name string) (*os.File, error) {
 // that a link to a folder reaches the reparse point check of
 // openSharedNoFollow and is refused with ELOOP, not ERROR_ACCESS_DENIED.
 func openShared(name string) (*os.File, error) { return createShared(name, 0) }
+
+// readFile opens name as openShared does: a file that MoveFileEx is putting at
+// its name is open with DELETE access, and an open without FILE_SHARE_DELETE,
+// as os.ReadFile makes, then fails with ERROR_SHARING_VIOLATION. A file being
+// replaced can refuse this open too, for a moment (heldForAMoment).
+func readFile(name string) ([]byte, error) {
+	var raw []byte
+	err := retryWhileHeld(func() error {
+		f, err := openShared(name)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		raw, err = io.ReadAll(f)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
 
 // openSharedNoFollow is openShared with FILE_FLAG_OPEN_REPARSE_POINT, and
 // refuses what openNoFollow refuses, with ELOOP.

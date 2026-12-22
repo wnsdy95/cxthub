@@ -103,8 +103,11 @@ func newSuspectedCounter(timed func(step string, took time.Duration, count int))
 		Shapes:      capture.SuspectedShapes,
 		PathLike:    capture.SuspectedPathLike,
 		Placeholder: capture.SuspectedPlaceholder,
-		Tracked:     gitctx.TrackedStrings,
-		Registered:  capture.SuspectedRegistered,
+		Wordy: func(kind, value string) bool {
+			return kind == string(capture.SuspectedEntropy) && capture.SuspectedWordy(value)
+		},
+		Tracked:    gitctx.TrackedStrings,
+		Registered: capture.SuspectedRegistered,
 		Tier: func(root string) string {
 			if tier := capture.LoadScrubOptions(root).Tier; tier != "" {
 				return string(tier)
@@ -209,9 +212,13 @@ func newSegmentUploader(cfg config, cache string, background bool) (*app.Segment
 	if background {
 		scrubWorkers = max(1, runtime.GOMAXPROCS(0)/2)
 	}
+	claudeContent := sessionrecords.NewClaudeContent().WithScrubWorkers(scrubWorkers)
+	codexContent := sessionrecords.NewCodexContent(filepath.Dir(codexSessions)).WithScrubWorkers(scrubWorkers)
 	service.WithSessionContent(content, map[domain.ProviderKind]outbound.SessionContentSource{
-		domain.ProviderClaude: sessionrecords.NewClaudeContent().WithScrubWorkers(scrubWorkers),
-		domain.ProviderCodex:  sessionrecords.NewCodexContent(filepath.Dir(codexSessions)).WithScrubWorkers(scrubWorkers),
+		// A suspected string met in one tool's session is masked in the
+		// other's too.
+		domain.ProviderClaude: claudeContent.LearningFrom(codexContent),
+		domain.ProviderCodex:  codexContent.LearningFrom(claudeContent),
 	})
 	// A session is written down at each commit it made, by the rules a
 	// capture's memory is made by: from the segment that ends at the commit,

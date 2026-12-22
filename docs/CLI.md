@@ -697,7 +697,9 @@ The conversation is uploaded in documents, one or more per session:
 - The records are read back from where the tool keeps them, converted to one
   format for both tools, and masked in three steps: the values listed
   in `.cxtsecrets`, then the local paths (see Local paths below), then the
-  pattern scrub of the repository's `secrets.scrub` tier. `.cxtsecrets` is read as UTF-8, with or without a byte order mark,
+  pattern scrub of the repository's `secrets.scrub` tier. A fourth step, off
+  unless `secrets.suspected` is `ask`, masks text that looks like a secret
+  until you say what it is (see [`cxt secrets`](#cxt-secrets)). `.cxtsecrets` is read as UTF-8, with or without a byte order mark,
   or as UTF-16 with one. A `.cxtsecrets` that exists but cannot be read (held
   by another program, a link, a folder, or text in another encoding) stops
   the conversation: the report is uploaded without it and says why, and the
@@ -1919,6 +1921,7 @@ hooks is not given them by `pull`.
 ```text
 cxt secrets push [-p <passphrase>] [--remember] [--rotate]
 cxt secrets pull [-p <passphrase>] [--remember] [--force]
+cxt secrets suspected [show <code> [--reveal]]
 cxt secrets suspected --count [--json] [--timings]
 ```
 
@@ -1952,6 +1955,50 @@ separate secure channel.
 The scrubber is defense in depth, not a credential-management system. Revoke
 any secret that may have entered a session.
 
+`suspected` is for a repository where `cxt config secrets.suspected ask` was
+set (off by default). There, text that looks like a secret but is neither in
+`.cxtsecrets` nor of a format the pattern scrub masks is uploaded as
+`«redacted:suspected»`: the value of a secret-named `NAME=value`, that of a
+settings-style assignment such as `password: …`, and a random-looking string of
+40 characters or more. It is masked wherever it stands in this clone's
+sessions. Paths, stand-ins such as `<your-key>`, random-looking names made of
+words such as a test's name, and strings a file the repository tracks at HEAD
+holds are left as they are. Nothing waits for an answer: Git, the agent and the
+upload go on.
+
+`cxt secrets suspected` lists what nobody has answered about, at most five
+questions at a time, the strings of one record together. Each says the session,
+the turn, where the string comes from, the text around it, and whether its
+commit is on the remote. The string itself is shortened to at most a quarter
+of it. In a terminal the command then asks:
+
+- **Mask on this computer only** keeps the string masked and does not ask
+  again.
+- **Not a secret** uploads it as written. Every conversation uploaded by itself
+  is then read again by the next upload, once for all answers given before it;
+  what the server holds already is not sent again.
+
+Answers are taken only in a terminal of your own, not from a coding agent's
+shell or a pipe, and not yet on Windows. `suspected show <code>` shows one
+question; with `--reveal`, in a terminal, the strings in full. A code can name
+one string, as in `S-7Q4K.2`.
+
+What cxt remembers is in `cxt/suspected-v1.json` in the clone's Git directory,
+shared by its worktrees: where each string stands in the tool's records, a
+keyed hash of it with a key that never leaves the computer, and your answers. It
+never holds a string. If the file is lost, everything that looks like a secret is
+masked and asked about again. While it cannot be read, a session's report is
+uploaded without its conversation, and says why.
+
+Sessions uploaded before the setting was turned on are not looked through, and
+what they gain afterwards is. A string found later is masked in them as well
+the next time their conversation is uploaded; revoke a key that was uploaded
+before.
+Turning the setting off, or `secrets.scrub off` while strings are masked, also
+takes a terminal of your own. After `secrets.suspected off` nothing new is
+masked or asked about, and what was masked stays so until you say it is not a
+secret. With `secrets.scrub off` the step does nothing.
+
 `suspected --count` counts the strings in this repository's Claude Code and
 Codex sessions that look like a secret but are neither masked by the
 configured `secrets.scrub` tier nor listed in `.cxtsecrets`. It reads the same
@@ -1959,8 +2006,9 @@ records as `cxt segments` and needs no server or login; it writes and uploads
 nothing. For each kind of string (a secret-named `NAME=value`, a settings-style
 assignment, a random-looking string) it prints how many distinct strings were
 found, how many sessions hold them, and how many each filter leaves out in
-turn: path-like strings, stand-ins such as `<your-key>`, strings a file the
-repository tracks at HEAD already holds, and `.cxtsecrets` entries; then what
+turn: path-like strings, stand-ins such as `<your-key>`, random-looking names made of
+words, strings a file the repository tracks at HEAD already holds, and
+`.cxtsecrets` entries; then what
 is left and how many sessions it is left in. What is left is broken down by
 the first place in a conversation each string was seen in (a person's message,
 the agent's own text, a file the agent wrote, a command's output, a file the
@@ -1972,7 +2020,7 @@ also by shape:
 - no underscore or hyphen, as base64 or a hash is written;
 - anything else.
 
-`--json` prints the same counts as JSON (`"version": 2`). `--timings` prints
+`--json` prints the same counts as JSON (`"version": 3`). `--timings` prints
 how long each step took to standard error: step names, seconds and counts
 only. The command never prints a string, a part of one or a hash of one. See
 [Suspected secrets](https://github.com/wnsdy95/cxthub/blob/main/docs/SUSPECTED_SECRETS.md).
@@ -1995,6 +2043,7 @@ Reading a key prints its effective local value. Supported keys are:
 | `segments.peer_messages` | `on`, `off`, `default` | `on` | Whether a message from another Claude session is uploaded with its words, masked like the rest. `off` uploads a one-line stub that names the session instead. Changing it uploads the conversations again. |
 | `segments.hide_paths` | `on`, `off`, `default` | `on` | Whether a path in an uploaded conversation is written relative to the repository's checkout, or `~/...` under the home folder. `off` uploads paths as the tools wrote them, home folder and all. Changing it uploads the conversations again. |
 | `secrets.scrub` | `off`, `standard`, `strict`, `default` | `standard` | Pattern-based scrub tier for uploaded conversations |
+| `secrets.suspected` | `off`, `ask`, `default` | `off` | Whether text that looks like a secret is uploaded masked until you say what it is (`cxt secrets suspected`). Turned off only in your own terminal. |
 | `secrets.redact` | replacement text, `default` | built-in redaction token | Exact-secret replacement text |
 | `secrets.minlen` | `0` through `64` | `4` | Minimum exact-secret length; `0` restores the default |
 | `capture.identity` | `legacy`, `default` | `legacy` | Always `legacy`: cxt sends every conversation in the one format the server reads. Setting a value only clears a preference an earlier version stored. |
