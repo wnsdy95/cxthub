@@ -161,7 +161,7 @@ func (s *IdentityService) pausedPlans(ctx context.Context, detail domain.Deletio
 		if plan.sub, err = store.GetBillingSubscription(ctx, pause.Provider, pause.SubscriptionID); err != nil {
 			return nil, err
 		}
-		if pause.Renews && pause.Provider == domain.BillingProviderPayPal {
+		if pause.Renews && pause.Provider == domain.BillingProviderPayPal && pause.InTimeToRenew(now) {
 			buyer := plan.sub.CreatedBy
 			accounts, err := deletions.DeletionAccounts(ctx, detail.ID, buyer)
 			if err != nil {

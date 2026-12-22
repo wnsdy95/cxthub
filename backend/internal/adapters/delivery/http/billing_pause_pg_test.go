@@ -322,25 +322,77 @@ func TestPGPauseLostAnswersAndStops(t *testing.T) {
 }
 
 // PayPal does not answer until the period is over: the plan is kept for 72
-// hours, then it is cancelled.
+// hours. What PayPal says then decides: payments that go on do, and suspended
+// ones are never activated any more.
 func TestPGPauseSilentPayPalAfterThePeriod(t *testing.T) {
-	f := newPauseFlow(t)
-	f.restore(f.delete())
-	f.ends(time.Now().Add(-71 * time.Hour))
-	f.fake.Down = true
-	_ = f.pass()
-	f.fake.Down = false
+	begin := func(lost bool) *pauseFlow {
+		f := newPauseFlow(t)
+		f.restore(f.delete())
+		if lost {
+			f.fake.LoseAnswers = map[string]bool{"activate": true}
+			if err := f.pass(); err == nil {
+				t.Fatal("a lost activation is no error")
+			}
+			f.fake.LoseAnswers = nil
+		}
+		return f
+	}
+	silent := func(f *pauseFlow, ends time.Time) {
+		f.ends(ends)
+		f.fake.Down = true
+		_ = f.pass()
+		f.fake.Down = false
+	}
+	f := begin(true)
+	silent(f, time.Now().Add(-71*time.Hour))
+	f.expect("71 hours after, activated", "activating", domain.BillingActive, true)
+	f.mustPass()
+	f.expect("it was activated in time", "done", domain.BillingActive, true)
+	f = begin(false)
+	silent(f, time.Now().Add(-71*time.Hour))
 	f.expect("71 hours after", "activating", domain.BillingSuspended, true)
-	f.ends(time.Now().Add(-73 * time.Hour))
-	f.fake.Down = true
-	_ = f.pass()
-	f.fake.Down = false
+	f.mustPass()
+	f.expect("too late to activate", "done", domain.BillingCancelled, false)
+	f = begin(false)
+	silent(f, time.Now().Add(-73*time.Hour))
 	f.expect("73 hours after", "cancelling", domain.BillingSuspended, false)
 	f.mustPass()
 	f.expect("PayPal is back", "done", domain.BillingCancelled, false)
 	if f.changes("activate") != 0 {
 		t.Fatal("activated after it was given up")
 	}
+}
+
+// With the next payment less than an hour away the payments do not go on any
+// more: the plan stays for the rest of the period.
+func TestPGPauseNextPaymentIsNear(t *testing.T) {
+	f := newPauseFlow(t)
+	id := f.delete()
+	f.ends(time.Now().Add(50 * time.Minute))
+	if plans := f.plans(); len(plans) != 1 || plans[0].Renews {
+		t.Fatalf("the plans: %+v", plans)
+	}
+	f.restore(id)
+	f.mustPass()
+	f.expect("restored in the last hour", "done", domain.BillingCancelled, true)
+	// Restored before, and the worker comes too late.
+	f = newPauseFlow(t)
+	f.restore(f.delete())
+	f.ends(time.Now().Add(50 * time.Minute))
+	f.mustPass()
+	f.expect("the worker in the last hour", "done", domain.BillingCancelled, true)
+	if mails := f.mails(); f.changes("activate") != 0 || len(mails) != 1 || !strings.Contains(mails[0], "is not renewed") {
+		t.Fatalf("activated %d times, e-mails %v", f.changes("activate"), mails)
+	}
+	// A deletion that failed changes nothing about what is owed.
+	f = newPauseFlow(t)
+	f.ends(time.Now().Add(50 * time.Minute))
+	if paused, err := f.billing.PauseForDeletion(f.ctx, f.sub, domain.BillingPause{DeletionID: domain.NewID("del_"), Kind: domain.SpaceRepository, Name: f.name}); err != nil || !paused {
+		t.Fatal(paused, err)
+	}
+	f.ends(time.Now().Add(50 * time.Minute))
+	f.mustPass()
+	f.expect("not deleted after all", "done", domain.BillingActive, true)
 }
 
 // PayPal would charge before the period ends: suspended again, the plan
@@ -381,7 +433,11 @@ func TestPGPauseEarlyPaymentWaitsForTheOperator(t *testing.T) {
 	f.expect("cancel", "cancelling", domain.BillingSuspended, true)
 	f.mustPass()
 	f.expect("cancelled", "done", domain.BillingCancelled, true)
-	f, _ = begin()
+	f, id = begin()
+	f.ends(time.Now().Add(50 * time.Minute))
+	if _, err := app.DecideBillingPause(f.ctx, f.st, id, true, time.Now().UTC()); !errors.Is(err, domain.ErrConflict) {
+		t.Fatal("activated with the next payment due: ", err)
+	}
 	f.ends(time.Now().Add(-time.Minute))
 	f.mustPass()
 	f.expect("no answer", "done", domain.BillingCancelled, false)

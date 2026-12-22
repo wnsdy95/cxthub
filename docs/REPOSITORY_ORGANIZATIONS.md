@@ -324,7 +324,8 @@ the e-mails about a deletion link to.
   for ends, the plan goes on until that same day, and the automatic payment
   with it; the account that pays is told by e-mail. The payments do not go on
   when that account has no access to it any more: then the plan stays until the
-  period ends and is not renewed, as when it had been cancelled before. `plans`
+  period ends and is not renewed, as when it had been cancelled before, or when
+  it is restored less than an hour before the next payment. `plans`
   in the list says what comes back, until when, and whether it renews. A grant
   of the operator comes back until its own end.
 - **Without a plan.** Once the period paid for is over, the subscription is

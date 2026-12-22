@@ -41,13 +41,17 @@ const (
 	// BillingPauseLease is how long the worker has one pause for itself.
 	BillingPauseLease = 5 * time.Minute
 	// BillingActivationGrace is how long after the end of the period paid
-	// for a plan restored in time is kept while the provider does not answer.
+	// for a plan restored in time is kept while the provider does not say
+	// whether its payments go on.
 	BillingActivationGrace = 72 * time.Hour
 	// billingEarlyPayment is how much earlier than the end of the period the
 	// next payment may be, and BillingLatePayment how much later before the
 	// operator is told.
 	billingEarlyPayment = time.Hour
 	BillingLatePayment  = 24 * time.Hour
+	// billingRenewalLead is how long before the next payment is due the
+	// payments of a restored plan must go on.
+	billingRenewalLead = time.Hour
 )
 
 // BillingPause is a plan a deletion stopped, from before the provider is
@@ -94,6 +98,13 @@ func (p BillingPause) Over(now time.Time) bool {
 		return p.Provider != BillingProviderOperator
 	}
 	return !now.Before(*p.PeriodEnd)
+}
+
+// InTimeToRenew says whether the next payment is still ahead. Activated later
+// than that, the provider might charge what fell due while it was deleted, so
+// the subscription is cancelled instead.
+func (p BillingPause) InTimeToRenew(now time.Time) bool {
+	return p.PeriodEnd != nil && now.Before(p.PeriodEnd.Add(-billingRenewalLead))
 }
 
 // DueWhilePaused is when a paused plan is ended by itself, nil for never.
