@@ -47,12 +47,14 @@ jobs:
               case "$file" in
                 cli/*|scripts/ci-windows-packages.txt|scripts/windows-smoke.ps1|.github/workflows/ci.yml) cli=true ;;
               esac
-              # What a release is built, packed and signed from, and the check
-              # that 0.3.2 installs it (v032-accepts-snapshot).
+              # What a release is built, packed, signed and installed from, and
+              # the checks of one (release-snapshot and the jobs that use it,
+              # v032-accepts-snapshot and v032-check-controls).
               case "$file" in
-                cli/*|distrib/*|.goreleaser.yaml|scripts/sign-release.sh|\
-                scripts/compat-v032.sh|scripts/test-compat-v032.sh|scripts/compat/*|\
-                .github/workflows/ci.yml) release=true ;;
+                cli/*|distrib/*|.goreleaser.yaml|NOTICE|THIRD_PARTY_NOTICES.md|\
+                scripts/sign-release.sh|scripts/compat-v032.sh|scripts/test-compat-v032.sh|\
+                scripts/compat/*|scripts/test-install-ps1.ps1|scripts/windows-smoke.ps1|\
+                .github/workflows/release.yml|.github/workflows/ci.yml) release=true ;;
               esac
               case "$file" in
                 "") ;;
@@ -105,6 +107,8 @@ jobs:
         run: python3 scripts/test-go-batches-outcomes.py
       - name: Verify fail-closed public Git metadata checks
         run: python3 scripts/test-check-public-git-metadata.py
+      - name: Verify fail-closed public Git blob checks
+        run: python3 scripts/test-check-public-git-blobs.py
       - name: Verify repository export and synchronization fences
         run: python3 scripts/test-distribute-repositories.py
       - name: Verify the release signing script
@@ -482,24 +486,13 @@ jobs:
             fi
           done
 
-  # The owner signs a release only when a rebuild of its tag on the owner's own
-  # computer is byte-identical to the Release workflow's draft
-  # (scripts/sign-release.sh), so a change that makes the build depend on where
-  # or how it runs must fail here, before a release. This builds a snapshot
-  # with goreleaser as the Release workflow does, then rebuilds the commit in a
-  # git worktree as the script does, with the newest Go, which fetches the
-  # toolchain cli/go.mod pins through GOTOOLCHAIN as the owner's computer
-  # does, and compares the six programs (Windows included) byte for byte. It
-  # also keeps its snapshot for release-windows-snapshot. The same check on
-  # macOS, and the comparison of a Linux build with a rebuild on macOS, are in
-  # release-macos.yml: this workflow has no macOS job, because the services
-  # are distributed only after it passed (distribute.yml) and GitHub often has
-  # no macOS runner to give.
-  release-reproducibility:
+  # The release build of this commit, made once for the two jobs below:
+  # goreleaser on Linux, as the Release workflow builds a release.
+  release-snapshot:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.go != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.release != 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -514,16 +507,7 @@ jobs:
         with:
           version: "~> v2"
           args: release --snapshot --clean
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: stable
-          cache: false
-      - name: Rebuild as scripts/sign-release.sh does and compare byte for byte
-        run: |
-          bash --version | head -n 1
-          go version
-          bash scripts/sign-release.sh --check-reproducible dist "$(jq -er .version dist/metadata.json)"
-      - name: Keep the snapshot for release-windows-snapshot
+      - name: Keep the snapshot for the jobs that check it
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-snapshot-linux
@@ -534,6 +518,45 @@ jobs:
             dist/metadata.json
           if-no-files-found: error
           retention-days: 3
+
+  # The owner signs a release only when a rebuild of its tag on the owner's own
+  # computer is byte-identical to the Release workflow's draft
+  # (scripts/sign-release.sh), so a change that makes the build depend on where
+  # or how it runs must fail here, before a release. This rebuilds the commit
+  # of the snapshot in a git worktree as the script does, with the newest Go,
+  # which fetches the toolchain cli/go.mod pins through GOTOOLCHAIN as the
+  # owner's computer does, and compares the six programs (Windows included)
+  # byte for byte. The same check on macOS, and the comparison of a Linux build with a rebuild on macOS, are in
+  # release-macos.yml: this workflow has no macOS job, because the services
+  # are distributed only after it passed (distribute.yml) and GitHub often has
+  # no macOS runner to give.
+  release-reproducibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [changes, release-snapshot]
+    if: ${{ !cancelled() && needs.changes.outputs.release != 'false' && needs.release-snapshot.result == 'success' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The newest Go fetches the toolchain cli/go.mod pins, as the owner's
+      # computer does.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      # Outside the checkout, whose working tree must stay clean.
+      - name: Fetch the snapshot
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-snapshot-linux
+          path: ${{ runner.temp }}/dist
+      - name: Rebuild as scripts/sign-release.sh does and compare byte for byte
+        run: |
+          bash --version | head -n 1
+          go version
+          bash scripts/sign-release.sh --check-reproducible "$RUNNER_TEMP/dist" "$(jq -er .version "$RUNNER_TEMP/dist/metadata.json")"
 
   # The Windows programs a release publishes, run on Windows: the
   # snapshot zip for each architecture, checked against checksums.txt and
@@ -552,12 +575,11 @@ jobs:
   release-windows-snapshot:
     name: release-windows-snapshot (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
-    # On windows-11-arm each Windows PowerShell 5.1 the install tests start
-    # takes about 20 seconds to start, so the job takes about 20 minutes
-    # there; on windows-latest, 2.
+    # A few minutes on both. Without the step "Keep Windows PowerShell's list
+    # of commands" it was 18 on windows-11-arm, which the limit leaves room for.
     timeout-minutes: 40
-    needs: [changes, release-reproducibility]
-    if: ${{ !cancelled() && needs.changes.outputs.go != 'false' && needs.release-reproducibility.result == 'success' }}
+    needs: [changes, release-snapshot]
+    if: ${{ !cancelled() && needs.changes.outputs.release != 'false' && needs.release-snapshot.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -571,7 +593,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Fetch the Linux run's snapshot
+      - name: Fetch the snapshot built on Linux
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-snapshot-linux
@@ -602,6 +624,34 @@ jobs:
         with:
           go-version-file: cli/go.mod
           cache: false
+      # For the first command it does not know, Windows PowerShell looks through
+      # every installed module. It keeps what it found in a file, which it writes
+      # more than 10 seconds later if it still runs. On windows-11-arm no install
+      # case runs that long, so each of about 40 looked again and took 22 to 25
+      # seconds more. One PowerShell that stays for 25 seconds writes the file,
+      # and the next first command takes 0.3. The runner may hold a file already
+      # that does not help, so that a file is there says nothing. Its writer lets
+      # nobody else open it: this also waits until it can be opened. Without the
+      # file the tests only take longer, so this warns and never fails.
+      - name: Keep Windows PowerShell's list of commands
+        if: ${{ matrix.arch == 'arm64' }}
+        run: |
+          $env:LIST = $env:PSModuleAnalysisCachePath
+          if (-not $env:LIST) { $env:LIST = "$env:LOCALAPPDATA\Microsoft\Windows\PowerShell\ModuleAnalysisCache" }
+          function Seen { if (Test-Path -LiteralPath $env:LIST) { $f = Get-Item -LiteralPath $env:LIST; '{0} bytes, written {1:HH:mm:ss}' -f $f.Length, $f.LastWriteTimeUtc } else { 'none' } }
+          Write-Output "The list before: $(Seen)"
+          $first = 'Get-ChildItem $env:SystemRoot | Out-Null'
+          $keep = $first + '
+            [Threading.Thread]::Sleep(25000)
+            for ($i = 0; $i -lt 60; $i++) {
+              try { [IO.File]::Open($env:LIST, ''Open'', ''Read'', ''None'').Dispose(); break } catch { [Threading.Thread]::Sleep(1000) }
+            }'
+          $took = Measure-Command { powershell -NoProfile -NonInteractive -Command $keep }
+          $after = Measure-Command { powershell -NoProfile -NonInteractive -Command $first }
+          Write-Output "The list after: $(Seen)"
+          Write-Output ('It took {0:n1} s; the first command now takes {1:n1} s.' -f $took.TotalSeconds, $after.TotalSeconds)
+          if ($after.TotalSeconds -gt 5) { Write-Output '::warning::Windows PowerShell still looks through every module for its first command, so the tests of install.ps1 take about 17 minutes.' }
+          exit 0
       # The harness tests install.ps1 against fake releases, then signs a
       # statement of the snapshot with its throwaway key and installs the
       # snapshot with install.ps1 twice, into a folder with a space in its
@@ -623,11 +673,9 @@ jobs:
   # collector where nobody runs a cxt command, and by a command a person
   # runs where no collector runs. 0.3.2's automatic check and `cxt update`
   # install N, and N's install N+1, from the state 0.3.2's automatic install
-  # left, with `cxt update --undo` after each. The script's own test then
-  # shows that it fails on a release 0.3.2 refuses, on releases whose
-  # updater, collector or commands no longer check, and on archives 0.3.2
-  # would not find. Nothing here reaches GitHub or uses a release key; the
-  # network is only Go's (the pinned toolchain).
+  # left, with `cxt update --undo` after each. The script's own test is
+  # v032-check-controls. Nothing here reaches GitHub or uses a release key;
+  # the network is only Go's (the pinned toolchain).
   v032-accepts-snapshot:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -650,6 +698,27 @@ jobs:
         env:
           CXT_COMPAT_GOCACHE: ${{ runner.temp }}/compat-gocache
         run: bash scripts/compat-v032.sh
+
+  # The own test of scripts/compat-v032.sh, the check above: it fails on a
+  # release 0.3.2 refuses, on releases whose updater, collector or commands no
+  # longer check, and on archives 0.3.2 would not find. A job of its own, so
+  # that both run at the same time.
+  v032-check-controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.release != 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check that tag v0.3.2 is here
+        run: git rev-parse --verify 'refs/tags/v0.3.2^{commit}'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: cli/go.mod
+          cache: false
       - name: The check fails on releases that would strand computers
         env:
           CXT_COMPAT_GOCACHE: ${{ runner.temp }}/compat-gocache

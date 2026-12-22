@@ -114,7 +114,11 @@ if [ -n "$tracked_ignored" ]; then
 fi
 
 candidate_list="$(mktemp)"
-cleanup() { unlink "$candidate_list" 2>/dev/null || true; }
+english_list="$(mktemp)"
+cleanup() {
+  unlink "$candidate_list" 2>/dev/null || true
+  unlink "$english_list" 2>/dev/null || true
+}
 trap cleanup EXIT
 while IFS= read -r -d '' file; do
   # git ls-files --cached still reports tracked paths deleted in the working
@@ -172,21 +176,41 @@ while IFS= read -r -d '' file; do
     echo "[public-check] symbolic links are not allowed in the public export: $file" >&2
     exit 1
   fi
-  if [ -f "$file" ] && [ "$(wc -c <"$file")" -gt 2097152 ]; then
-    echo "[public-check] files larger than 2 MiB require explicit review: $file" >&2
-    exit 1
+  if [ -f "$file" ] && [ "$file" != "frontend/web/src/i18n/locales/ko.ts" ]; then
+    printf '%s\0' "$file" >&3
   fi
+done <"$candidate_list" 3>"$english_list"
 
-  # Korean is intentionally retained only in the product's Korean locale.
-  # Reject CJK scripts elsewhere so accidental untranslated or machine-generated
-  # fragments cannot enter the English-only public source tree.
-  if [ "$file" != "frontend/web/src/i18n/locales/ko.ts" ] &&
-     [ -f "$file" ] && LC_ALL=C grep -Iq . -- "$file" &&
-     search -q '[\p{Hangul}\p{Han}\p{Hiragana}\p{Katakana}]' -- "$file"; then
-    echo "[public-check] non-English CJK text outside the ko.ts locale: $file" >&2
-    exit 1
-  fi
-done <"$candidate_list"
+if ! python3 - "$candidate_list" <<'PY'
+import os, sys
+names = [name for name in open(sys.argv[1], "rb").read().split(b"\0") if name]
+large = [name for name in names if os.path.isfile(name) and os.path.getsize(name) > 2097152]
+for name in large:
+    print("[public-check] files larger than 2 MiB require explicit review:", os.fsdecode(name), file=sys.stderr)
+sys.exit(1 if large or not names else 0)
+PY
+then
+  echo "[public-check] the file sizes did not pass." >&2
+  exit 1
+fi
+
+# Korean is intentionally retained only in the product's Korean locale.
+# Reject CJK scripts elsewhere so accidental untranslated or machine-generated
+# fragments cannot enter the English-only public source tree. grep names the
+# text files, and rg searches those. xargs exits the same way when one call
+# found nothing and when one could not look, so each call keeps "found nothing"
+# as success and turns "could not look" into 255, which stops xargs with a
+# failure.
+if ! cjk="$(LC_ALL=C xargs -0 sh -c 'grep -Il --null . -- "$@"; status=$?; [ "$status" -le 1 ] || exit 255' grep <"$english_list" |
+    xargs -0 sh -c 'rg -l "[\p{Hangul}\p{Han}\p{Hiragana}\p{Katakana}]" -- "$@"; status=$?; [ "$status" -le 1 ] || exit 255' rg)"; then
+  echo "[public-check] could not look for text that is not English, so nothing was checked." >&2
+  exit 1
+fi
+if [ -n "$cjk" ]; then
+  echo "[public-check] non-English CJK text outside the ko.ts locale:" >&2
+  printf '%s\n' "$cjk" >&2
+  exit 1
+fi
 
 if git ls-files -s | awk '$1 == "160000" {found=1} END {exit !found}'; then
   echo "[public-check] submodules are not allowed in the public export." >&2
@@ -231,20 +255,7 @@ bash scripts/secret-scan.sh tree
 if [ "$MODE" = full ]; then
   bash scripts/secret-scan.sh history
   python3 scripts/check-public-git-metadata.py
-  legacy_re='s''wyg|rii''do|team-context-save-''fork|jy''min'
-  while IFS= read -r rev; do
-    # git grep exits 1 when it finds nothing and above 1 when it could not search.
-    status=0
-    matches="$(git grep -I -i -h -E "$legacy_re" "$rev" --)" || status=$?
-    if [ "$status" -gt 1 ]; then
-      echo "[public-check] git grep could not search $rev (exit $status), so nothing was checked." >&2
-      exit 1
-    fi
-    if has_text_match "$matches"; then
-      echo "[public-check] Git blob history contains a forbidden identifier: $rev" >&2
-      exit 1
-    fi
-  done < <(git rev-list --all)
+  python3 scripts/check-public-git-blobs.py
 fi
 
 echo "[public-check] passed: $MODE"

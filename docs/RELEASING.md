@@ -46,9 +46,10 @@ tag does not deploy a hosted CXTHub service.
      not passed for**;
    - `v032-accepts-snapshot`, which shows that computers running v0.3.2
      install a release of that commit and that this release installs the next
-     one ([Compatibility with v0.3.2](#compatibility-with-v032)). **Do not tag
-     a commit whose `v032-accepts-snapshot` run on `main` failed**, and do not
-     re-run it until it passes by chance: find out why it failed first.
+     one ([Compatibility with v0.3.2](#compatibility-with-v032)), and
+     `v032-check-controls`, which shows that this check fails when it must.
+     **Do not tag a commit for which one of the two failed on `main`**, and do
+     not re-run it until it passes by chance: find out why it failed first.
 3. Review user-visible changes and update `CHANGELOG.md`.
 4. Run the local release gate:
 
@@ -66,7 +67,7 @@ tag does not deploy a hosted CXTHub service.
 
    On a Linux computer, as a user other than root and with the v0.3.2 tag
    fetched (`git fetch origin tag v0.3.2`), also run the check of
-   `v032-accepts-snapshot` and its own test:
+   `v032-accepts-snapshot` and its own test (`v032-check-controls`):
 
    ```bash
    bash scripts/compat-v032.sh
@@ -192,10 +193,11 @@ After automation finishes:
    Windows `.zip` archives and `checksums.txt`, and nothing else. Verify that
    the CI run of the tagged commit on `main` passed `cli-windows` and
    `release-windows-snapshot`, on `amd64` and on Windows on Arm. They gate CI
-   now, but a run can still be green without them (skipped when no Go file
-   changed), and `release-windows-snapshot` is the job that unpacks the
-   release's Windows zips on Windows and runs their `cxt.exe`. The signing
-   script refuses otherwise.
+   now and every run on `main` includes them, but a pull request's run can be
+   green without them (skipped when nothing a release is made of changed),
+   and `release-windows-snapshot` is the job that unpacks the release's
+   Windows zips on Windows and runs their `cxt.exe`. The signing script
+   refuses otherwise.
 2. Wait until the "Mirror release tag" run is green: its plan and go-proxy
    jobs succeed, and its tag job succeeds or, when the CLI repository already
    had the tag, is skipped. Then check the Go module. An earlier request for a
@@ -569,10 +571,12 @@ These checks hold this:
   `testdata/v0.3.2/*.go.txt`, which it compares with the tag's code. It
   checks that this parser gives the table's verdicts, and that it accepts
   what `write_statement` of `scripts/sign-release.sh` writes.
-- The `v032-accepts-snapshot` CI job runs `scripts/compat-v032.sh` and its
-  own test, `scripts/test-compat-v032.sh`. It runs on `main` and on every
-  pull request that changes `cli/`, `distrib/`, `.goreleaser.yaml`,
-  `scripts/sign-release.sh` or the check itself. It does not run goreleaser:
+- The `v032-accepts-snapshot` CI job runs `scripts/compat-v032.sh`, and
+  `v032-check-controls` its own test, `scripts/test-compat-v032.sh`. They run
+  on `main` and on every pull request that changes what a release is made of
+  or checked with: `cli/`, `distrib/`, `.goreleaser.yaml`, `NOTICE`,
+  `THIRD_PARTY_NOTICES.md`, `scripts/sign-release.sh`, the release and CI
+  workflows, or the checks themselves. The check does not run goreleaser:
   it packs archives of its own, and refuses unless the `builds` and
   `archives` sections of `.goreleaser.yaml` are the ones it repeats, so that
   its archives have the names and files a release's have. It serves every
