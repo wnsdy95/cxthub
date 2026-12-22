@@ -125,7 +125,7 @@ func (s *PostgresStore) ClaimRemoteGitSync(ctx context.Context, repo domain.Cont
 	if err != nil {
 		return domain.RemoteGitState{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackPG(tx)
 	var stored []byte
 	if err := tx.QueryRow(ctx, `INSERT INTO remote_git_state(repo_id,body,next_at,claimed_until) VALUES($1,$2,$3,$4)
  ON CONFLICT (repo_id) DO UPDATE SET claimed_until=EXCLUDED.claimed_until
@@ -192,7 +192,7 @@ func (s *PostgresStore) RequestRemoteGitSync(ctx context.Context, repo domain.Co
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackPG(tx)
 	var body []byte
 	err = tx.QueryRow(ctx, `SELECT body FROM remote_git_state WHERE repo_id=$1 FOR UPDATE`, repo).Scan(&body)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -415,7 +415,7 @@ func (s *PostgresStore) ReplaceRemoteBranches(ctx context.Context, repo domain.C
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackPG(tx)
 	if _, err := tx.Exec(ctx, `DELETE FROM remote_git_branches WHERE repo_id=$1 AND name <> ALL($2::text[])`, repo, names); err != nil {
 		return err
 	}
@@ -476,7 +476,7 @@ func (s *PostgresStore) PutRemotePull(ctx context.Context, repo domain.ContentHa
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackPG(tx)
 	if _, err := tx.Exec(ctx, `INSERT INTO remote_git_pulls(repo_id,number,body) VALUES($1,$2,$3)
  ON CONFLICT (repo_id,number) DO UPDATE SET body=EXCLUDED.body`, repo, pull.Number, body); err != nil {
 		return err

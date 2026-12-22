@@ -41,7 +41,7 @@ func (s *PostgresStore) RedeemDevicePairing(ctx context.Context, code, poll stri
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackPG(tx)
 	tag, err := tx.Exec(ctx, `DELETE FROM device_pairings WHERE code=$1 AND poll_hash=$2 AND user_id=$3 AND user_id<>'' AND expires_at>$4`, code, poll, sess.UserID, now)
 	if err != nil {
 		return err
