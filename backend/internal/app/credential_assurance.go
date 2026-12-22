@@ -108,7 +108,7 @@ func (s *IdentityService) federationProofCurrent(ctx context.Context, st outboun
 		}
 		c, e := ss.GetSAMLConnection(ctx, p.EnterpriseID)
 		err = e
-		revision, issuer, name = c.Revision, c.Issuer, c.Domain
+		revision, issuer, name = c.EvidenceRevision(), c.Issuer, c.Domain
 	default:
 		return false, nil
 	}
