@@ -77,11 +77,12 @@ func (f *spaceDeletionFixture) exec(query string, args ...any) {
 	}
 }
 
-// purge runs the purge of deleted repositories until repository holds
-// nothing any more. Other tests' deleted repositories may be purged on the
+// purge ends the grace of a deleted repository and runs the purge of deleted
+// repositories until it holds nothing any more. Other tests' deleted repositories may be purged on the
 // way.
 func (f *spaceDeletionFixture) purge(repository string) int {
 	f.t.Helper()
+	f.exec(`UPDATE repositories SET deleted_at=deleted_at - interval '4 months' WHERE id=$1 AND deleted_at IS NOT NULL`, repository)
 	batches := 0
 	for after := ""; batches < 500; batches++ {
 		if f.text(`SELECT (purged_at IS NOT NULL)::text FROM repositories WHERE id=$1`, repository) == "true" {

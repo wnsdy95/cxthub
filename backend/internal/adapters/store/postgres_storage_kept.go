@@ -107,13 +107,16 @@ func (s *PostgresStore) SettleKeptStorage(ctx context.Context, repo domain.Conte
 
 // SettleNextKeptStorage settles, each in its repository's transaction, at
 // most limit sessions whose kept reports were kept before migration 0195 and
-// never looked at. A session that fails does not stop the others.
+// never looked at. A session that fails does not stop the others. Those of a
+// deleted repository, whose content nothing changes, are left out.
 func (s *PostgresStore) SettleNextKeptStorage(ctx context.Context, limit int) (int, error) {
 	if limit < 1 {
 		return 0, nil
 	}
-	rows, err := s.db(ctx).Query(ctx, `SELECT DISTINCT repo_id,provider,session_id FROM anchored_session_replaced_reports
- WHERE NOT storage_settled ORDER BY repo_id,provider,session_id LIMIT $1`, limit)
+	rows, err := s.db(ctx).Query(ctx, `SELECT DISTINCT k.repo_id,k.provider,k.session_id FROM anchored_session_replaced_reports k
+ WHERE NOT k.storage_settled
+ AND NOT EXISTS (SELECT 1 FROM repos r JOIN repositories w ON w.id=r.repository_id WHERE r.id=k.repo_id AND w.deleted_at IS NOT NULL)
+ ORDER BY repo_id,provider,session_id LIMIT $1`, limit)
 	if err != nil {
 		return 0, err
 	}

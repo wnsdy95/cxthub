@@ -15,7 +15,8 @@ import (
 // domain.ErrNotFound.
 type SpaceDeletionStore interface {
 	// DeleteRepositoryRecord deletes a repository and what grants anything
-	// on it. Its content goes later (PurgeNextDeletedRepository).
+	// on it. Its content goes once its grace has ended
+	// (domain.DeletionGraceEnds, PurgeNextDeletedRepository).
 	DeleteRepositoryRecord(ctx context.Context, repositoryID, actor string, at time.Time) error
 	// DeleteOrganizationRecord deletes an organization, its namespace and
 	// what grants anything on them. Its repositories are deleted first.
@@ -27,9 +28,9 @@ type SpaceDeletionStore interface {
 	BillingSubjectDeleted(ctx context.Context, subject domain.BillingSubject) (bool, error)
 }
 
-// DeletedRepositoryPurgeStore deletes the content of deleted repositories,
-// a bounded batch per call, and the audit sinks of deleted enterprises once
-// their outbox is delivered.
+// DeletedRepositoryPurgeStore deletes the content of deleted repositories
+// whose grace has ended, a bounded batch per call, and the audit sinks of
+// deleted enterprises once their outbox is delivered.
 type DeletedRepositoryPurgeStore interface {
 	PurgeNextDeletedRepository(ctx context.Context, after string) (domain.DeletedRepositoryPurge, error)
 	DropDeletedEnterpriseAuditSinks(ctx context.Context, now time.Time) (int, error)

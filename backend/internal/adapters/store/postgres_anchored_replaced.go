@@ -177,8 +177,9 @@ const anchoredReplacedJoin = `anchored_session_replaced_reports k JOIN repos r O
 // report was replaced longer ago at $2 than the retention period of w. A
 // repository with no period, and a repos row with no CXTHub repository, keep
 // their reports with no time limit.
-// A repository under a legal hold (repositoryLegallyHeld) keeps them too.
-const anchoredReplacedExpired = `w.replaced_report_retention_days IS NOT NULL
+// A repository under a legal hold (repositoryLegallyHeld) keeps them too, and
+// so does a deleted one: its content stays as it is until the grace ends.
+const anchoredReplacedExpired = `w.deleted_at IS NULL AND w.replaced_report_retention_days IS NOT NULL
  AND k.replaced_at <= $2::timestamptz - make_interval(days => w.replaced_report_retention_days)
  AND NOT ` + repositoryLegallyHeld
 

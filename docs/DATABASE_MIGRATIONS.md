@@ -1455,9 +1455,55 @@ What one deletion does, in one transaction under the identity lock:
 - An organization is deleted with its repositories, an enterprise with its
   organizations and theirs.
 
-The content of a deleted repository is deleted afterwards by the API's
-maintenance (`deleted-repository-maintenance`, once a minute for at most
-45 s): per content store, its blob grants (each blob no repository holds any
+The content of a deleted repository stays in the database, out of everybody's
+reach, for three calendar months after its deletion (in UTC, at the latest on
+the last day of the third month), and as long after that as a legal hold on it
+is not released (a row in `repository_legal_holds`, which outlives the
+deletion of its enterprise). It still counts toward its space's storage.
+Releases before this one deleted it about a minute after the deletion. Nothing
+restores it yet, but an operator can still find it. The other maintenance
+leaves it alone too: the retention of kept reports, the storage count of kept
+reports, waiting document jobs, the orphan chunk cleanup and the Git reads
+skip a deleted repository.
+
+**Deploy the MCP server first.** The MCP server of a release before this one
+answers no list and no tool call, for any account, while a deleted repository
+still has content. Deploy the MCP server of this release, check that it
+answers a `repository_list`, and only then deploy the API, which begins to
+keep content.
+
+**Deleting it earlier, on request.** Nobody can do this in the product; an
+operator can:
+
+1. Meet the person online. Confirm that they are an owner of what was deleted,
+   and that no other owner objects. Agree on exactly what is to go.
+2. As the account that applied the migrations, look at what it is. For one
+   repository, with its ID (`repository.deleted` in the audit log names it):
+
+   ```sql
+   SELECT r.id, r.name, r.deleted_at, r.deleted_by, r.purged_at,
+          EXISTS (SELECT 1 FROM repository_legal_holds h WHERE h.repository_id = r.id) AS held
+     FROM repositories r WHERE r.id = 'ws_...';
+   ```
+
+   Stop when `held` is true: the hold must be released first. The repositories
+   of a deleted organization are those with its `owner_namespace_id`.
+3. End the three months for that repository alone:
+
+   ```sql
+   UPDATE repositories SET deleted_at = deleted_at - interval '3 months'
+    WHERE id = 'ws_...' AND deleted_at IS NOT NULL AND purged_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM repository_legal_holds h WHERE h.repository_id = repositories.id);
+   ```
+
+   It must say `UPDATE 1`. This cannot be undone. The maintenance below takes
+   it within a minute; `purged_at` is set when it is done. The real date of
+   the deletion stays in the audit event. Write down the date of the meeting,
+   who asked, and the ID.
+
+After those three months the API's maintenance
+(`deleted-repository-maintenance`, once a minute for at most 45 s) deletes
+it: per content store, its blob grants (each blob no repository holds any
 more goes with them; a blob another repository holds stays), then its
 sessions, notes, reports, document jobs, Git records, secrets and settings,
 children first, then the content store itself. Each batch deletes at most 200
@@ -1468,7 +1514,11 @@ storage row. It logs `deleted repositories: repository ws_..., deleted
 `deleted enterprises: dropped N audit sink(s) and their secrets once their
 outbox was delivered` (a suspended sink goes at once). A batch that fails is
 logged and taken again on the next tick. Until a repository is purged, a new
-repository at the same Git address gets a content ID of its own.
+repository at the same address gets a content ID of its own. A clone that was
+connected to the deleted one uploads nothing to either: `cxt doctor` shows the
+server's answer, which says to run `cxt remote remove origin` and then
+`cxt setup <address>` (`cxt setup` alone keeps the old connection). The
+sessions recorded meanwhile are uploaded then.
 
 Run `schemas/db/runtime_rights/0196.sql` as the migration principal after
 `--apply` (one `NOTICE` per principal with rights on `repos`). Locks: each
@@ -1484,7 +1534,7 @@ SELECT version FROM schema_migrations WHERE version = '0196_delete_spaces.sql';
 SELECT r.rolname, has_function_privilege(r.oid, 'public.cxt_purge_deleted_repo_rows(text, integer)', 'EXECUTE')
   FROM pg_roles r
  WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
-SELECT count(*) FROM repositories WHERE deleted_at IS NOT NULL AND purged_at IS NULL;  -- left to purge; falls to 0
+SELECT count(*) FROM repositories WHERE deleted_at IS NOT NULL AND purged_at IS NULL;  -- content still kept
 ```
 
 0196 cannot be rolled back by deploying the previous release (`schema

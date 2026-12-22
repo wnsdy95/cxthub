@@ -105,8 +105,11 @@ func (s *PostgresStore) EnqueueDocJob(ctx context.Context, j domain.DocFinalizat
 	return
 }
 
+// claimDocJobCandidateSQL finds the next job. The jobs of a deleted
+// repository wait with its content until the grace ends or it is restored.
 const claimDocJobCandidateSQL = `SELECT j.payload FROM doc_finalization_jobs j
  WHERE ($2='' OR j.repo_id=$2) AND j.state IN ('waiting','retrying','running') AND j.next_attempt<=$1 AND (j.state<>'running' OR j.lease_until<=$1)
+ AND NOT EXISTS(SELECT 1 FROM repos r JOIN repositories w ON w.id=r.repository_id WHERE r.id=j.repo_id AND w.deleted_at IS NOT NULL)
  AND NOT EXISTS(SELECT 1 FROM doc_finalization_jobs p WHERE p.repo_id=j.repo_id AND p.id<>j.id AND p.state='running')
  AND (j.state='running' OR NOT EXISTS(SELECT 1 FROM doc_finalization_jobs p WHERE p.repo_id=j.repo_id AND p.state IN ('waiting','retrying') AND p.next_attempt<=$1 AND (p.created_at,p.id)<(j.created_at,j.id)))
  ORDER BY j.next_attempt,j.created_at,j.id LIMIT 1`

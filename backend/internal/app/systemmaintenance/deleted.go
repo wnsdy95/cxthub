@@ -10,8 +10,9 @@ import (
 )
 
 // DeletedStore deletes the content of deleted repositories (migration
-// 0196), one bounded batch per call (outbound.DeletedRepositoryPurgeStore):
-// a result without a repository means none is left to purge.
+// 0196) whose grace has ended (domain.DeletionGraceEnds), one bounded batch
+// per call (outbound.DeletedRepositoryPurgeStore): a result without a
+// repository means none is left to purge.
 type DeletedStore interface {
 	PurgeNextDeletedRepository(ctx context.Context, after string) (domain.DeletedRepositoryPurge, error)
 }
