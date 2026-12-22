@@ -8,8 +8,8 @@ import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import { navigate } from '../route';
 import type { Enterprise, Organization, Repository } from '../types';
-import { DangerButtons, DangerRow } from './DangerZone';
 import { Field } from './Form';
+import { Sheet } from './Sheet';
 import { ErrorText } from './SpaceParts';
 
 /** How many names a dialog lists before it counts the rest. */
@@ -32,30 +32,40 @@ function Listed({ label, count, names }: { label: string; count: number; names: 
 
 type DeleteProps = { kind: 'repository' | 'organization' | 'enterprise'; name: string; remove: (confirm: string) => Promise<unknown>; children?: ReactNode };
 
-/** A row of the danger zone that opens the box below. */
+/** A row of the danger zone whose button opens the sheet below. */
 export function DeleteForm(props: DeleteProps) {
-  const t = useT();
-  return <DangerRow name={t(`namespace.deleteTitle_${props.kind}`)} text={t(`namespace.deleteLost_${props.kind}`)} action={t('common.delete')}>{(close) => <DeleteBox {...props} close={close} />}</DangerRow>;
+  const t = useT(); const [open, setOpen] = useState(false); const [busy, setBusy] = useState(false);
+  const close = () => { if (!busy) setOpen(false); };
+  return <li>
+    <div><p className="ds-name">{t(`namespace.deleteTitle_${props.kind}`)}</p><div className="ds-meta ds-read">{t('namespace.deleteRow')}</div></div>
+    <div className="ds-acts"><button type="button" className="ds-btn" aria-haspopup="dialog" onClick={() => setOpen(true)}>{t('common.delete')}</button></div>
+    {open && <Sheet title={t('namespace.deleteAsk', { name: props.name })} onClose={close}><DeleteBox {...props} close={close} onBusy={setBusy} /></Sheet>}
+  </li>;
 }
 
-/** What else is deleted, the typed name and the button; `remove` sends the request with the typed name. */
-export function DeleteBox({ kind, name, remove, children, close }: DeleteProps & { close: () => void }) {
+/** What is deleted and kept, the typed name and the button; `remove` sends the request with the typed name. */
+export function DeleteBox({ kind, name, remove, children, close, onBusy }: DeleteProps & { close: () => void; onBusy?: (busy: boolean) => void }) {
   const t = useT(); const qc = useQueryClient(); const [confirm, setConfirm] = useState('');
-  const mutation = useMutation({ mutationFn: () => remove(confirm), ...trackedOutcome('space_deleted', { kind }), onSuccess: async () => {
-    // Home first: asking again for the page just deleted would answer 404.
-    navigate('/');
-    await qc.invalidateQueries();
-  } });
-  const ready = deleteReady(name, confirm);
-  return <>
-    <p className="ds-small">{t('deletions.wait')}</p>
+  const mutation = useMutation({ mutationFn: () => remove(confirm), ...trackedOutcome('space_deleted', { kind }),
+    onMutate: () => onBusy?.(true), onSettled: () => onBusy?.(false), onSuccess: async () => {
+      // Home first: asking again for the page just deleted would answer 404.
+      navigate('/');
+      await qc.invalidateQueries();
+    } });
+  const ready = deleteReady(name, confirm) && !mutation.isPending;
+  return <form className="ds-form" onSubmit={(event) => { event.preventDefault(); if (ready) mutation.mutate(); }}>
+    <p className="ds-read">{t(`namespace.deleteLost_${kind}`)}</p>
+    <p className="ds-read">{t('deletions.wait')}</p>
     {children}
     {kind === 'enterprise' && <p className="ds-small">{t('namespace.deleteKeepOrganization')}</p>}
-    <p className="ds-small">{t('namespace.deleteBilling')} {t('namespace.deleteReuse')}</p>
-    <Field label={t('namespace.deleteConfirm', { name })}>{(control) => <input {...control} className="ds-input" value={confirm} onChange={(event) => setConfirm(event.target.value)} autoComplete="off" spellCheck={false} />}</Field>
+    <p className="ds-small ds-read">{t('namespace.deleteBilling')} {t('namespace.deleteReuse')}</p>
+    <Field label={t('namespace.deleteConfirm', { name })}>{(control) => <input {...control} className="ds-input" value={confirm} disabled={mutation.isPending} onChange={(event) => setConfirm(event.target.value)} autoComplete="off" spellCheck={false} />}</Field>
     <ErrorText error={mutation.error} />
-    <DangerButtons action={mutation.isPending ? t('namespace.deleting') : t('namespace.deleteButton')} busy={mutation.isPending} disabled={!ready || mutation.isPending} onDo={() => mutation.mutate()} onClose={close} />
-  </>;
+    <div className="ds-row">
+      <button className="ds-btn ds-btn-l" disabled={!ready} aria-busy={mutation.isPending || undefined}>{t(mutation.isPending ? 'namespace.deleting' : 'namespace.deleteAgree')}</button>
+      <button type="button" className="ds-btn ds-btn-1 ds-btn-l" data-first disabled={mutation.isPending} onClick={close}>{t('common.cancel')}</button>
+    </div>
+  </form>;
 }
 
 export function DeleteRepository({ repository }: { repository: Repository }) {

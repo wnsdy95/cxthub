@@ -150,9 +150,15 @@ test('the real server: a deleted organization is listed with its people and come
   const organization = await created.json();
   const added = await request.post(`/api/v1/organizations/${organization.id}/repositories`, { headers, data: { name: 'app' } });
   expect(added.ok(), await added.text()).toBeTruthy();
-  expect((await request.delete(`/api/v1/organizations/${organization.id}`, { headers, data: { confirm: slug } })).status()).toBe(204);
+  await page.goto(`/${slug}?tab=settings`);
+  await page.getByRole('listitem').filter({ hasText: 'Delete this organization' }).getByRole('button', { name: 'Delete', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: `Delete ${slug}?` });
+  await expect(sheet).toContainText('Repositories deleted with it: 1');
+  await sheet.getByRole('textbox').fill(slug);
+  await sheet.getByRole('button', { name: 'I agree' }).click();
+  await expect(page).toHaveURL('/');
 
-  await page.reload();
+  await page.goto('/settings/deletions');
   await expect(card(page, slug)).toContainText('1 person gets access back');
   await expect(card(page, slug)).toContainText('Comes back with it: 1 item');
   await expect(card(page, slug).getByRole('button', { name: 'Delete for good' })).toBeDisabled();

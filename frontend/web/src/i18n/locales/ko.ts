@@ -87,7 +87,7 @@ export const ko = {
  },
  deletions: {
   /* In the delete dialog. */
-  wait: '3개월이 지나면 소유자가 영구 삭제할 수 있습니다. 아무도 결정하지 않으면 1년 뒤 자동으로 영구 삭제되며, 그 한 달 전에 소유자에게 이메일로 알립니다.',
+  wait: '적어도 3개월 동안 보관됩니다. 그 뒤에는 소유자가 영구 삭제할 수 있습니다. 아무도 결정하지 않으면 삭제한 날부터 1년 뒤 자동으로 영구 삭제되며, 그 한 달 전에 소유자에게 이메일로 알립니다.',
   title: '삭제된 항목',
   lead: '삭제된 레포지토리, 조직, 엔터프라이즈 중 내가 복구할 수 있는 항목입니다.',
   empty: '삭제된 항목이 없습니다.',
@@ -685,6 +685,8 @@ export const ko = {
     "deleteTitle_repository": "레포지토리 삭제",
     "deleteTitle_organization": "조직 삭제",
     "deleteTitle_enterprise": "엔터프라이즈 삭제",
+    "deleteRow": "삭제하면 아무도 볼 수 없습니다. 적어도 3개월 동안 보관되며 복구할 수 있습니다.",
+    "deleteAsk": "{name} 항목을 삭제할까요?",
     "deleteLost_repository": "삭제하면 아무도 이 레포지토리를 볼 수 없습니다. 세션, 메모, 멤버, 설정은 보관되며, 영구 삭제하기 전까지 설정의 '삭제된 항목'에서 복구할 수 있습니다. 처음 3개월 동안은 저장 용량에 포함되지 않고, 그 뒤에는 다시 포함됩니다.",
     "deleteLost_organization": "삭제하면 아무도 이 조직과 아래 레포지토리를 볼 수 없습니다. 세션, 메모, 멤버, 팀, 설정은 보관되며, 영구 삭제하기 전까지 설정의 '삭제된 항목'에서 복구할 수 있습니다.",
     "deleteLost_enterprise": "삭제하면 아무도 이 엔터프라이즈와 아래 조직, 레포지토리를 볼 수 없습니다. 세션, 메모, 멤버, 팀, 설정은 보관되며, 영구 삭제하기 전까지 설정의 '삭제된 항목'에서 복구할 수 있습니다.",
@@ -696,7 +698,7 @@ export const ko = {
     "deleteEnterpriseRepositories": "그 안의 레포지토리: {count}개",
     "deleteMore": "외 {count}개",
     "deleteConfirm": "확인하려면 \"{name}\"을(를) 입력하세요",
-    "deleteButton": "삭제",
+    "deleteAgree": "동의합니다",
     "deleting": "삭제 중…",
     "confirmRename": "주소를 {slug}에서 {next}(으)로 바꿉니다",
     "transfer": "레포지토리 이전 요청",

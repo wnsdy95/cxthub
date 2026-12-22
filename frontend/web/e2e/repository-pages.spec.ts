@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { expectAccessible } from './axe';
 import { capturePageErrors, installApiFixture, openDetails } from './api-fixture';
 import { repositoryPagesApi, type PagesOptions } from './repository-pages-fixture';
+import { en } from '../src/i18n/locales/en';
 import { ko } from '../src/i18n/locales/ko';
 
 const HOME = '/acme-labs/checkout-service';
@@ -77,16 +78,15 @@ test.describe('the browser is in Korean', () => {
 
 test('a danger row opens its box in place, and Cancel folds it and gives focus back', async ({ page }) => {
   const done = await open(page, PAGES.settings);
-  const button = page.getByRole('listitem').filter({ hasText: 'Delete this repository' }).getByRole('button', { name: 'Delete', exact: true }).first();
+  const name = 'Change URL (slug)';
+  const button = page.getByRole('listitem').filter({ hasText: name }).getByRole('button', { name: 'Change', exact: true }).first();
   await button.focus();
   await page.keyboard.press('Enter');
   await expect(button).toHaveAttribute('aria-expanded', 'true');
-  const box = page.getByRole('group', { name: 'Delete this repository', exact: true });
-  const confirm = box.getByRole('button', { name: 'Delete', exact: true });
+  const box = page.getByRole('group', { name, exact: true });
+  const confirm = box.getByRole('button', { name: 'Change', exact: true });
   await expect(confirm).toBeDisabled();
-  await box.getByRole('textbox').fill('acme-labs/checkout');
-  await expect(confirm).toBeDisabled();
-  await box.getByRole('textbox').fill('acme-labs/checkout-service');
+  await box.getByRole('textbox').fill('checkout');
   await expect(confirm).toBeEnabled();
   await expectAccessible(page, 'an open danger row');
   await box.getByRole('button', { name: 'Cancel', exact: true }).press('Enter');
@@ -94,9 +94,52 @@ test('a danger row opens its box in place, and Cancel folds it and gives focus b
   await expect(button).toBeFocused();
   // What was typed is gone with the box.
   await button.press('Enter');
-  await expect(box.getByRole('textbox')).toHaveValue('');
+  await expect(box.getByRole('textbox')).toHaveValue('checkout-service');
   done();
 });
+
+for (const [width, locale, words] of [[1440, 'en-US', en], [375, 'ko-KR', ko]] as const) {
+  test.describe(`deleting at ${width}px in ${locale}`, () => {
+    test.use({ locale, viewport: { width, height: 812 } });
+    test('asks in a sheet that says how long it can be restored, and deletes only once the name is typed', async ({ page }, testInfo) => {
+      const done = await open(page, PAGES.settings);
+      const sent: unknown[] = [];
+      await page.route('**/api/v1/repositories/r1', async (route) => {
+        if (route.request().method() !== 'DELETE') return route.fallback();
+        sent.push(route.request().postDataJSON());
+        return route.fulfill({ status: 204 });
+      });
+      const name = 'acme-labs/checkout-service';
+      const button = page.getByRole('listitem').filter({ hasText: words.namespace.deleteTitle_repository }).getByRole('button', { name: words.common.delete, exact: true });
+      await button.click();
+      const sheet = page.getByRole('dialog', { name: words.namespace.deleteAsk.replace('{name}', name) });
+      const cancel = sheet.getByRole('button', { name: words.common.cancel, exact: true });
+      const agree = sheet.getByRole('button', { name: words.namespace.deleteAgree, exact: true });
+      await expect(cancel).toBeFocused();
+      await expect(sheet.getByText(words.deletions.wait)).toBeInViewport({ ratio: 1 });
+      await expect(agree).toBeDisabled();
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme });
+        await expectNoSidewaysScroll(page, `the delete sheet ${width}`);
+        await expectAccessible(page, `the delete sheet ${width} ${colorScheme}`);
+        await page.screenshot({ path: testInfo.outputPath(`delete-${width}-${colorScheme}.png`) });
+      }
+      await sheet.getByRole('textbox').fill('acme-labs/checkout');
+      await expect(agree).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(sheet).toHaveCount(0);
+      await expect(button).toBeFocused();
+      await button.click();
+      await expect(sheet.getByRole('textbox')).toHaveValue('');
+      await sheet.getByRole('textbox').fill(name);
+      expect(sent).toEqual([]);
+      await agree.click();
+      await expect(page).toHaveURL('/');
+      expect(sent).toEqual([{ confirm: name }]);
+      done();
+    });
+  });
+}
 
 test('making a public repository private asks in a sheet: focus on the way out, Tab stays in, Escape keeps it public', async ({ page }) => {
   const patches: unknown[] = [];

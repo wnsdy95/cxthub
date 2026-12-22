@@ -22,7 +22,7 @@ const repository = { id: 'ws_1', name: 'app', slug: 'app', owner_username: 'acme
 const organization = { id: 'ent_1', namespace_id: 'ns_1', name: 'Acme Inc', slug: 'acme', created_by: 'u1', created_at: '2026-11-01T09:00:00Z' } as Organization;
 const enterprise = { id: 'ep_1', name: 'Big Co', slug: 'bigco', policy: { repository_creation: 'admins', allow_public_repositories: true, allow_break_glass: false }, created_by: 'u1', created_at: '2026-11-01T09:00:00Z' } as Enterprise;
 
-// The box a row of the danger zone opens: static markup cannot press the row's button.
+// What is in the sheet a row of the danger zone opens: static markup cannot press the row's button.
 const box = (kind: 'repository' | 'organization' | 'enterprise', name: string, losses?: ReactElement) =>
   createElement(DeleteBox, { kind, name, remove: async () => null, close: () => {} }, losses);
 
@@ -45,17 +45,18 @@ test('no delete control unless the server sends can_delete: true', () => {
 test('the repository control is there when allowed, disabled until the name is typed, and says what is lost', () => {
   const shown = render(createElement(DeleteRepository, { repository: { ...repository, can_delete: true } }));
   assert.match(shown, /Delete this repository/);
-  assert.match(shown, /<button type="button" class="ds-btn" aria-expanded="false">Delete<\/button>/, 'the box opens from the row');
+  assert.match(shown, /<button type="button" class="ds-btn" aria-haspopup="dialog">Delete<\/button>/, 'the sheet opens from the row');
+  assert.match(shown, /kept for at least three months and can be restored/);
   assert.doesNotMatch(shown, /<input/);
   const opened = render(box('repository', repositoryDeleteName(repository)));
   assert.match(opened, /Type &quot;acme\/app&quot; to confirm/);
-  assert.match(shown, /sessions, notes, members and settings/);
-  assert.match(shown, /can be restored under Settings &gt; Deleted until it is deleted for good\./);
-  assert.match(shown, /For the first three months it does not count toward storage/);
-  assert.match(opened, /After three months an owner can delete it for good\. If nobody decides, that happens after a year/);
+  assert.match(opened, /sessions, notes, members and settings/);
+  assert.match(opened, /can be restored under Settings &gt; Deleted until it is deleted for good\./);
+  assert.match(opened, /For the first three months it does not count toward storage/);
+  assert.match(opened, /kept for at least three months\. After that an owner can delete it for good\. If nobody decides, that happens a year after the deletion/);
   assert.match(opened, /cancelled at once, and the rest of the paid period is not refunded/);
   assert.match(opened, /name can be used again right away/);
-  assert.match(opened, /<button type="button" class="ds-btn" disabled="">Delete<\/button>/, 'nothing typed yet');
+  assert.match(opened, /<button class="ds-btn ds-btn-l" disabled="">I agree<\/button>/, 'nothing typed yet');
   assert.equal(repositoryDeleteName(repository), 'acme/app');
 });
 
@@ -100,7 +101,7 @@ test('the button reads the typed name: disabled for anything but an exact match'
   assert.equal(deleteReady('', ''), false);
   const named = render(box('organization', 'acme'));
   assert.match(named, /<input id="[^"]*"[^>]* value=""/);
-  assert.match(named, /class="ds-btn" disabled=""/);
+  assert.match(named, /class="ds-btn ds-btn-l" disabled=""/);
 });
 
 test('both languages carry the delete texts', () => {

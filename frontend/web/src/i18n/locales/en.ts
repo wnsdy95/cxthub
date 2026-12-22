@@ -84,7 +84,7 @@ export const en: Messages = {
  },
  deletions: {
   /* In the delete dialog. */
-  wait: 'After three months an owner can delete it for good. If nobody decides, that happens after a year, and the owners get an e-mail a month before.',
+  wait: 'It is kept for at least three months. After that an owner can delete it for good. If nobody decides, that happens a year after the deletion, and the owners get an e-mail a month before.',
   title: 'Deleted',
   lead: 'Deleted repositories, organizations and enterprises that you can restore.',
   empty: 'Nothing is deleted.',
@@ -682,6 +682,8 @@ export const en: Messages = {
     "deleteTitle_repository": "Delete this repository",
     "deleteTitle_organization": "Delete this organization",
     "deleteTitle_enterprise": "Delete this enterprise",
+    "deleteRow": "Once deleted, nobody can see it. It is kept for at least three months and can be restored.",
+    "deleteAsk": "Delete {name}?",
     "deleteLost_repository": "Once deleted, nobody can see this repository. Its sessions, notes, members and settings are kept, and it can be restored under Settings > Deleted until it is deleted for good. For the first three months it does not count toward storage; after that it counts again.",
     "deleteLost_organization": "Once deleted, nobody can see this organization or the repositories below. Their sessions, notes, members, teams and settings are kept, and it can all be restored under Settings > Deleted until it is deleted for good.",
     "deleteLost_enterprise": "Once deleted, nobody can see this enterprise or the organizations and repositories below. Their sessions, notes, members, teams and settings are kept, and it can all be restored under Settings > Deleted until it is deleted for good.",
@@ -693,7 +695,7 @@ export const en: Messages = {
     "deleteEnterpriseRepositories": "Repositories in them: {count}",
     "deleteMore": "and {count} more",
     "deleteConfirm": "Type \"{name}\" to confirm",
-    "deleteButton": "Delete",
+    "deleteAgree": "I agree",
     "deleting": "Deleting…",
     "confirmRename": "Change the address from {slug} to {next}",
     "transfer": "Request a repository transfer",
