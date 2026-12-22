@@ -9,6 +9,18 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- SCIM Groups (RFC 7643 §4.2): an Enterprise's identity provider can send its
+  groups and who is in them to `/api/v1/scim/v2/enterprises/{id}/Groups` (list
+  with `displayName`, `externalId` or `id eq` filters, create, get, replace,
+  PATCH, delete), with the token, errors and ETags of SCIM Users,
+  `excludedAttributes=members`, up to 1,000 groups of 5,000 members and
+  bodies up to 1 MiB. `ResourceTypes` and `Schemas` list Group. **A group
+  gives nobody access**; mapping groups to organizations and teams comes
+  next. Changes are audited. Deleting a provisioned identity takes it out of
+  its groups. Checked with local fixtures of Okta's and Entra's requests, not
+  with a real tenant. Apply migration 0206 and run
+  `schemas/db/runtime_rights/0206.sql` right after it, before starting the
+  API.
 - `GET /billing` says what the next payment charges (`next_payment_cents`)
   when the server is certain of it: a configured plan whose prices PayPal
   confirmed. Otherwise the field is left out.

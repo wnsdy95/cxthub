@@ -112,8 +112,8 @@ func (s *PostgresStore) DeleteOrganizationRecord(ctx context.Context, organizati
 
 // DeleteEnterpriseRecord tombstones an enterprise whose organizations are
 // all deleted already: the slug becomes domain.DeletedSlug, and its members,
-// aliases, domains, identity connections with their sealed secrets, owner
-// recovery, join requests and invitations are deleted. Its audit log stays;
+// aliases, domains, identity connections with their sealed secrets, identity
+// provider groups, owner recovery, join requests and invitations are deleted. Its audit log stays;
 // its audit sink stays until the outbox is delivered
 // (DropDeletedEnterpriseAuditSinks).
 func (s *PostgresStore) DeleteEnterpriseRecord(ctx context.Context, enterpriseID string, at time.Time) error {
@@ -132,8 +132,11 @@ func (s *PostgresStore) DeleteEnterpriseRecord(ctx context.Context, enterpriseID
 	if tag.RowsAffected() != 1 {
 		return domain.ErrNotFound
 	}
-	_, err = s.db(ctx).Exec(ctx, `SELECT cxt_release_deleted_enterprise($1)`, enterpriseID)
-	return mapPGConstraint(err)
+	if _, err := s.db(ctx).Exec(ctx, `SELECT cxt_release_deleted_enterprise($1)`, enterpriseID); err != nil {
+		return mapPGConstraint(err)
+	}
+	_, err = s.db(ctx).Exec(ctx, `DELETE FROM identity_groups WHERE enterprise_id=$1`, enterpriseID)
+	return err
 }
 
 // BillingSubjectDeleted says whether a billing subject was deleted. A

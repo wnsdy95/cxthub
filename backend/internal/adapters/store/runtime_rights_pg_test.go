@@ -185,6 +185,46 @@ func TestPGSCIMRightsMissingUntilTheScriptRuns(t *testing.T) {
 	}
 }
 
+// The script of 0206 gives the identity provider groups only to the account
+// that writes repos, and the API refuses to start until it has run.
+func TestPGRuntimeRights0206GiveGroupsOnlyToWriters(t *testing.T) {
+	checkPGRuntimeRights(t, runtimeRights0206, false)
+}
+
+func TestPGIdentityGroupRightsMissingUntilTheScriptRuns(t *testing.T) {
+	fixture, storage := migrationVerificationStorePG(t)
+	if _, err := storage.ApplyPublicMigrations(fixture.ctx, migrationVerificationBundlePG); err != nil {
+		t.Fatal(err)
+	}
+	writer := runtimeRightsAccount(t, fixture, "cxt_rights_writer_")
+	if _, err := fixture.observer.Exec(fixture.ctx, "GRANT SELECT, INSERT, UPDATE ON public.repos TO "+pgx.Identifier{writer}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	config := fixture.config.Copy()
+	config.ConnConfig.RuntimeParams["search_path"] = "public"
+	config.ConnConfig.RuntimeParams["role"] = writer
+	pool, err := pgxpool.NewWithConfig(fixture.ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := &PostgresStore{pool: pool}
+	t.Cleanup(account.Close)
+	missing, err := account.IdentityGroupRightsMissing(fixture.ctx)
+	if err != nil || len(missing) != 8 || missing[0] != "SELECT on identity_groups" || missing[7] != "DELETE on identity_group_members" {
+		t.Fatalf("before the script: %q %v", missing, err)
+	}
+	script, err := os.ReadFile(runtimeRights0206)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.observer.Exec(fixture.ctx, string(script)); err != nil {
+		t.Fatal(err)
+	}
+	if missing, err = account.IdentityGroupRightsMissing(fixture.ctx); err != nil || len(missing) != 0 {
+		t.Fatalf("after the script: %q %v", missing, err)
+	}
+}
+
 // The script of 0202 lets every account that reads or writes repos read
 // blob_rewrites, and none write it. The trigger on blobs writes it with the
 // owner's rights, so an account that may rewrite a blob does so before the
@@ -501,7 +541,7 @@ func TestPGRuntimeRights0179CountStorageByRepository(t *testing.T) {
 // or no account but the owner may use repos.
 func TestPGRuntimeRightsRefuseWhatTheyCannotDo(t *testing.T) {
 	fixture, storage := migrationVerificationStorePG(t)
-	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0179: "apply migration 0179 first", runtimeRights0180: "apply migration 0180 first", runtimeRights0181: "apply migration 0181 first", runtimeRights0182: "apply migration 0182 first", runtimeRights0196: "apply migration 0196 first", runtimeRights0197: "apply migration 0197 first", runtimeRights0198: "apply migration 0198 first", runtimeRights0199: "apply migration 0199 first", runtimeRights0200: "apply migration 0200 first", runtimeRights0201: "apply migration 0201 first", runtimeRights0202: "apply migration 0202 first"}
+	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0179: "apply migration 0179 first", runtimeRights0180: "apply migration 0180 first", runtimeRights0181: "apply migration 0181 first", runtimeRights0182: "apply migration 0182 first", runtimeRights0196: "apply migration 0196 first", runtimeRights0197: "apply migration 0197 first", runtimeRights0198: "apply migration 0198 first", runtimeRights0199: "apply migration 0199 first", runtimeRights0200: "apply migration 0200 first", runtimeRights0201: "apply migration 0201 first", runtimeRights0202: "apply migration 0202 first", runtimeRights0206: "apply migration 0206 first"}
 	for path, missing := range scripts {
 		script, err := os.ReadFile(path)
 		if err != nil {

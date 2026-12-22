@@ -764,7 +764,7 @@ repository in one of its organizations (creator access is not a grant to
 remove; transfer the repository). Settings show what a deactivated identity's
 account still holds, so an owner can resolve it. Reactivation gives back the
 Enterprise membership only; organization memberships are given again by their
-owners (SCIM Groups are not supported yet). An identity whose `externalId`
+owners ([SCIM Groups](#scim-groups) do not give any yet). An identity whose `externalId`
 changes is deprovisioned from its old account and relinked by the new subject.
 
 **Tokens.** A token (`cxtscim_` and 64 hexadecimal digits) is shown once; only
@@ -785,6 +785,7 @@ and `.token_revoked`.
   `replace`, `remove`; with or without a path, all operations or none) and
   DELETE. `userName` is unique without regard to case, `externalId` exactly;
   a repeat answers 409 `uniqueness`.
+- `Groups`: see [SCIM Groups](#scim-groups).
 - `ServiceProviderConfig`, `ResourceTypes` and `Schemas` describe exactly
   that: patch, filter and ETags supported; bulk, sort and password change not.
 - Kept attributes: `userName`, `externalId`, `active`, `displayName`, `name`
@@ -797,7 +798,7 @@ and `.token_revoked`.
   `scimType`). Bodies are `application/scim+json` or `application/json` up to
   64 KiB (413 beyond). Each Enterprise's service takes 600 requests a minute
   (429 with `Retry-After`). Every resource, discovery included, needs the
-  token; session cookies are ignored. Groups answer 404.
+  token; session cookies are ignored. Any other resource answers 404.
 
 Audit events (never attribute values): `enterprise.scim.user_provisioned`,
 `.user_updated`, `.user_deactivated`, `.user_reactivated`, `.user_deleted`,
@@ -809,6 +810,49 @@ This is PostgreSQL-only (the FS development store reports SCIM unavailable).
 Apply migration 0200 and run `schemas/db/runtime_rights/0200.sql` before the
 compatible API starts; the API refuses to start without those rights, because
 every OIDC or SAML verification reads the provisioned identities.
+
+### SCIM Groups
+
+The provider may also send its groups and who is in them (RFC 7643 §4.2).
+**A group gives nobody access.** This release only keeps the groups; giving
+the people in one a place in an organization or a team is the next step, and
+until an owner sets that up a group changes nothing for the people in it.
+
+`Groups` under the same base URL, with the same token, errors, ETags and
+allowance as `Users`:
+
+- list (`filter` with `displayName eq`, without regard to case, `externalId eq`
+  or `id eq`; `startIndex`, `count` up to 100), create, get, replace (PUT),
+  PATCH and DELETE. `displayName` is unique in the Enterprise without regard
+  to case, `externalId` exactly; a repeat answers 409 `uniqueness`.
+- PATCH takes `add` and `replace` of `displayName`, `externalId` and
+  `members`; `remove` of `members[value eq "<id>"]`, of the `members` its
+  value lists, or of `members` without a value (everyone). All operations of a
+  request or none; repeating what is already so changes nothing.
+- A PUT keeps what its body leaves out, so a rename that does not list the
+  members does not empty the group; `"members": []` does.
+- A member is the `id` of a `User` of this service: provision people before
+  their groups. A value that is not one, or a group as a member, answers 400
+  and changes nothing. For nested groups, let the provider send the people.
+- `excludedAttributes=members`, or `attributes` that do not name `members`,
+  leaves the members out of any answer.
+- At most 1,000 groups an Enterprise (403 beyond), 5,000 members a group,
+  1,000 operations a PATCH and 1 MiB a body. A page of the list ends before
+  it holds more than 20,000 members in all; read on from `startIndex` plus
+  `itemsPerPage`.
+
+A deactivated identity stays in its groups for as long as the provider says so;
+a deleted one leaves them. Deleting the Enterprise deletes its groups. Audit
+events: `enterprise.scim.group_created`, `.group_updated` (name or
+`externalId`), `.group_members_changed` (how many joined and left) and
+`.group_deleted`, with the group's ID and never its name. Apply migration 0206
+and run `schemas/db/runtime_rights/0206.sql` before the compatible API starts;
+the API refuses to start without those rights.
+
+**Checked with local fixtures only**, written from the two providers'
+documentation: the requests Okta and Microsoft Entra ID send. No real Okta or
+Entra tenant has been connected to `Groups`, and Google Workspace has not been
+checked at all.
 
 ### Identity provider setup
 
@@ -831,6 +875,9 @@ them, open the join page as them, and see the identity become **Linked**.
    connection to the same Okta org that is the Okta user ID,
    `user.getInternalProperty("id")`; with SAML it is the value configured as
    the persistent Name ID.
+4. To send groups, also enable **Push Groups** among the provisioning actions,
+   then choose the groups in the **Push Groups** tab. Okta sends only the
+   people the app is assigned to.
 
 **Microsoft Entra ID** (enterprise application, automatic provisioning):
 
@@ -847,9 +894,13 @@ them, open the join page as them, and see the identity become **Linked**.
    so an OIDC verification of an Entra identity does not match `objectId`.
 4. Entra sends `active` as the strings `"True"` and `"False"` in PATCH and
    capitalises operations (`Replace`); both are accepted.
+5. To send groups, keep **Mappings → Provision Microsoft Entra ID Groups** on
+   with `displayName` as the matching attribute, and assign the groups to the
+   application. Entra sends the direct members of an assigned group, not those
+   of a group inside it. Two groups with one name: the second answers 409.
 
-Not supported yet: SCIM Groups (mapping groups to organizations or teams),
-bulk operations, sorting, and attributes beyond those above. Customer IdP
+Not supported yet: access from groups (mapping a group to an organization or a
+team), bulk operations, sorting, and attributes beyond those above. Customer IdP
 acceptance remains a separate step; the protocol is tested with local fixtures
 of the requests Okta and Entra send.
 
@@ -877,8 +928,8 @@ These are planned boundaries, not enabled policies or delivered SSO features:
    owner before enforcing or changing policy.
 4. SCIM Users are implemented ([SCIM provisioning](#scim-provisioning)): atomic
    PATCH with ETags, deprovisioning that never removes the last owner and
-   advertises only supported operations. SCIM Groups, mapped to organizations
-   and teams, remain.
+   advertises only supported operations. [SCIM Groups](#scim-groups) are kept;
+   mapping them to organizations and teams remains.
 5. Retention and durable security-audit delivery are implemented (see
    [Retention policy](#retention-policy) and
    [Audit log delivery](#audit-log-delivery)). Retention defaults preserve
