@@ -137,10 +137,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- The web app asks before unsaved changes of a settings form are dropped by a
-  link, a tab, Back or Forward; before, only closing the page asked.
+- The web app asks before unsaved changes of a settings form or a note are
+  dropped by a link, a tab, a search, signing out, Back or Forward; before, only
+  closing the page asked, and not for every form.
+- The settings of a repository start with a list of their sections, and the search
+  of its sessions is on every tab.
 - The web app asks before a member is removed, an invitation cancelled, an
-  invite link revoked, or a repository's visibility handed over to GitHub.
+  invite link revoked, a repository's visibility handed over to GitHub, a note
+  deleted, or an identity connection, a domain or a recovery code given up.
 - An empty repository says how to install `cxt` before it says how to connect a
   clone, search hits are links as a whole, and roles and policies are explained
   in plain words. On a phone the theme is in the account menu.

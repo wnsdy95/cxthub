@@ -5,7 +5,8 @@ import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import type { SAMLInput, SAMLView, SAMLSigningInput } from '../federation';
 import { ConnectionState } from './EnterpriseConnectionState';
-import { Check, CopyField, Field, Section } from './Form';
+import { Check, CopyField, Field, Section, useLeaveGuard } from './Form';
+import { useAsk } from './Sheet';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 
 export function EnterpriseSAML({ id, owner }: { id: string; owner: boolean }) {
@@ -14,6 +15,7 @@ export function EnterpriseSAML({ id, owner }: { id: string; owner: boolean }) {
  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseOIDC', id] }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
  const verify = useMutation({ mutationFn: () => api.samlAuthorize(id), onSuccess: ({ url }) => window.location.assign(url) });
  const disable = useMutation({ mutationFn: (revision: string) => api.samlDisable(id, revision), ...trackedOutcome('enterprise_setting_changed', { setting: 'saml', action: 'disabled' }, refresh) });
+ const [ask, sheet] = useAsk();
  const view = query.data; const error = query.error || verify.error || disable.error;
  return <Section title={t('enterpriseSAML.title')}><div className="ds-stack ds-wide">
   <ErrorText error={error} />
@@ -24,13 +26,14 @@ export function EnterpriseSAML({ id, owner }: { id: string; owner: boolean }) {
    {(view.configured || view.connection) && <div className="ds-row">
     {view.configured && <button type="button" className="ds-btn ds-btn-1" disabled={verify.isPending} onClick={() => verify.mutate()}>{t('enterpriseSAML.verify')}</button>}
     {view.configured && <a className="ds-btn" href={view.entity_id} target="_blank" rel="noreferrer">{t('enterpriseSAML.download')}</a>}
-    {owner && view.connection && <button type="button" className="ds-btn" disabled={disable.isPending} onClick={() => disable.mutate(view.connection!.revision)}>{t('enterpriseIdentity.disable')}</button>}
+    {owner && view.connection && <button type="button" className="ds-btn" disabled={disable.isPending} onClick={() => ask({ text: t('enterpriseIdentity.disableConfirm'), action: t('enterpriseIdentity.disable'), run: () => disable.mutate(view.connection!.revision) })}>{t('enterpriseIdentity.disable')}</button>}
    </div>}
    {owner && <>
     {view.connection && <SAMLSigning key={`signing:${view.connection.revision}`} id={id} view={view} onSaved={refresh} />}
     <SAMLEditor key={`editor:${view.connection?.revision ?? 'new'}`} id={id} view={view} onSaved={refresh} />
    </>}
   </>}
+  {sheet}
  </div></Section>;
 }
 function SAMLSigning({ id, view, onSaved }: { id: string; view: SAMLView; onSaved: () => Promise<unknown> }) {
@@ -62,6 +65,7 @@ function SAMLEditor({ id, view, onSaved }: { id: string; view: SAMLView; onSaved
  const t = useT();
  const [form, setForm] = useState<SAMLInput>({ domain: view.connection?.domain ?? '', metadata: '', revision: view.connection?.revision ?? '' });
  const save = useMutation({ mutationFn: () => api.samlConfigure(id, form), ...trackedOutcome('enterprise_setting_changed', { setting: 'saml', action: 'configured' }), onSuccess: async () => { setForm(f => ({ ...f, metadata: '' })); await onSaved(); } });
+ const leaving = useLeaveGuard(form.metadata !== '' || form.domain !== (view.connection?.domain ?? ''));
  return <details className="ds-stack-details"><summary>{t('enterpriseSAML.configure')}</summary><form className="ds-form" onSubmit={e => { e.preventDefault(); save.mutate(); }}>
   <p className="ds-small ds-read">{t('enterpriseSAML.setup')}</p>
   <CopyField label={t('enterpriseSAML.entity')} value={view.entity_id} />
@@ -70,5 +74,6 @@ function SAMLEditor({ id, view, onSaved }: { id: string; view: SAMLView; onSaved
   <Field label={t('enterpriseSAML.metadata')}>{control => <textarea {...control} className="ds-input ds-mono" required rows={8} maxLength={262144} value={form.metadata} spellCheck={false} disabled={save.isPending} onChange={e => setForm({ ...form, metadata: e.target.value })} />}</Field>
   <button className="ds-btn ds-btn-1" disabled={save.isPending} aria-busy={save.isPending || undefined}>{t('enterpriseIdentity.save')}</button>
   <ErrorText error={save.error} />
+  {leaving}
  </form></details>;
 }

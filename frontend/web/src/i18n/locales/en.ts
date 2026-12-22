@@ -263,6 +263,7 @@ export const en: Messages = {
   refresh: 'Refresh recovery status', prepare: 'Prepare recovery code', replace: 'Prepare replacement code',
   saveNote: 'This code is shown once. Save it securely, then enter it below to confirm. Your existing code stays valid until confirmation.',
   confirmCode: 'Re-enter the saved new code', confirm: 'Confirm saved code', revoke: 'Revoke recovery code',
+  revokeConfirm: 'Revoke the recovery code? The saved code stops working. You can prepare a new one.',
   use: 'Use a saved recovery code', useNote: 'Using this code consumes it. Recovery verification lasts up to 10 minutes for the current owner and this browser only. It grants no repository access or SSO approval; while Require SSO is on, it lets you turn Require SSO off.',
   savedCode: 'Saved recovery code', redeem: 'Use code and verify recovery',
  },
@@ -321,6 +322,7 @@ export const en: Messages = {
   "client_secret": "Client secret",
   "method": "Client authentication method",
   "save": "Save identity connection",
+  "disableConfirm": "Disable this identity connection? Nobody can verify with it until it is set up again.",
   "disable": "Disable identity connection"
 },
  enterpriseDomains: {
@@ -329,6 +331,7 @@ export const en: Messages = {
   empty: 'No domain claims yet.', pending: 'Awaiting DNS', verified: 'Verified', expired: 'Expired',
   recordName: 'TXT record name', recordValue: 'TXT record value', challengeExpiry: 'Challenge expires:', verifiedUntil: 'Verification valid until:',
   verify: 'Verify DNS record', renew: 'Generate new challenge', release: 'Release domain claim',
+  releaseConfirm: 'Release {domain}? Its verification ends. To use it again, create a new DNS challenge.',
  },
  enterpriseRetention: {
   title: 'Retention period',
@@ -463,6 +466,8 @@ export const en: Messages = {
   chooseRepository: "Select a repository you administer",
   grant: "Grant access",
   delete: "Delete team",
+  role: 'Role',
+  removeConfirm: 'Remove {name} from this team? Access that came only from the team ends.',
   deleteConfirm: "Delete the team {name}? Its members lose the repository access it gave them.",
   syncedFromGitHub: "Added by the GitHub team connection",
   member: "Member",
@@ -474,6 +479,7 @@ export const en: Messages = {
   label: "Enterprise",
   tabsAria: "Enterprise administration",
   unlinkStayed: "{name} was removed. {count} people that groups had brought stay in it, as if added by hand.",
+  removeMemberConfirm: 'Remove {name} from this enterprise? They can be invited again.',
   unlinkConfirm: "Remove {name} from this enterprise? Its shared policies stop applying, and the organization goes back to its own plan (Free without one).",
   create: "Create enterprise",
   name: "Enterprise name",
@@ -1777,6 +1783,7 @@ export const en: Messages = {
     lifetimesFailed: 'The branch history could not be loaded, so earlier uses of a branch name may be missing. Try again in a moment.',
     segmentsFailed: 'The parts of the sessions behind this commit could not be loaded. Try again in a moment.',
     searchFailed: 'The search could not be run. Try again in a moment.',
+    noteDeleteConfirm: 'Delete this note? It is gone for everybody.',
     noteSaveFailed: 'The note was not saved. Your text is still here; try saving again.',
     noteDeleteFailed: 'The note was not deleted. Try again in a moment.',
     failureDetails: 'What the server said',

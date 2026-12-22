@@ -5,6 +5,7 @@ import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import type { EnterpriseDomain } from '../enterpriseDomains';
 import { CopyField, Field, Section } from './Form';
+import { useAsk } from './Sheet';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 
 const DOMAIN_ACTIONS = { request: 'requested', verify: 'verified', release: 'released' } as const;
@@ -19,6 +20,7 @@ export function EnterpriseDomains({ id, owner }: { id: string; owner: boolean })
   ...trackedOutcome('enterprise_setting_changed', ({ action }: { action: 'request' | 'verify' | 'release' }) => ({ setting: 'domain', action: DOMAIN_ACTIONS[action] }), async () => { await Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]); }),
  });
  const run = (action: 'request' | 'verify' | 'release', row: EnterpriseDomain) => mutation.mutate({ action, domain: row.domain, revision: row.revision });
+ const [ask, sheet] = useAsk();
  const error = mutation.error || list.error;
  return <Section title={t('enterpriseDomains.title')} lead={t('enterpriseDomains.note')} className="enterprise-domains"><div className="ds-stack ds-wide">
   {owner && <form className="ds-wide" onSubmit={(event) => { event.preventDefault(); mutation.mutate({ action: 'request', domain: name, revision: '' }); }}>
@@ -39,8 +41,9 @@ export function EnterpriseDomains({ id, owner }: { id: string; owner: boolean })
    {owner && <div className="ds-row">
     <button type="button" className="ds-btn ds-btn-1" disabled={mutation.isPending} onClick={() => run('verify', row)}>{t('enterpriseDomains.verify')}</button>
     <button type="button" className="ds-btn" disabled={mutation.isPending} onClick={() => run('request', row)}>{t('enterpriseDomains.renew')}</button>
-    <button type="button" className="ds-btn" disabled={mutation.isPending} onClick={() => run('release', row)}>{t('enterpriseDomains.release')}</button>
+    <button type="button" className="ds-btn" disabled={mutation.isPending} onClick={() => ask({ text: t('enterpriseDomains.releaseConfirm', { domain: row.domain }), action: t('enterpriseDomains.release'), run: () => run('release', row) })}>{t('enterpriseDomains.release')}</button>
    </div>}
   </article>)}
+  {sheet}
  </div></Section>;
 }

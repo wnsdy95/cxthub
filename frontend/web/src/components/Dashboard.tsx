@@ -161,7 +161,7 @@ export function Dashboard() {
       <AppBar home={user ? `/${encodeURIComponent(user.username)}` : '/'} menu={shell ? menu : undefined} tabs={selected ? tabs : undefined} tabsLabel={t('dashboard.tabsAria')}
         crumb={selected && <Breadcrumb key={selected.id} owner={selected.owner_username} name={selected.name} isPrivate={selected.visibility !== 'public'}
           repositories={repositories} currentId={selected.id} onSelect={goRepository} />}
-        search={shell && <SessionSearch selection={anchoredSelection} href={href} />}>
+        search={selected && activeRepo && <SessionSearch selection={anchoredSelection} href={href} />}>
         {user && <HeaderActions user={user} />}
       </AppBar>
       {accessNotice && <Toast message={accessNotice} onClose={() => setAccessNotice(null)} />}

@@ -31,6 +31,7 @@ test('domain challenges require owners and preserve revision/audit through real 
   await expect.poll(async () => (await (await owner.get(endpoint)).json())[0].revision).not.toBe(before.revision);
   expect((await owner.post(endpoint + '/release', { headers, data: { domain: before.domain, revision: before.revision } })).status()).toBe(409);
   await section.getByRole('button', { name: 'Release domain claim', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Release example.test?', exact: true }).getByRole('button', { name: 'Release domain claim', exact: true }).click();
   await expect(section).toContainText('No domain claims yet.');
   const audit = await (await owner.get(`/api/v1/enterprises/${e.id}/audit`)).json();
   expect(audit.some((event: { action: string }) => event.action === 'enterprise.domain.released')).toBeTruthy();

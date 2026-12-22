@@ -68,14 +68,21 @@ export function Switch({ label, hint, error, checked, busy, disabled, onChange }
   );
 }
 
-/** The last row of a settings form: how it stands, and Save. Leaving the page with changes asks first: a link of the app here, closing the tab in the browser's words. */
-export function SaveBar({ dirty, saving, disabled, idle, children }: { dirty: boolean; saving: boolean; disabled?: boolean; /** Said while nothing has changed; "Saved" when not given. */ idle?: string; children?: ReactNode }) {
+/** Asks before the page is left while a form holds what was typed and not saved. Draw what it returns: the question. */
+export function useLeaveGuard(dirty: boolean): ReactNode {
   const t = useT();
   const [ask, sheet] = useAsk();
   useEffect(() => {
     if (!dirty) return;
     return askBeforeLeaving((go) => ask({ text: t('settings.leaveConfirm'), action: t('settings.leaveDo'), keep: t('settings.leaveStay'), run: go }));
   }, [dirty, ask, t]);
+  return sheet;
+}
+
+/** The last row of a settings form: how it stands, and Save. Leaving the page with changes asks first: a link of the app here, closing the tab in the browser's words. */
+export function SaveBar({ dirty, saving, disabled, idle, children }: { dirty: boolean; saving: boolean; disabled?: boolean; /** Said while nothing has changed; "Saved" when not given. */ idle?: string; children?: ReactNode }) {
+  const t = useT();
+  const sheet = useLeaveGuard(dirty);
   return (
     <div className={`ds-savebar${dirty ? ' is-dirty' : ''}`}>
       <span role="status">{dirty ? t('settings.unsaved') : idle ?? t('settings.saved')}</span>
@@ -87,13 +94,28 @@ export function SaveBar({ dirty, saving, disabled, idle, children }: { dirty: bo
 }
 
 /** One section of a settings page: its name at the left and what it holds at the right. */
-export function Section({ title, lead, children, className }: { title: ReactNode; lead?: ReactNode; children: ReactNode; className?: string }) {
+export function Section({ title, lead, children, className, anchor }: { title: ReactNode; lead?: ReactNode; children: ReactNode; className?: string; /** Where a link of the page's list leads (SectionList). */ anchor?: string }) {
   const id = useId();
   return (
-    <section className={`ds-sec ds-sec-2${className ? ` ${className}` : ''}`} aria-labelledby={id}>
+    <section className={`ds-sec ds-sec-2${className ? ` ${className}` : ''}`} id={anchor} aria-labelledby={id}>
       <header><h2 id={id}>{title}</h2>{lead && <p className="ds-meta">{lead}</p>}</header>
       {children}
     </section>
+  );
+}
+
+/**
+ * The sections of a long page, at its top. They are plain links to a place on the page and not the app's own: the page is
+ * not left, so nothing is asked about what was typed. The sections are drawn after the browser has looked for the one
+ * the address names, so it is looked for once more.
+ */
+export function SectionList({ sections }: { sections: readonly (readonly [anchor: string, title: string])[] }) {
+  const t = useT();
+  useEffect(() => { if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView(); }, []);
+  return (
+    <nav className="section-list" aria-label={t('legal.onThisPage')}>
+      <ul>{sections.map(([anchor, title]) => <li key={anchor}><a className="ds-link" href={`#${anchor}`}>{title}</a></li>)}</ul>
+    </nav>
   );
 }
 

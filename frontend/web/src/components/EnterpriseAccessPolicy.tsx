@@ -6,7 +6,7 @@ import { trackedOutcome } from '../telemetry/events';
 import { useUiStore } from '../store';
 import type { EnterpriseAccessPolicyInput, EnterpriseAccessPolicyView } from '../federation';
 import { AppLink } from './AppLink';
-import { Check, Field, Note, Section } from './Form';
+import { Check, Field, Note, Section, useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 
@@ -55,6 +55,7 @@ function AccessPolicyEditor({ id, view }: { id: string; view: EnterpriseAccessPo
   if (sso && !policy.require_sso) ask({ text: t('enterpriseAccess.confirmOn'), action: t('enterpriseAccess.save'), run: () => save.mutate(input(sso)) });
   else save.mutate(input(sso));
  };
+ const leaving = useLeaveGuard(sso !== policy.require_sso || mfa !== policy.require_mfa || amr !== policy.accepted_amr.join('\n') || acr !== policy.accepted_acr.join('\n'));
  const verified = view.credential.state === 'verified';
  const evidence = [...(view.evidence_amr ?? []), ...(view.evidence_acr ? [view.evidence_acr] : [])];
  const repairing = !!view.repair_until && new Date(view.repair_until).getTime() > Date.now();
@@ -83,6 +84,7 @@ function AccessPolicyEditor({ id, view }: { id: string; view: EnterpriseAccessPo
    <ErrorText error={save.error} />
   </form>
   {sheet}
+  {leaving}
  </>;
 }
 

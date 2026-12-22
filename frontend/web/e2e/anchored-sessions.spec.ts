@@ -686,6 +686,7 @@ test('the graph holds commits no session made, and a note can be written where n
   await page.reload();
   await expect(detail.locator('.anchor-note-body')).toHaveText('Applied by hand; see the ticket.');
   await detail.locator('.anchor-note').getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Delete this note?', exact: true }).getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(detail.locator('.anchor-note')).toHaveCount(0);
   expect(notes.writes.map(write => write.split(' ')[0])).toEqual(['POST', 'POST', 'PUT', 'DELETE']);
   // A commit a segment ends at takes no new note.

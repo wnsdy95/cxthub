@@ -5,7 +5,7 @@ import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import { formatAllowlist, parseAllowlist, singleAddressNetwork, type IPAllowlistView } from '../enterpriseIPAllowlist';
 import { Failure } from './Failure';
-import { Check, Field, Note, Section } from './Form';
+import { Check, Field, Note, Section, useLeaveGuard } from './Form';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 
 /**
@@ -27,6 +27,7 @@ export function EnterpriseIPAllowlist({ id }: { id: string }) {
   ...trackedOutcome('enterprise_setting_changed', { setting: 'ip_allowlist', action: 'configured' }, () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })])),
  });
  const edit = (patch: Partial<typeof form>) => { setDraft({ ...form, ...patch }); setConfirm({ lockout: false, allowAll: false }); };
+ const leaving = useLeaveGuard(draft !== null && (draft.text !== formatAllowlist(data?.entries ?? []) || draft.enabled !== data?.enabled));
  const code = save.error instanceof ApiError ? save.error.code : '';
  if (data && !data.available) return <Section title={t('enterpriseIPAllowlist.title')}><p className="ds-soft">{t('enterpriseIPAllowlist.unavailable')}</p></Section>;
  const entries = parseAllowlist(form.text);
@@ -59,5 +60,6 @@ export function EnterpriseIPAllowlist({ id }: { id: string }) {
   </form>}
   {save.error && code !== 'ip_allowlist_lockout' && code !== 'ip_allowlist_allow_all' && (code === 'enterprise_ip_not_allowed' ? <Failure message={t('enterpriseIPAllowlist.outsideOwner')} error={save.error} /> : <ErrorText error={save.error} />)}
   <ErrorText error={view.error} />
+  {leaving}
  </div></Section>;
 }

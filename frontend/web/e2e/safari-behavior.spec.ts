@@ -102,6 +102,8 @@ for (const safari of [false, true]) {
     await page.goto(SETTINGS);
     const buttons = page.locator('.ds-rows > li > .ds-acts > button[aria-expanded]');
     await expect(buttons.first()).toBeVisible();
+    // This row comes once the server has said where the repository may go.
+    await expect(page.locator('.ds-rows .ds-name').getByText(en.namespace.transfer, { exact: true })).toBeVisible();
     const names = await page.locator('.ds-rows > li:has(> .ds-acts > button[aria-expanded]) .ds-name').allTextContents();
     expect(names).toEqual(expect.arrayContaining([en.settings.slugChange, en.namespace.transfer]));
     for (const name of names) {

@@ -337,3 +337,29 @@ test('an undo that fails part way says so and goes on when asked', async ({ page
   await expect(row.getByText(en.enterpriseGroups.undone, { exact: true })).toBeVisible();
   await expect(row.getByRole('alert')).toHaveCount(0);
 });
+
+test('an enterprise page asks before it takes something away, and before typed networks are dropped', async ({ page }) => {
+  const writes: string[] = [];
+  await open(page);
+  page.on('request', (request) => { if (request.method() !== 'GET' && request.url().includes('/enterprises/')) writes.push(request.url()); });
+  const asks = async (button: string | RegExp, question: RegExp) => {
+    await page.getByRole('main').getByRole('button', { name: button }).first().click();
+    const sheet = page.getByRole('dialog', { name: question });
+    await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(sheet).toHaveCount(0);
+  };
+  await settled(page, enterprise('members'));
+  await asks(/^Remove /, /^Remove .* from this enterprise\?$/);
+  await settled(page, enterprise('identity'));
+  await asks('Disable identity connection', /^Disable this identity connection\?$/);
+  await settled(page, enterprise('settings'));
+  await asks('Release domain claim', /^Release acme\.example\?$/);
+  const networks = page.getByRole('region', { name: en.enterpriseIPAllowlist.title, exact: true }).getByRole('textbox');
+  await networks.fill('203.0.113.0/24 Office');
+  await page.getByRole('link', { name: 'Shared policies', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Leave without saving?', exact: true }).getByRole('button', { name: 'Stay here', exact: true }).click();
+  await expect(networks).toHaveValue('203.0.113.0/24 Office');
+  await settled(page, organization('teams'));
+  await asks(/^Remove /, /^Remove .* from this team\?$/);
+  expect(writes).toEqual([]);
+});

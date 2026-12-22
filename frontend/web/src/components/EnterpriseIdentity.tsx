@@ -9,7 +9,8 @@ import { EnterpriseCredentialAssurances } from './EnterpriseCredentialAssurances
 import { EnterpriseOwnerRecovery } from './EnterpriseOwnerRecovery';
 import { EnterpriseAccessPolicy } from './EnterpriseAccessPolicy';
 import { ConnectionState } from './EnterpriseConnectionState';
-import { CopyField, Field, SecretInput, Section, Select } from './Form';
+import { CopyField, Field, SecretInput, Section, Select, useLeaveGuard } from './Form';
+import { useAsk } from './Sheet';
 import { ErrorText, LoadingNote } from './SpaceParts';
 
 export function EnterpriseIdentity({ id, owner, admin = owner }: { id: string; owner: boolean; admin?: boolean }) {
@@ -27,6 +28,7 @@ function OIDCIdentity({ id, owner }: { id: string; owner: boolean }) {
  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
  const verify = useMutation({ mutationFn: () => api.oidcAuthorize(id), onSuccess: ({ url }) => { window.location.assign(url); } });
  const disable = useMutation({ mutationFn: (revision: string) => api.oidcDisable(id, revision), ...trackedOutcome('enterprise_setting_changed', { setting: 'oidc', action: 'disabled' }, refresh) });
+ const [ask, sheet] = useAsk();
  const error = query.error || verify.error || disable.error;
  const view = query.data;
  return <Section title={t('enterpriseIdentity.title')}><div className="ds-stack ds-wide">
@@ -37,10 +39,11 @@ function OIDCIdentity({ id, owner }: { id: string; owner: boolean }) {
    <ConnectionState issuer={view.configured ? view.connection?.issuer : undefined} verifiedUntil={view.verified_until} />
    {(view.configured || view.connection) && <div className="ds-row">
     {view.configured && <button type="button" className="ds-btn ds-btn-1" disabled={verify.isPending} onClick={() => verify.mutate()}>{t('enterpriseIdentity.verify')}</button>}
-    {owner && view.connection && <button type="button" className="ds-btn" disabled={disable.isPending} onClick={() => disable.mutate(view.connection!.revision)}>{t('enterpriseIdentity.disable')}</button>}
+    {owner && view.connection && <button type="button" className="ds-btn" disabled={disable.isPending} onClick={() => ask({ text: t('enterpriseIdentity.disableConfirm'), action: t('enterpriseIdentity.disable'), run: () => disable.mutate(view.connection!.revision) })}>{t('enterpriseIdentity.disable')}</button>}
    </div>}
    {owner && <OIDCEditor key={view.connection?.revision ?? 'new'} id={id} view={view} onSaved={refresh} />}
   </>}
+  {sheet}
  </div></Section>;
 }
 
@@ -49,6 +52,7 @@ function OIDCEditor({ id, view, onSaved }: { id: string; view: OIDCView; onSaved
  const [form, setForm] = useState<OIDCInput>({ domain: view.connection?.domain ?? '', issuer: view.connection?.issuer ?? '', client_id: view.connection?.client_id ?? '', client_secret: '', auth_method: view.connection?.auth_method ?? 'client_secret_basic', revision: view.connection?.revision ?? '' });
  const mutation = useMutation({ mutationFn: () => api.oidcConfigure(id, form), ...trackedOutcome('enterprise_setting_changed', { setting: 'oidc', action: 'configured' }), onSuccess: async () => { setForm((f) => ({ ...f, client_secret: '' })); await onSaved(); } });
  const stored = Boolean(view.connection);
+ const leaving = useLeaveGuard(form.client_secret !== '' || (['domain', 'issuer', 'client_id'] as const).some((field) => form[field] !== (view.connection?.[field] ?? '')) || form.auth_method !== (view.connection?.auth_method ?? 'client_secret_basic'));
  return <details className="ds-stack-details"><summary>{t('enterpriseIdentity.configure')}</summary><form className="ds-form" onSubmit={(e) => { e.preventDefault(); mutation.mutate(); }}>
   <p className="ds-small ds-read">{t('enterpriseIdentity.setupNote')}</p>
   <CopyField label={t('enterpriseIdentity.callback')} value={view.callback_uri} />
@@ -57,5 +61,6 @@ function OIDCEditor({ id, view, onSaved }: { id: string; view: OIDCView; onSaved
   <Field label={t('enterpriseIdentity.method')}>{control => <Select {...control} value={form.auth_method} onChange={(e) => setForm({ ...form, auth_method: e.target.value as OIDCInput['auth_method'] })}><option value="client_secret_basic">client_secret_basic</option><option value="client_secret_post">client_secret_post</option></Select>}</Field>
   <button className="ds-btn ds-btn-1" disabled={mutation.isPending} aria-busy={mutation.isPending || undefined}>{t('enterpriseIdentity.save')}</button>
   <ErrorText error={mutation.error} />
+  {leaving}
  </form></details>;
 }

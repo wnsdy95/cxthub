@@ -92,6 +92,7 @@ test('real server enforces organization teams and enterprise policy through the 
   expect((await member.get(`/api/v1/public/repositories/${org.slug}/${repo.slug}`)).ok()).toBeTruthy();
   await page.screenshot({path:testInfo.outputPath('organization-teams.png'),fullPage:true});
   await page.locator('section[aria-labelledby="team-members"] .ds-rows').first().getByRole('button',{name:'Remove Team Member',exact:true}).click();
+  await page.getByRole('dialog',{name:'Remove Team Member from this team?',exact:true}).getByRole('button',{name:'Remove',exact:true}).click();
   await expect.poll(async()=> (await (await member.get('/api/v1/repositories')).json()).length).toBe(0);
   expect((await member.get(`/api/v1/public/repositories/${org.slug}/${repo.slug}`)).status()).toBe(404);
 

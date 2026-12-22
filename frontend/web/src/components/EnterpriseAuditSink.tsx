@@ -4,7 +4,7 @@ import { api } from '../api';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import { auditSinkHeaderValueNeeded, auditSinkPending, type AuditSinkView } from '../enterpriseAuditSink';
-import { CopyField, Field, Note, SecretInput, Section } from './Form';
+import { CopyField, Field, Note, SecretInput, Section, useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
 import { ShownOnce } from './ShownOnce';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
@@ -41,6 +41,7 @@ export function EnterpriseAuditSink({ id, owner }: { id: string; owner: boolean 
  };
  const error = save.error || remove.error || test.error || view.error;
  const [ask, sheet] = useAsk();
+ const leaving = useLeaveGuard(Boolean(form.url || form.header_value) || form.header_name !== (data?.header_name ?? ''));
  if (data && !data.available) return <Section title={t('enterpriseAuditSink.title')}><p className="ds-soft">{t('enterpriseAuditSink.unavailable')}</p></Section>;
  const endpoint = data?.configured ? `${data.origin ?? ''}${data.url_hint ?? ''}` : '';
  const state = data?.state ?? 'ok';
@@ -80,7 +81,7 @@ export function EnterpriseAuditSink({ id, owner }: { id: string; owner: boolean 
    {test.data.delivered ? t('enterpriseAuditSink.testDelivered', { status: String(test.data.status ?? '') }) : t('enterpriseAuditSink.testFailed', { code: test.data.error ?? '', status: String(test.data.status || '\u2014') })}
   </p>}
   <ErrorText error={error} />
-  {sheet}
+  {sheet}{leaving}
  </div></Section>;
 }
 
