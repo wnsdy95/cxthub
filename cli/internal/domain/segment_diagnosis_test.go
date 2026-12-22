@@ -83,6 +83,9 @@ func TestDiagnosisNamesEachThingThatDoesNotFitWithItsFix(t *testing.T) {
 		"the collector never ran":         {func(in *SegmentDiagnosisInput) { in.Collector = nil }, "collector-never-ran", false, "cxt segments push", "has not run"},
 		"the collector's last run failed": {func(in *SegmentDiagnosisInput) { in.Collector.LastRun.Error = "synthetic status 500" }, "collector-failing", true, "cxt segments push", "failed: synthetic status 500"},
 		"the collector is not signed in":  {func(in *SegmentDiagnosisInput) { in.Collector.LastRun.Error = "server answered 401" }, "collector-failing", true, "cxt login", "401"},
+		"the repository was deleted and made again": {func(in *SegmentDiagnosisInput) {
+			in.Collector.LastRun.Error = "POST /repos/sha256:4010/push/negotiate: not_found (404): https://cxthub.test/a/b now names another repository than the one this clone is connected to — to connect this clone to it, run cxt update, then cxt remote remove origin, then cxt setup https://cxthub.test/a/b"
+		}, "collector-failing", true, "cxt update, then cxt remote remove origin, then cxt setup https://cxthub.test/a/b", "now names another repository"},
 		"the collector did not run since a session went on": {func(in *SegmentDiagnosisInput) {
 			in.Collector.LastRun.At = "2031-01-02T03:00:00Z"
 			in.Report.Sessions[0].EndedAt = "2031-01-02T03:30:00Z"

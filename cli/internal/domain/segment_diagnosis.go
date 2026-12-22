@@ -166,7 +166,11 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 		lastRun, _ = time.Parse(time.RFC3339Nano, run.At)
 		if run.Error != "" {
 			fix := "cxt segments push"
-			if strings.Contains(run.Error, "401") || strings.Contains(strings.ToLower(run.Error), "login") || strings.Contains(strings.ToLower(run.Error), "unauthorized") {
+			// The clone's repository was deleted and its address names a new
+			// one: the server's answer ends with the commands that help.
+			if _, reconnect, told := strings.Cut(run.Error, "to connect this clone to it, run "); told {
+				fix = reconnect
+			} else if strings.Contains(run.Error, "401") || strings.Contains(strings.ToLower(run.Error), "login") || strings.Contains(strings.ToLower(run.Error), "unauthorized") {
 				fix = "cxt login"
 			}
 			add(SegmentFinding{Code: "collector-failing", Problem: true, What: fmt.Sprintf("the collector's last run, at %s, failed: %s", run.At, run.Error),
