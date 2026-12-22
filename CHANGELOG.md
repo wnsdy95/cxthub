@@ -9,6 +9,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Enterprise IP allowlists can tell a client's address on both ways into the
+  servers. With `CXT_WEB_PROXY_SECRET` set on Vercel and on the API and MCP
+  servers, requests through the web prove it with a request header and are read
+  under `CXT_WEB_PROXY_HOPS`; every other request keeps `CXT_TRUSTED_PROXY_HOPS`,
+  so a direct client cannot choose its address with `X-Forwarded-For`. A wrong
+  secret, or Vercel's headers without one, leaves the address undetermined, which
+  a list refuses. `CXT_PROXY_PROBE_TOKEN` lets the operator measure both counts.
+  Unset, nothing changes. The steps are in `deploy/RENDER.md`.
 - `GET /billing` says what the next payment charges (`next_payment_cents`)
   when the server is certain of it: a configured plan whose prices PayPal
   confirmed. Otherwise the field is left out.
@@ -100,6 +108,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   from a clone of the deleted one is answered with how to connect the clone to
   the new one (`cxt remote remove origin`, then `cxt setup <address>`) instead
   of only `not found`.
+- The documentation says that Require MFA is enforced under Require SSO, where
+  it still called MFA enforcement not built.
 - A conversation continued as a Codex session (`cxt fork … --to codex`, or a
   Codex session without `--to`) opens in Codex. The new session's file had no
   start time, so Codex neither listed nor opened it. A message without a time

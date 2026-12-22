@@ -1215,10 +1215,11 @@ about its own account. Were they to run without them, every repository request
 would fail.
 
 No enterprise has a list after the migration, so nothing is restricted until
-an owner turns one on. Before anyone does, set `CXT_TRUSTED_PROXY_HOPS` on
-both services to the number of proxies in front of them (see [the
-trusted-proxy rule](ENTERPRISE_IDENTITY.md#which-address-counts)): until it
-matches, the servers see every client at a proxy's private address, answer
+an owner turns one on. Before anyone does, set the proxy counts on both
+services (see [the trusted-proxy
+rule](ENTERPRISE_IDENTITY.md#which-address-counts) and the [operator's
+steps](../deploy/RENDER.md#setting-the-client-address-for-ip-allowlists)): until
+they match, the servers see every client at a proxy's private address, answer
 that the address cannot be determined, and an enabled list refuses every
 repository request to the enterprise.
 

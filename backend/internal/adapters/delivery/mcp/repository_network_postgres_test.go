@@ -93,7 +93,7 @@ func TestPGRepositoryNetworkMCP(t *testing.T) {
 
 	// The address comes from the trusted-proxy rule, through the server's
 	// own middleware.
-	resolved := func(resolver clientaddress.Resolver, remote string, forwarded ...string) context.Context {
+	resolvedWith := func(resolver clientaddress.Resolver, remote, webHeader string, forwarded ...string) context.Context {
 		server.SetClientAddressResolver(resolver)
 		var seen context.Context
 		handler := server.withClientAddress(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen = r.Context() }))
@@ -102,8 +102,14 @@ func TestPGRepositoryNetworkMCP(t *testing.T) {
 		for _, value := range forwarded {
 			req.Header.Add("X-Forwarded-For", value)
 		}
+		if webHeader != "" {
+			req.Header.Set(clientaddress.WebProxyHeader, webHeader)
+		}
 		handler.ServeHTTP(httptest.NewRecorder(), req)
 		return seen
+	}
+	resolved := func(resolver clientaddress.Resolver, remote string, forwarded ...string) context.Context {
+		return resolvedWith(resolver, remote, "", forwarded...)
 	}
 	proxies, err := clientaddress.New(2, nil)
 	if err != nil {
@@ -117,6 +123,27 @@ func TestPGRepositoryNetworkMCP(t *testing.T) {
 	}
 	if err := call(resolved(proxies, "10.0.0.3:443", "203.0.113.9, 100.64.0.1")); err != nil {
 		t.Fatalf("through the proxies: %v", err)
+	}
+
+	// Two paths: two proxies directly, three through the web's. A forged
+	// header does not choose the larger count.
+	webSecret := strings.Repeat("w", 32)
+	twoPaths, err := proxies.WithWebProxy([]string{webSecret}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		name, forwarded, header string
+		allowed                 bool
+	}{
+		{"directly", "203.0.113.9, 100.64.0.1", "", true},
+		{"through the web", "203.0.113.9, 198.51.100.20, 100.64.0.1", webSecret, true},
+		{"prepending an address, directly", "203.0.113.9, 192.0.2.1, 100.64.0.1", "", false},
+		{"prepending an address with a forged header", "203.0.113.9, 192.0.2.1, 100.64.0.1", strings.Repeat("x", 32), false},
+	} {
+		if err := call(resolvedWith(twoPaths, "10.0.0.3:443", check.header, check.forwarded)); (err == nil) != check.allowed {
+			t.Fatalf("%s: %v", check.name, err)
+		}
 	}
 
 	// A public repository is read from anywhere.

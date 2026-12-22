@@ -443,21 +443,11 @@ job, which runs every script). Both `cxthub-api` and `cxthub-mcp` check their
 account's rights at start and do not start without them (the log names the
 script): both read the lists on every repository request.
 
-Then set `CXT_TRUSTED_PROXY_HOPS` on both services, so that they see each
-client's own address rather than a proxy's. On the reference deployment a
-request passes two proxies, Vercel's rewrite and Render's own, so the value is
-expected to be `2`, provided each appends the address that connected to it to
-`X-Forwarded-For`. This release has not been measured on that path: confirm
-it before any enterprise turns a list on, by signing in from a known address
-and opening an enterprise's **Settings → IP allowlist**, which says the
-address CXTHub sees, and by checking that a request carrying a made-up
-`X-Forwarded-For` still shows the real one. Leave `CXT_TRUSTED_PROXY_CIDRS` unset unless Render's
-proxy connects from outside the private and shared ranges. A wrong value
-fails closed (an enabled list refuses everyone, the page says the address
-cannot be determined) or, when too high, reads an entry the client wrote. The
-Render origins must then be reachable only through Vercel: a client that
-calls `*.onrender.com` directly passes one proxy, not two, and could choose the
-address the server reads. See
+An IP allowlist cannot be used until the servers know each client's own address.
+Until then they answer that it cannot be determined, and a list that is on
+refuses everyone. Follow [Setting the client address for IP
+allowlists](#setting-the-client-address-for-ip-allowlists) before any enterprise
+turns a list on. See
 [Upgrading to 0199](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0199) and
 [IP allowlist](../docs/ENTERPRISE_IDENTITY.md#ip-allowlist).
 
@@ -647,6 +637,7 @@ References: [Render free limits](https://render.com/docs/free),
    |---|---|
    | `CXT_API_ORIGIN` | API service HTTPS origin, e.g. `https://your-api.onrender.com` |
    | `CXT_MCP_ORIGIN` | Different MCP service HTTPS origin, e.g. `https://your-mcp.onrender.com` |
+   | `CXT_WEB_PROXY_SECRET` | Optional, a secret, for Production only. Proves to the servers that a request came through the web; see [client address](#setting-the-client-address-for-ip-allowlists). Do not prefix it with `VITE_` |
    | `VITE_FIREBASE_API_KEY` | Firebase web application API key |
    | `VITE_FIREBASE_AUTH_DOMAIN` | Firebase authorized auth domain |
    | `VITE_FIREBASE_PROJECT_ID` | Same Firebase project as both servers |
@@ -810,6 +801,105 @@ Preserve the public domain when reconnecting a custom domain or rolling back.
 References: [Render Blueprint specification](https://render.com/docs/blueprint-spec),
 [Render health checks](https://render.com/docs/health-checks),
 [Vercel external rewrites](https://vercel.com/docs/routing/rewrites).
+
+### Setting the client address for IP allowlists
+
+Enterprise IP allowlists compare the address of the client, which the servers
+read from `X-Forwarded-For` by counting proxies from the right. The web reaches
+them through Vercel and Render, while `cxt`, MCP clients and webhooks reach them
+through Render alone, also at their `*.onrender.com` names. So there are two
+counts, and Vercel proves with a secret which requests are the web's. The rule is
+in [Which address counts](../docs/ENTERPRISE_IDENTITY.md#which-address-counts).
+
+What the providers say, as of December 2026: Vercel overwrites an
+`X-Forwarded-For` that a client sends and forwards the header to the origin of
+an external rewrite, and it documents [a secret request header on a
+rewrite](https://vercel.com/docs/routing/rewrites) for this purpose. Render's
+articles and forum say that its proxies append to the header and keep what the
+client sent, so the leftmost entry proves nothing. Neither says how many entries
+a request arrives with. That number, and whether it is the same on both services,
+is measured below.
+
+Do the steps in this order. No list may be on before step 6; until then the
+servers read too little and refuse, never too much.
+
+1. **Vercel.** With `CXT_WEB_PROXY_SECRET` set, the build writes Vercel's `routes`
+   in place of `rewrites`, `redirects` and `headers`, with the same rules and the
+   secret's header. Try that on a preview deployment first: make a secret with
+   `openssl rand -hex 32`, set it for the Preview environment only, deploy a
+   preview and compare it with production:
+   - `/` and a deep link such as a repository page load, also after a reload;
+   - `curl -sI` of `/` shows the same `Content-Security-Policy`,
+     `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and
+     `Permissions-Policy`;
+   - `curl -sI` of a file the page loads from `/assets/` shows
+     `Cache-Control: public, max-age=31536000, immutable`, and a made-up name
+     there answers 404, not the page;
+   - `/install` and `/install.ps1` answer 307 to the files in `distrib/`;
+   - `/api/v1/health` and `/.well-known/oauth-protected-resource/mcp` answer JSON.
+
+   Then remove the preview's value, set a new one for the Production environment
+   only, redeploy, and check the same and sign-in there. If anything differs,
+   unset the variable and redeploy: that is the earlier configuration. The
+   servers take the header off and ignore it until step 2.
+2. **Render.** On `cxthub-api` and `cxthub-mcp` set `CXT_WEB_PROXY_SECRET` to the
+   same value, and `CXT_PROXY_PROBE_TOKEN` to a second value made the same way.
+   Leave both counts unset, and deploy. The token answers the measurement below
+   and nothing else; while it is set, each server says so in its log at start.
+3. **Measure.** From one computer, with the probe token in a file that only you
+   can read, send each service a request on each path, with a made-up entry:
+
+   ```bash
+   umask 077; probe=$(mktemp)
+   read -rs token   # paste the probe token, then press Enter
+   printf 'X-CXT-Proxy-Probe: %s\nX-Forwarded-For: 192.0.2.1\n' "$token" > "$probe"
+   for url in https://api.cxthub.io/api/v1/health https://cxthub.io/api/v1/health \
+              https://mcp.cxthub.io/mcp https://cxthub.io/mcp; do
+     echo "$url"; curl -4 -sS -H "@$probe" "$url"
+   done
+   ```
+
+   Add the two `*.onrender.com` names to the list as well. Each answer describes
+   that request alone: `path` (`direct`, `web` or `unproven`), whether the
+   connecting address is a trusted proxy (`trusted_peer`), and the
+   `forwarded_for` entries, each with the count (`hops`) under which it would be
+   read. The server uses none of it.
+   - The direct names must say `direct` and the web's must say `web`.
+     `unproven` means that the secrets differ or that Vercel does not send its
+     own.
+   - `trusted_peer` must be `true`; otherwise set `CXT_TRUSTED_PROXY_CIDRS` to the
+     networks Render's proxy connects from.
+   - On a direct path your own address is the entry just right of the made-up
+     `192.0.2.1`. Its `hops` is the direct count. If `192.0.2.1` is missing,
+     take the entry that is your public address.
+   - On the web path find that same address; its `hops` is the web count.
+   - Repeat a few times. If a count varies between requests, between the two
+     direct names of a service or between the services in a way that one value
+     per service cannot express, stop: leave the counts unset and no list on.
+4. **Set the counts** on each service: `CXT_TRUSTED_PROXY_HOPS` (direct) and
+   `CXT_WEB_PROXY_HOPS` (web, always the greater), and deploy. A service with an
+   invalid setting does not start.
+5. **Verify** by sending the requests of step 3 again. On every path
+   `client_address` must be your own address, and never `192.0.2.1`, which
+   would mean that a count is too high. Send them once more from another
+   network, such as a phone's, and see its address instead.
+6. **Finish.** Remove `CXT_PROXY_PROBE_TOKEN` from both services, deploy, and
+   delete the file (`rm "$probe"`). Enterprises may now turn a list on; **Settings
+   → IP allowlist** shows each owner the address the server sees.
+
+Before a proxy is added or removed, for example a CDN in front of either name,
+unset both counts, so that lists refuse instead of reading a wrong entry. Then
+measure again (steps 2 to 6).
+
+**Rotating the secret** leaves no gap in this order: set both services to
+`<old>,<new>` and deploy; set Vercel to `<new>` and redeploy; then set both
+services to `<new>` and deploy. An older Vercel deployment that still sends the
+old secret, one you roll back to included, is refused by lists from then on.
+After a leak do the same at once: whoever knows the secret and calls a server
+directly can choose the address it reads until the old value is gone.
+
+**Turning it off:** first have every list turned off, then remove the counts and
+the secret from the services, and last the secret from Vercel.
 
 ### Measuring MCP use
 

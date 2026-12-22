@@ -8,7 +8,6 @@ import (
 
 	"github.com/wnsdy95/cxthub/backend/internal/adapters/delivery/clientaddress"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
-	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
 )
 
 // Enterprise IP allowlists at the MCP boundary: the same trusted-proxy rule
@@ -27,7 +26,8 @@ func (s *Server) SetClientAddressResolver(resolver clientaddress.Resolver) {
 
 func (s *Server) withClientAddress(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(inbound.WithClientAddress(r.Context(), s.clientAddresses.Resolve(r))))
+		// The rule is set after the handler is built.
+		s.clientAddresses.Middleware(next).ServeHTTP(w, r)
 	})
 }
 

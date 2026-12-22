@@ -98,6 +98,67 @@ export function posthogHostOrigin(raw, name = 'VITE_POSTHOG_HOST') {
   return parsed.origin;
 }
 
+/** The request header in which the rewrites to the API and MCP servers prove that a request came through the web. */
+export const WEB_PROXY_HEADER = 'X-CXT-Web-Proxy';
+
+// CXT_WEB_PROXY_SECRET is optional. It has the form the servers accept (backend/internal/adapters/delivery/clientaddress);
+// a value they would refuse fails the deployment. The error never repeats it.
+export function hasWebProxySecret(raw) {
+  const value = raw?.trim();
+  if (!value) return false;
+  if (value !== raw || !/^[A-Za-z0-9_-]{32,256}$/.test(value)) {
+    throw new Error('CXT_WEB_PROXY_SECRET must be one secret of 32 to 256 letters, digits, hyphens or underscores');
+  }
+  return true;
+}
+
+// Vercel adds a request header to a rewrite only in the lower-level `routes` form, which replaces redirects, rewrites and
+// headers together. withWebProxySecret writes the same configuration in that form, as Vercel itself compiles it (redirects,
+// response headers, files, then rewrites; paths match with case), and sets the header on each rewrite to another service.
+// `set` replaces a value the browser sent. The secret is named, not written: Vercel fills it in for each request from the
+// deployment's environment, so it is in neither the configuration nor the build output.
+const PATH_PARAMETER = '/:path*';
+const PATH_PARAMETER_PATTERN = '(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))?';
+const escapePath = (path) => path.replaceAll('.', '\\.');
+
+export function withWebProxySecret({ redirects, rewrites, headers }) {
+  const header = {
+    type: 'request.headers',
+    op: 'set',
+    target: { key: WEB_PROXY_HEADER },
+    args: '$CXT_WEB_PROXY_SECRET',
+    env: ['CXT_WEB_PROXY_SECRET'],
+  };
+  return {
+    routes: [
+      ...redirects.map(({ source, destination }) => ({
+        src: `^${escapePath(source)}$`,
+        caseSensitive: true,
+        headers: { Location: destination },
+        status: 307,
+      })),
+      ...headers.map((entry) => ({
+        src: `^${entry.source}$`,
+        caseSensitive: true,
+        headers: Object.fromEntries(entry.headers.map(({ key, value }) => [key, value])),
+        continue: true,
+      })),
+      { handle: 'filesystem' },
+      ...rewrites.map(({ source, destination }) => {
+        if (!destination.startsWith('https://')) return { src: `^${source}$`, caseSensitive: true, dest: destination, check: true };
+        const prefix = source.endsWith(PATH_PARAMETER);
+        return {
+          src: prefix ? `^${escapePath(source.slice(0, -PATH_PARAMETER.length))}${PATH_PARAMETER_PATTERN}$` : `^${escapePath(source)}$`,
+          caseSensitive: true,
+          dest: prefix ? destination.replace(PATH_PARAMETER, '/$1') : destination,
+          check: true,
+          transforms: [header],
+        };
+      }),
+    ],
+  };
+}
+
 /** The install scripts in distrib/, served from the main branch of the public repository. */
 export const INSTALL_SCRIPTS = ['install', 'install.ps1'];
 export const INSTALL_SCRIPT_ORIGIN = 'https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib';
@@ -114,7 +175,7 @@ function createVercelConfig() {
     process.env.VITE_POSTHOG_KEY?.trim() ? analyticsHost : null,
   ].filter(Boolean);
 
-  return {
+  const settings = {
     // The install scripts, at short addresses: `curl -fsSL https://cxthub.io/install | sh` and
     // `irm https://cxthub.io/install.ps1 | iex`. Vercel applies redirects before any rewrite, so the catch-all below
     // never answers these two with the app's HTML. They are temporary (307) and lead to the files in distrib/ on main,
@@ -152,6 +213,7 @@ function createVercelConfig() {
       },
     ],
   };
+  return hasWebProxySecret(process.env.CXT_WEB_PROXY_SECRET) ? withWebProxySecret(settings) : settings;
 }
 
 export const config = createVercelConfig();
