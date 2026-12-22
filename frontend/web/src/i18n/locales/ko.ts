@@ -133,7 +133,7 @@ export const ko = {
   errorName: '사용할 수 없는 이름입니다. 다른 이름을 입력하세요.',
  },
  accountErrors: {
-  managedByGroup: "이 사람은 ID 공급자의 그룹으로 접근 권한을 받고 있습니다. 그룹에서 빼거나 Enterprise 설정에서 그룹 연결을 끊으세요.",
+  managedByGroup: "이 사람은 ID 공급자의 그룹으로 접근 권한을 받고 있습니다. 그룹에서 빼거나 엔터프라이즈 설정에서 그룹 연결을 끊으세요.",
   offline: 'CXTHub에 연결할 수 없습니다. 인터넷 연결을 확인한 뒤 다시 시도하세요.',
   signedOut: '로그인이 끝났습니다. 다시 로그인한 뒤 계속하세요.',
   forbidden: '이 내용을 보거나 바꿀 권한이 없습니다.',
@@ -503,7 +503,7 @@ export const ko = {
   members: "관리 멤버",
   policies: "공통 정책",
   settings: "설정",
-  audit: "감사 기록",
+  audit: "감사 로그",
   link: "합류 요청",
   unlink: "내보내기",
   chooseOrganization: "소유한 조직 선택",
@@ -548,7 +548,7 @@ export const ko = {
   enterpriseSlug: "엔터프라이즈 주소 이름",
   joinAsOwner: "소유자로 참여",
   joinAsMember: "멤버로 참여",
-  joinConfirm: "{name} 조직에 {role}로 참여할까요? 그 조직의 멤버 목록과 감사 기록에 남습니다.",
+  joinConfirm: "{name} 조직에 {role}로 참여할까요? 그 조직의 멤버 목록과 감사 로그에 남습니다.",
   joinOwnerHint: "엔터프라이즈 소유자는 어느 조직에든 직접 소유자나 멤버로 참여할 수 있습니다. 참여하기 전에는 이름, 멤버 수, 사용량만 보입니다.",
  },
 
