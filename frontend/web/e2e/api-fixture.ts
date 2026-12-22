@@ -76,6 +76,8 @@ function knownZone(tz: string): string {
  */
 function emptyAnswers(request: ApiRequest): ApiResponse | undefined {
   if (request.method !== 'GET') return undefined;
+  // What the page asks to tell a failed request from a server that is down.
+  if (request.pathname === '/api/v1/health') return { body: { status: 'ok' } };
   if (['/api/v1/organizations', '/api/v1/me/invitations'].includes(request.pathname)) return { body: [] };
   // A profile's token activity: none, as a visitor sees it, unless a test says otherwise.
   if (/^\/api\/v1\/public\/users\/[^/]+\/token-activity$/.test(request.pathname)) return tokenActivityAnswer(request);

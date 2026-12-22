@@ -1,6 +1,6 @@
 // Words and formats shared by the account, organization and enterprise pages:
 // role names, audit actions, dates and error messages a person can act on.
-import { ApiError, ApiTransportError, enterpriseAccessRefusal } from './api';
+import { ApiError, ApiTransportError, ServerDownError, enterpriseAccessRefusal } from './api';
 import { networkRefusal } from './enterpriseIPAllowlist';
 import type { MsgKey, Vars } from './i18n';
 import type { CollaborationInvitation, Membership, Organization, OrganizationPolicy, Repository, User } from './types';
@@ -30,6 +30,7 @@ export function errorText(t: Translate, error: unknown): string {
   // api.ts turns a failed fetch into ApiTransportError. Any other TypeError is a fault in the page,
   // not a lost connection, so it must not tell the person to check their network.
   if (error instanceof ApiTransportError) return t('accountErrors.offline');
+  if (error instanceof ServerDownError) return error.message;
   if (error instanceof ApiError) {
     const refused = networkRefusal(error);
     if (refused) return t('accountErrors.networkNotAllowed', { address: refused.address || t('accountErrors.addressUnknown') });

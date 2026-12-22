@@ -3,6 +3,7 @@
 // The secret is not passed through this page — only an approval signal is sent.
 import { useState } from 'react';
 import { api } from '../api';
+import { errorText } from '../accountText';
 import { useLogout, useMe } from '../hooks';
 import { useT } from '../i18n';
 import { entryErrorMessage } from '../entryErrors';
@@ -74,6 +75,7 @@ export function DeviceApprove({ code }: { code: string }) {
             </button>
           </p>
         )}
+        {logout.error && <p className="err" role="alert">{errorText(t, logout.error)}</p>}
       </div>
     </div>
   );

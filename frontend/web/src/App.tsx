@@ -4,7 +4,7 @@ import './account.css';
 import './activity-heatmap.css';
 import './repository.css';
 import { useEffect, useRef, useState } from 'react';
-import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider, QueryObserver, useIsFetching, type Query } from '@tanstack/react-query';
 import { enterpriseAccessRefusal } from './api';
 import { useUiStore } from './store';
 import { repositoryPath, parseRoute, replacePath, findByRoute, navigate } from './route';
@@ -25,6 +25,7 @@ import { DeviceApprove } from './components/DeviceApprove';
 import { InvitationPage } from './components/CollaborationInvitations';
 import { MCPConsent } from './components/MCPConsent';
 import { NotFound } from './components/NotFound';
+import { MaintenanceBand, MaintenancePage, useServerStatus } from './components/Maintenance';
 import { loginReason, markSignIn, signInEntry, type SignInMode } from './signIn';
 import { repositoryRoleLabel } from './accountText';
 import { applyPageMeta, pageMeta } from './pageMeta';
@@ -49,6 +50,34 @@ export function App() {
       <Root />
     </QueryClientProvider>
   );
+}
+
+const firstRead = (query: Query) => query.state.data === undefined && query.state.fetchStatus !== 'idle';
+
+/** Pages the web holds itself. They open without the server. */
+const needsNoServer = (route: ReturnType<typeof parseRoute>) => route === null || route.kind === 'pricing' || route.kind === 'legal';
+
+/**
+ * Whether the server is down, and whether this screen was open before: then it stays as it is. A screen counts as open
+ * once all it reads has come, for a moment; one that was still loading when the server went down never opened.
+ */
+function useMaintenance(screen: string, ready: boolean) {
+  const { phase } = useServerStatus();
+  const opened = useRef<string | null>(null);
+  const loading = useIsFetching({ predicate: firstRead });
+  useEffect(() => {
+    if (phase !== 'up' || !ready || queryClient.isFetching({ predicate: firstRead }) > 0) return;
+    const timer = window.setTimeout(() => { opened.current = screen; }, 300);
+    return () => window.clearTimeout(timer);
+  }, [phase, ready, screen, loading]);
+  // What was read is kept until the server is back, however long that takes, so that going back shows it.
+  useEffect(() => {
+    if (phase !== 'down') return;
+    const kept = queryClient.getQueryCache().getAll().filter((query) => query.state.data !== undefined)
+      .map((query) => new QueryObserver(queryClient, { ...query.options, queryKey: query.queryKey, enabled: false }).subscribe(() => {}));
+    return () => { for (const release of kept) release(); };
+  }, [phase]);
+  return { phase, open: opened.current === screen };
 }
 
 function Root() {
@@ -144,10 +173,17 @@ function Root() {
   // Boot loader only during initial session check. Without isFetched, background re-fetches (status='pending' on no data) will unmount the entire subtree, causing a remount loop.
   // A profile address (/<name>) does not wait for it: the page asks for the name alongside /me and fills in its header when /me answers.
   signInShown.current = false;
-  if (me.isLoading && !me.isFetched && parseRoute()?.kind !== 'user') return <div className="loading">…</div>;
+  const route = parseRoute();
+  const own = needsNoServer(route) && !forceLogin;
+  const tab = route?.kind === 'repository' || route?.kind === 'repositoryId' ? route.tab ?? 'sessions' : '';
+  const { phase, open } = useMaintenance(`${location.pathname}?${tab}${forceLogin ? '#sign-in' : ''}`, me.isFetched);
+  const down = phase === 'down';
+  if (down && !own && !open) return <MaintenancePage />;
+  if (me.isLoading && !me.isFetched && route?.kind !== 'user' && !(own && phase !== 'up')) return <div className="loading">…</div>;
   const content = routedContent();
   return (
     <>
+      {down && <MaintenanceBand own={own} />}
       {content}
       {notice && (
         <div className="toast" role="status" onClick={() => setNotice(null)} title={t('app.dismissToast')}>

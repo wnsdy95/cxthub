@@ -1,0 +1,255 @@
+// The server is down: what is shown, what counts as down, and how the page goes on.
+import { expect, test, type Page } from '@playwright/test';
+import { capturePageErrors, installApiFixture, type ApiRequest, type ApiResponse } from './api-fixture';
+import { expectAccessible } from './axe';
+
+const WINDOW = { windows: [{ start: '2031-01-02T13:00:00Z', end: '2031-01-02T13:30:00Z' }] };
+const SUSPENDED = '<!doctype html><title>Service Suspended</title><p>This service has been suspended by its owner.</p>';
+
+interface State { down: boolean; network: boolean; now: string; planned: unknown; health: number; files: number; writes: string[]; fail?: (request: ApiRequest) => ApiResponse | undefined }
+
+function answers({ method, pathname }: ApiRequest): ApiResponse | undefined {
+  if (method !== 'GET') return undefined;
+  if (pathname === '/api/v1/me') return { body: { id: 'member', username: 'alice', name: 'Alice', email: 'alice@example.test', locale: 'en' } };
+  if (pathname === '/api/v1/repositories') return { body: [{ id: 'repository', name: 'app', slug: 'app', owner_username: 'alice', visibility: 'private', effective_role: 'owner' }] };
+  if (pathname === '/api/v1/repositories/repository/members') return { body: [{ repository_id: 'repository', user_id: 'member', username: 'alice', role: 'owner' }] };
+  if (pathname === '/api/v1/repositories/repository/invites') return { body: [] };
+  if (pathname === '/api/v1/repos') return { body: [{ id: 'repo', default_branch: 'main', remote_url: 'https://example.test/alice/app', description: 'Before' }] };
+  if (pathname === '/api/v1/billing/plans') return { status: 503, body: { error: { code: 'billing_unavailable', message: 'billing is not available on this server' } } };
+  if (pathname.startsWith('/api/v1/repos/repo/settings/') || pathname.endsWith('/secrets')) return { body: null };
+  if (pathname === '/api/v1/public/namespaces/alice') return { body: { kind: 'user', user: { name: 'Alice', username: 'alice', created_at: '2026-01-01T00:00:00Z' }, repositories: [] } };
+  return undefined;
+}
+
+/** Everything goes through `state`: the API as the web host's proxy hands it on, and the file with the planned times. */
+async function setUp(page: Page, over: Partial<State> = {}): Promise<State> {
+  const state: State = { down: false, network: true, now: '2031-01-02T13:10:00Z', planned: WINDOW, health: 0, files: 0, writes: [], ...over };
+  // The reader's own clock is a year off on purpose: nothing may follow it.
+  await page.clock.install({ time: '2030-01-02T01:00:00Z' });
+  await installApiFixture(page, (request) => state.fail?.(request) ?? answers(request));
+  await page.route('**/api/v1/**', async (route) => {
+    const request = route.request();
+    if (new URL(request.url()).pathname === '/api/v1/health') state.health++;
+    if (request.method() !== 'GET') state.writes.push(`${request.method()} ${new URL(request.url()).pathname}`);
+    if (!state.network) return route.abort('internetdisconnected');
+    if (state.down) return route.fulfill({ status: 503, contentType: 'text/html', body: SUSPENDED, headers: { date: new Date(state.now).toUTCString() } });
+    return route.fallback();
+  });
+  await page.route('**/maintenance.json', async (route) => {
+    state.files++;
+    if (!state.network) return route.abort('internetdisconnected');
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(state.planned), headers: { date: new Date(state.now).toUTCString() } });
+  });
+  return state;
+}
+
+/** Lets time pass in small steps, so that answers come in between. */
+async function pass(page: Page, seconds: number) {
+  for (let left = seconds; left > 0; left -= 1) { await page.clock.runFor(1000); await page.evaluate(() => 0); }
+}
+/** Until the page has settled that the server is down. */
+async function untilDown(page: Page, shown: string) {
+  await expect(async () => { await page.clock.runFor(1000); await expect(page.locator(shown)).toBeVisible({ timeout: 100 }); }).toPass({ timeout: 15_000 });
+}
+/** Jumps past the next check (at most three minutes away). Running there step by step would also run out its time limit. */
+async function nextAsk(page: Page) {
+  await page.clock.fastForward('03:10');
+}
+const PAGE = 'main.maintenance';
+const BAND = '.maintenance-band';
+
+for (const width of [1440, 375]) {
+  test(`planned: at ${width} px the page counts down to the planned end, and the address opens by itself afterwards`, async ({ page }) => {
+    const errors = capturePageErrors(page);
+    await page.setViewportSize({ width, height: 800 });
+    const state = await setUp(page, { down: true });
+    await page.goto('/alice/app?tab=members');
+    await untilDown(page, PAGE);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('CXTHub is down for maintenance');
+    const timer = page.getByRole('timer');
+    await expect(timer).toHaveText(/^(20:00|19:5\d)$/);
+    const before = await timer.textContent();
+    await pass(page, 5);
+    expect(await timer.textContent()).not.toBe(before);
+    await expect(page.locator(PAGE)).toContainText('cxt sends it the next time it runs after the server is back');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await expectAccessible(page, 'the maintenance page');
+    state.down = false;
+    await nextAsk(page);
+    await expect(page.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
+    await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
+    expect(new URL(page.url()).search).toBe('?tab=members');
+    expect(errors).toEqual([]);
+  });
+}
+
+test('the planned time runs out: no countdown and no number below zero, and one check soon after the end', async ({ page }) => {
+  const state = await setUp(page, { down: true, now: '2031-01-02T13:29:50Z' });
+  await page.goto('/alice/app');
+  await untilDown(page, PAGE);
+  const asked = state.health;
+  state.now = '2031-01-02T13:30:31Z';
+  await pass(page, 32);
+  await expect(page.locator(PAGE)).toContainText('taking a little longer than planned');
+  await expect(page.getByRole('timer')).toHaveCount(0);
+  expect(state.health).toBeGreaterThan(asked);
+  expect(await page.locator(PAGE).textContent()).not.toMatch(/-\d/);
+});
+
+test('not planned: it says so, without a time', async ({ page }) => {
+  await setUp(page, { down: true, now: '2031-03-01T00:00:00Z' });
+  await page.goto('/alice');
+  await untilDown(page, PAGE);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('CXTHub cannot be reached right now');
+  await expect(page.getByRole('timer')).toHaveCount(0);
+});
+
+test('a planned window alone shows nothing while the server answers, and its file is not even read', async ({ page }) => {
+  const state = await setUp(page);
+  await page.goto('/alice/app?tab=members');
+  await expect(page.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
+  await pass(page, 20);
+  await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
+  expect([state.files, state.health]).toEqual([0, 0]);
+});
+
+test('one failed request, an error of the server\'s own and the reader\'s own network are no outage', async ({ page }) => {
+  const state = await setUp(page);
+  // A proxy's page for one read, while the health endpoint answers.
+  state.fail = ({ pathname }) => (pathname === '/api/v1/repositories/repository/invites' ? { status: 502, contentType: 'text/html', body: 'Bad Gateway' } : undefined);
+  await page.goto('/alice/app?tab=members');
+  await expect.poll(() => state.health).toBeGreaterThan(0);
+  await pass(page, 15);
+  await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
+  // Errors in our own form, a 503 too, do not even raise the question.
+  state.fail = ({ pathname }) => (pathname === '/api/v1/repos' ? { status: 503, body: { error: { code: 'unavailable', message: 'try again' } } } : undefined);
+  const asked = state.health;
+  await page.goto('/pricing');
+  await page.goto('/alice/app?tab=members');
+  await pass(page, 15);
+  expect(state.health).toBe(asked);
+  await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
+  // The reader is offline: the web host does not answer either.
+  state.fail = undefined;
+  await page.goto('/alice/app?tab=members');
+  await expect(page.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
+  await pass(page, 6);
+  state.network = false;
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await expect(async () => { await page.clock.runFor(1000); expect(state.files).toBeGreaterThan(0); }).toPass({ timeout: 15_000 });
+  await pass(page, 3);
+  await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
+});
+
+test('a restart that answers with errors for a few seconds is no outage', async ({ page }) => {
+  const state = await setUp(page, { down: true });
+  await page.goto('/alice/app?tab=members');
+  await expect.poll(() => state.health).toBe(1);
+  state.down = false;
+  await pass(page, 8);
+  expect(state.health).toBe(2);
+  expect(state.files).toBe(0);
+  await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
+});
+
+test('signing out while it is down is refused, and says why', async ({ page }) => {
+  const state = await setUp(page);
+  await page.goto('/alice/app?tab=members');
+  await expect(page.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
+  await pass(page, 6);
+  state.down = true;
+  await page.locator('.account-menu-trigger').click();
+  await page.locator('.account-menu-logout').click();
+  await untilDown(page, BAND);
+  await page.locator('.account-menu-logout').click();
+  await expect(page.locator('.account-menu-panel .err')).toHaveText('CXTHub is down for maintenance. Nothing was sent.');
+  expect(state.writes).toHaveLength(1);
+});
+
+for (const width of [1440, 375]) {
+  test(`at ${width} px the pages the web holds itself open without the server, and say that it is down`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await setUp(page, { down: true });
+    for (const address of ['/', '/pricing', '/legal/terms']) {
+      await page.goto(address);
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      await untilDown(page, BAND);
+      await expect(page.locator(BAND)).toContainText('You can read this page meanwhile.');
+      await expect(page.locator(BAND).getByRole('timer')).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      await expect(page.locator(PAGE)).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      // The band stays in sight.
+      await page.mouse.wheel(0, 500);
+      await expect.poll(() => page.locator(BAND).evaluate((band) => band.getBoundingClientRect().top)).toBe(0);
+    }
+    await expectAccessible(page, 'the band above a legal page');
+  });
+}
+
+test('the front page of somebody signed in says that the server is down, and knows them again when it is back', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const state = await setUp(page, { down: true });
+  await page.goto('/');
+  await untilDown(page, BAND);
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  // To sign in needs the server.
+  await page.getByRole('button', { name: 'Sign in', exact: true }).first().click();
+  await expect(page.locator(PAGE)).toBeVisible();
+  await page.goto('/');
+  await untilDown(page, BAND);
+  state.down = false;
+  await nextAsk(page);
+  // The front page is the same for everybody; signed in, it has the reader's menu.
+  await expect(page.locator('.account-menu-trigger')).toBeVisible();
+  await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('an open page stays under a band: what is typed stays, nothing is sent, another screen is the page, and back shows what was open', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const state = await setUp(page);
+  await page.goto('/alice/app?tab=members');
+  await expect(page.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Edit repository details' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit repository details' });
+  const text = dialog.getByLabel('Description');
+  await text.fill('A sentence I do not want to type twice');
+  await pass(page, 6);
+  state.down = true;
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  // The first request that is cut off: nobody can say whether it arrived.
+  await untilDown(page, BAND);
+  await expect(dialog.locator('.err')).toContainText('CXTHub stopped answering while this was sent.');
+  await expect(text).toHaveValue('A sentence I do not want to type twice');
+  expect(state.writes).toHaveLength(1);
+  // From here on nothing leaves the page.
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(dialog.locator('.err')).toHaveText('CXTHub is down for maintenance. Nothing was sent.');
+  await pass(page, 5);
+  expect(state.writes).toHaveLength(1);
+  // The server comes back while the dialog is open.
+  state.down = false;
+  await nextAsk(page);
+  await expect(page.locator(BAND)).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await expect(text).toHaveValue('A sentence I do not want to type twice');
+  expect(state.writes, 'nothing is sent again by itself').toHaveLength(1);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  // Down again, noticed on the way to another screen, for longer than what was read is usually kept.
+  await pass(page, 6);
+  state.down = true;
+  state.now = '2031-01-02T13:12:00Z';
+  await page.locator('.linkish-logo').click();
+  await untilDown(page, PAGE);
+  await pass(page, 3);
+  await page.clock.fastForward('08:00');
+  await page.goBack();
+  await expect(page.locator(BAND)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
+  await expect(page.locator('.main')).toContainText('alice');
+  await expect(page.locator('.err, .err-banner')).toHaveCount(0);
+  await expectAccessible(page, 'the band');
+  expect(errors).toEqual([]);
+});

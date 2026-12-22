@@ -9,6 +9,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- When the server is down, the web app says so. An address opened meanwhile
+  shows a maintenance page and opens by itself when the server is back; a page
+  that was open stays as it is under a band, a form keeps its text, and nothing
+  is sent until the reader sends it again. `frontend/web/public/maintenance.json`
+  names planned windows, whose end is counted down to. One failed request, an
+  error of the server's own or the reader's lost connection does not bring it up.
 - Enterprise IP allowlists can tell a client's address on both ways into the
   servers. With `CXT_WEB_PROXY_SECRET` set on Vercel and on the API and MCP
   servers, requests through the web prove it with a request header and are read

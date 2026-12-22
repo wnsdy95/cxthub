@@ -7,6 +7,9 @@
 import type { StorageUsageReport, User, Repository, PublicRepository, RepositoryPatch, Membership, Invite, Repo, SettingsUpload, Organization, PublicOrganization, OrganizationMembership, OrganizationPolicy, OrganizationAuditEvent, OrganizationRole } from './types';
 import type { DocFragmentPage, GitHubRepositoryConnection, PublicNamespace, PublicProfile, PushOriginView, TokenActivity } from './types';
 import { DOCUMENT_DETAIL_BYTES, DOCUMENT_FRAGMENT_BYTES, DOCUMENT_FRAGMENT_RESPONSE_BYTES, DOCUMENT_PAGE_BYTES, readDocumentResponse, scheduleDocumentRead } from './documentReads';
+import { isServerAnswer, outageAt } from './maintenance';
+import { confirmDown, serverBack, serverStatus, serverTime } from './serverStatus';
+import { translate } from './i18n';
 import { DOCUMENT_VISIBLE_MESSAGES, validateAnchoredEventPage, validateDocFragment, type AnchoredEventPage } from './documentPaging';
 
 // Default is same-origin relative path (/api/v1). Dev uses Vite proxy, prod assumes same-domain deployment.
@@ -53,6 +56,17 @@ export const addressInUse = (error: unknown): boolean => error instanceof ApiErr
 
 export class ApiTransportError extends Error {}
 
+/** A write while the server is down. Its message is for the reader: whether anything was sent, in the page's language. */
+export class ServerDownError extends ApiError {
+  constructor(sent: boolean) {
+    const locale = document.documentElement.lang === 'ko' ? 'ko' : 'en';
+    const planned = serverStatus().windows.length > 0 && outageAt(serverStatus().windows, serverTime()).kind !== 'unplanned';
+    super(translate(locale, sent ? 'maintenance.cutOff' : planned ? 'maintenance.notSentPlanned' : 'maintenance.notSent'), 'server_down', 503);
+  }
+}
+/** The failures that are not an answer of our server: they raise the question whether it is down. */
+const notOurs = new WeakSet<Error>();
+
 export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
   if (!value?.trim()) return undefined;
   const trimmed = value.trim();
@@ -73,7 +87,29 @@ async function readTransport<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * One request. While the server is down a read waits until it is back, so an open page keeps what it shows and goes on
+ * by itself; a write is refused before it is sent, and is never sent later on its own.
+ */
 async function call<T>(method: string, path: string, body?: unknown, idpToken?: string, signal?: AbortSignal, maxBytes?: number, additionalHeaders?: Record<string, string>): Promise<T> {
+  const reads = method === 'GET';
+  for (;;) {
+    if (serverStatus().phase === 'down') {
+      if (!reads) throw new ServerDownError(false);
+      await serverBack(signal);
+    }
+    try {
+      return await send<T>(method, path, body, idpToken, signal, maxBytes, additionalHeaders);
+    } catch (error) {
+      const unanswered = error instanceof ApiTransportError || (error instanceof ApiError && notOurs.has(error));
+      if (!unanswered || !(await confirmDown())) throw error;
+      // It may have been carried out before the server stopped, so it is not said that nothing was sent.
+      if (!reads) throw new ServerDownError(true);
+    }
+  }
+}
+
+async function send<T>(method: string, path: string, body?: unknown, idpToken?: string, signal?: AbortSignal, maxBytes?: number, additionalHeaders?: Record<string, string>): Promise<T> {
   // Compatibility declaration only; cookies continue to carry authentication.
   // Every repository ID the web sends is one the server gave it: a repository
   // whose first address another repository took over is still reached by it.
@@ -92,15 +128,19 @@ async function call<T>(method: string, path: string, body?: unknown, idpToken?: 
     let detail = `${res.status} ${res.statusText}`;
     let code = '';
     let details: Record<string, unknown> | undefined;
+    let answer: unknown;
     try {
       const e = (maxBytes === undefined ? await res.json() : JSON.parse(await readDocumentResponse(res, maxBytes))) as { error?: { message?: string; code?: string; details?: unknown } };
+      answer = e;
       code = e?.error?.code ?? '';
       if (e?.error?.message) detail = e.error.message;
       if (e?.error?.details && typeof e.error.details === 'object' && !Array.isArray(e.error.details)) details = e.error.details as Record<string, unknown>;
     } catch {
       /* non-JSON error body */
     }
-    throw new ApiError(detail, code, res.status, parseRetryAfter(res.headers.get('Retry-After')), details);
+    const failure = new ApiError(detail, code, res.status, parseRetryAfter(res.headers.get('Retry-After')), details);
+    if (!isServerAnswer(res, answer)) notOurs.add(failure);
+    throw failure;
   }
   const text = maxBytes === undefined ? await readTransport(() => res.text()) : await readDocumentResponse(res, maxBytes);
   return (text ? JSON.parse(text) : null) as T;

@@ -74,6 +74,15 @@ Bounded API, MCP, and worker roles use process admission **protocol 7**. The
 historical schema-152 and protocol-v2/v3 qualifications are not current release
 identities or evidence of production compatibility.
 
+### Announcing a window to readers
+
+Before any window, name it in `frontend/web/public/maintenance.json` and deploy
+the web, so that readers see when the service is planned to be back:
+`{ "windows": [{ "start": "2031-01-02T13:00:00Z", "end": "2031-01-02T13:30:00Z" }] }`.
+Times are UTC and a window is at most a day long. The file is read only while the
+server does not answer, so an entry of the past or one for a window that did not
+happen shows nothing.
+
 ### Upgrading a 0170 database to 0171
 
 Migration 0171 drops the tables of the capture approach and destroys their data
