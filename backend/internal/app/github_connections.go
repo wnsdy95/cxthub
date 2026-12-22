@@ -203,7 +203,10 @@ func (g *GitHubConnections) Complete(ctx context.Context, actor, state, code str
 				now := time.Now().UTC().Truncate(time.Second)
 				proof.Identity.TeamAccessAt = &now
 			}
-			return g.store.PutGitHubIdentity(tx, proof.Identity)
+			if e = g.store.PutGitHubIdentity(tx, proof.Identity); e != nil {
+				return e
+			}
+			return g.id.githubPersonGroupAccess(tx, domain.IdentityGroupIdentity, actor)
 		}
 		ns, e := g.owner(tx, actor, p.NamespaceID)
 		if e != nil {
@@ -277,7 +280,10 @@ func (g *GitHubConnections) AllowTeamAccess(ctx context.Context, actor string) e
 		}
 		now := time.Now().UTC().Truncate(time.Second)
 		i.TeamAccessAt = &now
-		return g.store.PutGitHubIdentity(tx, i)
+		if err = g.store.PutGitHubIdentity(tx, i); err != nil {
+			return err
+		}
+		return g.id.githubPersonGroupAccess(tx, domain.IdentityGroupIdentity, actor)
 	})
 }
 
@@ -299,7 +305,7 @@ func (g *GitHubConnections) Unlink(ctx context.Context, actor string) error {
 				return err
 			}
 		}
-		return nil
+		return g.id.githubPersonGroupAccess(tx, domain.IdentityGroupAccountUnlinked, actor)
 	})
 }
 

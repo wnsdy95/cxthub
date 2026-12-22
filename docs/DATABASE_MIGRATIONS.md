@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 210-file SQL bundle, from
-`0001_init.sql` through `0211_billing_pauses.sql` (0186 is not used).
+This source release requires the complete 211-file SQL bundle, from
+`0001_init.sql` through `0212_github_groups.sql` (0186 is not used).
 Its catalog digest is
-`ec2bfd93ef6ca5ba51f78df3870772814f8d63b1e63fe442e50c4e743d774de3`, matching
+`6acd2da5b5d36948ca165f2c5b2e5f789086bbb19ecca3a1da1e0986d37285c9`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -282,6 +282,13 @@ empty table, `billing_pauses`, with a trigger on `deletions`, and replaces two
 functions of 0208. The API of this release does not start without
 `schemas/db/runtime_rights/0211.sql`. Follow [Upgrading to
 0211](#upgrading-to-0211).
+
+**`0212_github_groups.sql` only adds; it destroys nothing.** It creates one
+empty table, `identity_group_leavers`, adds the column `source` to
+`identity_group_changes`, allows two more causes there, and replaces one
+function of 0208. The API of this release does not start without
+`schemas/db/runtime_rights/0212.sql`. Follow [Upgrading to
+0212](#upgrading-to-0212).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -793,6 +800,15 @@ start.
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0211.sql
 ```
 
+Migration 0212 creates one table: who left an organization that GitHub teams
+give access to. Its script gives a principal that writes `repos` read, insert,
+update and delete rights on it, and a principal that only reads `repos`
+nothing. The API checks these rights at start.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0212.sql
+```
+
 One script comes without a migration: `schemas/db/runtime_rights/0062.sql` lets
 a principal that writes `repos` delete from `github_identities`. Run it before
 the release in which a person can unlink their GitHub account; without it only
@@ -1011,6 +1027,39 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0212
+
+It prepares the tables of [groups that give
+access](ENTERPRISE_IDENTITY.md#what-a-group-gives-access-to) for GitHub teams.
+It creates one empty table, `identity_group_leavers`: who left an organization
+by themselves, so that its GitHub teams do not add them again. Each row of
+`identity_group_changes` gets a `source`, which is `scim` for what is there,
+and `cxt_finish_deletion` is replaced: an organization deleted for good takes
+its GitHub teams, their changes and that list with it. A restore leaves the
+list as it is. Nobody's access changes.
+
+The table's foreign keys take a `SHARE ROW EXCLUSIVE` lock on `organizations`
+and `users`, and `identity_group_changes`, which holds the changes of 30 days,
+is locked while its rows are read once. That takes milliseconds;
+`lock_timeout` is 5 s, after which it stops and changes nothing.
+
+After `--apply`, run `schemas/db/runtime_rights/0212.sql` as the migration
+principal, check without `--apply`, and start this release's API, MCP and
+workers. **Without the rights step the API does not start** and names the
+script. MCP needs no new right, and nothing has to be configured. A server of
+the previous release refuses to start once 0212 is applied (`schema
+mismatch`); prefer to fix forward.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0212_github_groups.sql';
+SELECT count(*) FROM identity_group_changes WHERE source <> 'scim';  -- 0
+SELECT r.rolname, has_table_privilege(r.oid, 'public.identity_group_leavers', 'DELETE')  -- true for the API's account, false for MCP's
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
 
 ### Upgrading to 0211
 

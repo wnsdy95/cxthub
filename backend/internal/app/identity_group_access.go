@@ -36,7 +36,10 @@ func (s *IdentityService) groupAccessStore() (outbound.IdentityGroupAccessStore,
 }
 
 func newGroupChange(g domain.IdentityGroup, cause domain.IdentityGroupCause, by scimActor) domain.IdentityGroupChange {
-	return domain.IdentityGroupChange{ID: domain.NewID("idgchg_"), EnterpriseID: g.EnterpriseID, GroupID: g.ID, GroupName: g.DisplayName, Cause: cause,
+	if g.Source == "" {
+		g.Source = domain.IdentityGroupSCIM
+	}
+	return domain.IdentityGroupChange{ID: domain.NewID("idgchg_"), Source: g.Source, EnterpriseID: g.EnterpriseID, GroupID: g.ID, GroupName: g.DisplayName, Cause: cause,
 		Actor: by.audit, Account: by.account, CreatedAt: time.Now().UTC().Truncate(time.Microsecond)}
 }
 
@@ -109,6 +112,10 @@ func groupAccessAudit(ctx context.Context, a domain.IdentityGroupAccess, c domai
 		reason += ", mapping " + a.MappingID
 	}
 	reason += ", change " + a.ChangeID + ", " + string(c.Cause) + ")"
+	if c.Cause == domain.IdentityGroupAccountUnlinked && !given {
+		// No group changed: the person did it.
+		reason = "ended: the person unlinked their GitHub account (change " + a.ChangeID + ")"
+	}
 	if a.ByHand {
 		reason += "; the team membership was given by hand and ended with the organization's"
 	}
@@ -200,6 +207,34 @@ func (s *IdentityService) personGroupAccess(ctx context.Context, enterpriseID st
 	}
 	_, err = s.startIdentityGroups(ctx, st, enterpriseID, queued)
 	return err
+}
+
+// githubPersonGroupAccess brings what GitHub teams give an account up to
+// date, in every enterprise, after its person linked or unlinked their GitHub
+// account or agreed to it.
+func (s *IdentityService) githubPersonGroupAccess(ctx context.Context, cause domain.IdentityGroupCause, user string) error {
+	st, err := s.groupAccessStore()
+	if errors.Is(err, domain.ErrSCIMUnavailable) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	enterprises, err := st.IdentityGroupEnterprisesOf(ctx, user)
+	if err != nil {
+		return err
+	}
+	for _, id := range enterprises {
+		c := newGroupChange(domain.IdentityGroup{EnterpriseID: id, Source: domain.IdentityGroupGitHub}, cause, scimActor{audit: user, account: user})
+		queued, err := st.QueueIdentityGroupPerson(ctx, c, user, cause == domain.IdentityGroupAccountUnlinked)
+		if err != nil {
+			return err
+		}
+		if _, err = s.startIdentityGroups(ctx, st, id, queued); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // QueueRestoredOrganizationGroups brings the access by groups up to date

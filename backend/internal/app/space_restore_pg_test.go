@@ -30,7 +30,7 @@ var restoredTables = []string{
 // untouchedTables are the tables a deletion leaves as they are.
 var untouchedTables = []string{
 	"enterprise_access_policies", "enterprise_audit_sinks", "enterprise_ip_policies", "enterprise_retention_policies",
-	"enterprise_scim_users", "identity_group_changes", "identity_group_ended", "identity_group_mappings", "identity_group_members",
+	"enterprise_scim_users", "identity_group_changes", "identity_group_ended", "identity_group_leavers", "identity_group_mappings", "identity_group_members",
 	"identity_groups", "repos", "repository_legal_holds",
 }
 

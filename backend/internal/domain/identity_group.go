@@ -20,6 +20,11 @@ type IdentityGroupSource string
 // may be empty.
 const IdentityGroupSCIM IdentityGroupSource = "scim"
 
+// IdentityGroupGitHub is a team of the GitHub organization that one of the
+// enterprise's organizations is connected to. Its members are the numeric IDs
+// of GitHub accounts, as text, and its SourceID the team's.
+const IdentityGroupGitHub IdentityGroupSource = "github"
+
 const (
 	// SCIMMaxGroups is how many SCIM groups an enterprise holds.
 	SCIMMaxGroups = 1000
