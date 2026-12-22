@@ -7,6 +7,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
 ### Added
 
 - "Forgot your password?" on the sign-in card: people who signed up with an
@@ -152,6 +154,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   closing the page asked, and not for every form.
 - In the commit graph of a repository with many branches the lines stand further
   apart, and a commit's text starts beside the lines its row draws.
+- The web app loads less at first: the landing, pricing, legal and sign-in pages
+  come with the reader's language only, and the pages of a repository, a profile
+  and the settings follow. A file that could not be loaded is said on the page,
+  with a button to load the page again, and never leaves it blank.
 - The settings of a repository start with a list of their sections, and the search
   of its sessions is on every tab.
 - Deleting a repository, an organization or an enterprise asks in a box over
@@ -339,6 +345,27 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   were masked. After the update, the next automatic run or `cxt segments push`
   replaces a report on the server that holds such a subject. A commit whose
   subject was masked is not matched with its cherry-picked or rebased copies.
+
+### Upgrade notes
+
+- Server: in a maintenance window, before the new API and MCP servers start,
+  apply migrations 0205 to 0209, then run the scripts 0062, 0206, 0207, 0208
+  and 0209 of `schemas/db/runtime_rights`. See "Upgrading to 0205" to
+  "Upgrading to 0209" in docs/DATABASE_MIGRATIONS.md. Deploy the web app before
+  the API, whose e-mails show the logo it serves, and set `RESEND_FROM` if the
+  server sends e-mail from another address than the new default.
+- macOS and Linux: nothing to do; computers with automatic updates install
+  cxt 0.5.0 by themselves. No conversation is uploaded again.
+- Windows: run `cxt update`.
+- Repositories whose `.cxtsecrets` is committed: run `git rm --cached .cxtsecrets`
+  once. Until then `cxt secrets pull` and `cxt init` do not write the file and say
+  why.
+- Scripts that run `cxt setup`: it now ends with exit status 1 when it could not
+  add the CXTHub MCP server. With `CXT_TOKEN` it no longer waits for a login,
+  and a repository that is not connected to GitHub does not fail the job.
+- If the subject of a commit in one of your sessions held a secret, change that
+  secret: whoever may read the repository on the server could read it until
+  the report was replaced.
 
 ## [0.4.1] - 2026-12-21
 
@@ -2808,7 +2835,8 @@ the upgrade notes before deploying.
 - Workspace access control, pending-session review, shared settings, and
   end-to-end encrypted secret-mask distribution.
 
-[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/wnsdy95/cxthub/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/wnsdy95/cxthub/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/wnsdy95/cxthub/compare/v0.3.5...v0.4.0
 [0.3.5]: https://github.com/wnsdy95/cxthub/compare/v0.3.4...v0.3.5
