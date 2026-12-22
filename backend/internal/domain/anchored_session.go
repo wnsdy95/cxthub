@@ -478,6 +478,14 @@ func ValidAnchoredSessionKey(provider ProviderKind, sessionID string) bool {
 	return (provider == ProviderClaude || provider == ProviderCodex) && anchoredSessionID.MatchString(sessionID)
 }
 
+// AcceptsAnchoredSessionID reports whether a new report may be stored under a
+// session identifier, by the rule the CLI goes by. "." and ".." are not
+// taken, as they are no names in a path; a report stored under one before
+// stays readable (ValidAnchoredSessionKey).
+func AcceptsAnchoredSessionID(id string) bool {
+	return anchoredSessionID.MatchString(id) && id != "." && id != ".."
+}
+
 // ValidAnchoredCommitSHA reports whether sha is a full commit number.
 func ValidAnchoredCommitSHA(sha string) bool { return anchoredCommitSHA.MatchString(sha) }
 

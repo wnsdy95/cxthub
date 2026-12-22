@@ -253,6 +253,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Cancelling an invitation that was accepted a moment before says so instead of
   naming an error, and a cancelled one no longer says to copy its link.
+- The server refuses a report of a session whose identifier is only `.` or
+  `..`, as cxt sends none. One stored before stays readable.
 - `cxt doctor` names the commands that connect a clone to a repository that was
   deleted and created again, instead of `cxt segments push`.
 - Deleting a repository no longer makes the MCP tools fail for every account

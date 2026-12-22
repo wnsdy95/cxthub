@@ -69,6 +69,9 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 	if err := anchoredSessionKey(repo, provider, sessionID); err != nil {
 		return domain.AnchoredSessionReceipt{}, err
 	}
+	if !domain.AcceptsAnchoredSessionID(sessionID) {
+		return domain.AnchoredSessionReceipt{}, fmt.Errorf("%w: anchored session: %q is not a session identifier", domain.ErrValidation, sessionID)
+	}
 	if err := body.Validate(); err != nil {
 		return domain.AnchoredSessionReceipt{}, err
 	}

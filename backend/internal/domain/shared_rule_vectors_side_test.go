@@ -11,7 +11,7 @@ import (
 func TestSharedRuleVectorsOnTheServer(t *testing.T) {
 	vectors := readSharedRuleVectors(t)
 	for _, c := range vectors.SessionIDs {
-		if got := ValidAnchoredSessionKey(ProviderClaude, c.Value); got != c.Valid {
+		if got := AcceptsAnchoredSessionID(c.Value); got != c.Valid {
 			t.Errorf("session identifier %q: %t, want %t", c.Value, got, c.Valid)
 		}
 	}
