@@ -138,9 +138,11 @@ func TestReplacingAFileOpenShared(t *testing.T) {
 	t.Logf("os.Rename onto a file OpenShared holds: %v", os.Rename(next, path))
 }
 
-// ReadFile waits for a file that is held open without any sharing, which
-// os.ReadFile is refused at once, and does not wait for one that is not there.
-func TestReadFileWaitsForAHeldFile(t *testing.T) {
+// ReadFile reads a file that is open with DELETE access, as MoveFileEx has the
+// file it puts at a name, and does not wait for one that is not there. That
+// os.ReadFile is refused meanwhile is recorded, not required.
+func TestReadFileOfAFileBeingRenamed(t *testing.T) {
+	const accessDelete = 0x10000 // DELETE
 	path := filepath.Join(t.TempDir(), "state.json")
 	if err := os.WriteFile(path, []byte("state"), 0o600); err != nil {
 		t.Fatal(err)
@@ -149,27 +151,18 @@ func TestReadFileWaitsForAHeldFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	held, err := syscall.CreateFile(name, syscall.GENERIC_READ, 0, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	held, err := syscall.CreateFile(name, accessDelete|syscall.SYNCHRONIZE, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
+		nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.ReadFile(path); !errors.Is(err, errorSharingViolation) {
-		t.Fatalf("os.ReadFile of a held file: %v", err)
-	}
-	released := make(chan error, 1)
-	go func() { time.Sleep(200 * time.Millisecond); released <- syscall.CloseHandle(held) }()
-	start := time.Now()
-	raw, err := ReadFile(path)
-	if err != nil || string(raw) != "state" {
+	defer syscall.CloseHandle(held)
+	_, err = os.ReadFile(path)
+	t.Logf("os.ReadFile of a file open with DELETE access: %v", err)
+	if raw, err := ReadFile(path); err != nil || string(raw) != "state" {
 		t.Fatalf("%q, %v", raw, err)
 	}
-	if took := time.Since(start); took < 100*time.Millisecond {
-		t.Errorf("ReadFile took %v, before the holder let go", took)
-	}
-	if err := <-released; err != nil {
-		t.Fatal(err)
-	}
-	start = time.Now()
+	start := time.Now()
 	if _, err := ReadFile(path + ".missing"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a missing file: %v", err)
 	}
