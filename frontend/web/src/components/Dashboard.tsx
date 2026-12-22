@@ -1,3 +1,4 @@
+import { leave } from '../leaving';
 import { useEffect, useState, type FormEvent, type MouseEvent } from 'react';
 import type { Invite, Membership, Repo, Repository } from '../types';
 import { useUiStore } from '../store';
@@ -35,6 +36,8 @@ import { RepositorySettings } from './RepositorySettings';
 import { AvatarSquare } from './Avatar';
 import { Failure } from './Failure';
 import { Field, Section, Select } from './Form';
+import { SetupSteps } from './SetupSteps';
+import { useAsk } from './Sheet';
 import { Skeleton } from './Skeleton';
 import { useDateFormat } from './SpaceParts';
 import type { CopyOutcome } from '../copyText';
@@ -115,9 +118,11 @@ export function Dashboard() {
 
   // Repository click = navigate to that path (history is pushed for back action).
   function goRepository(w: Repository) {
-    setAccessNotice(null);
-    selectRepository(w.id);
-    navigate(repositoryPath(w));
+    leave(() => {
+      setAccessNotice(null);
+      selectRepository(w.id);
+      navigate(repositoryPath(w));
+    });
   }
 
   const selected = repositories.find((w) => w.id === selectedId) ?? null;
@@ -187,7 +192,7 @@ export function Dashboard() {
                 <h1 className="ds-vh">{t('dashboard.sessions')}</h1>
                 <div className="ds-empty">
                   <p><b>{t('dashboard.sessionsEmptyLead')}</b></p>
-                  <CopyCommand text={`cxt setup ${setupAddress}`} onCopy={copiedSetup('sessions_empty')} />
+                  <SetupSteps address={setupAddress} place="sessions_empty" />
                   <p className="ds-soft ds-read">{t('dashboard.sessionsEmptyTail')}</p>
                 </div>
               </>
@@ -232,7 +237,7 @@ function CodeRepositoriesTab({ repository, repos, setupAddress }: { repository: 
       </> : (
         <div className="ds-empty">
           <p><b>{t('dashboard.sessionsEmptyLead')}</b></p>
-          <CopyCommand text={`cxt setup ${setupAddress}`} onCopy={copiedSetup('connections_empty')} />
+          <SetupSteps address={setupAddress} place="connections_empty" />
           <p className="ds-soft ds-read">{t('dashboard.connEmptyTail')}</p>
         </div>
       )}
@@ -249,6 +254,7 @@ function MembersTab({ repository, members, role }: { repository: Repository; mem
   const removeMember = useRemoveMember();
   const isOwner = role === 'owner';
   const error = setRole.error ?? removeMember.error;
+  const [ask, sheet] = useAsk();
   return <>
     <div className="ds-stack ds-wide">
       <h1>{t('dashboard.members')} <span className="ds-count">{members.length}</span></h1>
@@ -271,7 +277,9 @@ function MembersTab({ repository, members, role }: { repository: Repository; mem
                   </Select>
                 ) : <span className="ds-meta">{isPrimary ? t(primaryOwnerLabelKey(repository, member)) : roleLabel[member.role as Role] ?? member.role}</span>}
                 {!isPrimary && (isOwner || isSelf) && (
-                  <button type="button" className="ds-btn ds-btn-s" disabled={removeMember.isPending} onClick={() => removeMember.mutate({ repositoryId: repository.id, userId: member.user_id })}>
+                  <button type="button" className="ds-btn ds-btn-s" disabled={removeMember.isPending} onClick={() => ask({
+                    text: isSelf ? t('dashboard.leaveConfirm', { repository: repository.name }) : t('dashboard.removeConfirm', { name, repository: repository.name }),
+                    action: isSelf ? t('dashboard.leave') : t('common.remove'), run: () => removeMember.mutate({ repositoryId: repository.id, userId: member.user_id }) })}>
                     {isSelf ? t('dashboard.leave') : t('common.remove')}{!isSelf && <span className="ds-vh">, {name}</span>}
                   </button>
                 )}
@@ -281,6 +289,7 @@ function MembersTab({ repository, members, role }: { repository: Repository; mem
         })}
       </ul>
       {error && <Failure error={error} />}
+      {sheet}
     </div>
     <div className="ds-after">
       {atLeast(role, 'maintainer') && <InvitePanel key={repository.id} repositoryId={repository.id} />}
@@ -301,6 +310,7 @@ function InvitePanel({ repositoryId }: { repositoryId: string }) {
   const [expDays, setExpDays] = useState(0); // 0 = never
   const [made, setMade] = useState<Invite | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [ask, sheet] = useAsk();
   const roleLabel = useRoleLabels();
   const list = invites.filter((invite) => showAll || invite.status === 'pending');
   const address = (invite: Invite) => location.origin + invitePath(invite.token);
@@ -354,7 +364,7 @@ function InvitePanel({ repositoryId }: { repositoryId: string }) {
                     <span className={`ds-b${level ? ` ds-b-${level}` : ''}`}>{expired && status === 'pending' ? t('dashboard.expired') : status ? t(`dashboard.inviteStatus_${status}`) : invite.status}</span>
                     {invite.status === 'pending' && <>
                       <CopyButton text={address(invite)} label={`${t('dashboard.copyLink')}, ${who}`} target={() => null} onCopy={copied} />
-                      <button type="button" className="ds-btn ds-btn-s" disabled={revoke.isPending} onClick={() => revoke.mutate({ repositoryId, token: invite.token })}>{t('dashboard.revoke')}<span className="ds-vh">, {who}</span></button>
+                      <button type="button" className="ds-btn ds-btn-s" disabled={revoke.isPending} onClick={() => ask({ text: t('dashboard.revokeConfirm'), action: t('dashboard.revoke'), keep: t('dashboard.revokeKeep'), run: () => revoke.mutate({ repositoryId, token: invite.token }) })}>{t('dashboard.revoke')}<span className="ds-vh">, {who}</span></button>
                     </>}
                   </div>
                 </li>
@@ -362,6 +372,7 @@ function InvitePanel({ repositoryId }: { repositoryId: string }) {
             })}
           </ul>
         ) : <p className="ds-soft">{showAll ? t('dashboard.noInviteHistory') : t('dashboard.noPendingInvites')}</p>}
+        {sheet}
       </div>
     </Section>
   );

@@ -16,6 +16,9 @@ main.ds-wrap { width: 100%; }
 :where(.ds) .ds-bullets { list-style: square; }
 /* A command stands on one line with its button however narrow the column is. */
 .ds-steps > li > * { min-width: 0; }
+/* A step of several parts keeps them all beside its number. */
+.ds-steps > li > :not(:first-child) { grid-column: 2; }
+.ds-steps > li { row-gap: var(--space-2); }
 
 /* ---- Parts of the repository details ---- */
 .app-details { display: grid; gap: var(--space-6); max-width: var(--layout-width-5); }

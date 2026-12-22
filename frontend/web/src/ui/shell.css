@@ -47,6 +47,7 @@
 .app-menu-panel :is(a, button):focus-visible { outline-color: var(--color-ink); outline-offset: var(--focus-offset-inset); }
 .app-menu-panel :is(a, button):hover:focus-visible { outline-color: var(--color-paper); }
 .app-menu-who { display: block; padding: var(--space-2) var(--space-4); border-bottom: var(--border-width-hairline) solid var(--color-hairline); font-family: var(--font-mono); font-size: var(--font-size-12); line-height: var(--line-height-12); color: var(--color-ink-soft); overflow-wrap: anywhere; }
+.app-menu-theme { display: none; }
 .app-menu-panel li:last-child > button { border-top: var(--border-width-hairline) solid var(--color-hairline); }
 
 /* The repository switcher: a search field over a list of options. */
@@ -174,9 +175,16 @@
   .app-page { padding: var(--space-5) var(--space-4) var(--space-8); overflow: visible; }
 }
 @media (max-width: 600px) {
-  /* Without a search the theme still takes the second row, so that the name of the page keeps its room. */
+  /* Signed in, the theme moves into the account's menu. */
+  .app-bar:has(.app-account) .app-bar-row > .ds-theme { display: none; }
+  .app-menu-theme { display: block; padding: var(--space-3) var(--space-4); border-top: var(--border-width-hairline) solid var(--color-hairline); }
+  .app-menu-theme .ds-theme { border-color: var(--color-ink); }
+  .app-menu-theme .ds-theme label { gap: var(--space-2); width: auto; min-height: var(--size-control); padding: 0 var(--space-3); color: var(--color-ink); }
+  .app-menu-theme .ds-theme label:has(:checked) { background: var(--color-ink); color: var(--color-paper); }
+  .app-menu-theme .ds-theme label:has(:focus-visible) { outline-color: var(--color-ink); outline-offset: var(--focus-offset); }
+  /* Signed out and without a search it takes the second row, so that the name of the page keeps its room. */
   .app-bar.has-crumb:not(.has-search) .ds-theme { order: 1; margin-left: auto; }
-  .app-bar.has-crumb:not(.has-search) .app-bar-row::after { content: ""; order: 0; flex: 0 0 100%; height: 0; margin-top: calc(var(--space-2) * -1); }
+  .app-bar.has-crumb:not(.has-search):not(:has(.app-account)) .app-bar-row::after { content: ""; order: 0; flex: 0 0 100%; height: 0; margin-top: calc(var(--space-2) * -1); }
   .app-bar.has-crumb .app-crumb-vis { position: absolute; width: var(--border-width-hairline); height: var(--border-width-hairline); padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .app-switch { position: fixed; top: var(--layout-top-bar-height); right: var(--space-4); left: var(--space-4); width: auto; }
 }

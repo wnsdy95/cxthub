@@ -54,8 +54,9 @@ function VisibilityForm({ repository }: SettingsProps) {
     event.preventDefault();
     if (!dirty || save.isPending) return;
     const send = () => save.mutate({ repositoryId: repository.id, patch });
-    // What was public for a moment may have been read: this cannot be taken back.
-    if (patch.visibility === 'public') ask({ text: `${t('settings.publicConfirm')} ${t('settings.publicWarn')}`, action: t('settings.publicDo'), keep: t('settings.keepPrivate'), run: send });
+    // What was public for a moment may have been read: this cannot be taken back. With GitHub's say it can happen later, unseen.
+    if (patch.gh_visibility_sync) ask({ text: t('settings.ghSyncConfirm'), action: t('settings.ghSyncDo'), keep: t('settings.ghSyncKeep'), run: send });
+    else if (patch.visibility === 'public') ask({ text: `${t('settings.publicConfirm')} ${t('settings.publicWarn')}`, action: t('settings.publicDo'), keep: t('settings.keepPrivate'), run: send });
     // A public repository is free with unlimited storage; a private one has its plan's limit again.
     else if (patch.visibility === 'private') ask({ text: t('settings.privateStorageConfirm'), action: t('settings.privateDo'), keep: t('settings.keepPublic'), run: send });
     else send();

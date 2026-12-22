@@ -163,7 +163,8 @@ function CommitRow({ row, index, origins, selected, base, highlighted, marked, h
           </span><Comma />
           <span className="anchor-commit-held">
             {commit.links.length > 0 && <span>{t('anchored.segmentCount', { count: commit.links.length })}</span>}
-            {worked.kinds.map(kind => <WorkedIn key={kind} origin={{ kind }} title={cloudTitle} link={false} />)}
+            {/* A row says where only when that is known; the commit's own page says that it is not. */}
+            {worked.kinds.filter(kind => kind !== 'unknown').map(kind => <WorkedIn key={kind} origin={{ kind }} title={cloudTitle} link={false} />)}
             {providers.map(provider => <ProviderMark key={provider} provider={provider} />)}
             {through > 0 && commit.merged !== undefined && (
               <span className="anchor-through" data-through={commit.merged} title={t('anchored.throughPullHint', { number: commit.merged })}>

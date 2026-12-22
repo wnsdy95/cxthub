@@ -142,8 +142,6 @@ a.anchor-commit:hover .anchor-commit-subject { text-decoration: underline; text-
 .ds-tag { display: inline-block; max-width: 100%; padding: var(--graph-label-padding-y) var(--graph-label-padding-x); border: var(--border-width-hairline) solid var(--color-ink); font-family: var(--font-mono); font-size: var(--font-size-11); line-height: var(--line-height-label); text-decoration: none; }
 a.ds-tag:hover, a.ds-b:hover { text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
 .anchor-setup { max-width: var(--layout-measure); }
-.anchor-setup .ds-steps > li > :not(:first-child) { grid-column: 2; }
-.anchor-setup .ds-steps > li { row-gap: var(--space-2); }
 
 /* ---- Pushes that wait for a computer ---- */
 .anchor-waiting { display: grid; gap: var(--space-3); width: 100%; }

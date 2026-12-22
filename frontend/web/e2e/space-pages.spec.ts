@@ -121,3 +121,56 @@ test('a new token is shown once, and its heading takes the focus', async ({ page
   await scim.getByRole('button', { name: en.enterpriseSCIM.secretSaved, exact: true }).click();
   await expect(scim.getByRole('textbox', { name: en.enterpriseSCIM.secret })).toHaveCount(0);
 });
+
+test('cancelling an invitation asks, says when the person was faster, and leaves no line about a link that is gone', async ({ page }) => {
+  const invite = { id: 'ci_7', kind: 'organization', space_id: 'x', space_name: 'Acme', space_path: '/acme-labs', email: 'mina@example.test', role: 'member', created_at: '2031-01-01T00:00:00Z', expires_at: '2031-01-08T00:00:00Z', email_enabled: true, email_status: 'attention' };
+  let status = 'pending';
+  const answers: number[] = [];
+  await installApiFixture(page, (request) => spacePagesAnswer(request));
+  await page.route('**/api/v1/organizations/*/invitations', (route) => route.fulfill({ json: [{ ...invite, status }] }));
+  await page.route('**/api/v1/invitations/ci_7/revoke', (route) => {
+    // The person accepted a moment before; the second time nobody did.
+    const first = answers.length === 0;
+    status = first ? 'accepted' : 'revoked';
+    answers.push(first ? 409 : 200);
+    return first ? route.fulfill({ status: 409, json: { error: 'invitation conflict' } }) : route.fulfill({ json: { ...invite, status } });
+  });
+  await page.goto('/acme-labs?tab=people');
+  const list = page.locator('section[aria-labelledby$="-invitations"]');
+  await expect(list.locator('.invitation-email-status')).toHaveText('Email could not be sent. Copy the link instead.');
+  const cancel = list.getByRole('button', { name: /^Cancel invitation/ });
+  const sheet = page.getByRole('dialog', { name: 'Cancel the invitation of mina@example.test?', exact: true });
+  await cancel.click();
+  await sheet.getByRole('button', { name: 'Keep the invitation', exact: true }).click();
+  expect(answers).toEqual([]);
+  await cancel.click();
+  await sheet.getByRole('button', { name: 'Cancel invitation', exact: true }).click();
+  await expect(list.getByRole('alert')).toContainText('mina@example.test has already joined.');
+  await expect(list.locator('.ds-rows')).toContainText('Accepted');
+  await expect(list.locator('.invitation-email-status')).toHaveCount(0);
+  status = 'pending';
+  await page.reload();
+  await cancel.click();
+  await sheet.getByRole('button', { name: 'Cancel invitation', exact: true }).click();
+  await expect(list.locator('.ds-rows')).toContainText('Cancelled');
+  await expect(list.locator('.invitation-email-status')).toHaveCount(0);
+  await expect(list.getByRole('alert')).toHaveCount(0);
+});
+
+test('a tab of an organization or an enterprise asks before it drops what was typed', async ({ page }) => {
+  await open(page);
+  for (const [path, other, field] of [[organization('settings'), 'People', en.organization.displayName], [enterprise('settings'), 'Shared policies', en.enterprise.name]] as const) {
+    await settled(page, path);
+    const name = page.getByRole('main').getByLabel(field, { exact: true });
+    await name.fill('Another name');
+    await page.getByRole('link', { name: other, exact: true }).click();
+    const sheet = page.getByRole('dialog', { name: 'Leave without saving?', exact: true });
+    await sheet.getByRole('button', { name: 'Stay here', exact: true }).click();
+    await expect(page).toHaveURL(/tab=settings/);
+    await expect(name).toHaveValue('Another name');
+    await page.getByRole('link', { name: other, exact: true }).click();
+    await sheet.getByRole('button', { name: 'Leave without saving', exact: true }).click();
+    await expect(page).not.toHaveURL(/tab=settings/);
+    await expect(sheet).toHaveCount(0);
+  }
+});

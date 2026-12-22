@@ -1,4 +1,5 @@
 // The page of an organization or an enterprise: who it is at the left; its tabs, as links, and the open one at the right.
+import { leave } from '../leaving';
 import type { ReactNode } from 'react';
 import { useT } from '../i18n';
 import { AppLink } from './AppLink';
@@ -33,7 +34,7 @@ export function SpaceShell<T extends string>({ space, kind, facts, tabs, tabsLab
           {tabs.map((item) => <li key={item.id}><AppLink href={item.href} aria-current={tab === item.id ? 'page' : undefined} onClick={(event) => {
             if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
             event.preventDefault(); // The tab changes in place: the address is replaced, and Back leaves the page.
-            onTab(item.id);
+            leave(() => onTab(item.id));
           }}>{item.label}</AppLink></li>)}
         </ul></nav>}
         {children}
