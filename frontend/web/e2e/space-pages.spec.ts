@@ -134,6 +134,23 @@ test('a shorter retention period is asked about with what it deletes, and nothin
   await expect.poll(() => saves).toEqual([{ days: 90, revision: 't1', confirm: true }]);
 });
 
+test('what only the other end needs is closed under the text for everybody, and fits a phone when opened', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await open(page);
+  for (const [tab, title, detail] of [
+    ['settings', en.enterpriseSCIM.details, en.enterpriseSCIM.detailsKept],
+    ['settings', en.enterpriseAuditSink.details, en.enterpriseAuditSink.detailsSignature],
+    ['identity', en.enterpriseSAML.details, en.enterpriseSAML.detailsProvider],
+  ] as const) {
+    await settled(page, enterprise(tab));
+    if (tab === 'identity') await page.getByText(en.enterpriseSAML.configure, { exact: true }).click();
+    await expect(page.getByText(detail, { exact: true })).toBeHidden();
+    await page.getByText(title, { exact: true }).click();
+    await expect(page.getByText(detail, { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), title).toBeLessThanOrEqual(375);
+  }
+});
+
 test('a new token is shown once, and its heading takes the focus', async ({ page }) => {
   await open(page);
   await settled(page, enterprise('settings'));
@@ -185,7 +202,7 @@ test('cancelling an invitation asks, says when the person was faster, and leaves
 
 test('a tab of an organization or an enterprise asks before it drops what was typed', async ({ page }) => {
   await open(page);
-  for (const [path, other, field] of [[organization('settings'), 'People', en.organization.displayName], [enterprise('settings'), 'Shared policies', en.enterprise.name]] as const) {
+  for (const [path, other, field] of [[organization('settings'), 'Members', en.organization.displayName], [enterprise('settings'), 'Shared policies', en.enterprise.name]] as const) {
     await settled(page, path);
     const name = page.getByRole('main').getByLabel(field, { exact: true });
     await name.fill('Another name');

@@ -605,7 +605,7 @@ test('Organization owner opens repositories directly and retains audited adminis
 
   await page.goto('/acme');
   await expect(page.locator('.acct-cols h1')).toHaveText('Acme Engineering');
-  await expect(page.getByRole('link', { name: 'People', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Members', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Audit log', exact: true })).toBeVisible();
   await expect(page.locator('.ds-card').getByRole('link')).toHaveAttribute('href', '/acme/platform');
   await expect(page.getByRole('button',{name:'Emergency read access'})).toHaveCount(0);
@@ -621,7 +621,7 @@ test('Organization owner opens repositories directly and retains audited adminis
   await expect(page.locator('main .ds-stats')).toContainText('49 GiB');
   expect(usageReads).toBeGreaterThan(1);
 
-	await page.getByRole('link', { name: 'People', exact: true }).click();
+	await page.getByRole('link', { name: 'Members', exact: true }).click();
 	await expect(page.locator('main')).toContainText('owners have owner access to every repository');
 	await expect(page).toHaveURL(/\/acme\?tab=people$/);
 	const lastOwnerRole = page.getByRole('combobox', { name: "Change Owner's organization role" });

@@ -6,7 +6,7 @@ import { trackedOutcome } from '../telemetry/events';
 import type { SAMLInput, SAMLView, SAMLSigningInput } from '../federation';
 import { useAskToVerifyAgain, useSsoAtStake } from './EnterpriseAccessPolicy';
 import { ConnectionState } from './EnterpriseConnectionState';
-import { Check, CopyField, Field, Section, useLeaveGuard } from './Form';
+import { Check, CopyField, Details, Field, Section, useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 
@@ -73,6 +73,7 @@ function SAMLEditor({ id, view, onSaved }: { id: string; view: SAMLView; onSaved
  const leaving = useLeaveGuard(form.metadata !== '' || form.domain !== (view.connection?.domain ?? ''));
  return <details className="ds-stack-details"><summary>{t('enterpriseSAML.configure')}</summary><form className="ds-form" onSubmit={e => { e.preventDefault(); if (view.connection) again(t('enterpriseIdentity.save'), () => save.mutate()); else save.mutate(); }}>
   <p className="ds-small ds-read">{t('enterpriseSAML.setup')}</p>
+  <Details title={t('enterpriseSAML.details')}><p>{t('enterpriseSAML.detailsProvider')}</p><p>{t('enterpriseSAML.detailsTrust')}</p></Details>
   <CopyField label={t('enterpriseSAML.entity')} value={view.entity_id} />
   <CopyField label={t('enterpriseSAML.acs')} value={view.acs} />
   <Field label={t('enterpriseIdentity.domain')}>{control => <input {...control} className="ds-input" required maxLength={253} value={form.domain} spellCheck={false} disabled={save.isPending} onChange={e => setForm({ ...form, domain: e.target.value })} />}</Field>

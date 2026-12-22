@@ -5,7 +5,7 @@ import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import { SCIM_ACTIVE_TOKENS, scimActiveTokens, scimRemainingAccess } from '../enterpriseSCIM';
 import { AskRow } from './AskRow';
-import { CopyField, Field, Section } from './Form';
+import { CopyField, Details, Field, Section } from './Form';
 import { ShownOnce } from './ShownOnce';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 
@@ -30,6 +30,7 @@ export function EnterpriseSCIM({ id, owner }: { id: string; owner: boolean }) {
  const full = scimActiveTokens(data) >= SCIM_ACTIVE_TOKENS;
  const people = t('enterpriseSCIM.identities', { count: String(data?.total ?? 0) });
  return <Section anchor="scim" title={t('enterpriseSCIM.title')} lead={t('enterpriseSCIM.note')} className="enterprise-scim"><div className="ds-stack ds-stack-l ds-wide">
+  <Details title={t('enterpriseSCIM.details')}><p>{t('enterpriseSCIM.detailsLink')}</p><p>{t('enterpriseSCIM.detailsKept')}</p></Details>
   {view.isPending && <LoadingNote />}
   {(data?.base_url || data?.join_url) && <div className="ds-form">
    {data.base_url && <CopyField label={t('enterpriseSCIM.baseURL')} value={data.base_url} />}
