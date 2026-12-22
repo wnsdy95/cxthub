@@ -245,10 +245,11 @@ func TestPGPauseDeletedForGood(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.expect("decided", "cancelling", domain.BillingSuspended, false)
+	// From just before this one: other tests' repositories may wait too.
 	next := func() bool {
 		t.Helper()
 		var n int
-		if err := f.db.QueryRow(f.ctx, `SELECT count(*) FROM cxt_next_final_repository('') x WHERE x::text LIKE '%'||$1||'%'`, f.repo.ID).Scan(&n); err != nil {
+		if err := f.db.QueryRow(f.ctx, `SELECT count(*) FROM cxt_next_final_repository($2) WHERE id=$1`, f.repo.ID, f.repo.ID[:len(f.repo.ID)-1]).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n > 0
