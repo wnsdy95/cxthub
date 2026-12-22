@@ -826,6 +826,20 @@ Audit events (never attribute values): `enterprise.scim.user_provisioned`,
 the token (`scim:<token ID>`) as the actor; a link made by a verification names
 the account. A provisioned identity without an account counts as no seat.
 
+**Deleting the Enterprise** ends its SCIM tokens in the same transaction; a
+SCIM request running then answers 401 and writes nothing. What else its
+identity provider and its settings left stays in the database until the final
+deletion, which is not built yet: the provisioned identities (names, e-mail
+addresses and links), the tokens' names and hashes, the IP allowlist and its
+refusal records, the retention period and the legal holds. None of it has any
+effect meanwhile, and the same person can be provisioned into another
+Enterprise.
+
+The Enterprise's audit log stays: who did what and when, with the IDs of
+accounts, tokens and identities, never an attribute of a provisioned person.
+The enforced sign-in policy and the times of its refusals (account IDs only)
+stay with the deleted Enterprise's row; they apply to nothing.
+
 This is PostgreSQL-only (the FS development store reports SCIM unavailable).
 Apply migration 0200 and run `schemas/db/runtime_rights/0200.sql` before the
 compatible API starts; the API refuses to start without those rights, because
