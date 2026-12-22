@@ -193,7 +193,7 @@ async function withWorkingSignIn(page: Page, onSession: () => void): Promise<voi
 }
 
 for (const way of ['password', 'google', 'github'] as const) {
-  test(`signing in from the e-mail about lost access leads on to the changes: ${way}`, async ({ page }) => {
+  test(`signing in from the e-mail about lost access leads on to the changes: ${way}`, { tag: '@source' }, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await withBuildVariables(page, FIREBASE);
     let signedOut = true;
@@ -210,7 +210,7 @@ for (const way of ['password', 'google', 'github'] as const) {
       await page.getByRole('button', { name: way === 'google' ? /Google/ : /GitHub/ }).click();
       await popup;
     }
-    await expect(page.getByRole('group', { name: en.enterpriseGroups.changes, exact: true })).toBeFocused();
+    await expect(page.getByRole('heading', { name: en.enterpriseGroups.changes, exact: true })).toBeFocused();
     expect(new URL(page.url()).pathname + new URL(page.url()).search + new URL(page.url()).hash).toBe(address);
   });
 }

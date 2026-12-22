@@ -255,7 +255,10 @@ test('the link of the e-mail about lost access leads to the changes, however lat
   await page.route('**/ent-group/retention', async (route) => { await held; await route.fallback(); });
   await page.goto(`${enterprise('settings')}#group-changes`);
   const changes = page.getByRole('group', { name: en.enterpriseGroups.changes, exact: true });
-  await expect(changes).toBeFocused();
+  // The heading takes the focus, without a frame that would look like an error.
+  const heading = changes.getByRole('heading', { name: en.enterpriseGroups.changes, exact: true });
+  await expect(heading).toBeFocused();
+  await expect(heading).toHaveCSS('outline-style', 'none');
   const top = async () => (await changes.boundingBox())!.y;
   await expect.poll(top).toBeLessThan(200);
   release();

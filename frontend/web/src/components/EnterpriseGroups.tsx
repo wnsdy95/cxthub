@@ -22,7 +22,7 @@ const CHANGES_ID = 'group-changes';
  * their own and push them down again, so it is repeated while they do, until the reader does something.
  */
 function useArrival(ready: boolean) {
-  const place = useRef<HTMLDivElement>(null);
+  const place = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     const node = place.current;
     if (!ready || !node || location.hash !== `#${CHANGES_ID}`) return;
@@ -117,8 +117,8 @@ export function EnterpriseGroups({ id, owner, organizations }: { id: string; own
           : <li key={rowKey}>{about}</li>;
       })}</ul>
     </div>}
-    {data && <div className="ds-stack ds-wide" id={CHANGES_ID} ref={arrival} tabIndex={-1} role="group" aria-labelledby={`${CHANGES_ID}-title`}>
-      <h3 id={`${CHANGES_ID}-title`}>{t('enterpriseGroups.changes')}</h3>
+    {data && <div className="ds-stack ds-wide" id={CHANGES_ID} role="group" aria-labelledby={`${CHANGES_ID}-title`}>
+      <h3 className="ds-focus-quiet" id={`${CHANGES_ID}-title`} ref={arrival} tabIndex={-1}>{t('enterpriseGroups.changes')}</h3>
       <p className="ds-meta ds-read">{t('enterpriseGroups.changesNote')}</p>
       {changes.length === 0 ? <p className="ds-soft">{t('enterpriseGroups.noChanges')}</p>
         : <ul className="ds-rows">{(allChanges ? changes : changes.slice(0, CHANGES_FIRST)).map((change) => <Change key={change.id} id={id} change={change} canUndo={owner && owned.length > 0} onDone={refresh} />)}</ul>}
