@@ -86,11 +86,35 @@
 /* One view in the place of both panes. */
 .app-page { position: relative; flex: 1 1 auto; width: 100%; max-width: var(--layout-max-width); min-width: 0; min-height: 0; padding: var(--space-6) var(--space-6) var(--space-9); overflow-y: auto; }
 
-/* The divider: the rule between the panes, with a wider area to grab and a grip. */
+/* The divider: the line between the panes, always there. What can be grabbed (::after) lies over it and takes no room: a
+   little of the list, the rest in the padding of the pane after the line. Its handle is the list's thumb (divider.ts). */
 .app-split { position: relative; z-index: var(--z-sticky); background: var(--color-ink); cursor: col-resize; touch-action: none; user-select: none; }
-.app-split::after { content: ""; position: absolute; top: 0; bottom: 0; left: calc(var(--divider-grab-width) / -2); width: var(--divider-grab-width); }
-.app-split::before { content: ""; position: absolute; top: 50%; left: calc(var(--space-half) * -1); width: var(--size-mark-small); height: var(--size-control); margin-top: calc(var(--space-4) * -1); background: var(--color-ink); }
-.app-split:is(:hover, .is-dragging, :focus-visible)::before { left: calc(var(--space-1) * -1); height: var(--space-9); margin-top: calc(var(--space-6) * -1); box-shadow: 0 0 0 var(--border-width-strong) var(--color-paper); }
+.app-split::after { content: ""; position: absolute; top: 0; bottom: 0; left: calc(var(--space-2) * -1); width: var(--divider-grab-width); }
+.app-split:focus-visible { outline: none; }
+.app-split:focus-visible::before { content: ""; position: absolute; top: calc(50% - var(--divider-handle-length) / 2); left: calc(50% - var(--divider-handle-width) / 2); width: var(--divider-handle-width); height: var(--divider-handle-length); outline: var(--focus-width) solid var(--color-focus); outline-offset: var(--focus-offset); }
+
+/* ---- Scrollbar: the browser's own is hidden only while the app draws one (scrollbars.ts). .app-thumb is what the pointer
+   can take hold of; the two parts inside are what is seen, the rim and the thumb. It moves by transform and translate, its
+   parts grow by scale, and it goes by opacity: nothing else changes. ---- */
+.own-bars, .own-bars :not(textarea, select) { scrollbar-width: none; }
+.own-bars::-webkit-scrollbar, .own-bars :not(textarea, select)::-webkit-scrollbar { display: none; }
+.app-thumb { position: absolute; z-index: var(--z-sticky); top: 0; margin: 0; padding: 0; width: var(--scrollbar-grab-width); height: var(--scrollbar-length); opacity: 0; pointer-events: none; cursor: default; touch-action: none; user-select: none; transition: opacity var(--duration-base) var(--easing-out); will-change: transform; }
+.app-thumb.is-on { opacity: 1; pointer-events: auto; transition: none; }
+.app-thumb.is-fixed { position: fixed; }
+.app-thumb > i { position: absolute; top: 0; bottom: 0; right: var(--scrollbar-inset); width: var(--scrollbar-width); background: var(--scrollbar-color); }
+.app-thumb > i:first-child { top: calc(var(--scrollbar-halo-width) * -1); bottom: calc(var(--scrollbar-halo-width) * -1); right: calc(var(--scrollbar-inset) - var(--scrollbar-halo-width)); width: calc(var(--scrollbar-width) + var(--scrollbar-halo-width) * 2); background: var(--scrollbar-halo-color); }
+.app-thumb-x { width: var(--scrollbar-length); height: var(--scrollbar-grab-width); }
+.app-thumb-x > i { top: auto; bottom: var(--scrollbar-inset); right: 0; left: 0; width: auto; height: var(--scrollbar-width); }
+.app-thumb-x > i:first-child { top: auto; bottom: calc(var(--scrollbar-inset) - var(--scrollbar-halo-width)); right: calc(var(--scrollbar-halo-width) * -1); left: calc(var(--scrollbar-halo-width) * -1); width: auto; height: calc(var(--scrollbar-width) + var(--scrollbar-halo-width) * 2); }
+/* The list's stands to the left of the line. While it is the handle, or on its way, the pointer belongs to the divider. */
+.app-split > .app-thumb { right: 100%; }
+.app-split > .app-thumb.is-away { pointer-events: none; }
+.app-split > .app-thumb.is-quiet > i { background: var(--color-ink-muted); }
+.app-split > .app-thumb.is-quiet > i:first-child { background: var(--color-paper); }
+@media (forced-colors: active) {
+  .app-split, .app-thumb > i, .app-split > .app-thumb.is-quiet > i { forced-color-adjust: none; background: CanvasText; }
+  .app-thumb > i:first-child, .app-split > .app-thumb.is-quiet > i:first-child { background: Canvas; }
+}
 
 /* ---- Side menu ---- */
 .app-side { position: relative; min-height: 0; overflow-y: auto; border-right: var(--border-width-hairline) solid var(--color-ink); background: var(--color-paper); }
@@ -156,3 +180,6 @@
   .app-bar.has-crumb .app-crumb-vis { position: absolute; width: var(--border-width-hairline); height: var(--border-width-hairline); padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .app-switch { position: fixed; top: var(--layout-top-bar-height); right: var(--space-4); left: var(--space-4); width: auto; }
 }
+
+/* The page while the server does not answer and is asked again, before that is settled. */
+.app-checking { margin: var(--space-8) auto; padding: 0 var(--space-4); color: var(--color-ink-soft); text-align: center; }

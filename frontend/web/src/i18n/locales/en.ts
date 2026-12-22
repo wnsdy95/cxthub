@@ -2007,6 +2007,7 @@ export const en: Messages = {
   },
   maintenance: {
     title: "CXTHub is down for maintenance",
+    checking: "CXTHub is not answering. Trying again…",
     unplannedTitle: "CXTHub cannot be reached right now",
     planned: "It is planned to be back by {end}.",
     late: "It is taking a little longer than planned.",

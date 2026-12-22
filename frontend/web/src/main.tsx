@@ -8,12 +8,14 @@ import { upgradeLegacyHash } from './route';
 import { startServerStatus } from './serverStatus';
 import { startAnalytics } from './telemetry/analytics';
 import { startErrorTracking } from './telemetry/errorTracking';
+import { startScrollbars } from './scrollbars';
 import { startTheme } from './theme';
 import './ui/index.css';
 
 // First, so that nothing is drawn in the other theme.
 startTheme();
 startLanguage();
+startScrollbars();
 
 // Does nothing unless this build was given VITE_SENTRY_DSN.
 startErrorTracking();

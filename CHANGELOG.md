@@ -39,6 +39,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is sent until the reader sends it again. `frontend/web/public/maintenance.json`
   names planned windows, whose end is counted down to. One failed request, an
   error of the server's own or the reader's lost connection does not bring it up.
+  In a planned window the page comes after the first failed try, and nobody is
+  asked about analytics while it is shown.
 - Enterprise IP allowlists can tell a client's address on both ways into the
   servers. With `CXT_WEB_PROXY_SECRET` set on Vercel and on the API and MCP
   servers, requests through the web prove it with a request header and are read
@@ -156,6 +158,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   where work was done, and the name is the link to it where the address is
   known. The page of a session says once, above its segments, where they were
   worked, and again only at a segment worked elsewhere.
+- The web app draws its own scrollbar, a thin thumb that shows while something
+  scrolls. The line between the commits and what is open is always there; its
+  handle comes out of the list's scrollbar when the pointer rests on the line
+  or the keyboard reaches it. On a touch screen and in high contrast mode the
+  system's own scrollbars stay.
 - The web app follows the browser's language: Korean when the browser's first
   preferred language is Korean, English for every other language. The language
   switcher is gone, and a language chosen earlier, in the browser or saved

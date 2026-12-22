@@ -1,4 +1,4 @@
-# CXTHub component spec, v2.2
+# CXTHub component spec, v2.5
 
 This is the contract for every component the reference screens use. cxthub
 copies this file and `tokens/tokens.css` at a pinned commit of this
@@ -69,15 +69,16 @@ Contents
 47. [GitHub connections and repository picker](#47-github-connections-and-repository-picker)
 48. [Organization, team and enterprise screens](#48-organization-team-and-enterprise-screens)
 49. [Invitations and setting-change requests](#49-invitations-and-setting-change-requests)
-50. [Language switcher](#50-language-switcher)
+50. [Drop-down](#50-drop-down)
 51. [Not found and app errors](#51-not-found-and-app-errors)
 52. [Repository screens: public browse, dashboard, settings, create](#52-repository-screens-public-browse-dashboard-settings-create)
 53. [Legal and long documents](#53-legal-and-long-documents)
 54. [Toast](#54-toast)
 55. [Session lists and search](#55-session-lists-and-search)
 56. [Forms: how they are put together](#56-forms-how-they-are-put-together)
-57. [Left to cxthub on purpose](#57-left-to-cxthub-on-purpose)
-58. [Token index](#58-token-index)
+57. [Scrollbar](#57-scrollbar)
+58. [Left to cxthub on purpose](#58-left-to-cxthub-on-purpose)
+59. [Token index](#59-token-index)
 
 ---
 
@@ -98,7 +99,7 @@ and the references between them.
 3. **Component tokens**: a knob one component needs, such as `--button-height`.
    Each points at a semantic token.
 
-Section 58 lists every token with its layer. **To choose a token for a new
+Section 59 lists every token with its layer. **To choose a token for a new
 element:**
 
 1. Look for a semantic token whose *job* fits. A value that happens to match is not
@@ -177,6 +178,22 @@ except the mono section label.
 
 Reading text never runs wider than `--layout-measure`.
 
+### Language
+
+CXTHub follows the browser's language. Someone whose browser has Korean as its first
+language gets Korean; everyone else gets English, whatever their language is. There is no
+setting for it and nothing is remembered: a change in the browser shows at the next load.
+So no page draws a choice of language. The one link between the two is on the legal pages,
+because the Korean version governs there (section 53).
+
+Every page works in both:
+
+- Korean words are longer or shorter than the English ones. No width, row or line break
+  depends on the length of an English word.
+- Korean text breaks between words, never inside one (`word-break: keep-all`). Only a
+  word longer than its line is broken (`overflow-wrap`).
+- The page's `lang` names the language it is shown in.
+
 ### Focus
 
 Focus is always visible and never color alone: a ring of `--focus-width` in
@@ -227,7 +244,9 @@ words. `--duration-fast` for hover and press, `--duration-base` for a menu or
 a disclosure, `--duration-slow` for a drawer or a sheet; `--easing-out` when
 something arrives, `--easing-in-out` when it moves within the page. Under
 `prefers-reduced-motion: reduce` every duration is zero, so never wait for
-`transitionend`. On the landing page only, a figure may draw itself once as it
+`transitionend`. A wait is not motion and stays as it is: `--delay-intent` before
+something answers a pointer that may only be passing, `--delay-linger` before
+something that showed by itself goes away. On the landing page only, a figure may draw itself once as it
 comes into view: `--duration-reveal`, its parts `--duration-stagger` apart.
 
 ### Drawings on the public pages
@@ -281,8 +300,8 @@ Reference: `landing.html`, `pricing.html` (`.slab`, `.nav-*`, `.band-footer`).
 the slab: the wordmark, four navigation links, Sign in, Sign up (a filled on-slab
 button) and the theme toggle, on one row over a hairline `--color-on-slab` rule. The headline follows on the slab.
 The footer is three columns over a hairline ink rule: the wordmark and copyright
-line, then two link lists. The language (section 50) is a small select under the last
-list, `--space-4` below it.
+line, then two link lists. The last list ends its column; the footer is as high as its
+content.
 
 The landing page asks for the sign-up twice: in the slab and with the button of step 1.
 There is no closing band that asks again. Its prices are the plain prices; the launch
@@ -333,10 +352,10 @@ Reference: `app.html`, `billing.html` (`.top-bar`, `.repo-tabs`).
 6. create menu: a + icon button (section 9);
 7. account menu: a `--size-mark` `--color-on-slab` square and the person's name.
 
-*Nobody signed in* (a public repository, a public profile): two things take the place
-of 6 and 7, in this order after the theme toggle: the language switcher (section 50),
-then Sign in, a link in the menu button's look, `--button-padding-x` at its sides. Sign
-in is last, where the account menu is for everyone else. The badge says "Public".
+*Nobody signed in* (a public repository, a public profile): Sign in takes the place of 6
+and 7, right after the theme toggle. It is a link in the menu button's look,
+`--button-padding-x` at its sides, and stands last, where the account menu is for
+everyone else. The search field may use the room. The badge says "Public".
 Reference: `app.html`, "Not signed in" under Show this page.
 
 Under it, on the same slab over a `--color-slab-rule` line, the repository
@@ -356,12 +375,12 @@ while the menu is open (`aria-expanded="true"`). Focus as on the slab.
 The menu button has `aria-expanded` and `aria-controls` pointing at the side
 menu. The search field sits in `role="search"`. The account menu's summary
 reads the name, then visually hidden ", Profile menu". Tab goes through the bar in
-the order it is drawn: theme, language, Sign in.
+the order it is drawn: with nobody signed in, the theme, then Sign in.
 
 **Breakpoints.** When the bar is short of room, the search field gives way first, down
 to `--layout-width-1`; only then are the owner and the repository name cut with an
-ellipsis. At 1199px and below the menu button opens a drawer (section 4), and the
-language switcher shrinks to a globe. At 960px and below the words Browse, CXTHub and
+ellipsis. At 1199px and below the menu button opens a drawer (section 4). Sign in keeps
+its words at every width. At 960px and below the words Browse, CXTHub and
 the owner are visually hidden (still read) and the account menu shrinks to its square in
 a `--button-height` box. The word CXTHub is hidden on every page of the app, with or
 without a name in the bar, so the bar is the same everywhere; public pages and entry
@@ -373,7 +392,7 @@ decides. Reference: `repository.html`, "The bar on a phone".
 
 | The bar holds | First row | Second row |
 |---|---|---|
-| a name and a search field (Sessions) | menu button, logo, name, the two menus (or the globe and Sign in) | the search field, then the theme at its right end |
+| a name and a search field (Sessions) | menu button, logo, name, the two menus (or Sign in) | the search field, then the theme at its right end |
 | a name, no search field (repository settings) | logo, name, the two menus | the theme alone, at the right |
 | no name | logo, the theme, the two menus | none |
 | a public page or an entry card | logo and the word CXTHub, the theme | none |
@@ -608,7 +627,7 @@ screen-reader behaviour is the platform's:
   `--field-height` tall, `--field-padding-x` at the sides, room on the right
   for a chevron;
 - in a row of a list or a toolbar: `--button-height` tall and as wide as its
-  longest choice;
+  longest choice (the drop-down, section 50);
 - `appearance: none`; the chevron is an inline SVG beside it, `--size-icon-small`,
   that does not take the pointer;
 - states as the text input; the open list is the platform's own.
@@ -722,8 +741,8 @@ drawn as joined buttons with hairline ink rules between them. A legend names the
 least `--size-control-small` tall.
 
 Use it, not a select, when there are two to five short choices that fit in one row at
-375px: every choice is in view and one press away. A select is for longer lists, for
-values in a form, and for the language (section 50).
+375px: every choice is in view and one press away. A select is for longer lists and for
+values in a form (sections 9 and 50).
 
 **States.** Default paper ground, ink text. Chosen: ink fill, paper text,
 bold. Hover: underline. Focus: ring outside, `--focus-offset`. The control
@@ -1129,24 +1148,82 @@ setup address"); the result is announced through `role="status"`.
 
 ## 23. Movable divider
 
-Reference: `app.html` (`.split`).
+Reference: `app.html` (`.split`) for the movement, `scrolling.html` for every state
+standing still.
 
-**Anatomy.** A hairline ink line between the commit list and the context pane,
-with an ink handle in the middle (`--size-mark-small` by `--size-control`) and
-an invisible grab area `--divider-grab-width` wide. The graph column never gets narrower than `--graph-column-min-width`;
-the context pane never narrower than `--layout-pane-min-width`. The split
-starts at `--layout-split-default` percent.
+**Anatomy.** A hairline ink line between the commit list and the context pane, from top
+to bottom. It is always there, on every screen that has the two side by side, and it never
+fades, moves or changes its color or width. On it, only when it is wanted, an ink handle,
+`--divider-handle-width` by `--divider-handle-length`, with a paper halo of
+`--divider-halo-width`. The handle is not a part of its own: it is the thumb of the commit
+list's scrollbar (section 57), which comes here and goes back.
+
+- The list ends at the line: its rules, the rule under its head and the selected row's ink
+  run up to it. The context pane begins at the line; its rules start there, and its text
+  keeps `--space-6` from it.
+- What can be grabbed lies over the line and takes no room. It is `--divider-grab-width`
+  wide: `--space-2` of it over the list, the rest over the context pane's padding, where
+  there is nothing to click.
+- The graph column never gets narrower than `--graph-column-min-width`; the context pane
+  never narrower than `--layout-pane-min-width`. The split starts at
+  `--layout-split-default` percent. The panes stand on whole pixels, so the line and the
+  handle stay sharp.
 
 **States.**
 
-- hover, drag and focus: the handle grows to `--space-9` tall with a strong
-  paper halo;
-- focus-visible: ring outside at `--focus-offset`;
+| State | Line | Handle |
+|---|---|---|
+| at rest | shows | hidden |
+| pointer over the grab area for `--divider-show-delay` | shows | comes out of the scrollbar |
+| dragging, also when the pointer leaves the area | shows | shows |
+| focused from the keyboard | shows | shows at once, with the ring round it at `--focus-offset` |
+| a screen without hover, wider than 960px | shows | always there, quiet: as large as the thumb, `--color-ink-muted`; under a finger it grows to the handle |
+
+- A pointer that only crosses the line starts nothing. A press does not wait: the handle
+  can be grabbed from the first moment, wherever in the area the pointer is, and it moves
+  by as much as the pointer does.
 - double-click: back to the default split.
 
-**Tokens.** `--color-ink`, `--color-paper`, `--color-focus`,
-`--graph-column-min-width`, `--layout-pane-min-width`,
-`--layout-split-default`.
+**Scrollbar or divider.** The list's thumb stands beside the line, inside the grab area.
+What the pointer gets there:
+
+| The pointer is | It gets |
+|---|---|
+| on the thumb, while the thumb shows because the list scrolls | the scrollbar: the arrow, and a drag scrolls |
+| anywhere else in the grab area | the divider: `col-resize`, and a drag resizes |
+| anywhere in the grab area while no thumb shows, or while it is the handle | the divider |
+
+- The thumb keeps the pointer as long as the pointer is on it: it does not leave for the
+  line under someone's hand.
+- The wheel scrolls the pane it is over: left of the line the list, right of it the
+  context pane.
+
+**From scrollbar to handle.** One piece that changes, not two that fade.
+
+1. The thumb is where the list's scroll position puts it, or appears there at once.
+2. It leaves the list's edge, moves to the middle of the line and grows into the handle on
+   the way, over `--duration-slow` with `--easing-in-out`, whatever the distance.
+3. The pointer leaves: it goes back to where the list stands now, over `--duration-base`.
+   Then it fades, over `--duration-base`. If the list has just been scrolled, the thumb
+   stays for its own wait. When the handle goes, only the handle goes.
+
+- A list too short to scroll has no thumb. The handle then grows out of the line in its
+  place, in the same time, and shrinks back into it.
+- The pointer comes back, or leaves, half-way: the piece turns around from where it is.
+- While the piece is the handle, the list has no thumb.
+- Less motion: no way and no growing. The handle is there at once and gone at once; the
+  wait before it stays.
+- Only position, scale and opacity change. To let the piece turn around and the list
+  scroll meanwhile, set the new place at once and animate the distance to it down to
+  nothing.
+- High contrast mode: the list has the system's scrollbar, so the handle grows in its
+  place; the line and the handle take the system's text color.
+
+**Tokens.** `--border-width-hairline`, `--divider-grab-width`, `--divider-handle-width`,
+`--divider-handle-length`, `--divider-halo-width`, `--divider-show-delay`,
+`--duration-slow`, `--duration-base`, `--easing-in-out`, `--color-ink`,
+`--color-ink-muted`, `--color-paper`, `--color-focus`, `--space-2`, `--space-6`,
+`--graph-column-min-width`, `--layout-pane-min-width`, `--layout-split-default`.
 
 **Keyboard and screen reader.**
 
@@ -1156,6 +1233,8 @@ starts at `--layout-split-default` percent.
 - Left and Right move it 2 percent (10 with Shift); Home and End go to the
   limits; Enter goes back to the default.
 - The label says what it resizes ("Resize the commits and the session").
+- The handle is a drawing: the separator is there for a screen reader and in the tab order
+  also while no handle shows.
 
 **Breakpoints.** At 960px and below there is no divider: the list and the
 commit are two views, with a back link (section 7) in the commit view.
@@ -1494,7 +1573,7 @@ switcher's states are on the rules page:
   the screen.
 
 This matches cxthub's own graph at `cc6c1f1`. What cxthub decides is in
-section 57.
+section 58.
 
 ---
 
@@ -1644,8 +1723,9 @@ then what else one can do.
   under the form, after the word "or". A server that has only one shows one.
 - When the person was sent here, a line says why ("acme-labs/checkout-service is
   private or does not exist. Sign in if you were given access.").
-- The language switcher (section 50) stands at the top right of every entry card, beside
-  the logo, also when the person is signed in.
+- The logo row holds the logo and the wordmark alone, at the left. It is `--button-height`
+  tall on every entry card, also while the card loads, so the title always stands at the
+  same height.
 - "Back" is a quiet button (section 6), the last thing in the sign-in card. It is there
   only when there is a page to go back to.
 
@@ -2297,60 +2377,50 @@ announced only near the end.
 
 ---
 
-## 50. Language switcher
+## 50. Drop-down
 
-Reference: `app.html` ("Not signed in" under Show this page) and `repository.html`
-(`.lang`, on the bar); `account.html` (Preferences); `entry.html`.
+Reference: `dropdown.html` (`.sel-s` on paper, `.sel-slab` on the slab).
 
-**Where it stands.** Each page has it once:
+**Anatomy.** A select (section 9) outside a form: one choice from a list, in a row or a
+bar. As wide as its longest choice, a chevron `--size-icon-small` wide, `--space-3` from
+the right. It has two looks:
 
-| Page | Place |
-|---|---|
-| the app bar with nobody signed in: a public repository, a public profile | in the bar, between the theme toggle and Sign in |
-| a public page: landing, pricing, legal, not found | in the footer, a small select under the last list of links, `--space-4` below it |
-| an entry card, signed in or not; it is also what a visitor gets for a repository that is private or not there | at the card's top right |
-| every other page of someone signed in | in the account settings only; the bar holds the two menus instead |
+- *On paper*: `--button-height` tall, a hairline ink edge, paper ground, ink text. It
+  picks a role in a list of people and how long an invite link lasts (sections 48 and 52).
+- *On the slab*, in the menu button's look: `--size-control` tall, a hairline
+  `--color-on-slab-muted` edge, `--color-slab` ground, the chosen words and the chevron in
+  `--color-on-slab`. No page has it now.
 
-The card decides, not the sign-in: approving a device or an agent, answering an
-invitation or joining an enterprise is a page someone arrives at from elsewhere, often
-once, and cannot be sent to the settings from. Signed in, a choice made there is saved to
-the account too.
+Both are the native select. The open list is the platform's own, `--color-ink` on
+`--color-paper` in both looks.
 
-It is in the bar because a public repository has no footer in view: its panes fill the
-window. A visitor who cannot read the page must find it without scrolling.
+*When.* Two to five short choices that fit in one row are a segmented control
+(section 12). A list that does things or leads somewhere is a menu button (section 9).
+The language is not a choice (section 1).
 
-**Anatomy.** A select (section 9) labelled "Language". Every language is written in
-its own language, never translated and never a flag. This repository holds English
-only, so the reference shows the second choice as "Korean"; cxthub shows its own
-name for it, with `lang` set on the option.
+**States.**
 
-*On the bar* it is still the native select, in the menu button's look: `--size-control`
-tall, a hairline `--color-on-slab-muted` edge, `--color-slab` ground, the chosen
-language in `--color-on-slab` and a chevron `--space-3` from the right. The open list is
-the platform's own, `--color-ink` on `--color-paper`.
+| State | On paper | On the slab |
+|---|---|---|
+| hover | no change | inverted: `--color-on-slab` ground, `--color-slab` words and chevron |
+| focus | ring in `--color-focus`, at `--focus-offset` | the same ring in `--color-focus-on-slab` |
+| open | no change | inverted while the list is open |
+| disabled | edge, words and chevron in `--color-ink-muted` | not drawn: leave it out |
 
-**States.** As a select. On the bar, hover inverts it (`--color-on-slab` ground,
-`--color-slab` word and chevron) and the focus ring is the slab's
-(`--color-focus-on-slab`). Choosing changes the words at once and stays on the page;
-signed in, it is saved to the account.
+Choosing takes effect at once, with no Save.
 
-**Tokens.** As a select; in the footer `--button-height`, `--font-size-13`, `--space-4`.
-On the bar: `--color-slab`, `--color-on-slab`,
-`--color-on-slab-muted`, `--color-focus-on-slab`, `--color-paper`, `--color-ink`,
-`--size-control`, `--size-icon`, `--size-icon-small`, `--space-3`, `--space-7`,
-`--font-size-13`, `--line-height-13`, `--border-width-hairline`.
+**Tokens.** `--button-height`, `--color-ink`, `--color-ink-muted`, `--color-paper`,
+`--color-focus`; on the slab `--size-control`, `--color-slab`, `--color-on-slab`,
+`--color-on-slab-muted`, `--color-focus-on-slab`; both `--size-icon-small`, `--space-3`,
+`--space-7`, `--font-size-13`, `--line-height-13`, `--letter-spacing-ui`,
+`--border-width-hairline`, `--focus-width`, `--focus-offset`.
 
-**Keyboard and screen reader.** Native, with `aria-label="Language"` on the bar: read
-as "Language, English". The globe and the chevron are `aria-hidden`. The page's `lang`
-changes with it.
+**Keyboard and screen reader.** Native, as section 9. It has a label in view beside it or
+an `aria-label` that names the choice, and is read as "Time span, Last 30 days". The
+chevron is `aria-hidden`.
 
-**Breakpoints.** On the bar, at 1199px and below, the word gives way to a globe, an
-inline SVG `--size-icon` wide in a `--size-control` square, as the menu button gives up
-its word at 960px. The select fills that square, so the press, the open list and what is
-read stay the same. At 375px it stays in the bar's first row, just left of Sign in, and
-the theme toggle is in the row below, at the end of the search field. In an entry card
-and in the public footer it is as wide as its longest choice; in the settings it is a
-field.
+**Breakpoints.** None: it keeps its words at every width. A choice whose words do not fit
+in the bar on a phone does not belong in the bar.
 
 ---
 
@@ -2407,7 +2477,7 @@ Settings), content.
 - A storage note over the tabs when the space is near or at its limit.
 
 *A visitor's view* of a public repository is the same screen, read only: the
-badge "Public" in the bar, the language switcher and Sign in in place of the menus
+badge "Public" in the bar, Sign in in place of the menus
 (section 3), only the Sessions tab, a side menu without On Hold, Worktrees and the setup
 address, sessions as far as they are pushed. Someone signed in who is not a member keeps
 their menus, and the badge says "Public view". Private or not there: one title, one
@@ -2465,8 +2535,24 @@ Reference: `legal.html` (`.doc`, `.toc`).
 **Anatomy.** At the left, on this page: the articles as links. At the right, at
 most `--layout-measure` wide: the title in the display size
 (`--font-size-43`), the date it takes effect, a lead paragraph, a note on which
-language governs, the operator as a `<dl>` in a box, then the articles: a heading,
+version governs, the operator as a `<dl>` in a box, then the articles: a heading,
 paragraphs, square-marked lists. `--space-7` between articles.
+
+*The version that governs.* The Korean version of these documents is the original, so
+everyone must be able to open it, whatever their browser's language. Every document that
+has a Korean original begins with a note, and the note ends with a plain text link:
+
+| Shown | The note says | Its link |
+|---|---|---|
+| in English | "This English version is a translation. The Korean version is the original and governs if the two differ." | "Read the Korean original" |
+| in Korean, by the link or because the browser is Korean | in Korean, that this is the original and governs | "Read the English translation", in English and with `lang="en"`, because it is there for someone who reads English |
+
+- The link opens the same document in the other language, at an address of its own that
+  names the language, so a reload or a link sent to someone shows the same version.
+- It changes nothing else: every other page still follows the browser (section 1), and
+  nothing is remembered.
+- The page's `lang` is that of the version shown; the link says where it leads with
+  `hreflang`.
 
 **States.** The article a link leads to is not marked, only scrolled to. A
 document that is not set up on this server is the not-found page.
@@ -2574,6 +2660,8 @@ Reference: `repository.html` (Settings), `account.html`, `organization.html`.
   hints under, errors under the hint.
 - A page of settings is a list of sections, each with its name and one line at the
   left (`--layout-width-1`) and its form at the right, over a hairline ink rule.
+- A section may hold a single field. It looks the same: its name and line at the left, the
+  one field at the right, nothing in place of the others. A section with no field left goes.
 - One form has one Save (section 40). What acts at once stands outside it.
 - Actions that cannot be undone come last, ask first, and keep the way out as the
   primary button.
@@ -2593,7 +2681,88 @@ Tab follows the order on the page. After a refusal the first wrong field takes f
 
 ---
 
-## 57. Left to cxthub on purpose
+## 57. Scrollbar
+
+Reference: `app.html` for the movement, `scrolling.html` for every state standing still.
+
+**Anatomy.** Only a thumb: no track, no arrows, and no room kept for it, so nothing
+shifts when it appears. It lies over the content at the right edge of the area that
+scrolls, or at the lower edge when the area scrolls sideways, `--scrollbar-inset` from
+that edge. The edge is the one a person sees: a line, a border or the window. The commit
+list's thumb stands beside the line between the panes, a sheet's beside its border, a
+page's at the window's edge.
+
+- It is `--scrollbar-width` thin and `--scrollbar-length` long, the same however long the
+  content is. Its place says how far down you are: at the start and at the end it stands
+  `--scrollbar-inset` from the area's corner.
+- Its way is the whole height of the area, over a sticky head too. On a page it stands at
+  the window's edge, and its way ends above the consent band.
+- The pointer can take hold of it over `--scrollbar-grab-width`, from the edge inward.
+  Less than `--layout-target-min` is allowed here: the thumb adds nothing that the wheel
+  and the keys do not do.
+
+**Color.** `--scrollbar-color` with a rim of `--scrollbar-halo-width` in
+`--scrollbar-halo-color`: ink with a paper rim, in both themes. Over text the rim keeps
+the two apart; over a selected row, which is ink, the rim is what is seen. The page's own
+thumb crosses the slab in the same way. An area that lies wholly on the slab takes
+`--color-on-slab` with a rim of `--color-slab`.
+
+**States.**
+
+- at rest: nothing;
+- it scrolls, by wheel, touch, keys or a jump to a commit: the thumb is there with the
+  first movement, at once;
+- `--scrollbar-hide-delay` after the last movement it fades over `--duration-base`;
+- the pointer is on it or drags it: it stays; when the pointer leaves, the wait starts
+  again;
+- dragging moves the content as far as the thumb's place says;
+- the content fits: no thumb, ever;
+- the commit list's thumb is also the divider's handle (section 23).
+
+**Where.** Everywhere the same: the commit list, the context pane, the side menu and its
+drawer, a view, a sheet, a long menu, a wide table, a code block, the activity calendar,
+the text of the consent band, and a page that scrolls as a whole. Except:
+
+- a row of tabs or chips (sections 3, 11 and 13) has none: the thumb would lie on the
+  words. The item cut off at the edge says that there is more, and the current one is
+  scrolled into view;
+- the consent band beside its buttons (wider than 800px, in a low window): the text's
+  column has no line at its right, so the thumb stands at the end of the column. Over the
+  buttons the text scrolls from edge to edge of the band;
+- a text area and an open select are the browser's, with the browser's bar;
+- a screen without hover, and high contrast mode (`forced-colors`): the system's own bar.
+
+**How it is built.** Scrolling stays the browser's; the thumb is only drawn over it.
+
+- Two boxes: a frame that keeps its place, and in it the box that scrolls. The thumb is a
+  child of the frame, after the box, so it does not scroll away and is not cut off. For
+  the commit list the divider is the frame, and the thumb stands to the left of its line.
+- The browser's bar is hidden (`scrollbar-width: none`) only where the thumb is drawn. Set
+  the class that hides it before the first paint, as the theme is, or the page moves
+  sideways when the bar goes. Without the script the browser's bar stays.
+- The thumb is outside of the box, so hand the wheel over it on to the box.
+- The border goes on the frame and the padding into the box, so that neither pushes the
+  thumb away from the edge. An area whose content keeps to a measure (a view on a wide
+  window) scrolls over the whole width all the same.
+- Follow the scroll event and set a transform, nothing else. Do not measure or change
+  anything in the list.
+
+**Tokens.** `--scrollbar-width`, `--scrollbar-length`, `--scrollbar-inset`,
+`--scrollbar-grab-width`, `--scrollbar-halo-width`, `--scrollbar-color`,
+`--scrollbar-halo-color`, `--scrollbar-hide-delay`, `--duration-base`, `--z-sticky`,
+`--color-on-slab`, `--color-slab`.
+
+**Keyboard and screen reader.** The thumb is `aria-hidden` and no focus stop. An area
+that scrolls and holds nothing to focus is itself a stop, with a role and a name
+(sections 25 and 41), so that the arrow keys scroll it. Wheel, touch, keys and find in
+page work as without it.
+
+**Breakpoints.** At 960px and below the page scrolls in place of the panes, and has the
+thumb.
+
+---
+
+## 58. Left to cxthub on purpose
 
 The design system does not decide these:
 
@@ -2602,7 +2771,7 @@ The design system does not decide these:
 - **Selection and addresses**: which segment is selected first, what the
   address keeps, what is highlighted.
 - **Where preferences are remembered** (theme, menu open or closed, divider
-  position, what a conversation shows, the language of someone not signed in).
+  position, what a conversation shows).
 - **Font loading**: Arimo and Roboto Mono are named first in the stacks;
   self-hosting them, subsetting, and `font-display` are cxthub's. Text that
   falls outside their character sets (Hangul in session titles, for
@@ -2617,15 +2786,13 @@ The design system does not decide these:
 - **Migration**: cxthub's current custom properties (such as its short names for
   ink and lines) do not collide with the token names, so both can live side by side
   while screens move over.
-- **The second language's own name** in the language switcher (section 50): this
-  repository holds English only.
 - **Cutting an uploaded picture to a square** (section 31): how, and how large.
 - **When to announce** changes that arrive while a page is open (sections 44, 46,
   47): the reference draws the states, not the timing.
 
 ---
 
-## 58. Token index
+## 59. Token index
 
 Every semantic and component token. Primitives are not listed: nothing outside
 `tokens/tokens.css` names them. The values, and what each token points at, are in
@@ -2633,9 +2800,9 @@ Every semantic and component token. Primitives are not listed: nothing outside
 
 | Layer | Tokens |
 |---|---|
-| Primitives | 129 |
-| Semantic | 198 |
-| Component | 31 |
+| Primitives | 130 |
+| Semantic | 200 |
+| Component | 44 |
 
 ### Semantic tokens
 
@@ -2654,8 +2821,8 @@ Every semantic and component token. Primitives are not listed: nothing outside
 | Line widths and styles | `--border-width-hairline`, `--border-width-strong`, `--border-width-edge`, `--border-width-bar`, `--border-style-pending`, `--border-style-link` |
 | The focus ring | `--focus-width`, `--focus-offset`, `--focus-offset-inset` |
 | Shadows | `--shadow-none` (every surface), `--shadow-selected` (the bar of the chosen row) |
-| Motion | `--duration-fast`, `--duration-base`, `--duration-slow`, `--duration-reveal` (landing figure, once), `--duration-stagger` (between its parts), `--easing-out`, `--easing-in-out` |
-| Stacking | `--z-sticky` (sticky heads, the divider and the consent banner), `--z-menu` (menus and tips), `--z-drawer` (the drawer), `--z-sheet` (sheets), `--z-toast` (toasts) |
+| Motion | `--duration-fast`, `--duration-base`, `--duration-slow`, `--duration-reveal` (landing figure, once), `--duration-stagger` (between its parts), `--delay-intent`, `--delay-linger` (waits: they stay under reduced motion), `--easing-out`, `--easing-in-out` |
+| Stacking | `--z-sticky` (sticky heads, the scrollbar's thumb, the divider and the consent banner), `--z-menu` (menus and tips), `--z-drawer` (the drawer), `--z-sheet` (sheets), `--z-toast` (toasts) |
 | Page widths and fixed measures | `--layout-max-width`, `--layout-max-width-public`, `--layout-measure`, `--layout-name-max-width`, `--layout-top-bar-height`, `--layout-menu-width`, `--layout-drawer-width`, `--layout-pane-min-width`, `--layout-split-default`, `--layout-target-min`, `--layout-row-min-height`, `--layout-width-1`, `--layout-width-2`, `--layout-width-3`, `--layout-width-4`, `--layout-width-5`, `--layout-width-6` |
 
 ### Component tokens
@@ -2691,6 +2858,18 @@ Every semantic and component token. Primitives are not listed: nothing outside
 | sheet | `--sheet-padding` | `--space-7` |
 | entry card | `--entry-card-width` | `--layout-width-3` |
 | toast | `--toast-width` | `--layout-width-3` |
-| divider | `--divider-grab-width` | `--space-3` |
+| scrollbar | `--scrollbar-width` | `--space-1` |
+| scrollbar | `--scrollbar-length` | `--space-8` |
+| scrollbar | `--scrollbar-inset` | `--space-half` |
+| scrollbar | `--scrollbar-grab-width` | `--space-3` |
+| scrollbar | `--scrollbar-halo-width` | `--border-width-hairline` |
+| scrollbar | `--scrollbar-color` | `--color-ink` |
+| scrollbar | `--scrollbar-halo-color` | `--color-paper` |
+| scrollbar | `--scrollbar-hide-delay` | `--delay-linger` |
+| divider | `--divider-grab-width` | `--layout-target-min` |
+| divider | `--divider-handle-width` | `--size-mark-small` |
+| divider | `--divider-handle-length` | `--space-9` |
+| divider | `--divider-halo-width` | `--border-width-strong` |
+| divider | `--divider-show-delay` | `--delay-intent` |
 | stepper | `--stepper-height` | `--layout-row-min-height` |
 | meter | `--meter-height` | `--size-icon` |

@@ -69,6 +69,7 @@ for (const width of [1440, 375]) {
     const timer = page.getByRole('timer');
     await expect(timer).toHaveText(/^(20:00|19:5\d)$/);
     const before = await timer.textContent();
+    state.now = '2031-01-02T13:10:05Z';
     await pass(page, 5);
     expect(await timer.textContent()).not.toBe(before);
     await expect(page.locator(PAGE)).toContainText('cxt sends it the next time it runs after the server is back');
@@ -141,14 +142,59 @@ test('one failed request, an error of the server\'s own and the reader\'s own ne
   await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
 });
 
-test('a restart that answers with errors for a few seconds is no outage', async ({ page }) => {
+test('in a planned window the page comes after the first failed try, and the next tries follow soon', async ({ page }) => {
   const state = await setUp(page, { down: true });
+  await page.goto('/alice/app?tab=members');
+  // No time passes on the page's clock.
+  await expect(page.locator(PAGE)).toBeVisible();
+  expect(state.health).toBe(1);
+  // It was only a restart: the page goes within seconds, not at the slower pace of a window.
+  state.down = false;
+  await pass(page, 4);
+  await expect(page.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
+  await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
+});
+
+test('without a window the page says that it tries again until that is settled', async ({ page }) => {
+  await setUp(page, { down: true, now: '2031-03-01T00:00:00Z' });
+  await page.goto('/alice/app?tab=members');
+  await expect(page.getByRole('status')).toHaveText('CXTHub is not answering. Trying again\u2026');
+  await expect(page.locator(PAGE)).toHaveCount(0);
+  await untilDown(page, PAGE);
+});
+
+test('nobody is asked about analytics while the server is down, and the footer link still opens the choice', async ({ page }) => {
+  const state = await setUp(page, { down: true });
+  // The test build has no analytics key: this one page gets one, and sends nothing.
+  await page.route('https://ph.e2e.invalid/**', (route) => route.abort());
+  await page.route('**/src/telemetry/analytics.ts*', async (route) => {
+    const response = await route.fetch();
+    const code = (await response.text()).replace('"VITE_POSTHOG_KEY": ""', '"VITE_POSTHOG_KEY": "phc_test"').replace('"VITE_POSTHOG_HOST": ""', '"VITE_POSTHOG_HOST": "https://ph.e2e.invalid"');
+    await route.fulfill({ response, body: code });
+  });
+  const banner = page.locator('.consent-banner');
+  await page.goto('/legal/terms');
+  await untilDown(page, BAND);
+  await expect(banner).toHaveCount(0);
+  await page.getByRole('contentinfo').getByRole('button', { name: 'Analytics choice' }).click();
+  await expect(banner).toBeVisible();
+  await page.goto('/alice/app?tab=members');
+  await expect(page.locator(PAGE)).toBeVisible();
+  await expect(banner).toHaveCount(0);
+  // Back again, the question that was never answered is asked.
+  state.down = false;
+  await pass(page, 4);
+  await expect(banner).toBeVisible();
+  await expect(page.locator(PAGE)).toHaveCount(0);
+});
+
+test('a restart that answers with errors for a few seconds is no outage', async ({ page }) => {
+  const state = await setUp(page, { down: true, now: '2031-03-01T00:00:00Z' });
   await page.goto('/alice/app?tab=members');
   await expect.poll(() => state.health).toBe(1);
   state.down = false;
   await pass(page, 8);
   expect(state.health).toBe(2);
-  expect(state.files).toBe(0);
   await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
 });
 

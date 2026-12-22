@@ -11,20 +11,18 @@ const signedOut = ({ pathname }: { pathname: string }) =>
 for (const locale of ['en', 'ko'] as const) {
   test.describe(`the browser is in ${locale}`, () => {
     test.use({ locale });
-    test(`the public pages fit every width in ${locale}, and the legal pages pass axe in both colour schemes`, async ({ page }) => {
+    for (const [width, height] of [[1440, 900], [768, 1024], [375, 812]] as const) test(`the public pages fit ${width} px in ${locale}, and the legal pages pass axe in both colour schemes`, async ({ page }) => {
       const words = locale === 'en' ? en : ko;
       const unexpected = await installApiFixture(page, signedOut);
-      for (const [width, height] of [[1440, 900], [768, 1024], [375, 812]] as const) {
-        await page.setViewportSize({ width, height });
-        for (const [path, title] of [['/', words.landing.heroTitle1], ['/pricing', words.pricing.title], ['/legal/terms', words.legal.terms.title], ['/legal/refund', words.legal.refund.title]] as const) {
-          await page.goto(path);
-          await expect(page.locator('h1')).toContainText(title);
-          expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} at ${width}`).toBeLessThanOrEqual(width);
-          if (!path.startsWith('/legal')) continue;
-          for (const colorScheme of ['light', 'dark'] as const) {
-            await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
-            await expectNoAxeViolations(page, `${path}, ${colorScheme}, ${width}`);
-          }
+      await page.setViewportSize({ width, height });
+      for (const [path, title] of [['/', words.landing.heroTitle1], ['/pricing', words.pricing.title], ['/legal/terms', words.legal.terms.title], ['/legal/refund', words.legal.refund.title]] as const) {
+        await page.goto(path);
+        await expect(page.locator('h1')).toContainText(title);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} at ${width}`).toBeLessThanOrEqual(width);
+        if (!path.startsWith('/legal')) continue;
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+          await expectNoAxeViolations(page, `${path}, ${colorScheme}, ${width}`);
         }
       }
       expect(unexpected).toEqual([]);

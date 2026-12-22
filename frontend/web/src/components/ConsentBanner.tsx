@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocale, useT } from '../i18n';
 import { focusOpener, openerNow } from '../opener';
 import { analyticsAvailable } from '../telemetry/analytics';
+import { useServerStatus } from './Maintenance';
 import { closeConsent, consentChoice, consentReopened, consentShown, onConsentChange, privacySignal, reopenConsent, setConsent } from '../telemetry/consent';
 
 function useConsentState() {
@@ -53,9 +54,11 @@ function useOwnRoom(shown: boolean) {
 export function ConsentBanner() {
   const t = useT();
   const { shown, choice, reopened } = useConsentState();
+  const { phase } = useServerStatus();
   const heading = useRef<HTMLHeadingElement>(null);
   const from = useRef<HTMLElement | null>(null);
-  const visible = analyticsAvailable() && shown;
+  // Nobody is asked while the server is down: it would cover what is said about that. Opened from the footer link it shows.
+  const visible = analyticsAvailable() && shown && (phase !== 'down' || reopened);
   const { band, text, scrolls } = useOwnRoom(visible);
   // Opened from the footer link: move focus to it, so a keyboard or screen-reader user lands on what they asked for.
   // Closing it gives focus back to the link.

@@ -181,8 +181,11 @@ html { scroll-padding-bottom: var(--consent-height, 0px); }
 .consent-banner.is-whole { position: static; max-height: none; }
 @media (max-width: 800px) {
   .consent-banner { grid-template-rows: minmax(0, 1fr) auto; }
-  .consent-text { border-bottom: var(--border-width-hairline) solid var(--color-ink); }
+  /* From edge to edge of the band, so that the thumb stands at the window's edge. */
+  .consent-banner > .consent-words { width: 100%; max-width: none; }
+  .consent-text { margin: 0 calc(var(--space-6) * -1); padding: 0 var(--space-6); border-bottom: var(--border-width-hairline) solid var(--color-ink); }
 }
+@media (max-width: 600px) { .consent-text { margin: 0 calc(var(--space-4) * -1); padding: 0 var(--space-4); } }
 .consent-words h2:focus { outline: none; }
 .consent-words h2:focus-visible { outline: var(--focus-width) solid var(--color-focus); outline-offset: var(--focus-offset-inset); }
 /* Equal columns: the answers are as wide as each other. */
