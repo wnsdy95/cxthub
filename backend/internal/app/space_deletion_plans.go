@@ -136,6 +136,8 @@ type pausedPlan struct {
 	renews bool
 	// with is the buyer, when leaving them out ends the renewal.
 	with string
+	// gone says that they would, but the buyer has no access.
+	gone bool
 }
 
 // pausedPlans answers the plans a restore of a deletion that waits brings
@@ -177,6 +179,7 @@ func (s *IdentityService) pausedPlans(ctx context.Context, detail domain.Deletio
 				account = &accounts[0]
 			}
 			plan.renews = domain.BuyerReturns(detail, buyer, account, base, without)
+			plan.gone = !plan.renews
 			if plan.renews && !domain.BuyerReturns(detail, buyer, account, base, []string{buyer}) {
 				plan.with = buyer
 			}
@@ -198,7 +201,7 @@ func (s *IdentityService) deletionPlansView(ctx context.Context, detail domain.D
 		if p.sub.Status == domain.BillingSuspended && !p.pause.Renews {
 			continue
 		}
-		views = append(views, domain.DeletionPlan{Kind: p.pause.Kind, Name: p.pause.Name, Tier: p.sub.Tier, Until: p.pause.PeriodEnd, Renews: p.renews, RenewsWith: p.with})
+		views = append(views, domain.DeletionPlan{Kind: p.pause.Kind, Name: p.pause.Name, Tier: p.sub.Tier, Until: p.pause.PeriodEnd, Renews: p.renews, RenewsWith: p.with, PayerGone: p.gone})
 	}
 	return views, err
 }

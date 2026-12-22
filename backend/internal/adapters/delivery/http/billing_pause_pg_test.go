@@ -640,7 +640,7 @@ func TestPGPauseBuyerAccessCriterion(t *testing.T) {
 	check := func(when string, renews bool, with string) string {
 		t.Helper()
 		id := f.delete()
-		if plans := f.plans(); len(plans) != 1 || plans[0].Renews != renews || plans[0].RenewsWith != with {
+		if plans := f.plans(); len(plans) != 1 || plans[0].Renews != renews || plans[0].PayerGone == renews || plans[0].RenewsWith != with {
 			t.Fatalf("%s: %+v", when, plans)
 		}
 		return id
