@@ -78,7 +78,6 @@ Counted without printing any string:
 |---|---|---|---|
 | One Claude Code session | 1.1 MB | 19 distinct entropy runs, every one a path | 0 |
 | This repository's tracked text files, standing in for files an agent reads | 18.6 MB | 412 entropy runs, 98 assignments | 148 + 9 by shape; 0 once strings the repository tracks are left out |
-
 | Phase 0 on one computer (958 Claude Code session files, 3.3 GB), four repositories | 41 sessions | 757 distinct strings, 701 of them random-looking | 130 in 11 sessions, 125 of them random-looking |
 
 Asking about every `strict` hit would mean about twenty questions per
@@ -96,12 +95,27 @@ Most of the first count's 30 to 40 seconds went to finding a repository's
 sessions: every Claude Code session file on the computer was decoded, whatever
 folder it worked in. The count now decodes only the files whose working
 folders (their `"cwd"` fields, found by a scan of the bytes) are in the
-repository, and reads the sessions, and the events of a long one, several at a
-time. The search runs its expressions only where they can match, and skips a
-text that holds no secret name, no key and no long mixed run. On a synthetic
-computer the size of the one measured (958 files, 3.6 GB, 28 sessions in the
-repository, on 4 cores), a count took 137 s before and 6 s after, with the same
-counts. The plan for phase 1 is that the step at upload looks only at the
+repository, and reads the sessions several at a time. The search runs its
+expressions only where they can match, and skips a text that holds no secret
+name, no key and no long mixed run.
+
+On the same computer that left two of the four repositories over the budget, at
+8.8 and 4.7 seconds. What was left went to three things, each changed since:
+
+- one large session file was decoded on one processor, twice. Its lines are now
+  decoded several at a time, and what the first read learns of each line is
+  kept in memory for the second;
+- `git grep` looked for every string found. It now looks only for those that
+  are left by the filters before it and that a search of the tracked files, one
+  pass for all strings, has seen;
+- the Codex history is read in several ranges of rows at the same time.
+
+The count keeps no index and no cache on disk. On synthetic data on 4 cores,
+28 sessions with 84 sub-agents took 18.5 s before these changes and 10.4 s
+after, and four sessions of 520 MB together 30 s and 14 to 16 s, with the same
+counts.
+
+The plan for phase 1 is that the step at upload looks only at the
 sessions being uploaded, which the collector has read already, so that it does
 not find sessions again; phase 1 has to measure that against the same budget.
 

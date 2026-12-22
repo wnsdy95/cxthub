@@ -150,16 +150,19 @@ func mayHoldHome(text string, homes []string) bool {
 
 // holdsUsersFolder says whether text holds "users" in any case followed by
 // a separator, as every /Users and C:\Users path does.
-func holdsUsersFolder(text string) bool {
+func holdsUsersFolder(text string) bool { return usersFolderAt(text) >= 0 }
+
+// usersFolderAt is where the first of them begins, or -1.
+func usersFolderAt(text string) int {
 	for i := 0; i+5 < len(text); i++ {
 		if text[i]|0x20 != 'u' {
 			continue
 		}
 		if text[i+1]|0x20 == 's' && text[i+2]|0x20 == 'e' && text[i+3]|0x20 == 'r' && text[i+4]|0x20 == 's' && (text[i+5] == '/' || text[i+5] == '\\') {
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }
 
 // withoutRoot writes a path that starts with root relative to it: the

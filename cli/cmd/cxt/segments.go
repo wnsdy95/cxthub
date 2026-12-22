@@ -65,15 +65,17 @@ func newSuspectedCounter(timed func(step string, took time.Duration, count int))
 	}
 	injectScrubOptions()
 	var git outbound.GitRecordSource = gitctx.NewSessionGitRecords()
-	var claude outbound.SessionRecordSource = sessionrecords.NewClaudeRecords(projects).Narrowed()
-	var codex outbound.SessionRecordSource = sessionrecords.NewCodexRecords(filepath.Dir(codexSessions), gitctx.NormalizeRemoteURL)
+	// What the record reader learns of each line, the content reader uses.
+	lines := sessionrecords.NewClaudeLineIndex()
+	var claude outbound.SessionRecordSource = sessionrecords.NewClaudeRecords(projects).Narrowed().WithLineIndex(lines)
+	var codex outbound.SessionRecordSource = sessionrecords.NewCodexRecords(filepath.Dir(codexSessions), gitctx.NormalizeRemoteURL).InRanges()
 	if timed != nil {
 		git = timedGitRecords{git, timed}
 		claude = timedSessionRecords{claude, "find the Claude Code sessions", timed}
 		codex = timedSessionRecords{codex, "find the Codex sessions", timed}
 	}
 	return app.NewSuspectedCountService(app.NewSegmentReportService(git, claude, codex).ReadingAtOnce(), map[domain.ProviderKind]outbound.SessionContentSource{
-		domain.ProviderClaude: sessionrecords.NewClaudeContent().WithoutPatternScrub(),
+		domain.ProviderClaude: sessionrecords.NewClaudeContent().WithoutPatternScrub().ReadingAtOnce().WithLineIndex(lines),
 		domain.ProviderCodex:  sessionrecords.NewCodexContent(filepath.Dir(codexSessions)).WithoutPatternScrub(),
 	}, app.SuspectedFilters{
 		Find: func(doc domain.CIRDocument, root string) map[string]app.SuspectedHit {

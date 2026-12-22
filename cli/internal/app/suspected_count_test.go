@@ -124,7 +124,8 @@ func TestSuspectedCountCountsEveryToolsSessions(t *testing.T) {
 	if count.Version != domain.SuspectedCountVersion || !reflect.DeepEqual(count.Left, left) {
 		t.Fatalf("version %d left:\n%+v\nwant\n%+v", count.Version, count.Left, left)
 	}
-	if want := []string{"alpha", "beta", "left", "listed", "path/to/x", "stand-in", "tracked"}; !reflect.DeepEqual(trackedAsked, want) {
+	// What the filters before it leave out is not looked for.
+	if want := []string{"alpha", "beta", "left", "listed", "tracked"}; !reflect.DeepEqual(trackedAsked, want) {
 		t.Fatalf("tracked asked about %v", trackedAsked)
 	}
 }

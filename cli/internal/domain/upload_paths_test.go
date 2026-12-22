@@ -149,7 +149,7 @@ func TestWithoutLocalPathsWritesWhatThePlainExpressionsWrite(t *testing.T) {
 		seed = seed*1664525 + 1013904223
 		return int(seed>>8) % n
 	}
-	for round := 0; round < 20000; round++ {
+	for round := 0; round < 200000; round++ {
 		var b strings.Builder
 		for range 1 + next(12) {
 			b.WriteString(pieces[next(len(pieces))])

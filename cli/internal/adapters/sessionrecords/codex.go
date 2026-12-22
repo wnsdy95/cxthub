@@ -42,6 +42,9 @@ type CodexRecords struct {
 	normalize func(string) string
 	// cache is the directory of the read cache; empty reads the databases anew.
 	cache string
+	// split reads the folders of the threads' commands in several ranges at
+	// the same time (InRanges).
+	split bool
 	// now is the clock the cache tells the age of its entry by; nil is the
 	// computer's.
 	now func() time.Time
@@ -61,6 +64,15 @@ func NewCodexRecords(home string, normalize func(string) string) *CodexRecords {
 // while they change. Without it nothing is written anywhere.
 func (r *CodexRecords) WithCache(dir string) *CodexRecords {
 	r.cache = dir
+	return r
+}
+
+// InRanges reads the folders the threads' commands ran in, which takes a
+// read of the whole history, from several ranges of its rows at the same
+// time. It gives what one statement gives, and gives way to that one when a
+// range cannot be read.
+func (r *CodexRecords) InRanges() *CodexRecords {
+	r.split = true
 	return r
 }
 
@@ -428,22 +440,14 @@ func (r *CodexRecords) read(ctx context.Context, scope domain.SessionRecordScope
 		if err != nil {
 			return failed(history, err)
 		}
-		query := "SELECT DISTINCT thread_id, json_extract(item_json,'$.cwd') AS cwd FROM thread_items WHERE item_type='commandExecution'" + codexLeavingOut("AND", "thread_id", codexUnlisted(threads, withRows))
-		err = r.rows(ctx, history, query, func(raw json.RawMessage) error {
-			var used struct {
-				ThreadID string  `json:"thread_id"`
-				Cwd      *string `json:"cwd"`
-			}
-			if err := json.Unmarshal(raw, &used); err != nil {
-				return err
-			}
-			if used.Cwd != nil && inScope.holds(*used.Cwd) {
-				byFolder[used.ThreadID] = true
-			}
-			return nil
-		})
+		used, err := r.commandFolders(ctx, history, codexLeavingOut("AND", "thread_id", codexUnlisted(threads, withRows)))
 		if err != nil {
 			return failed(history, err)
+		}
+		for _, each := range used {
+			if each.Cwd != nil && inScope.holds(*each.Cwd) {
+				byFolder[each.ThreadID] = true
+			}
 		}
 	}
 
@@ -519,6 +523,78 @@ func (r *CodexRecords) read(ctx context.Context, scope domain.SessionRecordScope
 		batch.Sessions = append(batch.Sessions, *session)
 	}
 	return batch, false, nil
+}
+
+// codexUsedFolder is a folder a command of a thread ran in.
+type codexUsedFolder struct {
+	ThreadID string  `json:"thread_id"`
+	Cwd      *string `json:"cwd"`
+}
+
+// commandFolders reads the folders the commands of every thread ran in.
+// leavingOut is a clause that leaves threads out.
+func (r *CodexRecords) commandFolders(ctx context.Context, history, leavingOut string) ([]codexUsedFolder, error) {
+	read := func(where string) ([]codexUsedFolder, error) {
+		var folders []codexUsedFolder
+		query := "SELECT DISTINCT thread_id, json_extract(item_json,'$.cwd') AS cwd FROM thread_items WHERE item_type='commandExecution'" + leavingOut + where
+		err := r.rows(ctx, history, query, func(raw json.RawMessage) error {
+			var used codexUsedFolder
+			if err := json.Unmarshal(raw, &used); err != nil {
+				return err
+			}
+			folders = append(folders, used)
+			return nil
+		})
+		return folders, err
+	}
+	if !r.split {
+		return read("")
+	}
+	ranges := r.rowRanges(ctx, history, min(8, runtime.GOMAXPROCS(0)))
+	if len(ranges) < 2 {
+		return read("")
+	}
+	parts, errs := make([][]codexUsedFolder, len(ranges)), make([]error, len(ranges))
+	claudeEach(len(ranges), func(index int) { parts[index], errs[index] = read(ranges[index]) })
+	var folders []codexUsedFolder
+	for index, part := range parts {
+		if errs[index] != nil {
+			return read("")
+		}
+		folders = append(folders, part...)
+	}
+	return folders, nil
+}
+
+// rowRanges are clauses that cut the history's rows into n ranges, which
+// together hold every row there is and every row written meanwhile. There are
+// none when the rows cannot be cut.
+func (r *CodexRecords) rowRanges(ctx context.Context, history string, n int) []string {
+	var ends struct {
+		First *int64 `json:"first"`
+		Last  *int64 `json:"last"`
+	}
+	err := r.rows(ctx, history, "SELECT (SELECT min(rowid) FROM thread_items) AS first, (SELECT max(rowid) FROM thread_items) AS last", func(raw json.RawMessage) error {
+		return json.Unmarshal(raw, &ends)
+	})
+	if err != nil || ends.First == nil || ends.Last == nil || n < 2 {
+		return nil
+	}
+	step := (*ends.Last - *ends.First) / int64(n)
+	if step < 1 {
+		return nil
+	}
+	ranges := make([]string, n)
+	for index := range ranges {
+		from, to := *ends.First+step*int64(index), *ends.First+step*int64(index+1)
+		if index > 0 {
+			ranges[index] += " AND rowid >= " + strconv.FormatInt(from, 10)
+		}
+		if index < n-1 {
+			ranges[index] += " AND rowid < " + strconv.FormatInt(to, 10)
+		}
+	}
+	return ranges
 }
 
 // codexItem turns one thread item into a record. Its identifier joins the turn

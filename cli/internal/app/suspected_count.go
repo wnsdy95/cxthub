@@ -113,16 +113,24 @@ func (s *SuspectedCountService) CountSuspected(ctx context.Context, cwd string) 
 		values = append(values, value)
 	}
 	sort.Strings(values)
+	// Only the strings the filters before these two leave are asked about: of
+	// the others, tally asks neither.
+	left := make([]string, 0, len(values))
+	for _, value := range values {
+		if s.dropped(value) == "" {
+			left = append(left, value)
+		}
+	}
 	tracked, registered := map[string]bool{}, map[string]bool{}
-	if s.filters.Tracked != nil && len(values) > 0 {
+	if s.filters.Tracked != nil && len(left) > 0 {
 		started = time.Now()
-		if tracked, err = s.filters.Tracked(ctx, root, values); err != nil {
+		if tracked, err = s.filters.Tracked(ctx, root, left); err != nil {
 			return out, err
 		}
-		timed("look for the strings in tracked files", started, len(values))
+		timed("look for the strings in tracked files", started, len(left))
 	}
-	if s.filters.Registered != nil && len(values) > 0 {
-		if registered, err = s.filters.Registered(root, values); err != nil {
+	if s.filters.Registered != nil && len(left) > 0 {
+		if registered, err = s.filters.Registered(root, left); err != nil {
 			return out, err
 		}
 	}
@@ -241,6 +249,23 @@ func suspectedBucketOf(buckets map[string]*suspectedBucket, name string) *suspec
 	return buckets[name]
 }
 
+const (
+	suspectedPathLike = "path-like"
+	suspectedStandIn  = "stand-in"
+)
+
+// dropped names the filter that leaves a string out by its text alone, or
+// nothing.
+func (s *SuspectedCountService) dropped(value string) string {
+	switch {
+	case s.filters.PathLike != nil && s.filters.PathLike(value):
+		return suspectedPathLike
+	case s.filters.Placeholder != nil && s.filters.Placeholder(value):
+		return suspectedStandIn
+	}
+	return ""
+}
+
 // tally applies the filters in turn and counts what each leaves.
 func (s *SuspectedCountService) tally(out *domain.SuspectedCount, values []string, found map[string]*suspectedSeen, tracked, registered map[string]bool) {
 	tallies := map[string]*suspectedTally{}
@@ -261,12 +286,13 @@ func (s *SuspectedCountService) tally(out *domain.SuspectedCount, values []strin
 				each.sessions[session] = true
 			}
 		}
-		if s.filters.PathLike != nil && s.filters.PathLike(value) {
+		dropped := s.dropped(value)
+		if dropped == suspectedPathLike {
 			continue
 		}
 		t.count.AfterPathLike++
 		total.count.AfterPathLike++
-		if s.filters.Placeholder != nil && s.filters.Placeholder(value) {
+		if dropped == suspectedStandIn {
 			continue
 		}
 		t.count.AfterPlaceholder++
