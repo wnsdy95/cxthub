@@ -147,7 +147,7 @@ test('the theme is Auto until one is picked, which is kept', async ({ page }) =>
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await expect(page.locator('.app-pane-list')).toBeVisible();
   expect(await ground()).not.toBe(dark);
-  await themes.getByText('Auto').click();
+  await themes.getByTitle('Auto').click();
   await expect(page.locator('html')).not.toHaveAttribute('data-theme', /./);
   expect(await ground()).toBe(dark);
 });
