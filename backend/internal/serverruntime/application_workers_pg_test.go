@@ -175,7 +175,7 @@ func wave48PGAssertFullRoot(test *testing.T, worker *WorkerRuntime) {
 var wave48PGApplicationWorkers = []string{
 	"remote-git", "notification", "invitation-email", "setting-change-email",
 	"runtime-maintenance", "storage-maintenance", "chunk-maintenance", "replaced-report-maintenance",
-	"deleted-repository-maintenance", "enterprise-retention",
+	"deleted-repository-maintenance", "enterprise-retention", "search-packs",
 }
 
 func wave48PGAssertBindings(test *testing.T, bindings []workerBinding, more ...string) {
