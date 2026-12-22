@@ -155,6 +155,7 @@ func TestAPIStartupDoesNotLaunchUnownedWorkers(test *testing.T) {
 			"groups.Run",
 			// What the age of a deletion brings, and its e-mails.
 			"deletions.Run",
+			"notices.Run",
 			// The loops for moved chunk bodies, which cxt-worker runs in the
 			// bounded workers profile.
 			"documentBodies.Deletion", "documentBodies.Mover",
@@ -163,7 +164,7 @@ func TestAPIStartupDoesNotLaunchUnownedWorkers(test *testing.T) {
 				test.Error("API worker must be registered exactly once", method, registered[method])
 			}
 		}
-		if len(registered) != 18 {
+		if len(registered) != 19 {
 			test.Error("API registered an unexpected additional worker", registered)
 		}
 		for position, method := range registrationOrder {

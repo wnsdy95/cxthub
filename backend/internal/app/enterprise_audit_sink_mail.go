@@ -126,11 +126,8 @@ func (s *IdentityService) notifyAuditSinkSuspended(ctx context.Context, sink dom
 			continue
 		}
 		message := s.auditSinkSuspendedMessage(enterprise, host, errorClass, at, to.Email)
-		sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		_, err := s.invitationEmail.sender.Send(sendCtx, "audit-sink-suspended/"+ep+"/"+sink.Revision+"/"+domain.HashToken(to.ID), message)
-		cancel()
-		if err != nil {
-			log.Printf("audit sink: enterprise %s: the suspension e-mail to one owner or admin failed", ep)
+		if err := s.queueNotice(ctx, "audit-sink-suspended/"+ep+"/"+sink.Revision+"/"+domain.HashToken(to.ID), message); err != nil {
+			log.Printf("audit sink: enterprise %s: the suspension e-mail to one owner or admin was not queued: %v", ep, err)
 		}
 	}
 }

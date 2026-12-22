@@ -617,9 +617,15 @@ func TestPGGroupLossOfManyIsTold(t *testing.T) {
 	}
 	f.mapTo(t, g, "")
 	worker, _ := f.s.IdentityGroupWorker()
+	notices, _ := f.s.NoticeEmailWorker()
 	told := func() (n int) {
 		if err := worker.Process(ctx); err != nil {
 			t.Fatal(err)
+		}
+		for sent := true; sent; {
+			if sent, err = notices.Send(ctx); err != nil {
+				t.Fatal(err)
+			}
 		}
 		for _, m := range mail.sent {
 			if strings.Contains(m.Text, f.enterprise.Name) && strings.Contains(m.Text, `At least 20 people lost access`) && strings.Contains(m.Text, `"Sales"`) && strings.Contains(m.Text, "/restore") && !strings.Contains(m.Text+m.HTML, "https://") {

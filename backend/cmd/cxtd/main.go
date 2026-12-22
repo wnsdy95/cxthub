@@ -293,6 +293,9 @@ func serve(ctx context.Context, args []string) error {
 	if deletions, ok := idSvc.DeletionWorker(); ok {
 		lifecycle.start(deletions.Run)
 	}
+	if notices, ok := idSvc.NoticeEmailWorker(); ok {
+		lifecycle.start(notices.Run)
+	}
 	return serverruntime.Serve(ctx, addr, runtime.HealthHandler(handler))
 }
 

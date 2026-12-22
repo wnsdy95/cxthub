@@ -640,11 +640,8 @@ func (s *IdentityService) notifyGroupLoss(ctx context.Context, c domain.Identity
 		if !s.auditSinkMail.allow(to.ID, time.Now()) {
 			continue
 		}
-		sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		_, err := s.invitationEmail.sender.Send(sendCtx, "identity-group-loss/"+c.ID+"/"+domain.HashToken(to.ID), s.groupLossMessage(e, c, to.Email))
-		cancel()
-		if err != nil {
-			log.Printf("identity groups: enterprise %s: the e-mail about change %s to one owner or admin failed", c.EnterpriseID, c.ID)
+		if err := s.queueNotice(ctx, "identity-group-loss/"+c.ID+"/"+domain.HashToken(to.ID), s.groupLossMessage(e, c, to.Email)); err != nil {
+			log.Printf("identity groups: enterprise %s: the e-mail about change %s to one owner or admin was not queued: %v", c.EnterpriseID, c.ID, err)
 		}
 	}
 }
