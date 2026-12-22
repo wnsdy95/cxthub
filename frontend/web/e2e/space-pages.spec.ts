@@ -5,6 +5,7 @@ import { capturePageErrors, installApiFixture } from './api-fixture';
 import { expectNoAxeViolations } from './axe';
 import { NOW, spacePagesAnswer } from './space-pages-fixture';
 import { en } from '../src/i18n/locales/en';
+import { ko } from '../src/i18n/locales/ko';
 
 const enterprise = (tab: string) => `/enterprises/acme-group?tab=${tab}`;
 const organization = (tab: string) => `/acme-labs?tab=${tab}`;
@@ -150,6 +151,17 @@ test('what only the other end needs is closed under the text for everybody, and 
     expect(await page.evaluate(() => document.documentElement.scrollWidth), title).toBeLessThanOrEqual(375);
   }
 });
+
+for (const [locale, role, words] of [['en', 'owner', en], ['ko', ko.accountRoles.owner, ko]] as const) {
+  test.describe(`what a deactivated person still holds, in ${locale}`, () => {
+    test.use({ locale });
+    test('names the role in the language of the page', async ({ page }) => {
+      await open(page);
+      await settled(page, enterprise('settings'));
+      await expect(page.getByText(words.enterpriseSCIM.remaining_organization.replace('{role}', role).replace('{name}', 'acme-labs'), { exact: true })).toBeVisible();
+    });
+  });
+}
 
 test('a new token is shown once, and its heading takes the focus', async ({ page }) => {
   await open(page);

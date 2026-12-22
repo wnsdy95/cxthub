@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
+import { spaceRoleLabel } from '../accountText';
 import { trackedOutcome } from '../telemetry/events';
 import { SCIM_ACTIVE_TOKENS, scimActiveTokens, scimRemainingAccess } from '../enterpriseSCIM';
 import { AskRow } from './AskRow';
@@ -68,7 +69,7 @@ export function EnterpriseSCIM({ id, owner }: { id: string; owner: boolean }) {
    <tbody>{data.identities.map((identity) => <tr key={identity.id}>
     <th scope="row">{identity.user_name}{identity.display_name ? <span className="ds-soft"> · {identity.display_name}</span> : null}</th>
     <td><span className="ds-b">{t(`enterpriseSCIM.state_${identity.state}`)}</span>
-     {(identity.remaining_access ?? []).map((entry) => { const item = scimRemainingAccess(entry); return <p className="ds-small" key={entry}>{t(item.key, item.values)}</p>; })}</td>
+     {(identity.remaining_access ?? []).map((entry) => { const { key: said, values } = scimRemainingAccess(entry); return <p className="ds-small" key={entry}>{t(said, 'role' in values ? { ...values, role: spaceRoleLabel(t, values.role).toLowerCase() } : values)}</p>; })}</td>
     <td>{identity.linked_user ? `@${identity.linked_user.username}` : t('enterpriseSCIM.notLinked')}</td>
     <td><time dateTime={identity.updated_at}>{dateTime(identity.updated_at)}</time></td>
    </tr>)}</tbody>

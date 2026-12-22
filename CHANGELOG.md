@@ -167,6 +167,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A repository transfer request on the profile comes first, and what becomes of a
   Basic plan is said in the question before accepting. An organization's "People"
   tab is called "Members", like its heading.
+- On a phone, what each repository role may do is a list of the roles with what
+  each adds, not a table that runs off the screen.
 - The web app asks before a member is removed, an invitation cancelled, an
   invite link revoked, a repository's visibility handed over to GitHub, a note
   deleted, or an identity connection, a domain or a recovery code given up. An

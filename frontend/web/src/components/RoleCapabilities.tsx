@@ -15,6 +15,15 @@ export function RoleCapabilities() {
   return (
     <Section title={t('settings.roleCapabilitiesTitle')} lead={t('settings.roleLadder')}>
      <div className="ds-stack ds-wide">
+      {/* Each role adds one thing, so a narrow window lists that instead of a table wider than itself. One of the two is
+          drawn at any width, and the other is not read out either. */}
+      <div className="ds-stack ds-stack-s ds-wide role-list">
+        <p className="ds-meta">{t('settings.roleIncludesAbove')}</p>
+        <ul className="ds-rows" aria-label={t('settings.roleCapabilitiesTable')}>
+          {ROLE_CAPABILITIES.map(({ id, minimumRole }) => <li key={id}><div><p className="ds-name">{t(`roles.${minimumRole}_name`)}</p><p>{t(CAPABILITY_KEYS[id])}</p></div></li>)}
+        </ul>
+      </div>
+      <div className="ds-stack ds-stack-s ds-wide role-table">
       <div className="ds-tbl-box" role="region" tabIndex={0} aria-label={t('settings.roleCapabilitiesTable')}>
         <table className="ds-tbl">
           <caption className="ds-vh">{t('settings.roleCapabilitiesTable')}</caption>
@@ -48,6 +57,8 @@ export function RoleCapabilities() {
             })}
           </tbody>
         </table>
+      </div>
+      <p className="ds-meta ds-read">{t('settings.roleIncludesLeft')}</p>
       </div>
       <p className="ds-meta ds-read">{t('settings.roleCapabilitiesHint')}</p>
      </div>
