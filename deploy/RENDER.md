@@ -69,8 +69,9 @@ tables of this release (`schemas/db/runtime_rights/0062.sql`,
 `schemas/db/runtime_rights/0207.sql`,
 `schemas/db/runtime_rights/0208.sql`,
 `schemas/db/runtime_rights/0209.sql`,
-`schemas/db/runtime_rights/0210.sql` and
-`schemas/db/runtime_rights/0211.sql`), verify,
+`schemas/db/runtime_rights/0210.sql`,
+`schemas/db/runtime_rights/0211.sql` and
+`schemas/db/runtime_rights/0212.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -400,6 +401,14 @@ and for `deleted repository purge failed` (taken again a minute later).
 Deleted content cannot be recovered except from a backup taken before its
 purge (from 0208 on, before that it can be restored in the product); Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
+
+### Upgrading a 0211 database to 0212
+
+Migration 0212 prepares the tables of groups for GitHub teams; it changes
+nobody's access. After `--apply`, run `schemas/db/runtime_rights/0212.sql` as
+the migration principal (or the rights job, which runs every script), then
+start the services; the API does not start without it. See
+[Upgrading to 0212](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0212).
 
 ### Upgrading a database to 0211
 

@@ -53,6 +53,11 @@ const (
 	// IdentityGroupOrganizationRestored: a deleted organization came back,
 	// and its groups may have changed meanwhile.
 	IdentityGroupOrganizationRestored IdentityGroupCause = "organization_restored"
+	// IdentityGroupSourceLost: the service that names the group could not be
+	// read for so long that what it gave ended.
+	IdentityGroupSourceLost IdentityGroupCause = "source_lost"
+	// IdentityGroupAccountUnlinked: a person unlinked their GitHub account.
+	IdentityGroupAccountUnlinked IdentityGroupCause = "account_unlinked"
 )
 
 // IdentityGroupMapping gives the people of a group membership of an
@@ -74,12 +79,14 @@ func ValidateIdentityGroupChangeID(id string) error  { return validatePrefixedHe
 // IdentityGroupChange is a change that gave or ended access. Given and Ended
 // count people in an organization; Ended also names who can be restored.
 type IdentityGroupChange struct {
-	ID           string             `json:"id"`
-	EnterpriseID string             `json:"enterprise_id"`
-	GroupID      string             `json:"group_id"`
-	GroupName    string             `json:"group_name"`
-	MappingID    string             `json:"mapping_id,omitempty"`
-	Cause        IdentityGroupCause `json:"cause"`
+	ID           string `json:"id"`
+	EnterpriseID string `json:"enterprise_id"`
+	GroupID      string `json:"group_id"`
+	GroupName    string `json:"group_name"`
+	MappingID    string `json:"mapping_id,omitempty"`
+	// Source is where the group comes from. It decides who an undo skips.
+	Source IdentityGroupSource `json:"-"`
+	Cause  IdentityGroupCause  `json:"cause"`
 	// Actor is who the enterprise's audit log names, Account the account an
 	// organization's log does.
 	Actor     string    `json:"actor"`
@@ -146,8 +153,9 @@ type IdentityGroupPreview struct {
 }
 
 // IdentityGroupRestored is what an undo did, in memberships. The others were
-// skipped: Already a member, Deactivated by the company, team or
-// organization Gone, or in an organization the owner does Not own. Total and
+// skipped: Already a member, Deactivated by the company (for a GitHub team
+// also who left the organization by themselves or unlinked the GitHub account),
+// team or organization Gone, or in an organization the owner does Not own. Total and
 // Left are of the whole undo, the other counts of one request.
 type IdentityGroupRestored struct {
 	Organizations int  `json:"organizations"`

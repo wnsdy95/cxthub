@@ -58,6 +58,9 @@ type IdentityGroupAccessStore interface {
 	// membership of the organization, also when its group or mapping is gone,
 	// and everyone in a group mapped to it.
 	QueueIdentityGroupOrganization(ctx context.Context, c domain.IdentityGroupChange, organizationID string) (int, error)
+	// IdentityGroupEnterprisesOf names the enterprises where a group gave the
+	// account something, or a mapped GitHub team holds its GitHub account.
+	IdentityGroupEnterprisesOf(ctx context.Context, userID string) ([]string, error)
 	// StepIdentityGroups gives and ends the access of at most limit queued
 	// people, those who may lose access first, by the groups as they are now.
 	StepIdentityGroups(ctx context.Context, enterpriseID string, limit int, now time.Time) (domain.IdentityGroupStepResult, error)

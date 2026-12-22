@@ -191,9 +191,9 @@ func (s *PostgresStore) UnknownSCIMUsers(ctx context.Context, enterpriseID strin
 // IdentityGroupRightsMissing checks the rights that SCIM Groups, deleting a
 // provisioned identity (which leaves its groups), deleting an enterprise and
 // every change of an organization's or a team's members (which marks the
-// membership as given by hand) need: the tables of 0206 and of 0207.
+// membership as given by hand) need: the tables of 0206, 0207 and 0212.
 func (s *PostgresStore) IdentityGroupRightsMissing(ctx context.Context) ([]string, error) {
 	return s.tableRightsMissing(ctx, "public.", everyTableRight(
 		"identity_groups", "identity_group_members", "identity_group_mappings", "identity_group_grants",
-		"identity_group_changes", "identity_group_ended", "identity_group_pending"))
+		"identity_group_changes", "identity_group_ended", "identity_group_pending", "identity_group_leavers"))
 }
