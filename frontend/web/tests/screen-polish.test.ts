@@ -11,7 +11,8 @@ import { mcpServerUrl } from '../src/urls.ts';
 import { commandBreaks } from '../src/components/CopyCommand.tsx';
 import { RenameSpace } from '../src/components/NamespaceAdministration.tsx';
 import { InvitationPage } from '../src/components/CollaborationInvitations.tsx';
-import { RepositorySettings } from '../src/components/Settings.tsx';
+import { RowsStartOpen } from '../src/components/DangerZone.tsx';
+import { RepositorySettings } from '../src/components/RepositorySettings.tsx';
 import type { Repository } from '../src/types.ts';
 
 const alice = { id: 'alice-id', username: 'alice', name: 'Alice', email: 'alice@example.com' };
@@ -20,7 +21,7 @@ function render(element: ReactElement, data: [unknown[], unknown][] = []): strin
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   client.setQueryData(['me'], alice);
   for (const [key, value] of data) client.setQueryData(key, value);
-  return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client }, element)));
+  return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client }, createElement(RowsStartOpen.Provider, { value: true }, element))));
 }
 
 function flatten(tree: unknown, prefix = '', out: Record<string, string> = {}): Record<string, string> {
@@ -84,21 +85,21 @@ test('the address change asks to confirm only once a new address is typed', () =
   assert.match(html, /Change organization address/);
   assert.doesNotMatch(html, /Change the address from/, 'no "from acme to acme" before anything is typed');
   assert.doesNotMatch(html, /type="checkbox"/);
-  assert.match(html, /<button disabled="">Change organization address<\/button>/);
+  assert.match(html, /<button type="button" class="ds-btn" disabled="">Change organization address<\/button>/);
 });
 
 test('an accepted invitation says what it became, not that you are invited', () => {
   const invitation = (status: string) => ({ id: 'ci_1', kind: 'organization', space_id: 'org-1', space_name: 'Acme Payments', space_path: '/acme',
     email: 'alice@example.com', role: 'member', status, expires_at: '2026-12-30T09:00:00Z', created_at: '2026-11-29T09:00:00Z' });
   const accepted = render(createElement(InvitationPage, { id: 'ci_1' }), [[['invitation', 'ci_1'], invitation('accepted')]]);
-  assert.match(accepted, /<strong>You joined the organization Acme Payments as Member<\/strong>/);
+  assert.match(accepted, /<p class="ds-name">You joined the organization Acme Payments as Member<\/p>/);
   assert.doesNotMatch(accepted, /invited to join|>Accepted</);
-  assert.match(accepted, /role="status"><span class="hint">Membership confirmed<\/span> <button>Open space<\/button>/);
+  assert.match(accepted, /role="status">Membership confirmed<\/p><a class="ds-btn ds-btn-1" href="\/acme">Open space<\/a>/);
   const pending = render(createElement(InvitationPage, { id: 'ci_1' }), [[['invitation', 'ci_1'], invitation('pending')]]);
   assert.match(pending, /You’re invited to join the organization Acme Payments as Member/);
   assert.match(pending, /Accept invitation/);
   const expired = render(createElement(InvitationPage, { id: 'ci_1' }), [[['invitation', 'ci_1'], invitation('expired')]]);
-  assert.match(expired, /<strong>Invitation to join the organization Acme Payments as Member<\/strong><small>Expired<\/small>/);
+  assert.match(expired, /Invitation to join the organization Acme Payments as Member<\/p><p class="ds-meta"><span class="ds-b ds-b-warn">Expired<\/span>/);
 });
 
 test('repository settings say what each visibility means, and keep the actions that apply at once under one heading', () => {
@@ -112,11 +113,11 @@ test('repository settings say what each visibility means, and keep the actions t
     [['organizations'], [{ id: 'org-acme', namespace_id: 'ns-acme', name: 'Acme', slug: 'acme', effective_role: 'owner', created_by: alice.id, created_at: '2026-11-01T09:00:00Z' }]],
   ];
   const shown = render(createElement(RepositorySettings, { repositoryMetadata: repository('public') }), data);
-  const group = shown.match(/<div class="visibility-options" role="radiogroup" aria-labelledby="([^"]+)">/);
-  assert.ok(group, 'the choice is a group of radios');
-  assert.match(shown, new RegExp(`<span id="${group![1].replace(/[:]/g, '\\$&')}" class="label">Visibility</span>`), 'named by the Visibility label');
-  assert.match(shown, /<input type="radio"[^>]*\/><span><strong>Private<\/strong><small>Only members can open it\.<\/small>/);
-  assert.match(shown, /<input type="radio"[^>]*checked=""[^>]*\/><span><strong>Public<\/strong><small>Anyone, signed in or not,/);
+  const group = shown.match(/<fieldset class="[^"]*" role="radiogroup" aria-label="Visibility"[^>]*>/);
+  assert.ok(group, 'the choice is a group of radios, named Visibility');
+  const radio = (word: string, hint: string, on: boolean) => new RegExp(`<input type="radio"[^>]*${on ? 'checked=""' : ''}[^>]*/><b>${word}</b><span class="ds-hint"[^>]*>${hint}`);
+  assert.match(shown, radio('Private', 'Only members can open it\\.', false));
+  assert.match(shown, radio('Public', 'Anyone, signed in or not,', true));
   assert.doesNotMatch(shown, /<code>public<\/code>|<code>private<\/code>|role="switch"/, 'no raw value and no unlabelled switch');
   assert.doesNotMatch(shown, /Going public lets anyone/, 'a repository that is already public is not warned about going public');
   assert.match(shown, /Default non-member role/);
@@ -124,17 +125,16 @@ test('repository settings say what each visibility means, and keep the actions t
   assert.match(shown, /Set · key a1b2c3 · updated by Bob/);
   assert.doesNotMatch(shown.replace(/<[^>]+>/g, ' '), /bob-id|id a1b2c3/, 'no account id in what is read');
   // One heading over the archive, the address change, the move and the transfer.
-  const danger = shown.slice(shown.indexOf('class="settings-danger"'));
-  assert.match(danger, /<h3[^>]*class="settings-danger-title">Danger zone<\/h3>/);
+  const danger = shown.slice(shown.search(/<h2[^>]*>Danger zone<\/h2>/));
   for (const title of ['Archive (read-only)', 'Change URL (slug)', 'Request a repository transfer', 'Change the primary owner']) assert.ok(danger.includes(title), title);
   assert.match(danger, /The organization stays this repository’s creator, and its address does not change/);
   // What to type to confirm the transfer is the label of its field, not a placeholder.
-  const confirm = danger.match(/<label class="danger-confirm-label" for="([^"]+)">Type the repository name \(&quot;app&quot;\) to confirm<\/label>/);
+  const confirm = danger.match(/<label for="([^"]+)">Type the repository name \(&quot;app&quot;\) to confirm<\/label>/);
   assert.ok(confirm, 'the confirmation field has a visible label');
   assert.match(danger, new RegExp(`<input id="${confirm![1].replace(/[:]/g, '\\$&')}"[^>]*>`));
   assert.doesNotMatch(danger, /placeholder="Type the repository name/);
   assert.doesNotMatch(shown, /Danger Zone —/);
   const privately = render(createElement(RepositorySettings, { repositoryMetadata: repository('private') }), data);
   assert.doesNotMatch(privately, /Default non-member role/, 'a private repository has no non-member role to choose');
-  assert.match(privately, /<input type="radio"[^>]*checked=""[^>]*\/><span><strong>Private<\/strong>/);
+  assert.match(privately, radio('Private', 'Only members', true));
 });

@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
-import type { Invite } from '../types';
-import type { Repository } from '../types';
+import { useEffect, useState, type FormEvent, type MouseEvent } from 'react';
+import type { Invite, Membership, Repo, Repository } from '../types';
 import { useUiStore } from '../store';
 import {
   repositoryPath,
@@ -13,6 +12,7 @@ import {
   resolvedRepositoryTab,
   navigate,
   replacePath,
+  type AnchoredSelection,
 } from '../route';
 import {
   useMe,
@@ -25,22 +25,30 @@ import {
   useUpdateMemberRole,
   useRemoveMember,
 } from '../hooks';
-import { Logo } from './Logo';
+import { AppBar, type AppBarTab } from './AppBar';
 import { HeaderActions } from './HeaderActions';
 import { AppLink } from './AppLink';
 import { useLocale, useT } from '../i18n';
 import { Breadcrumb } from './Breadcrumb';
 import { AnchoredView } from './AnchoredView';
-import { RepositorySettings } from './Settings';
+import { RepositorySettings } from './RepositorySettings';
+import { AvatarSquare } from './Avatar';
+import { Failure } from './Failure';
+import { Field, Section, Select } from './Form';
+import { Skeleton } from './Skeleton';
+import { useDateFormat } from './SpaceParts';
+import type { CopyOutcome } from '../copyText';
 import { RepositoryStorageBanner } from './RepositoryStorage';
 import { RoleCapabilities } from './RoleCapabilities';
-import { LockIcon } from './Breadcrumb';
 import { myRole, atLeast, ROLES, type Role } from '../roles';
 import { gitWebUrl, sanitizeRemoteUrl } from '../urls';
 import { AccessDenied } from './AccessDenied';
 import { EnterpriseAccessBanner } from './EnterpriseAccessPolicy';
 import { repositorySettingChoices, SettingChangeRequest } from './SettingChangeRequest';
-import { RepositorySidebar, RepositorySidebarToggle } from './RepositorySidebar';
+import { RepositoryDetails } from './RepositoryDetails';
+import { SessionSearch } from './SessionSearch';
+import { Toast } from './Toast';
+import { useSideMenu } from './SideMenu';
 import { CopyButton, CopyCommand } from './CopyCommand';
 import { copiedSetup, track } from '../telemetry/events';
 import { primaryOwnerLabelKey } from '../accountText';
@@ -53,23 +61,24 @@ function useRoleLabels(): Record<Role, string> {
 
 const INVITE_STATUSES = ['pending', 'accepted', 'revoked'] as const;
 
+/** The list of repositories could not be read: said in a sentence, never in the server's words. */
+function RepositoriesFailed({ error }: { error: Error }) {
+  const t = useT();
+  return <Failure message={t('dashboard.repositoriesFailed')} error={error} />;
+}
+
 export function Dashboard() {
   const t = useT();
-  const [locale] = useLocale();
-  const roleLabel = useRoleLabels();
+  const locale = useLocale();
   const user = useMe().data;
   const selectedId = useUiStore((s) => s.selectedRepositoryId);
   const selectRepository = useUiStore((s) => s.selectRepository);
-  const detailsOpen = useUiStore((state) => state.repositoryDetailsOpen);
 
   const repositoriesQ = useRepositories();
   const repositories = repositoriesQ.data ?? [];
   // Guard against null with [] (backend can return null for empty lists — destructuring defaults only cover undefined).
   const members = useMembers(selectedId).data ?? [];
   const repos = useRepos(selectedId).data ?? [];
-
-  const setRole = useUpdateMemberRole();
-  const removeMember = useRemoveMember();
 
   // A repository has one stable content identity; routes never select an arbitrary child.
   const [accessNotice, setAccessNotice] = useState<string | null>(null);
@@ -120,382 +129,240 @@ export function Dashboard() {
   // The sessions tab is the first one and what an address without a tab shows.
   const tab: 'connections' | 'members' | 'sessions' | 'settings' = routedTab ?? 'sessions';
   const anchoredSelection = route?.kind === 'repository' || route?.kind === 'repositoryId' ? route.anchored : undefined;
-  function goTab(next: 'connections' | 'members' | 'sessions' | 'settings') {
-    if (!selected) return;
-    if (next === 'settings' && !atLeast(role, 'owner')) {
-      setAccessNotice(t('dashboard.repositoryAccessDenied'));
-      return;
-    }
-    setAccessNotice(null);
-    navigate(next === 'sessions' ? anchoredPath(selected) : repositoryPath(selected, next));
-  }
-
   const err = repositoriesQ.error;
   // What `cxt setup` connects a clone of the code repository with.
   const setupAddress = selected ? `${location.origin}/${selected.owner_username}/${selected.slug}` : '';
 
+  const shell = Boolean(selected && activeRepo && tab === 'sessions');
+  const menu = useSideMenu();
+  const href = (selection?: AnchoredSelection) => anchoredPath(selected!, selection);
+  const tabs: AppBarTab[] = selected ? [
+    { href: anchoredPath(selected), label: t('dashboard.sessions'), current: tab === 'sessions' },
+    { href: repositoryPath(selected, 'connections'), label: t('dashboard.connected'), count: repos.length, current: tab === 'connections' },
+    { href: repositoryPath(selected, 'members'), label: t('dashboard.members'), count: members.length, current: tab === 'members' },
+    // The settings are an owner's: anyone else is told so where they are.
+    ...(selected.visibility === 'public' || atLeast(role, 'owner') ? [{
+      href: repositoryPath(selected, 'settings'), label: t('dashboard.settings'), current: tab === 'settings',
+      onOpen: (event: MouseEvent) => {
+        if (atLeast(role, 'owner')) return;
+        event.preventDefault();
+        setAccessNotice(t('dashboard.repositoryAccessDenied'));
+      },
+    }] : []),
+  ].map((entry) => ({ ...entry, onOpen: (event) => { setAccessNotice(null); entry.onOpen?.(event); } })) : [];
+
   return (
-    <div className="app" lang={locale}>
-      <header className="topbar">
-        <div className="topbar-left">
-          <button className="linkish-logo" onClick={() => navigate(user ? `/${encodeURIComponent(user.username)}` : '/')} aria-label={t('common.home')}>
-            <div className="brand sm">
-              <Logo />
-            </div>
-          </button>
-          {selected && (
-            <Breadcrumb
-              key={selected.id}
-              owner={selected.owner_username}
-              name={selected.name}
-              isPrivate={selected.visibility !== 'public'}
-              repositories={repositories}
-              currentId={selected.id}
-              onSelect={goRepository}
-            />
-          )}
-        </div>
-        <div className="who">
-          {selected && activeRepo && <RepositorySidebarToggle />}
-          {user && <HeaderActions user={user} />}
-        </div>
-      </header>
-
-      <div className={`cols repository-cols${selected && activeRepo && detailsOpen ? ' has-details' : ''}`}>
-        <main className="main">
-          {err && <p className="err-banner">{err.message}</p>}
+    <div className={`app ds${shell ? ' app-shell' : ''}`} lang={locale}>
+      <AppBar home={user ? `/${encodeURIComponent(user.username)}` : '/'} menu={shell ? menu : undefined} tabs={selected ? tabs : undefined} tabsLabel={t('dashboard.tabsAria')}
+        crumb={selected && <Breadcrumb key={selected.id} owner={selected.owner_username} name={selected.name} isPrivate={selected.visibility !== 'public'}
+          repositories={repositories} currentId={selected.id} onSelect={goRepository} />}
+        search={shell && <SessionSearch selection={anchoredSelection} href={href} />}>
+        {user && <HeaderActions user={user} />}
+      </AppBar>
+      {accessNotice && <Toast message={accessNotice} onClose={() => setAccessNotice(null)} />}
+      {shell && selected && activeRepo ? (
+        <AnchoredView key={activeRepo.id} repo={activeRepo} title={selected.name} member={atLeast(role, 'member')} manage={atLeast(role, 'maintainer')} archived={Boolean(selected.archived)} selection={anchoredSelection}
+          href={href} setupAddress={setupAddress} details={<RepositoryDetails repo={activeRepo} repositoryMetadata={selected} role={role} />}
+          strip={<>
+            {err && <RepositoriesFailed error={err} />}
+            <EnterpriseAccessBanner />
+            {atLeast(role, 'owner') && <RepositoryStorageBanner key={selected.id} repositoryId={selected.id} />}
+          </>} />
+      ) : <main className="ds-wrap ds-page-main">
+        <div className="ds-stack ds-wide app-notices">
+          {err && <RepositoriesFailed error={err} />}
           <EnterpriseAccessBanner />
-          {selected ? (
-            <>
-              <div className="repository-head">
-                <h2>
-                  {selected.name}
-                  <span className="repository-card-vis">
-                    {selected.visibility === 'public' ? (
-                      t('common.public')
-                    ) : (
-                      <>
-                        <LockIcon /> {t('common.private')}
-                      </>
-                    )}
-                  </span>
-                </h2>
-                <p className="repository-meta">
-                  <code>
-                    {selected.owner_username}/{selected.slug}
-                  </code>
-                </p>
-                <nav className="tabs" aria-label={t('dashboard.tabsAria')}>
-                  <button className={`tab${tab === 'sessions' ? ' on' : ''}`} aria-current={tab === 'sessions' ? 'page' : undefined} onClick={() => goTab('sessions')}>
-                    {t('dashboard.sessions')}
-                  </button>
-                  <button className={`tab${tab === 'connections' ? ' on' : ''}`} aria-current={tab === 'connections' ? 'page' : undefined} onClick={() => goTab('connections')}>
-                    {t('dashboard.connected')} <span className="count-badge">{repos.length}</span>
-                  </button>
-                  <button className={`tab${tab === 'members' ? ' on' : ''}`} aria-current={tab === 'members' ? 'page' : undefined} onClick={() => goTab('members')}>
-                    {t('dashboard.members')} <span className="count-badge">{members.length}</span>
-                  </button>
-                  {(selected.visibility === 'public' || (user && atLeast(role, 'owner'))) && (
-                    <button className={`tab${tab === 'settings' ? ' on' : ''}`} aria-current={tab === 'settings' ? 'page' : undefined} onClick={() => goTab('settings')}>
-                      {t('dashboard.settings')}
-                    </button>
-                  )}
-                </nav>
-              </div>
-
-              {accessNotice && (
-                <div className="toast" role="alert" onClick={() => setAccessNotice(null)}>
-                  {accessNotice}
-                </div>
-              )}
-              {user && atLeast(role, 'owner') && <RepositoryStorageBanner key={selected.id} repositoryId={selected.id} />}
-
-              {tab === 'members' ? (
-                <>
-                  {atLeast(role, 'maintainer') && <InvitePanel key={selected.id} repositoryId={selected.id} />}
-
-                  <RoleCapabilities />
-
-                  <section className="panel members-panel">
-                    <div className="panel-head">
-                      <h4>
-                        {t('dashboard.members')} <span className="count-badge">{members.length}</span>
-                      </h4>
-                    </div>
-                    <ul className="members">
-                      {members.map((m) => {
-                        const isPrimary = m.user_id === selected.owner_id; // Primary owner — role fixed and removal not allowed
-                        const iAmOwner = role === 'owner';
-                        const isSelf = m.user_id === user?.id;
-                        return (
-                          <li key={m.user_id}>
-                            <div className="member-id">
-                              <span>{m.user?.nickname || m.user?.name || m.user_id}</span>
-                              {m.user?.email && <em>{m.user.email}</em>}
-                            </div>
-                            {iAmOwner && !isPrimary ? (
-                              <select
-                                className="role-select"
-                                value={m.role}
-                                onChange={(e) =>
-                                  setRole.mutate({ repositoryId: selected.id, userId: m.user_id, role: e.target.value as 'owner' | 'member' })
-                                }
-                                disabled={setRole.isPending}
-                                aria-label={t('dashboard.roleChangeAria')}
-                              >
-                                {ROLES.map((r) => (
-                                  <option key={r} value={r}>
-                                    {roleLabel[r]}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <span className={`role ${m.role}`}>{isPrimary ? t(primaryOwnerLabelKey(selected, m)) : roleLabel[m.role as Role] ?? m.role}</span>
-                            )}
-                            {!isPrimary && (iAmOwner || isSelf) && (
-                              <button
-                                className="ghost mini"
-                                onClick={() => removeMember.mutate({ repositoryId: selected.id, userId: m.user_id })}
-                                disabled={removeMember.isPending}
-                              >
-                                {isSelf ? t('dashboard.leave') : t('common.remove')}
-                              </button>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                    {(setRole.error || removeMember.error) && (
-                      <p className="err">{(setRole.error ?? removeMember.error)!.message}</p>
-                    )}
-                  </section>
-
-                </>
-              ) : tab === 'sessions' ? (
-                <section className="panel">
-                  <div className="panel-head">
-                    <h4>{t('dashboard.sessions')}</h4>
-                    <span className="setup-address">
-                      <span>{t('dashboard.setupAddress')}</span>
-                      <code className="repo-tag">{setupAddress}</code>
-                      <CopyButton text={setupAddress} label={t('dashboard.setupAddress')} onCopy={copiedSetup('setup_address')} />
-                    </span>
-                  </div>
-                  {activeRepo ? (
-                    <AnchoredView key={activeRepo.id} repo={activeRepo} member={atLeast(role, 'member')} manage={atLeast(role, 'maintainer')} archived={Boolean(selected?.archived)} selection={anchoredSelection}
-                      href={(selection) => anchoredPath(selected, selection)} setupAddress={setupAddress} />
-                  ) : (
-                    <div className="empty-box">
-                      {t('dashboard.sessionsEmptyLead')}
-                      <br />
-                      <CopyCommand text={`cxt setup ${setupAddress}`} onCopy={copiedSetup('sessions_empty')} />
-                      <br />
-                      {t('dashboard.sessionsEmptyTail')}
-                    </div>
-                  )}
-                </section>
-              ) : null}
-
-              {tab === 'settings' && user && atLeast(role, 'owner') && (
-                <section className="panel">
-                  <div className="panel-head">
-                    <h4>{t('dashboard.repositorySettings')}</h4>
-                  </div>
-                  <RepositorySettings repositoryMetadata={selected} />
-                </section>
-              )}
-              {tab === 'settings' && (!user || !atLeast(role, 'owner')) && (
-                <section className="panel">
-                  <div className="panel-head">
-                    <h4>{t('dashboard.repositorySettings')}</h4>
-                  </div>
+          {selected && user && atLeast(role, 'owner') && <RepositoryStorageBanner key={selected.id} repositoryId={selected.id} />}
+        </div>
+        {selected ? (
+          tab === 'members' ? <MembersTab repository={selected} members={members} role={role} />
+            : tab === 'connections' ? <CodeRepositoriesTab repository={selected} repos={repos} setupAddress={setupAddress} />
+              : tab === 'settings' ? <>
+                <h1 className="ds-page-title">{t('dashboard.repositorySettings')}</h1>
+                {user && atLeast(role, 'owner') ? <RepositorySettings repositoryMetadata={selected} /> : <div className="ds-stack ds-stack-l ds-wide">
                   <AccessDenied message={user && role ? `${t('dashboard.repositoryAccessDenied')} ${t('dashboard.askOwner', { role })}` : t('dashboard.repositoryAccessDenied')} />
                   {user && role && <SettingChangeRequest kind="repository" targetId={selected.id} choices={repositorySettingChoices(t)} />}
-                </section>
-              )}
-
-              {tab === 'connections' && (
-                <section className="panel">
-                  <div className="panel-head">
-                    <h4>
-                      {t('dashboard.connectedRepos')} <span className="count-badge">{repos.length}</span>
-                    </h4>
-                  </div>
-                  <p className="hint connected-hint">{t('dashboard.connectedHint')}</p>
-                  {repos.length > 0 ? (
-                    <ul className="repos">
-                      {repos.map((r) => {
-                        const gh = gitWebUrl(r.git_remote_url);
-                        const address = sanitizeRemoteUrl(r.remote_url) || setupAddress;
-                        return (
-                          <li key={r.id}>
-                            <button
-                              className={`repo-row${activeRepo?.id === r.id ? ' on' : ''}`}
-                              onClick={() => {
-                                navigate(anchoredPath(selected));
-                              }}
-                              title={t('dashboard.viewRepoSessions')}
-                            >
-                              <span className="repo-label">{t('dashboard.setupAddress')}</span>
-                              <span className="remote">{address}</span>
-                            </button>
-                            <CopyButton text={address} label={t('dashboard.setupAddress')} target={(button) => button.closest('li')?.querySelector('.remote') ?? null} onCopy={copiedSetup('setup_address')} />
-                            {gh && (
-                              <a
-                                className="gh-link"
-                                href={gh}
-                                target="_blank"
-                                rel="noreferrer"
-                                title={t('dashboard.openCodeRepo')}
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                {gh.replace(/^https?:\/\//, '')} ↗
-                              </a>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  ) : (
-                    <div className="empty-box">
-                      {t('dashboard.connEmptyPre')}
-                      <CopyCommand text={`cxt setup ${setupAddress}`} onCopy={copiedSetup('connections_empty')} />
-                      {t('dashboard.connEmptyTail')}
-                    </div>
-                  )}
-                </section>
-              )}
-            </>
-          ) : repositoriesQ.isLoading ? (
-            <div className="skel" style={{ height: 120, marginTop: '8vh' }} aria-label={t('common.loadingLabel')} />
-          ) : (
-            <div className="empty-box">
-              <p>{t('dashboard.pickRepository')}</p>
-              <AppLink className="account-create-link" href={repositoryCreationPath()}>{t('createMenu.repository')}</AppLink>
-            </div>
-          )}
-        </main>
-        {selected && activeRepo && <RepositorySidebar key={activeRepo.id} repo={activeRepo} repositoryMetadata={selected} role={role} />}
-      </div>
+                </div>}
+              </> : <>
+                <h1 className="ds-vh">{t('dashboard.sessions')}</h1>
+                <div className="ds-empty">
+                  <p><b>{t('dashboard.sessionsEmptyLead')}</b></p>
+                  <CopyCommand text={`cxt setup ${setupAddress}`} onCopy={copiedSetup('sessions_empty')} />
+                  <p className="ds-soft ds-read">{t('dashboard.sessionsEmptyTail')}</p>
+                </div>
+              </>
+        ) : repositoriesQ.isLoading ? <Skeleton label={t('common.loadingLabel')} /> : (
+          <div className="ds-empty">
+            <h1 className="ds-h2">{t('dashboard.pickRepository')}</h1>
+            <AppLink className="ds-btn ds-btn-1" href={repositoryCreationPath()}>{t('createMenu.repository')}</AppLink>
+          </div>
+        )}
+      </main>}
     </div>
   );
 }
 
-// InvitePanel — Invite management (maintainer and above): create (role and email restrictions) + pending list + revoke.
-// Like GitHub, all invite records are kept (including revoked) — only pending is shown by default.
+/** The clones of the code repository connected with cxt setup, or how to connect the first one. */
+function CodeRepositoriesTab({ repository, repos, setupAddress }: { repository: Repository; repos: Repo[]; setupAddress: string }) {
+  const t = useT();
+  return (
+    <div className="ds-stack ds-wide">
+      <h1>{t('dashboard.connectedRepos')} <span className="ds-count">{repos.length}</span></h1>
+      {repos.length > 0 ? <>
+        <p className="ds-soft ds-read">{t('dashboard.connectedHint')}</p>
+        <ul className="ds-rows">
+          {repos.map((repo) => {
+            const code = gitWebUrl(repo.git_remote_url);
+            const address = sanitizeRemoteUrl(repo.remote_url) || setupAddress;
+            return (
+              <li key={repo.id}>
+                <div>
+                  {code && <p className="ds-name ds-mono">{code.replace(/^https?:\/\//, '')}</p>}
+                  <p className={code ? 'ds-meta' : undefined}>{t('dashboard.setupAddress')}: <span className="ds-mono ds-any remote">{address}</span></p>
+                </div>
+                <div className="ds-acts">
+                  <CopyButton text={address} label={t('dashboard.setupAddress')} target={(button) => button.closest('li')?.querySelector('.remote') ?? null} onCopy={copiedSetup('setup_address')} />
+                  {code && <a className="ds-btn ds-btn-s" href={code} target="_blank" rel="noreferrer">{t('dashboard.openCodeRepo')}</a>}
+                  <AppLink className="ds-btn ds-btn-s" href={anchoredPath(repository)}>{t('dashboard.viewRepoSessions')}</AppLink>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </> : (
+        <div className="ds-empty">
+          <p><b>{t('dashboard.sessionsEmptyLead')}</b></p>
+          <CopyCommand text={`cxt setup ${setupAddress}`} onCopy={copiedSetup('connections_empty')} />
+          <p className="ds-soft ds-read">{t('dashboard.connEmptyTail')}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The people of a repository with their roles, then the links that invite more, then what each role may do. */
+function MembersTab({ repository, members, role }: { repository: Repository; members: Membership[]; role: Role | null }) {
+  const t = useT();
+  const user = useMe().data;
+  const roleLabel = useRoleLabels();
+  const setRole = useUpdateMemberRole();
+  const removeMember = useRemoveMember();
+  const isOwner = role === 'owner';
+  const error = setRole.error ?? removeMember.error;
+  return <>
+    <div className="ds-stack ds-wide">
+      <h1>{t('dashboard.members')} <span className="ds-count">{members.length}</span></h1>
+      <ul className="ds-rows members">
+        {members.map((member) => {
+          const isPrimary = member.user_id === repository.owner_id; // The primary owner's role is fixed, and nobody removes them.
+          const isSelf = member.user_id === user?.id;
+          const name = member.user?.nickname || member.user?.name || member.user_id;
+          return (
+            <li key={member.user_id}>
+              <div className="ds-row">
+                <AvatarSquare size="m" user={member.user ?? { username: name, name, email: '' }} />
+                <div className="ds-row-text"><p className="ds-name">{name}</p>{member.user?.email && <p className="ds-meta ds-any">{member.user.email}</p>}</div>
+              </div>
+              <div className="ds-acts">
+                {isOwner && !isPrimary ? (
+                  <Select small className="role-select" value={member.role} disabled={setRole.isPending} aria-label={`${t('dashboard.roleChangeAria')}, ${name}`}
+                    onChange={(event) => setRole.mutate({ repositoryId: repository.id, userId: member.user_id, role: event.target.value as 'owner' | 'member' })}>
+                    {ROLES.map((entry) => <option key={entry} value={entry}>{roleLabel[entry]}</option>)}
+                  </Select>
+                ) : <span className="ds-meta">{isPrimary ? t(primaryOwnerLabelKey(repository, member)) : roleLabel[member.role as Role] ?? member.role}</span>}
+                {!isPrimary && (isOwner || isSelf) && (
+                  <button type="button" className="ds-btn ds-btn-s" disabled={removeMember.isPending} onClick={() => removeMember.mutate({ repositoryId: repository.id, userId: member.user_id })}>
+                    {isSelf ? t('dashboard.leave') : t('common.remove')}{!isSelf && <span className="ds-vh">, {name}</span>}
+                  </button>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {error && <Failure error={error} />}
+    </div>
+    <div className="ds-after">
+      {atLeast(role, 'maintainer') && <InvitePanel key={repository.id} repositoryId={repository.id} />}
+      <RoleCapabilities />
+    </div>
+  </>;
+}
+
+/** Links that invite people: a new one with its role, expiry and address, then every one made. Only the waiting ones are listed until asked. */
 function InvitePanel({ repositoryId }: { repositoryId: string }) {
   const t = useT();
+  const { date } = useDateFormat();
   const createInv = useCreateInvite();
   const revoke = useRevokeInvite();
   const invites = useInvites(repositoryId, true).data ?? [];
   const [role, setRole] = useState('member');
   const [email, setEmail] = useState('');
-  const [expDays, setExpDays] = useState(0); // 0=unlimited
+  const [expDays, setExpDays] = useState(0); // 0 = never
   const [made, setMade] = useState<Invite | null>(null);
-  const [copiedTok, setCopiedTok] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
-
-  const list = (invites ?? []).filter((i) => showAll || i.status === 'pending');
   const roleLabel = useRoleLabels();
+  const list = invites.filter((invite) => showAll || invite.status === 'pending');
+  const address = (invite: Invite) => location.origin + invitePath(invite.token);
+  const copied = (outcome: CopyOutcome) => { if (outcome === 'copied') track('command_copied', { command: 'invitation_link', result: 'copied' }); };
 
-  function make() {
-    createInv.mutate(
-      { repositoryId: repositoryId, role, email: email.trim(), expiresInDays: expDays },
-      {
-        onSuccess: (inv) => {
-          setMade(inv);
-          setEmail('');
-        },
-      },
-    );
-  }
-
-  function copy(token: string) {
-    void navigator.clipboard?.writeText(location.origin + invitePath(token)).then(() => track('command_copied', { command: 'invitation_link', result: 'copied' }), () => undefined);
-    setCopiedTok(token);
-    setTimeout(() => setCopiedTok(null), 1600);
+  function make(event: FormEvent) {
+    event.preventDefault();
+    if (createInv.isPending) return;
+    createInv.mutate({ repositoryId, role, email: email.trim(), expiresInDays: expDays }, { onSuccess: (invite) => { setMade(invite); setEmail(''); } });
   }
 
   return (
-    <section className="panel invite-panel">
-      <div className="panel-head">
-        <h4>
-          {t('dashboard.invites')} <span className="count-badge">{list.length}</span>
-        </h4>
-        <button className="ghost mini" onClick={() => setShowAll(!showAll)}>
-          {showAll ? t('dashboard.onlyPending') : t('dashboard.allHistory')}
-        </button>
-      </div>
-
-      <div className="invite-make">
-        <select value={role} onChange={(e) => setRole(e.target.value)} aria-label={t('dashboard.inviteRoleAria')}>
-          {ROLES.map((r) => (
-            <option key={r} value={r}>
-              {roleLabel[r]}
-            </option>
-          ))}
-        </select>
-        <select value={expDays} onChange={(e) => setExpDays(Number(e.target.value))} aria-label={t('dashboard.inviteExpiryAria')}>
-          <option value={0}>{t('dashboard.expNever')}</option>
-          <option value={1}>{t('dashboard.expInDays', { n: 1 })}</option>
-          <option value={7}>{t('dashboard.expInDays', { n: 7 })}</option>
-          <option value={30}>{t('dashboard.expInDays', { n: 30 })}</option>
-        </select>
-        <input
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          placeholder={t('dashboard.inviteEmailPlaceholder')}
-          aria-label={t('dashboard.inviteEmailAria')}
-        />
-        <button onClick={make} disabled={createInv.isPending}>
-          {createInv.isPending ? t('common.creating') : t('dashboard.createInvite')}
-        </button>
-      </div>
-      {made && (
-        <div className="invite-row fresh">
-          <code>{location.origin + invitePath(made.token)}</code>
-          <button className={`copy${copiedTok === made.token ? ' done' : ''}`} onClick={() => copy(made.token)}>
-            {copiedTok === made.token ? t('common.copied') : t('common.copy')}
-          </button>
+    <Section title={<>{t('dashboard.invites')} <span className="ds-count">{list.length}</span></>} lead={t('dashboard.inviteHint')}>
+      <div className="ds-stack ds-wide">
+        <form className="ds-form" onSubmit={make} aria-label={t('dashboard.createInvite')}>
+          <div className="ds-row ds-row-fields">
+            <Field narrow label={t('dashboard.inviteRoleAria')}>{(control) => <Select {...control} value={role} onChange={(event) => setRole(event.target.value)}>
+              {ROLES.map((entry) => <option key={entry} value={entry}>{roleLabel[entry]}</option>)}
+            </Select>}</Field>
+            <Field narrow label={t('dashboard.inviteExpiryAria')}>{(control) => <Select {...control} value={expDays} onChange={(event) => setExpDays(Number(event.target.value))}>
+              <option value={0}>{t('dashboard.expNever')}</option>
+              {[1, 7, 30].map((count) => <option key={count} value={count}>{t('dashboard.expInDays', { count })}</option>)}
+            </Select>}</Field>
+          </div>
+          <Field label={t('common.optional', { label: t('dashboard.inviteEmailAria') })} hint={t('dashboard.inviteEmailHint')}>{(control) => (
+            <input {...control} className="ds-input" type="email" autoComplete="off" value={email} onChange={(event) => setEmail(event.target.value)} />
+          )}</Field>
+          <button type="submit" className="ds-btn ds-btn-1" disabled={createInv.isPending} aria-busy={createInv.isPending || undefined}>{createInv.isPending ? t('common.creating') : t('dashboard.createInvite')}</button>
+        </form>
+        {made && <CopyCommand text={address(made)} onCopy={copied} />}
+        {createInv.error && <Failure error={createInv.error} />}
+        {revoke.error && <Failure error={revoke.error} />}
+        <div className="ds-row ds-row-end">
+          <h3>{showAll ? t('dashboard.allHistory') : t('dashboard.onlyPending')}</h3>
+          <button type="button" className="ds-btn ds-btn-s" onClick={() => setShowAll(!showAll)}>{showAll ? t('dashboard.onlyPending') : t('dashboard.allHistory')}</button>
         </div>
-      )}
-
-      {list.length > 0 ? (
-        <ul className="members invites">
-          {list.map((i) => (
-            <li key={i.token}>
-              <span className={`role ${i.role}`}>{roleLabel[i.role as Role] ?? i.role}</span>
-              <span className="inv-target">{i.email || t('dashboard.anyoneWithLink')}</span>
-              <em>
-                {(INVITE_STATUSES as readonly string[]).includes(i.status) ? t(`dashboard.inviteStatus_${i.status as (typeof INVITE_STATUSES)[number]}`) : i.status}
-                {i.created_at ? ` · ${i.created_at.slice(0, 10)}` : ''}
-                {i.expires_at &&
-                  (new Date(i.expires_at) < new Date() ? ` · ${t('dashboard.expired')}` : ` · ~${i.expires_at.slice(0, 10)}`)}
-              </em>
-              {i.status === 'pending' && (
-                <>
-                  <button className="ghost mini" onClick={() => copy(i.token)}>
-                    {copiedTok === i.token ? t('common.copied') : t('dashboard.copyLink')}
-                  </button>
-                  <button
-                    className="ghost mini"
-                    onClick={() => revoke.mutate({ repositoryId: repositoryId, token: i.token })}
-                    disabled={revoke.isPending}
-                  >
-                    {t('dashboard.revoke')}
-                  </button>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <div className="empty-box">
-          {showAll ? t('dashboard.noInviteHistory') : t('dashboard.noPendingInvites')}
-        </div>
-      )}
-      <p className="hint">{t('dashboard.inviteHint')}</p>
-      {(createInv.error || revoke.error) && <p className="err">{(createInv.error ?? revoke.error)!.message}</p>}
-    </section>
+        {list.length > 0 ? (
+          <ul className="ds-rows invites">
+            {list.map((invite) => {
+              const expired = Boolean(invite.expires_at) && new Date(invite.expires_at!) < new Date();
+              const who = invite.email || t('dashboard.anyoneWithLink');
+              const status = INVITE_STATUSES.find((entry) => entry === invite.status);
+              const level = expired && status === 'pending' ? 'warn' : status === 'pending' ? 'info' : status === 'accepted' ? 'ok' : '';
+              return (
+                <li key={invite.token}>
+                  <div>
+                    <p className="ds-name">{who}</p>
+                    <p className="ds-meta">{[roleLabel[invite.role as Role] ?? invite.role, date(invite.created_at), expired ? '' : invite.expires_at ? t('dashboard.expiresOn', { date: date(invite.expires_at) }) : ''].filter(Boolean).join(' · ')}</p>
+                  </div>
+                  <div className="ds-acts">
+                    <span className={`ds-b${level ? ` ds-b-${level}` : ''}`}>{expired && status === 'pending' ? t('dashboard.expired') : status ? t(`dashboard.inviteStatus_${status}`) : invite.status}</span>
+                    {invite.status === 'pending' && <>
+                      <CopyButton text={address(invite)} label={`${t('dashboard.copyLink')}, ${who}`} target={() => null} onCopy={copied} />
+                      <button type="button" className="ds-btn ds-btn-s" disabled={revoke.isPending} onClick={() => revoke.mutate({ repositoryId, token: invite.token })}>{t('dashboard.revoke')}<span className="ds-vh">, {who}</span></button>
+                    </>}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        ) : <p className="ds-soft">{showAll ? t('dashboard.noInviteHistory') : t('dashboard.noPendingInvites')}</p>}
+      </div>
+    </Section>
   );
 }

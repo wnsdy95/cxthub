@@ -22,7 +22,7 @@ const reactModule = await import('/@id/react');
 const clientModule = await import('/@id/react-dom/client');
 const React = reactModule.default ?? reactModule;
 const ReactDOMClient = clientModule.default ?? clientModule;
-await import('/src/styles.css');
+await import('/src/ui/index.css');
 const { Markdown } = await import('/src/components/Markdown.tsx');
 ReactDOMClient.createRoot(document.getElementById('root')).render(React.createElement(Markdown, { text: ${literal} }));
 </script></body></html>`,

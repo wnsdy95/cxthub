@@ -10,6 +10,8 @@ const cases: Array<[string, string]> = [
   ['/alice/private-repo', '/:owner/:repo'],
   ['/alice/private-repo/', '/:owner/:repo'],
   ['/alice/private-repo?tab=sessions&session=claude:sess-4f3a9c&q=secret#fragment', '/:owner/:repo'],
+  ['/alice/private-repo?tab=sessions&commit=0123456789012345678901234567890123456789&segment=claude:sess-4f3a9c:2&view=prompts', '/:owner/:repo'],
+  ['/alice/private-repo?tab=sessions&show=details', '/:owner/:repo'],
   ['/alice/private-repo?tab=settings', '/:owner/:repo'],
   ['https://cxthub.io/alice/private-repo?token=abc123#x', '/:owner/:repo'],
   ['https://user:pass@cxthub.io/alice/private-repo', '/:owner/:repo'],

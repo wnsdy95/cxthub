@@ -8,8 +8,8 @@ import { en } from '../src/i18n/locales/en.ts';
 import { ko } from '../src/i18n/locales/ko.ts';
 import { api } from '../src/api.ts';
 import {
-  DEFAULT_CATALOG, ENTERPRISE_FEATURES, chosenQuantity, cycleTotal, isPayPalApproval, legalLinksReady, perPerson, planOf, quantityFor, scheduleFor, storageOf, tierFor, usd,
-  type BillingSpace,
+  DEFAULT_CATALOG, ENTERPRISE_FEATURES, chosenQuantity, cycleTotal, isPayPalApproval, legalLinksReady, nextPayment, perPerson, planOf, quantityFor, scheduleFor, storageOf, tierFor, usd,
+  type BillingSpace, type BillingSubscription,
 } from '../src/billing.ts';
 import { parseRoute, accountPath } from '../src/route.ts';
 import { Pricing } from '../src/components/Pricing.tsx';
@@ -160,17 +160,16 @@ function render(element: ReactElement, data: [unknown[], unknown][] = []): strin
 
 test('the pricing page shows four plans, Basic and Pro per writer, and what Enterprise has and does not have yet', () => {
   const html = render(createElement(Pricing, {}));
-  assert.equal((html.match(/<article class="pricing-card/g) ?? []).length, 4);
-  const order = ['free', 'basic', 'pro', 'enterprise'].map((tier) => html.indexOf(`pricing-tier-${tier}`));
+  assert.equal((html.match(/<article class="pub-plan"/g) ?? []).length, 4);
+  const order = ['free', 'basic', 'pro', 'enterprise'].map((tier) => html.indexOf(`data-tier="${tier}"`));
   assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), 'Free, Basic, Pro, Enterprise in order');
-  for (const price of ['$0', '$6', '$8', '$190']) assert.ok(html.includes(`<strong>${price}</strong>`), price);
-  for (const gone of ['$12', '$24']) assert.ok(!html.includes(`<strong>${gone}</strong>`), gone);
-  const unlimited = html.match(/<li><strong>[^<]+<\/strong><\/li>/g) ?? [];
+  for (const price of ['$0', '$6', '$8', '$190']) assert.ok(html.includes(`data-part="price">${price}<`), price);
+  for (const gone of ['$12', '$24']) assert.ok(!html.includes(`data-part="price">${gone}<`), gone);
+  const unlimited = html.match(/<li><b>[^<]+<\/b><\/li>/g) ?? [];
   assert.equal(unlimited.length, 4, 'every card says teammates are unlimited');
-  assert.doesNotMatch(html, /class="pricing-compare"/, 'no comparison by people');
   // The cards say what is coming; the comparison table repeats it, so only the cards are counted here.
   const cards = (html.match(/<article[\s\S]*?<\/article>/g) ?? []).join('');
-  assert.equal((cards.match(/class="pricing-soon"/g) ?? []).length, ENTERPRISE_FEATURES.filter((f) => !f.ready).length);
+  assert.equal((cards.match(/<li>[^<]+ <span class="ds-b">/g) ?? []).length, ENTERPRISE_FEATURES.filter((f) => !f.ready).length);
   assert.ok(ENTERPRISE_FEATURES.filter((f) => !f.ready).length > 0 && ENTERPRISE_FEATURES.some((f) => f.ready));
   const unit = (locale: 'en' | 'ko', tier: 'free' | 'basic' | 'pro' | 'enterprise', size: string) => translate(locale, `pricing.unit_${tier}`, { size, bundle: '$190', period: translate(locale, 'pricing.perMonth') });
   for (const [tier, size] of [['free', '1 GiB'], ['basic', '10 GiB'], ['pro', '10 GiB'], ['enterprise', '0 GiB']] as const) {
@@ -199,6 +198,33 @@ const space = (over: Partial<BillingSpace>): BillingSpace => ({
   payer_left: false, promotion_eligible: true, storage: { plan: '', current_bytes: 0, limit_bytes: 0, state: 'metering' }, people: 1, required_quantity: 1, ...over,
 });
 
+const paid = (over: Partial<BillingSubscription> = {}, at: Partial<BillingSpace> = {}): BillingSpace => space({
+  subject: { kind: 'namespace', id: 'ns_acme' }, kind: 'organization', slug: 'acme', name: 'Acme', people: 3, required_quantity: 3,
+  entitlement: { tier: 'pro', quantity: 4, storage_bytes: 40 * GiB, subscription_id: 'I-PRO' }, next_billing_at: '2027-02-05T00:00:00Z',
+  subscription: { provider: 'paypal', subscription_id: 'I-PRO', subject: { kind: 'namespace', id: 'ns_acme' }, created_by: 'u_alice', tier: 'pro', interval: 'monthly', quantity: 4,
+    status: 'ACTIVE', current_period_end: '2027-02-05T00:00:00Z', promo: false, activated_at: '2026-12-05T00:00:00Z', shortfall_due_at: null, created_at: '2026-12-05T00:00:00Z', updated_at: '2026-12-05T00:00:00Z', ...over }, ...at });
+
+test('the next payment is the amount the server gives, and unknown without it', () => {
+  assert.equal(nextPayment(paid({ next_payment_cents: 3200 })), 3200);
+  assert.equal(nextPayment(paid({ next_payment_cents: 3200 }), 7), 5600, 'with other seats, at the price of one in that amount');
+  assert.equal(nextPayment(paid({ next_payment_cents: 3201 })), 3201, 'the amount stands even when it is no whole price of a seat');
+  assert.equal(nextPayment(paid({ next_payment_cents: 3201 }), 7), undefined);
+  assert.equal(nextPayment(paid()), undefined, 'the web app works no amount out by itself');
+  assert.equal(nextPayment(paid({ next_payment_cents: 3200 }, { next_billing_at: null })), undefined);
+  assert.equal(nextPayment(space({})), undefined);
+});
+
+test('the billing page shows only amounts the server answered', () => {
+  const overview: [unknown[], unknown] = [['billing'], { promotion_until: '2099-01-01T00:00:00Z', spaces: [paid({ next_payment_cents: 3200 }), space({})] }];
+  const known = render(createElement(BillingSettings), [overview, [['billing-plans'], DEFAULT_CATALOG]]);
+  assert.ok(known.includes('<p class="bill-due">$32</p>'), 'the next payment');
+  assert.ok(known.includes('4 seats \u00d7 $8/mo') && known.includes('<b>$32/mo</b>'), 'with its arithmetic');
+  assert.ok(known.includes('1 seat \u00d7 $8/mo = $8/mo'), 'what Pro would cost the free space');
+  const unknown = render(createElement(BillingSettings), [[['billing'], { promotion_until: '2099-01-01T00:00:00Z', spaces: [paid(), space({})] }]]);
+  assert.ok(unknown.includes('class="bill-due is-date"'), 'the date stands alone');
+  assert.ok(!unknown.includes('$'), 'no amount without the next payment and the list');
+});
+
 test('the billing page lists each space with its repositories, enterprises, then repositories owned elsewhere', () => {
   const repo = (id: string, parent: string, over: Partial<BillingSpace>) => space({ subject: { kind: 'repository', id }, kind: 'repository', slug: `${parent}/${id}`, name: id,
     parent: { kind: 'namespace', id: `ns_${parent}` }, people: 2, required_quantity: 2, storage: { plan: 'free', current_bytes: GiB / 4, limit_bytes: GiB, state: 'active' }, ...over });
@@ -217,7 +243,7 @@ test('the billing page lists each space with its repositories, enterprises, then
         quantity: 3, status: 'ACTIVE', current_period_end: '2027-01-01T00:00:00Z', promo: false, activated_at: '2026-12-01T00:00:00Z', shortfall_due_at: '2027-01-01T00:00:00Z',
         created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z' } }),
   ] }]]);
-  assert.equal((shown.match(/<section class="account-card billing-space-card"/g) ?? []).length, 4, 'three spaces and the repositories of other creators');
+  assert.equal((shown.match(/<section class="bill-space"/g) ?? []).length, 4, 'three spaces and the repositories of other creators');
   const card = (id: string) => shown.slice(shown.indexOf(`id="billing-space-${id}"`), shown.indexOf('</section>', shown.indexOf(`id="billing-space-${id}"`)));
   const row = (id: string) => shown.slice(shown.indexOf(`id="billing-space-repository-${id}"`), shown.indexOf('</li>', shown.indexOf(`id="billing-space-repository-${id}"`)));
   assert.match(card('namespace-ns_alice'), /Subscribe to Pro/, 'a personal space buys Pro');

@@ -86,8 +86,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   login`, upload tokens, `cxt segments remove`, invitation links and the two
   `cxt setup` steps on `/connect/github`), leaving for GitHub, linking GitHub
   to the account, unpairing a GitHub repository, the pricing page's plan
-  buttons, billing switch and contact link, the language switch and profile
-  changes. Every property is a fixed value; `docs/TELEMETRY.md` lists them.
+  buttons, billing switch and contact link, and profile changes. Every property is a fixed value; `docs/TELEMETRY.md` lists them.
 - Product analytics count changes to how people work together, each with
   whether it succeeded and, if not, the category of the error (never its text):
   invitations, members, teams, creating, renaming and deleting organizations,
@@ -144,6 +143,24 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   enterprise, is kept on the server until it is deleted for good; it was
   deleted about a minute later. It is out of everybody's reach at once, as
   before.
+- Every page of the web app has a new design, in a light and a dark theme that
+  follows the system or is chosen in the bar. A commit shows its conversation
+  right under its segments, on a phone from the first screen. Billing starts
+  with the next payment and shows an amount only when the server gives it. The
+  commands that start work from a commit each have a copy button. Every
+  address keeps working.
+- A cloud session is called by its session's name wherever the web app says
+  where work was done, and the name is the link to it where the address is
+  known. The page of a session says once, above its segments, where they were
+  worked, and again only at a segment worked elsewhere.
+- The web app follows the browser's language: Korean when the browser's first
+  preferred language is Korean, English for every other language. The language
+  switcher is gone, and a language chosen earlier, in the browser or saved
+  with the account, no longer counts. The legal pages link to the Korean
+  original, which governs, and from it to the English translation, whatever
+  the browser's language is (`?lang=ko`, `?lang=en`).
+- A sub-session that made no commit of its own is named by the segment of its
+  parent it worked in, not as work that was never committed.
 - The server hides computer names from other readers by default. A hidden
   computer is `computer-<number>-<12 hex>`: the computer's number, given in
   the order the server first saw it and never changed, and a digest keyed with
@@ -335,10 +352,6 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   context) and that without consent each page load is still counted on its
   own while nothing is stored in the browser. The Korean text is formal.
   What is sent and stored is unchanged.
-
-- The web app opens in English for everyone, whatever the browser's language.
-  Korean is still one choice away in the language switcher, which remembers
-  it, and a signed-in person's saved language still applies.
 
 - An uploaded conversation no longer shows the home folder, whose name is
   often the person's own name, or where the repository is kept. A path inside

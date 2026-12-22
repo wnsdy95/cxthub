@@ -12,19 +12,21 @@ import {
   replacePath,
   findRepositoryByRoute,
   resolvedRepositoryTab,
+  type AnchoredSelection,
   type Route,
 } from '../route';
-import { Logo } from './Logo';
-import { LocaleSwitcher } from './LocaleSwitcher';
+import { AppBar } from './AppBar';
 import { Breadcrumb } from './Breadcrumb';
 import { useLocale, useT } from '../i18n';
 import { AnchoredView } from './AnchoredView';
 import { AccessDenied } from './AccessDenied';
 import { AppLink } from './AppLink';
+import { LoadingNote } from './SpaceParts';
 import { useMe, useRepositories } from '../hooks';
 import { HeaderActions } from './HeaderActions';
-import { RepositorySidebar, RepositorySidebarToggle } from './RepositorySidebar';
-import { useUiStore } from '../store';
+import { RepositoryDetails } from './RepositoryDetails';
+import { SessionSearch } from './SessionSearch';
+import { useSideMenu } from './SideMenu';
 
 export function PublicBrowse({
   route,
@@ -35,10 +37,10 @@ export function PublicBrowse({
   onLogin?: (why?: 'unavailable') => void;
 }) {
   const t = useT();
-  const [locale] = useLocale();
+  const locale = useLocale();
   const me = useMe().data;
   const repositories = useRepositories().data ?? [];
-  const detailsOpen = useUiStore((state) => state.repositoryDetailsOpen);
+  const menu = useSideMenu();
   const { username, slug } = route;
   const repositoryQuery = useQuery<PublicRepository>({
     queryKey: ['public-repository', username, slug],
@@ -68,25 +70,13 @@ export function PublicBrowse({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notFound]);
 
-  if (repositoryQuery.isLoading || (notFound && onLogin)) return <div className="loading">…</div>;
+  if (repositoryQuery.isLoading || (notFound && onLogin)) return <main className="ds ds-wrap ds-page-main"><LoadingNote /></main>;
   // Signed in: the same words for a private and a missing repository, in the app's header, with a way on.
   if (notFound) {
     return (
-      <div className="app" lang={locale}>
-        <header className="topbar public-topbar">
-          <div className="topbar-left">
-            <AppLink className="linkish-logo" href="/" aria-label={t('common.home')}>
-              <div className="brand sm">
-                <Logo />
-              </div>
-            </AppLink>
-          </div>
-          <div className="who">
-            <LocaleSwitcher />
-            {me && <HeaderActions user={me} />}
-          </div>
-        </header>
-        <main className="main repository-unavailable">
+      <div className="app ds" lang={locale}>
+        <AppBar home="/">{me && <HeaderActions user={me} />}</AppBar>
+        <main className="ds-wrap ds-page-main">
           <AccessDenied title={t('common.repositoryUnavailable')} message={t('common.repositoryUnavailableHint')} />
         </main>
       </div>
@@ -94,91 +84,37 @@ export function PublicBrowse({
   }
   if (!repositoryMetadata) return null;
 
+  const shell = Boolean(activeRepo) && (tab === 'sessions' || tab === undefined);
+  const href = (selection?: AnchoredSelection) => anchoredPath(repositoryMetadata, selection);
+  const open = repositoryMetadata.visibility === 'public';
+  // A visitor who is not signed in is told what this page is; a reader let in for an emergency, what that means.
+  const about = open ? !me && (
+    <p className="ds-small public-about">{t('anchored.publicAbout')} <AppLink href="/">{t('anchored.publicAboutLink')}</AppLink></p>
+  ) : <div className="ds-note ds-note-warn" role="note"><b>{t('organization.emergencyReadOnly')}</b><p>{t('organization.emergencySessionNotice')}</p></div>;
   return (
-    <div className="app" lang={locale}>
-      <header className="topbar public-topbar">
-        <div className="topbar-left">
-          <button className="linkish-logo" onClick={() => navigate('/')} aria-label={t('common.home')}>
-            <div className="brand sm">
-              <Logo />
-            </div>
-          </button>
-          {repositoryMetadata && (
-            <Breadcrumb
-              key={repositoryMetadata.id}
-              owner={repositoryMetadata.owner_username}
-              name={repositoryMetadata.name}
-              isPrivate={repositoryMetadata.visibility !== 'public'}
-              repositories={me ? repositories : undefined}
-              currentId={repositoryMetadata.id}
-              onSelect={(entry) => navigate(repositoryPath(entry))}
-            />
-          )}
-        </div>
-        <div className="who">
-          <LocaleSwitcher />
-          {repositoryMetadata.visibility === 'public'
-            ? <span className="repository-card-vis public-view-chip">{t('common.publicView')}</span>
-            : <span className="vis-chip emergency">{t('organization.emergencyReadOnly')}</span>}
-          {activeRepo && <RepositorySidebarToggle />}
-          {me && <HeaderActions user={me} />}
-          {onLogin && (
-            <button
-              className="ghost"
-              onClick={() => {
-                navigate('/');
-                onLogin();
-              }}
-            >
-              {t('common.signIn')}
-            </button>
-          )}
-        </div>
-      </header>
-
-      <div className={`cols public-cols repository-cols${activeRepo && detailsOpen ? ' has-details' : ''}`}>
-        <main className="main">
-          <div className="repository-head">
-            <h2>
-              {repositoryMetadata.name}
-              {repositoryMetadata.visibility === 'public'
-                ? <span className="repository-card-vis">{t('common.public')}</span>
-                : <span className="vis-chip emergency">{t('common.private')}</span>}
-            </h2>
-            <p className="repository-meta">
-              <code>
-                {repositoryMetadata.owner_username}/{repositoryMetadata.slug}
-              </code>
-            </p>
-            {repositoryMetadata.visibility !== 'public' && <p className="warn-red">{t('organization.emergencySessionNotice')}</p>}
-            {/* A visitor who is not signed in is told what this page is. */}
-            {!me && repositoryMetadata.visibility === 'public' && (
-              <p className="hint public-about">
-                {t('anchored.publicAbout')} <AppLink href="/">{t('anchored.publicAboutLink')}</AppLink>
-              </p>
-            )}
-          </div>
-
-          <nav className="tabs" aria-label={t('dashboard.tabsAria')}>
-            <button className={`tab${tab === 'sessions' ? ' on' : ''}`} aria-current={tab === 'sessions' ? 'page' : undefined} onClick={() => navigate(anchoredPath(repositoryMetadata))}>
-              {t('dashboard.sessions')}
-            </button>
-          </nav>
-
-          <section className="panel">
-            {tab === 'settings' ? (
-              <AccessDenied message={onLogin ? `${t('dashboard.repositoryAccessDenied')} ${t('dashboard.signInAsOwner')}` : t('dashboard.repositoryAccessDenied')}
-                onSignIn={onLogin ? () => onLogin() : undefined} />
-            ) : activeRepo && (tab === 'sessions' || tab === undefined) ? (
-              // Whoever may view the repository reads its sessions as far as they are pushed.
-              <AnchoredView key={activeRepo.id} repo={activeRepo} member={false} selection={route.anchored} href={(selection) => anchoredPath(repositoryMetadata, selection)} />
-            ) : (
-              <div className="empty-box">{t('common.noPushedSessions')}</div>
-            )}
-          </section>
+    <div className={`app ds${shell ? ' app-shell' : ''}`} lang={locale}>
+      <AppBar home="/" menu={shell ? menu : undefined} tabsLabel={t('dashboard.tabsAria')}
+        tabs={[{ href: anchoredPath(repositoryMetadata), label: t('dashboard.sessions'), current: tab === 'sessions' || tab === undefined }]}
+        crumb={<Breadcrumb key={repositoryMetadata.id} owner={repositoryMetadata.owner_username} name={repositoryMetadata.name} isPrivate={!open} badge={open && me ? t('common.publicView') : undefined}
+          repositories={me ? repositories : undefined} currentId={repositoryMetadata.id} onSelect={(entry) => navigate(repositoryPath(entry))} />}
+        search={shell && <SessionSearch selection={route.anchored} href={href} />}>
+        {me && <HeaderActions user={me} />}
+        {onLogin && <button type="button" className="app-bar-btn" onClick={() => { navigate('/'); onLogin(); }}>{t('common.signIn')}</button>}
+      </AppBar>
+      {shell && activeRepo ? (
+        // Whoever may view the repository reads its sessions as far as they are pushed.
+        <AnchoredView key={activeRepo.id} repo={activeRepo} title={repositoryMetadata.name} member={false} selection={route.anchored} href={href} strip={about}
+          details={<RepositoryDetails repo={activeRepo} repositoryMetadata={repositoryMetadata} role={null} />} />
+      ) : (
+        <main className="ds-wrap ds-page-main ds-stack ds-wide">
+          <h1>{repositoryMetadata.name}</h1>
+          {about}
+          {tab === 'settings' ? (
+            <AccessDenied message={onLogin ? `${t('dashboard.repositoryAccessDenied')} ${t('dashboard.signInAsOwner')}` : t('dashboard.repositoryAccessDenied')}
+              onSignIn={onLogin ? () => onLogin() : undefined} />
+          ) : <p className="ds-empty">{t('common.noPushedSessions')}</p>}
         </main>
-        {activeRepo && <RepositorySidebar key={activeRepo.id} repo={activeRepo} repositoryMetadata={repositoryMetadata} role={null} />}
-      </div>
+      )}
     </div>
   );
 }

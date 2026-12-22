@@ -1,4 +1,4 @@
-# CXTHub component spec, v2
+# CXTHub component spec, v2.2
 
 This is the contract for every component the reference screens use. cxthub
 copies this file and `tokens/tokens.css` at a pinned commit of this
@@ -230,6 +230,33 @@ something arrives, `--easing-in-out` when it moves within the page. Under
 `transitionend`. On the landing page only, a figure may draw itself once as it
 comes into view: `--duration-reveal`, its parts `--duration-stagger` apart.
 
+### Drawings on the public pages
+
+A drawing shows what the product does, with the product's own things: a commit, the
+parts of the sessions behind it, the graph. It never shows the app's navigation
+(Repositories, Settings, Sign out), which tells a newcomer nothing.
+
+Reference: `landing.html` (`.fig-*`), the drawing over "$ git push". A pushed commit
+in the look of a chosen commit row (`--color-ink` ground, `--color-paper` title,
+`--color-on-ink-soft` sha and branch), and a line from its dot to two cards with a
+hairline ink edge. Each card is a part of a session: the agent's mark and name, who
+asked, the question in `--color-ink`, the answer in `--color-ink-soft`. The words are
+plain enough to follow without knowing the product, and all names are invented.
+
+- Inline SVG with `role="img"` and one `aria-label` that tells the same story. The
+  drawing holds nothing to press.
+- Its type is the app's: `--font-size-14` for what was said, `--font-size-12` for the
+  rest. The drawing shrinks with its column, so at 1199px and below the same words are
+  set in `--font-size-16` and `--font-size-14`, and the column is never narrower than
+  half the page: the text goes across, the two drawings stand side by side under it. At
+  800px and below everything is one column.
+- There are no screenshots of the app. They show one theme and one language and go out
+  of date with every release; the drawing and the sample list follow both.
+
+The *sample commit list* on the landing page (`.cxg-row`) shows the graph with invented
+commits. Its rows lead nowhere, so they are plain text: no link, no focus stop, no
+pointer, nothing on hover. The one link is the line under the list.
+
 ### Icons and the logo
 
 Icons are inline SVG in `currentColor`, `aria-hidden="true"`, next to a word
@@ -254,7 +281,13 @@ Reference: `landing.html`, `pricing.html` (`.slab`, `.nav-*`, `.band-footer`).
 the slab: the wordmark, four navigation links, Sign in, Sign up (a filled on-slab
 button) and the theme toggle, on one row over a hairline `--color-on-slab` rule. The headline follows on the slab.
 The footer is three columns over a hairline ink rule: the wordmark and copyright
-line, then two link lists.
+line, then two link lists. The language (section 50) is a small select under the last
+list, `--space-4` below it.
+
+The landing page asks for the sign-up twice: in the slab and with the button of step 1.
+There is no closing band that asks again. Its prices are the plain prices; the launch
+offer is on the pricing page and in the checkout, so the first page waits for no answer
+from the server.
 
 **States.**
 
@@ -269,7 +302,8 @@ line, then two link lists.
 **Tokens.** `--color-slab`, `--color-on-slab`, `--color-on-slab-soft`,
 `--color-focus-on-slab`, `--color-paper`, `--color-ink`, `--font-size-14`,
 `--line-height-14-tight`, `--letter-spacing-text`, `--duration-base`,
-`--easing-out`, `--border-width-hairline`.
+`--easing-out`, `--border-width-hairline`, `--space-4`, `--button-height`,
+`--button-height-touch`.
 
 **Keyboard and screen reader.** `<header>` holds a `<nav>` with an
 `aria-label`; links in reading order. The footer is a `<footer>` with its own
@@ -277,7 +311,8 @@ line, then two link lists.
 
 **Breakpoints.** At 1199px and below the navigation links take a full row
 under the wordmark and actions. At 800px and below the links sit in two
-columns at `--font-size-12`, and the footer's columns stack.
+columns at `--font-size-12`, the footer's columns stack, and every button in the page is
+`--button-height-touch` tall (section 6).
 
 ---
 
@@ -298,6 +333,12 @@ Reference: `app.html`, `billing.html` (`.top-bar`, `.repo-tabs`).
 6. create menu: a + icon button (section 9);
 7. account menu: a `--size-mark` `--color-on-slab` square and the person's name.
 
+*Nobody signed in* (a public repository, a public profile): two things take the place
+of 6 and 7, in this order after the theme toggle: the language switcher (section 50),
+then Sign in, a link in the menu button's look, `--button-padding-x` at its sides. Sign
+in is last, where the account menu is for everyone else. The badge says "Public".
+Reference: `app.html`, "Not signed in" under Show this page.
+
 Under it, on the same slab over a `--color-slab-rule` line, the repository
 tabs (section 11).
 
@@ -308,19 +349,38 @@ while the menu is open (`aria-expanded="true"`). Focus as on the slab.
 
 **Tokens.** `--color-slab`, `--color-on-slab`, `--color-on-slab-soft`,
 `--color-on-slab-muted`, `--color-slab-rule`, `--color-focus-on-slab`,
-`--color-mark`, `--layout-top-bar-height`, `--layout-max-width`,
-`--font-size-13`, `--line-height-13`, `--font-size-11`, `--font-mono`.
+`--color-mark`, `--layout-top-bar-height`, `--layout-max-width`, `--size-control`,
+`--button-padding-x`, `--font-size-13`, `--line-height-13`, `--font-size-11`, `--font-mono`.
 
 **Keyboard and screen reader.** `<header>` with the menu button first.
 The menu button has `aria-expanded` and `aria-controls` pointing at the side
 menu. The search field sits in `role="search"`. The account menu's summary
-reads the name, then visually hidden ", Profile menu".
+reads the name, then visually hidden ", Profile menu". Tab goes through the bar in
+the order it is drawn: theme, language, Sign in.
 
-**Breakpoints.** At 1199px and below the menu button opens a drawer (section
-4). At 960px and below the words Browse, CXTHub and the owner are visually
-hidden (still read), the account menu shrinks to its square in a `--button-height` box,
-the theme toggle moves to the right end of the search row, and the search
-field takes its own row under the bar.
+**Breakpoints.** When the bar is short of room, the search field gives way first, down
+to `--layout-width-1`; only then are the owner and the repository name cut with an
+ellipsis. At 1199px and below the menu button opens a drawer (section 4), and the
+language switcher shrinks to a globe. At 960px and below the words Browse, CXTHub and
+the owner are visually hidden (still read) and the account menu shrinks to its square in
+a `--button-height` box. The word CXTHub is hidden on every page of the app, with or
+without a name in the bar, so the bar is the same everywhere; public pages and entry
+cards keep it. At 600px and below the visibility badge is visually hidden (still read),
+so the name fits.
+
+*Where the theme toggle stands* at 960px and below follows one rule: a name in the bar
+decides. Reference: `repository.html`, "The bar on a phone".
+
+| The bar holds | First row | Second row |
+|---|---|---|
+| a name and a search field (Sessions) | menu button, logo, name, the two menus (or the globe and Sign in) | the search field, then the theme at its right end |
+| a name, no search field (repository settings) | logo, name, the two menus | the theme alone, at the right |
+| no name | logo, the theme, the two menus | none |
+| a public page or an entry card | logo and the word CXTHub, the theme | none |
+
+In the second case the theme goes to its own row at 600px and below only; above that
+the first row has room for it. Which pages have a name in the bar is cxthub's choice;
+the rule then follows.
 
 ---
 
@@ -403,7 +463,8 @@ ordered list; the current part has `aria-current="page"`. The slash is
 `aria-hidden`.
 
 **Breakpoints.** At 960px and below the owner and slash are visually hidden;
-the repository name stays.
+the repository name stays. At 600px and below the visibility badge is visually
+hidden too.
 
 ---
 
@@ -429,9 +490,11 @@ button per view or region.
 |---|---|---|---|
 | small, in a row or a note | `--button-height-small` | `--button-padding-x-small` | `--font-size-12` |
 | default | `--button-height` | `--button-padding-x` | `--font-size-13` |
-| large, page states, public pages, entry cards | `--button-height-large` | `--button-padding-x-large` | `--font-size-14` |
+| large: page states, public pages, entry cards, sheets, the consent band | `--button-height-large`; at 800px and below `--button-height-touch` | `--button-padding-x-large` | `--font-size-14` |
 
-All keep `--layout-target-min`.
+All keep `--layout-target-min`. At 800px and below every button of a public page is
+`--button-height-touch` tall, whatever its kind, Sign up in the slab too. The theme
+toggle, a select and links keep their size.
 
 **A destructive action** (Cancel subscription) is a line or secondary button
 whose words name what is lost; it is not red. Its sheet says what stays
@@ -461,7 +524,9 @@ drawn as a button is a `<label>` around a visually hidden input; the focus
 ring goes on the label.
 
 **Breakpoints.** At 600px and below a page's primary action may take the full
-width. Sizes do not change.
+width. At 800px and below a large button grows to `--button-height-touch`, because a
+finger presses it; the small and the default size stay as they are, so rows in the app
+keep their height.
 
 ---
 
@@ -647,13 +712,18 @@ one ink, bold, with a bar along its bottom. The row wraps; it does not scroll.
 
 ## 12. Segmented control
 
-Reference: `app.html` (`.seg-group`: Conversation only, Prompts only,
-Everything), `pricing.html` and `billing.html` (`.seg`: monthly or yearly
+Reference: `app.html` (`.seg-group`) and `session.html` (`.seg`): Conversation only,
+Prompts only, Everything; `pricing.html` and `billing.html` (`.seg`: monthly or yearly
 prices, the page-state switch).
 
 **Anatomy.** A fieldset with a hairline ink edge holding two to five radios
 drawn as joined buttons with hairline ink rules between them. A legend names the choice
-(visually hidden when a heading beside it already does).
+(visually hidden when a heading beside it already does). In the app each button is at
+least `--size-control-small` tall.
+
+Use it, not a select, when there are two to five short choices that fit in one row at
+375px: every choice is in view and one press away. A select is for longer lists, for
+values in a form, and for the language (section 50).
 
 **States.** Default paper ground, ink text. Chosen: ink fill, paper text,
 bold. Hover: underline. Focus: ring outside, `--focus-offset`. The control
@@ -661,7 +731,7 @@ changes what the region shows at once; it never submits.
 
 **Tokens.** `--color-ink`, `--color-paper`, `--color-focus`,
 `--border-width-hairline`, `--font-size-12`, `--line-height-12`,
-`--letter-spacing-ui`.
+`--letter-spacing-ui`, `--size-control-small`, `--space-1`, `--space-2`, `--space-3`.
 
 **Keyboard and screen reader.** A radio group (as section 10).
 
@@ -888,7 +958,8 @@ mono label and a value:
 - SESSION: the session id (a link), when it started, record and command
   counts, sub-sessions;
 - WHY IT ENDS HERE: "linked by the printed commit number";
-- SUB-SESSIONS SPAWNED IN THIS SEGMENT: links, each with its record count;
+- SUB-SESSIONS SPAWNED IN THIS SEGMENT: links, each named as in section 55, with its
+  record count;
 - SUMMARY AT THIS COMMIT: a disclosure (section 20);
 - for a copied segment: "copy of 5b0e1d7a93" in the meta.
 
@@ -919,8 +990,14 @@ Reference: `app.html` (`.conv`, `.turn`, `.work-disclosure`,
 `.subagent-card`, `.commit-cut`, `.masked-secret`); the whole session page is
 `session.html`.
 
-**Anatomy.** Under a sticky toolbar (the label SESSION and the segmented
-control Conversation only, Prompts only, Everything):
+**What the conversation shows** is one setting with one control, wherever a
+conversation is read: the segmented control (section 12) with Conversation only, Prompts
+only and Everything, in that order, at the right end of the conversation's head. On a
+commit the head is the sticky toolbar with the label SESSION; on the whole session's
+page it is the heading Conversation over a hairline ink rule. Both start on
+Conversation only. Opening the whole session from a commit keeps the choice.
+
+**Anatomy.** Under that toolbar:
 
 - **Segment edge**: a dashed box at the top, "Segment 2 &middot; Show from
   the beginning", sha on the right.
@@ -958,15 +1035,16 @@ control Conversation only, Prompts only, Everything):
 - The masked value is read as its words.
 - The commit cut is a note, so it is announced as a boundary.
 
-**Breakpoints.** The toolbar wraps: when the pane is narrow, the segmented
-control drops under its label.
+**Breakpoints.** The head wraps in both places: when it is narrow, the segmented
+control drops under its label or heading, at the left. At 375px its three choices fit
+in one row.
 
 ---
 
 ## 20. Disclosure
 
 Reference: `app.html` (SUMMARY AT THIS COMMIT, Fork's command),
-`billing.html` (`details.checkout`).
+`billing.html` (`details.who`: Who counts as having write access?).
 
 **Anatomy.** A `<summary>` (a mono uppercase label after a small
 right-pointing triangle that points down when open, or a secondary button),
@@ -1139,14 +1217,14 @@ Reference: `pricing.html` (`.plans`, `.plan`, `.cmp`).
 - Hover and focus on a line button invert it.
 - Signed in: the words change, not the look: "Go to my repositories" on Free,
   "Choose Pro" on a paid plan.
-- The plan the person or the space is on: a mark badge "Current plan" by the
-  name, and the action becomes a quiet link to Billing.
-- Not on sale: the button is disabled and reads "Unavailable for now"; the card
+- No card says which plan someone is on. The page is public and one person can belong to
+  several spaces with different plans; Billing says which plan applies to which.
+- Not on sale: the button is disabled and reads "Not available yet"; the card
   stays.
 - Prices still loading: the built-in list shows at once; nothing jumps.
 
 **Tokens.** `--color-ink`, `--color-paper`, `--color-ink-muted`,
-`--color-mark`, `--color-on-mark`, `--font-size-24`, `--line-height-24`,
+`--font-size-24`, `--line-height-24`, `--button-height-touch`,
 `--letter-spacing-title`, `--font-size-14`, `--line-height-14`,
 `--font-mono`, `--font-size-11`, `--letter-spacing-label`,
 `--border-width-hairline`.
@@ -1168,19 +1246,28 @@ keeps its width and scrolls.
 ## 26. Billing: summary, seat stepper, storage meter
 
 Reference: `billing.html` (`.sumline`, `.total`, `.stepper`, `.meter`,
-`.repo-list`).
+`.repo-list`, "Seats: other states", "Subscription: other states").
 
 **Anatomy.**
 
-- **Summary rows**: a label and a mono amount, ending in the amount due at
-  the display size.
-- **Seat stepper**: a hairline ink box `--stepper-height` tall: − and + as
-  squares of that size, the count between them (`--size-media` wide, mono
-  `--font-size-18`, between hairline ink rules).
-  - Built from radios so it works without script.
-  - The change and its price show under it in an `aria-live="polite"`
-    region, with its actions: Change seats at PayPal (primary) and Keep 6
-    seats (quiet).
+- **First block**: the next payment. A mono label, the amount at the display size, the
+  date, then what it is for ("acme-labs: Pro", "6 seats &middot; Monthly"), how it is
+  paid and where the receipts are.
+- **Each space** on its own: its name and plan as a heading, the *status row*, the next
+  payment with its sum ("6 seats × $8/mo = $48/mo"), Seats, Storage, its repositories,
+  and at the end Cancel subscription.
+- **Status row**: one badge for how the subscription stands, then plain words for the
+  interval and the offer ("Monthly", "Launch offer").
+- **Seat stepper**: a component of its own, used here and in the checkout (section 27).
+  A hairline ink box `--stepper-height` tall: a minus button, a number field, a plus
+  button. The buttons are squares of that height; the field is `--size-media` wide,
+  mono, `--font-size-18`, between hairline ink rules. A number can be typed, because up
+  to 1,000 seats can be bought.
+  - Above it the count of people with write access and the fold "Who counts as having
+    write access?" (section 20).
+  - The change and its price show under it in an `aria-live="polite"` region, with its
+    actions: Change seats at PayPal (primary) and Keep 6 seats (quiet). They are there
+    only while the count differs from what is paid for.
 - **Storage meter**: a bar `--meter-height` tall in a hairline ink box.
   - The used part is ink; parts of the total are told apart by
     `--color-ink-soft` and `--color-ink-muted` fills, with a key in words.
@@ -1188,11 +1275,31 @@ Reference: `billing.html` (`.sumline`, `.total`, `.stepper`, `.meter`,
 - **Repository list**: name (mono), plan, hint, and a meter for each private
   repository.
 
-**States.**
+**States of the stepper.**
 
-- Stepper: the − at the lowest allowed count is disabled (`--color-ink-muted`,
-  no hover). Hover on − or + inverts it. Focus: ring around the whole stepper
-  at `--focus-offset`.
+| State | Look and behavior |
+|---|---|
+| usual | hover or focus on minus or plus inverts that button; the ring goes round the whole stepper at `--focus-offset` |
+| at the least | minus keeps its place and its focus, with `aria-disabled="true"`: `--color-ink-muted`, no hover, a press does nothing |
+| at the most | the same for plus |
+| not a number, or less than the least, while typing | the field keeps what was typed; the amounts are those of the least, which the count becomes when the field is left, so nothing jumps |
+| more than can be bought | the typed count stays; a warn note under it says "This many seats cannot be bought here." with a link to contact; the action is not offered, and in the checkout it is disabled |
+
+**States of a subscription.** The badge says how it stands. A note (section 21) says what
+happened and what to do about it. Neither takes the place of the other.
+
+| State | Badge | What else shows |
+|---|---|---|
+| in order | Active, ok | the next payment |
+| with the launch offer | Active, ok | "Launch offer" in plain words in the status row |
+| suspended after a failed payment | Suspended after a failed payment, bad | the heading names Free, which now applies; a bad note says whose problem it is, that nothing is deleted, and what to do; no next payment |
+| the person who pays is no longer an owner | Active, ok | a warn note: another owner should take it over, and how |
+| ended because an enterprise's plan took over, with a refund | none | an info note with the date and the amount refunded |
+| several subscriptions | each its own | the first block shows the payment due first, never a sum, and says how many more there are |
+| no amount from the server | as it stands | the date takes the amount's place, at `--font-size-24`, with the seats; the sum is left out, never shown as zero or a dash |
+
+**Other states.**
+
 - Meter: at the limit, a status note says what stops ("take no new uploads")
   and what stays ("Nothing stored is deleted").
 - Short of seats, payment refused, loading, not available, no access: notes
@@ -1200,14 +1307,18 @@ Reference: `billing.html` (`.sumline`, `.total`, `.stepper`, `.meter`,
 
 **Tokens.** `--color-ink`, `--color-paper`, `--color-ink-soft`,
 `--color-ink-muted`, `--color-focus`, `--status-*`, `--font-mono`,
-`--font-size-14`, `--font-size-18`, `--line-height-18`, `--font-size-72`,
-`--line-height-72`, `--letter-spacing-display`, `--font-size-43`,
-`--line-height-43`, `--layout-row-min-height`, `--border-width-hairline`.
+`--font-size-14`, `--font-size-18`, `--line-height-18`, `--font-size-24`,
+`--line-height-24`, `--font-size-72`, `--line-height-72`,
+`--letter-spacing-display`, `--font-size-43`, `--line-height-43`,
+`--stepper-height`, `--size-media`, `--meter-height`, `--focus-offset`,
+`--border-width-hairline`.
 
 **Keyboard and screen reader.**
 
-- The stepper is a radio group with the legend "Seats for acme-labs"; arrows
-  change the count; each radio is named "6 seats".
+- The stepper is a `role="group"` named "Seats for acme-labs". The buttons are "One seat
+  fewer" and "One seat more"; the field is `type="number"` with `min` and `max` and the
+  group's name, so the arrow keys change it. Tab goes minus, field, plus. The hint with
+  the least count is its `aria-describedby`.
 - The meter is `role="meter"` with `aria-valuemin`, `aria-valuemax`,
   `aria-valuenow` and `aria-valuetext` ("21.4 GiB of 60 GiB").
 
@@ -1219,36 +1330,59 @@ stacks its heading over its body, and the amount due uses `--font-size-43`.
 
 ## 27. Sheet
 
-Reference: `billing.html` (`dialog.slip`: Cancel the subscription?).
+Reference: `billing.html` (`dialog.slip`: Cancel the subscription?, Subscribe to Pro).
 
 **Anatomy.** A centred box at most `--sheet-width` wide (`--space-7` less than
 the viewport), with a hairline ink edge, `--sheet-padding` inside and
-`--color-paper` ground, over a
-`--color-scrim` backdrop at `--z-sheet`. It holds:
+`--color-paper` ground, over a `--color-scrim` backdrop at `--z-sheet`: a title at
+`--font-size-24`, the body, and two large buttons (section 6) of the same size in one
+row. There are two kinds.
 
-- a title at `--font-size-24`, asked as a question;
-- what happens, as a `<dl>`: until when, after that, always;
-- two buttons. The action keeps its words and is a line button ("Cancel
-  subscription"); the way out is the primary button and says what stays
-  ("Keep Pro").
+| | Ends or removes something | Buys or does something |
+|---|---|---|
+| title | a question ("Cancel the subscription?") | the action ("Subscribe to Pro") |
+| body | what happens, as a `<dl>`: until when, after that, always | what is chosen, then what it costs |
+| first button | the action, a line button ("Cancel subscription") | the action, primary ("Pay with PayPal") |
+| second button | the way out, primary; it says what stays ("Keep Pro") | the way out, secondary ("Cancel") |
+| focus on opening | the way out | the first field; never the button that pays |
+
+**A purchase is always a sheet**, not a fold in the page: it has its own beginning and
+end, and nothing behind it can change meanwhile. The checkout, in this order:
+
+1. what could stop the payment, as an info note (PayPal's limit in some countries);
+2. for which space;
+3. Monthly or Annual, a segmented control;
+4. Seats: the stepper (section 26), the least count, and the fold "Who counts as having
+   write access?";
+5. the storage that comes with it;
+6. what is charged, as a `<dl>`: "Charged today" at `--font-size-24` under a strong
+   ink line, then what comes later with its sum. The launch offer is an ok badge beside
+   the amount it explains;
+7. what going on accepts, with the two documents;
+8. Pay with PayPal, Cancel.
 
 **States.** Opens over `--duration-slow` with `--easing-out` (at once under
-reduced motion). Scrolls inside itself when taller than the viewport.
+reduced motion). Scrolls inside itself when taller than the viewport. In the checkout the
+amounts change with the interval and the seats, in an `aria-live="polite"` region; while
+the payment page opens, the first button is loading (section 6); a refusal is a note above
+the buttons and what was chosen stays.
 
 **Tokens.** `--color-paper`, `--color-ink`, `--color-scrim`, `--z-sheet`,
-`--font-size-24`, `--line-height-24`, `--letter-spacing-title`,
-`--duration-slow`, `--easing-out`, `--border-width-hairline`.
+`--sheet-width`, `--sheet-padding`, `--font-size-24`, `--line-height-24`,
+`--letter-spacing-title`, `--button-height-large`, `--button-height-touch`,
+`--duration-slow`, `--easing-out`, `--border-width-hairline`, `--border-width-strong`.
 
 **Keyboard and screen reader.**
 
 - A modal `<dialog>` (or `popover`) labelled by its title.
-- Focus moves into it on open, to the way out (`autofocus`). Tab stays
-  inside.
-- Escape closes it, and focus returns to the button that opened it.
+- Focus moves into it on open, as in the table (`autofocus`). Tab stays inside.
+- Escape closes it, and focus returns to the button that opened it. Nothing is bought or
+  ended by closing.
 - Use it in place of the browser's `confirm()`.
 
 **Breakpoints.** It is never wider than the viewport less `--space-4` a side.
-At 800px and below its padding is `--space-6` by `--space-4`.
+At 800px and below its padding is `--space-6` by `--space-4` and its buttons are
+`--button-height-touch` tall.
 
 ---
 
@@ -1366,7 +1500,7 @@ section 57.
 
 ## 30. Activity heatmap
 
-Reference: `profile.html` (`.hm`).
+Reference: `profile.html` (`.hm`, `.hm-box`).
 
 **Anatomy.** A figure of how many tokens a person's agents wrote each day.
 
@@ -1376,7 +1510,8 @@ Reference: `profile.html` (`.hm`).
   streak, Current streak.
 - **Calendar**: one column a week, one row a weekday. Month names above, Mon,
   Wed and Fri at the left. A cell is `--heatmap-cell-size` square,
-  `--heatmap-cell-gap` apart.
+  `--heatmap-cell-gap` apart. The weekday names keep their place on `--color-paper`
+  while the weeks scroll behind them; the month names move with the weeks.
 - **Weekdays**: one row a weekday, one cell a month; the row's head gives its
   total ("Mon &middot; 5.1M").
 - **Months**: one small calendar for each month, side by side, wrapping.
@@ -1402,7 +1537,7 @@ the tip. Never use the heat levels for anything but an amount.
 **Tokens.** `--heat-0` to `--heat-4`, `--heatmap-cell-size`,
 `--heatmap-cell-gap`, `--color-ink`, `--color-paper`, `--color-on-ink-soft`,
 `--color-ink-soft`, `--color-hairline`, `--color-focus`, `--font-mono`,
-`--font-size-11`, `--font-size-12`, `--z-menu` for the tip.
+`--font-size-11`, `--font-size-12`, `--space-6`, `--z-menu` for the tip.
 
 **Keyboard and screen reader.** `role="grid"` named by the title. The whole
 grid is one tab stop: Left and Right move a week, Up and Down a day, Home and
@@ -1411,7 +1546,9 @@ all: "412K output tokens on Thursday, December 17, 2026". The key is
 `aria-hidden`.
 
 **Breakpoints.** The calendar scrolls sideways inside its own box when it does
-not fit, and starts at its newest end. At 800px and below the four figures sit
+not fit, and starts at its newest end. An edge that hides more weeks fades out over
+`--space-6` (a mask on the box, so it fits any ground); an edge with nothing behind it
+does not. A focused day is scrolled clear of the fade. At 800px and below the four figures sit
 two by two. Cells never shrink.
 
 ---
@@ -1507,7 +1644,10 @@ then what else one can do.
   under the form, after the word "or". A server that has only one shows one.
 - When the person was sent here, a line says why ("acme-labs/checkout-service is
   private or does not exist. Sign in if you were given access.").
-- The language switcher (section 50) stands at the top right, beside the logo.
+- The language switcher (section 50) stands at the top right of every entry card, beside
+  the logo, also when the person is signed in.
+- "Back" is a quiet button (section 6), the last thing in the sign-in card. It is there
+  only when there is a page to go back to.
 
 **States.** Default; a field with an error (section 8); the form refused
 (a line in `--status-bad-text` above the button, `role="alert"`, the typed values
@@ -1518,7 +1658,7 @@ many attempts, cancelled).
 
 **Tokens.** `--entry-card-width`, `--card-padding-large`, `--color-panel`,
 `--color-paper`, `--color-ink`, `--color-ink-soft`, `--color-hairline`,
-`--field-height`, `--button-height-large`, `--font-size-18`,
+`--field-height`, `--button-height-large`, `--button-height-touch`, `--font-size-18`,
 `--line-height-18`, `--status-bad-text`, `--status-bad-bg`,
 `--status-bad-edge`.
 
@@ -1527,8 +1667,9 @@ fields are a `<form>`, so Enter sends it. `autocomplete` is set
 ("username", "current-password", "new-password"). On a refusal focus stays where
 it was, and the note is announced.
 
-**Breakpoints.** At 600px and below the card takes the page's width with
-`--space-5` by `--space-4` inside.
+**Breakpoints.** At 800px and below its large buttons are `--button-height-touch` tall.
+At 600px and below the card takes the page's width with `--space-5` by `--space-4`
+inside.
 
 ---
 
@@ -1586,26 +1727,49 @@ the app that asks, and the note says it is not verified.
 Reference: `entry.html` (Analytics choice) (`.consent`).
 
 **Anatomy.** A band across the page, the last thing in it: a strong ink line on top,
-a heading, what is collected in plain words, and two buttons of the *same* weight,
-Decline and Accept. Neither is primary. It sticks to the bottom of the window
+a heading, what is collected in plain words, and two large buttons (section 6) in one
+row. **Accept** is the primary button and comes first. **Decline** is the secondary
+button right after it. Both are as wide as the wider of the two, `--space-3` apart, and
+each answers in one press. Decline is never hidden, never a plain link and never
+smaller. The band sticks to the bottom of the window
 (`position: sticky`) but keeps its own room in the page, so the end of the page is
 never behind it, and the page's `scroll-padding-bottom` is its height, so a focused
 control is never hidden under it.
 
+**Height.** The text is set by law and may be long. The band is at most half the window
+high (`max-height: 50dvh`). The heading and the buttons always stay in sight; the text
+takes the room that is left, never less than three lines, and scrolls when it needs
+more. When half the window cannot hold the heading, three lines and the buttons (a very
+low window, or a high zoom), the band does not stick: it stands at the end of the page
+at its full height, and nothing in it scrolls.
+
+**With a toast.** Both can be there at once. The toast then stands `--space-6` above the
+top of the band, never over it (section 54).
+
 **States.** First visit; opened again from the footer's "Analytics choice" (says
-what is chosen now, and adds Close); the browser asks not to be tracked (says that
-nothing is stored and nothing is sent; only Close). Nothing is stored until one is
-chosen.
+what is chosen now, and adds Close, a secondary button after the two, the same size);
+the browser asks not to be tracked (says that nothing is stored and nothing is sent;
+only Close, a secondary button). Nothing is stored until one is chosen.
 
 **Tokens.** `--color-paper`, `--color-ink`, `--color-ink-soft`,
-`--border-width-strong`, `--layout-width-5`, `--space-5`, `--space-6`,
+`--border-width-strong`, `--border-width-hairline`, `--layout-width-5`,
+`--button-height-large`, `--button-height-touch`, `--button-padding-x-large`,
+`--font-size-13`, `--line-height-13`, `--space-3`, `--space-5`, `--space-6`,
 `--z-sticky`. Menus, the drawer, sheets and toasts are above it.
 
 **Keyboard and screen reader.** A `<section>` labelled by its heading, last in
-the page; it does not trap focus or block the page. Opened from the footer, its
+the page; it does not trap focus or block the page. Tab reaches Accept, then Decline.
+While the text scrolls, and only then, it is a stop before them (`tabindex="0"`,
+`role="group"`, named by the heading), so the arrow keys can move it; its focus ring is
+inside. The reference has no script, so there it is always a stop.
+On a first visit nothing in it takes focus by itself, so a stray Enter accepts
+nothing. Opened from the footer, its
 heading takes focus, and closing gives it back to the link.
 
-**Breakpoints.** At 800px and below the buttons go under the text.
+**Breakpoints.** At 800px and below the row of buttons goes under the text, at the
+left, in the same order: Accept, then Decline to its right, then Close if it is there.
+They never stack, at 375px either. A hairline ink rule between the text and the buttons
+shows where the text is cut.
 
 ---
 
@@ -1736,7 +1900,7 @@ submit button, so Enter in a field saves. Focus stays on Save while it runs.
 
 ## 41. Data tables
 
-Reference: `repository.html` (Role capabilities, Storage), `organization.html`
+Reference: `repository.html` (Members: Role capabilities), `organization.html`
 (Provisioned identities) (`.tbl-box`, `.tbl`).
 
 **Use one when** people compare values down a column. People, tokens, invitations
@@ -1746,16 +1910,16 @@ not tables.
 **Anatomy.** Hairline ink rules above and below; column heads as mono section
 labels over a hairline ink rule; hairline `--color-hairline` rules between rows;
 no vertical rules, no stripes. Row heads are bold. Numbers are mono and
-right-aligned; signs are written (+14.2 MiB, −0.4 MiB). A state is a badge in its
+right-aligned, and a change has its sign written out. A state is a badge in its
 cell, and what the person should do about it stands under the badge.
 
 - Provisioned identities: user name, state, linked account, updated.
 - Role capabilities: one row a capability, one column a role; a check or a minus,
-  each with hidden words ("maintainer: Upload sessions allowed").
-- Storage changes: time, reason, signed bytes.
+  each with hidden words ("maintainer: Upload sessions allowed"). It stands on Members,
+  where everyone who has a role can read it, not in the settings, which only owners open.
 
-**States.** Loading and failed as in section 28 ("Loading storage&hellip;", then the
-bars; the error note with "Try again"); nothing to show (no table at all: the text
+**States.** Loading and failed as in section 28 (a line that says what is loading, then
+the bars; the error note with "Try again"); nothing to show (no table at all: the text
 above it stays); more than is shown ("Showing the first 3 of 41." under it). No sorting and no row selection: the server gives the order,
 and the text above says which.
 
@@ -1812,8 +1976,8 @@ outline stays whole. A code block or table that scrolls can take focus.
 Reference: `session.html` (`.work`, `.call`, `.diff`, `.divide`, `.box`,
 `.fold-btn`); the frame is section 19.
 
-**Anatomy.** *What the conversation shows* is a small select at its head: Conversation only,
-Prompts only, Everything. In the two short modes, what is left out is one *fold
+**Anatomy.** *What the conversation shows* is the segmented control of section 19, at
+the right end of the heading Conversation. In the two short modes, what is left out is one *fold
 button* in its place: a chevron and "Show the work before this answer (4 steps)"
 or "Show this turn (9 events)", in mono.
 
@@ -1942,8 +2106,9 @@ wraps, it is never cut.
 
 ## 46. Notification history
 
-Reference: `account.html` (Notification delivery). It stands under the webhook in
-a repository's settings.
+Reference: `repository.html` (Settings: Notification delivery), `account.html`
+(Notification delivery: every state). It is a section of its own in a repository's
+settings (section 52).
 
 **Anatomy.** Newest first, one row a delivery: a status badge and what happened;
 then when, the number of attempts and the HTTP code; then the reason and the next
@@ -2029,6 +2194,11 @@ address in mono, a badge (Organization, Enterprise) and your role; at its right
 the tabs on paper (section 11) and the tab's content. The account area is the
 same with a list of pages in the side column.
 
+*A person's profile* has no tabs. In this order: what waits for your answer (repository
+transfer requests, then the invitation inbox, section 49), Repositories, Token activity
+(section 30). The first two are there only on your own profile and only while there is
+something in them. Other people see the repositories they can open, then the activity.
+
 **Tabs.**
 
 | Tab | Content |
@@ -2108,6 +2278,10 @@ message as a quote, "Open the settings".
   the field); the link copied (the button says so).
 - An invitation's card: pending; for another account (says which one, offers to
   switch); accepted ("Open space"); no longer open; not found.
+- A repository's link joins at once and ends in the repository, with a toast. When the
+  link has expired, was withdrawn or does not exist there is no repository to end in, so
+  it is an entry card: "Join a repository", an error note with the reason and whom to
+  ask, what the server said in a fold, and "My repositories" as the way on.
 - A request: sending; sent (`role="status"`, the form goes); refused, with the
   reason; its link when the request is no longer there.
 
@@ -2125,22 +2299,58 @@ announced only near the end.
 
 ## 50. Language switcher
 
-Reference: `account.html` (Preferences), `entry.html`.
+Reference: `app.html` ("Not signed in" under Show this page) and `repository.html`
+(`.lang`, on the bar); `account.html` (Preferences); `entry.html`.
+
+**Where it stands.** Each page has it once:
+
+| Page | Place |
+|---|---|
+| the app bar with nobody signed in: a public repository, a public profile | in the bar, between the theme toggle and Sign in |
+| a public page: landing, pricing, legal, not found | in the footer, a small select under the last list of links, `--space-4` below it |
+| an entry card, signed in or not; it is also what a visitor gets for a repository that is private or not there | at the card's top right |
+| every other page of someone signed in | in the account settings only; the bar holds the two menus instead |
+
+The card decides, not the sign-in: approving a device or an agent, answering an
+invitation or joining an enterprise is a page someone arrives at from elsewhere, often
+once, and cannot be sent to the settings from. Signed in, a choice made there is saved to
+the account too.
+
+It is in the bar because a public repository has no footer in view: its panes fill the
+window. A visitor who cannot read the page must find it without scrolling.
 
 **Anatomy.** A select (section 9) labelled "Language". Every language is written in
 its own language, never translated and never a flag. This repository holds English
 only, so the reference shows the second choice as "Korean"; cxthub shows its own
 name for it, with `lang` set on the option.
 
-**States.** As a select. Choosing changes the words at once and stays on the page;
+*On the bar* it is still the native select, in the menu button's look: `--size-control`
+tall, a hairline `--color-on-slab-muted` edge, `--color-slab` ground, the chosen
+language in `--color-on-slab` and a chevron `--space-3` from the right. The open list is
+the platform's own, `--color-ink` on `--color-paper`.
+
+**States.** As a select. On the bar, hover inverts it (`--color-on-slab` ground,
+`--color-slab` word and chevron) and the focus ring is the slab's
+(`--color-focus-on-slab`). Choosing changes the words at once and stays on the page;
 signed in, it is saved to the account.
 
-**Tokens.** As a select.
+**Tokens.** As a select; in the footer `--button-height`, `--font-size-13`, `--space-4`.
+On the bar: `--color-slab`, `--color-on-slab`,
+`--color-on-slab-muted`, `--color-focus-on-slab`, `--color-paper`, `--color-ink`,
+`--size-control`, `--size-icon`, `--size-icon-small`, `--space-3`, `--space-7`,
+`--font-size-13`, `--line-height-13`, `--border-width-hairline`.
 
-**Keyboard and screen reader.** Native. The page's `lang` changes with it.
+**Keyboard and screen reader.** Native, with `aria-label="Language"` on the bar: read
+as "Language, English". The globe and the chevron are `aria-hidden`. The page's `lang`
+changes with it.
 
-**Breakpoints.** None. In an entry card and in the public footer it is as wide as its
-longest choice; in the settings it is a field.
+**Breakpoints.** On the bar, at 1199px and below, the word gives way to a globe, an
+inline SVG `--size-icon` wide in a `--size-control` square, as the menu button gives up
+its word at 960px. The select fills that square, so the press, the open list and what is
+read stay the same. At 375px it stays in the bar's first row, just left of Sign in, and
+the theme toggle is in the row below, at the end of the search field. In an entry card
+and in the public footer it is as wide as its longest choice; in the settings it is a
+field.
 
 ---
 
@@ -2184,10 +2394,12 @@ repository, and the card in a list.
 *Dashboard.* The app screen: bar, tabs (Sessions, Code repositories 1, Members 4,
 Settings), content.
 
-- *Code repositories*: rows with the address in mono, worktrees and the last
-  upload. None yet: the one command that sets it up, in a command block.
+- *Code repositories*: rows with the address in mono, then "Setup address:" with its
+  address, and at the right Copy, Open code repository and Sessions. None yet: the one
+  command that sets it up, in a command block.
 - *Members*: rows with a role select and Remove; the primary owner has words in
-  place of controls. Under them the invite links.
+  place of controls. Beside them the invite links. Last the table of what each role may do
+  (section 41).
 - *Repository details*, opened from the side menu and shown like the views in
   section 55, so the commit list and the open commit keep their room: About with description, website and topics, and Edit; Team defaults with one row
   a folder, Download and Replace; Secrets with a badge "end-to-end encrypted", the
@@ -2195,16 +2407,25 @@ Settings), content.
 - A storage note over the tabs when the space is near or at its limit.
 
 *A visitor's view* of a public repository is the same screen, read only: the
-badge "Public view" in the bar, Sign in in place of the menus, no Settings or
-Members, sessions as far as they are pushed. Private or not there: one title, one
+badge "Public" in the bar, the language switcher and Sign in in place of the menus
+(section 3), only the Sessions tab, a side menu without On Hold, Worktrees and the setup
+address, sessions as far as they are pushed. Someone signed in who is not a member keeps
+their menus, and the badge says "Public view". Private or not there: one title, one
 sentence, "Sign in with another account".
 
-*Settings.* Sections with the name at the left and the form at the right:
-Visibility (radio cards, the role of non-members, a switch for GitHub sync),
-Permissions (a select, the webhook, how long replaced reports are kept) with a
-save bar, Storage (a meter and the table of changes), Role capabilities
-(section 41), and at the end the *danger zone*: rows with a name, what it does and
-a secondary button. Nothing in it is red; each asks first, in place or in a sheet.
+*Settings.* Sections with the name at the left and the form at the right, in this order:
+first what is set, then what only reports, last what cannot be undone.
+
+| Section | Holds |
+|---|---|
+| Visibility | radio cards, the role of non-members, a switch for GitHub sync, a save bar |
+| GitHub | which GitHub repository it is paired with and through whom; when it is not, a note and the way to connect (section 47) |
+| Permissions | a select, the webhook, how long replaced reports are kept, a save bar |
+| Team passphrase | whether it is set, its key, who changed it last, the command that changes it |
+| Notification delivery | section 46 |
+| Storage | a meter and what the space holds together |
+| Danger zone | rows with a name, what it does and a secondary button; nothing in it is red; each asks first, in place or in a sheet |
+
 Archived: a neutral note over the page, and the forms are read only.
 
 *Creating.* Its own page, one column: owner select (you, or an organization),
@@ -2275,9 +2496,12 @@ that need an answer, and never as the only place something is said.
 
 **Anatomy.** An ink box at most `--toast-width` wide at the bottom left of the
 window, `--space-6` from its edges, at `--z-toast`: the line, and Close with a
-hairline paper edge.
+hairline paper edge. While the analytics band (section 36) is open, it stands
+`--space-6` above the band's top instead of the window's bottom edge.
+Reference: `entry.html` (Analytics choice, "On a phone, with a toast").
 
-**States.** Usual, and a failure (the same look, read at once). It arrives over
+**States.** Usual, and a failure (the same look, read at once: "The browser did not allow
+copying. Open the invitation from the list to share its address."). It arrives over
 `--duration-base` with `--easing-out` and stays until it
 is closed or the page changes: nothing times out. A new one takes the place of the
 old. Hover and focus on Close invert it; its ring is paper.
@@ -2304,6 +2528,12 @@ of the detail pane.
 agent mark, who, when, how many segments, and at most two badges ("shown in part",
 "no conversation", where it ran). Sub-sessions stand under their parent behind a
 hairline line.
+
+*The name of a sub-session.* One that made commits of its own has its own title and the
+badge "sub-session", because nothing else says what it is. One that made none is named
+after where it began: "Sub-session in segment 2: Make retries safe to repeat", with the
+subject of its parent's commit. The word is then in the name, so it has no badge, in a
+list or anywhere else. Opened, its only part is called "Whole sub-session".
 
 | View | What it adds |
 |---|---|
@@ -2372,7 +2602,7 @@ The design system does not decide these:
 - **Selection and addresses**: which segment is selected first, what the
   address keeps, what is highlighted.
 - **Where preferences are remembered** (theme, menu open or closed, divider
-  position).
+  position, what a conversation shows, the language of someone not signed in).
 - **Font loading**: Arimo and Roboto Mono are named first in the stacks;
   self-hosting them, subsetting, and `font-display` are cxthub's. Text that
   falls outside their character sets (Hangul in session titles, for
@@ -2387,7 +2617,6 @@ The design system does not decide these:
 - **Migration**: cxthub's current custom properties (such as its short names for
   ink and lines) do not collide with the token names, so both can live side by side
   while screens move over.
-- **The word "Current plan"** (section 25): `en.ts` has no string for it yet.
 - **The second language's own name** in the language switcher (section 50): this
   repository holds English only.
 - **Cutting an uploaded picture to a square** (section 31): how, and how large.
@@ -2436,6 +2665,7 @@ Every semantic and component token. Primitives are not listed: nothing outside
 | button | `--button-height-small` | `--size-control-small` |
 | button | `--button-height` | `--size-control` |
 | button | `--button-height-large` | `--size-control-large` |
+| button, at 800px and below | `--button-height-touch` | `--layout-row-min-height` |
 | button | `--button-padding-x-small` | `--space-2` |
 | button | `--button-padding-x` | `--space-3` |
 | button | `--button-padding-x-large` | `--space-4` |

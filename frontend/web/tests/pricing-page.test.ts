@@ -172,13 +172,13 @@ test('a paid plan is offered only when the server says it is available', () => {
 function render(element: ReactElement, data: [unknown[], unknown][], locale: Locale = 'en'): string {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   for (const [key, value] of data) client.setQueryData(key, value);
-  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => locale, setItem: () => undefined }, configurable: true });
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { value: { languages: [locale] }, configurable: true });
   try {
     return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client }, element)));
   } finally {
-    if (original) Object.defineProperty(globalThis, 'localStorage', original);
-    else delete (globalThis as { localStorage?: unknown }).localStorage;
+    if (original) Object.defineProperty(globalThis, 'navigator', original);
+    else delete (globalThis as { navigator?: unknown }).navigator;
   }
 }
 
@@ -187,7 +187,7 @@ const alice = { id: 'u1', username: 'alice', name: 'Alice', email: 'alice@exampl
 
 /** One plan's card, from its opening tag to its closing one. */
 function cardOf(html: string, tier: BillingTier): string {
-  const from = html.indexOf(`pricing-tier-${tier}`);
+  const from = html.indexOf(`data-tier="${tier}"`);
   assert.ok(from >= 0, `the ${tier} card`);
   return html.slice(from, html.indexOf('</article>', from));
 }
@@ -200,15 +200,15 @@ for (const locale of ['en', 'ko'] as const) {
     const basic = cardOf(html, 'basic');
     assert.ok(disabled(basic), 'Basic cannot be clicked');
     assert.ok(basic.includes(not), `Basic says "${not}"`);
-    assert.ok(!basic.includes('pricing-badge'), 'no offer on a plan nobody can buy');
-    assert.ok(basic.includes('<strong>$6</strong>'), 'its price is still shown');
+    assert.ok(!basic.includes('data-part="offer"'), 'no offer on a plan nobody can buy');
+    assert.ok(basic.includes('$6<small>'), 'its price is still shown');
     for (const tier of ['free', 'pro', 'enterprise'] as const) {
       const card = cardOf(html, tier);
       assert.ok(!disabled(card), `${tier} can be chosen`);
       assert.ok(!card.includes(not), `${tier} is not "${not}"`);
     }
-    assert.ok(cardOf(html, 'pro').includes('pricing-badge'), 'Pro keeps its launch offer');
-    assert.ok(html.includes('class="pricing-notice"'), 'the launch offer is announced while a plan has it');
+    assert.ok(cardOf(html, 'pro').includes('data-part="offer"'), 'Pro keeps its launch offer');
+    assert.ok(html.includes('data-part="launch-offer"'), 'the launch offer is announced while a plan has it');
   });
 }
 
@@ -219,9 +219,9 @@ test('until the server answers, a paid plan is not clickable and no offer is sho
     const card = cardOf(html, tier);
     assert.ok(disabled(card), `${tier} waits`);
     assert.ok(!card.includes(translate('en', 'pricing.unavailable')), `${tier} does not claim to be unavailable before the answer`);
-    assert.ok(!card.includes('pricing-badge'), `${tier} has no offer`);
+    assert.ok(!card.includes('data-part="offer"'), `${tier} has no offer`);
   }
-  assert.ok(!html.includes('class="pricing-notice"'));
+  assert.ok(!html.includes('data-part="launch-offer"'));
 });
 
 test('when no paid plan is available, none is offered and no launch offer is announced', () => {
@@ -232,9 +232,9 @@ test('when no paid plan is available, none is offered and no launch offer is ann
     assert.ok(cardOf(html, tier).includes(translate('en', 'pricing.unavailable')));
   }
   assert.ok(!disabled(cardOf(html, 'free')), 'Free stays open');
-  assert.ok(!html.includes('pricing-badge'));
-  assert.ok(!html.includes('class="pricing-notice"'));
-  for (const price of ['$6', '$8', '$190']) assert.ok(html.includes(`<strong>${price}</strong>`), `${price} is still shown`);
+  assert.ok(!html.includes('data-part="offer"'));
+  assert.ok(!html.includes('data-part="launch-offer"'));
+  for (const price of ['$6', '$8', '$190']) assert.ok(html.includes(`${price}<small>`), `${price} is still shown`);
 });
 
 test('the buttons say where each plan leads, signed out and signed in', () => {
@@ -294,7 +294,7 @@ test('a custom contract is asked for at the configured address, else at the addr
 test('without an address the Enterprise card names the enquiry and does not link it', () => {
   const html = render(createElement(Pricing, {}), [signedOut, [['billing-plans'], live]]);
   const card = cardOf(html, 'enterprise');
-  assert.ok(card.includes('pricing-contact'));
+  assert.ok(card.includes('data-part="contact"'));
   assert.ok(card.includes(translate('en', 'pricing.contactNote')));
   assert.ok(card.includes(translate('en', 'pricing.contactText')), 'a build without an address names the enquiry');
   assert.ok(!card.includes('href='), 'and links nothing');
@@ -303,8 +303,7 @@ test('without an address the Enterprise card names the enquiry and does not link
 // --- The page follows the app's colours, so a dark theme changes it too.
 
 test('the pricing styles take every colour from the theme variables', () => {
-  const styles = source('src/styles.css');
-  const rules = styles.split('\n').filter((line) => /^\s*\.pricing-/.test(line));
+  const rules = source('src/ui/public.css').split('\n').filter((line) => /^\s*\.pub-/.test(line));
   assert.ok(rules.length > 20, 'the pricing rules were found');
   for (const rule of rules) {
     assert.doesNotMatch(rule, /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(|\b(white|black)\b(?!-)/, `a fixed colour in: ${rule.trim().slice(0, 80)}`);
@@ -322,7 +321,7 @@ function tableRow(html: string, header: string): string[] {
 
 test('the comparison table lines the four plans up with the prices and storage of the cards and of docs/PRICING.md', () => {
   const html = render(createElement(Pricing, {}), [signedOut, [['billing-plans'], live]]);
-  const table = html.slice(html.indexOf('<table class="pricing-matrix">'), html.indexOf('</table>'));
+  const table = html.slice(html.indexOf('<table>'), html.indexOf('</table>'));
   assert.deepEqual([...table.matchAll(/<th scope="col">([^<]+)<\/th>/g)].map((m) => m[1]), ['Free', 'Basic', 'Pro', 'Enterprise']);
   assert.deepEqual(tableRow(table, 'Price'), ['$0', '$6/seat/mo', '$8/seat/mo', '$190/10 people/mo']);
   assert.deepEqual(tableRow(table, 'Storage'), ['1 GiB for each private repository; public ones have no limit', '10 GiB for the repository', '10 GiB per seat, shared by the space', 'No limit']);
@@ -344,18 +343,17 @@ test('the comparison table says what docs/PRICING.md says each plan is bought fo
 
 test('the comparison table says which Enterprise features exist and which are coming, and Free, Basic and Pro have none', () => {
   const html = render(createElement(Pricing, {}), [signedOut, [['billing-plans'], live]]);
-  const table = html.slice(html.indexOf('<table class="pricing-matrix">'), html.indexOf('</table>'));
+  const table = html.slice(html.indexOf('<table>'), html.indexOf('</table>'));
   const featureRows = [...table.matchAll(/<tr><th scope="row">(Domain verification|OIDC and SAML sign-in|SAML signing key management|CLI and MCP access approval|Owner recovery|Required SSO|SCIM provisioning|MFA and IP policy enforcement|Retention policies|Audit log export and SIEM delivery)<\/th>([\s\S]*?)<\/tr>/g)];
   assert.equal(featureRows.length, ENTERPRISE_FEATURES.length, 'every Enterprise feature has a row');
   for (const [, , cells] of featureRows) {
-    const marks = (cells!.match(/<td>[\s\S]*?<\/td>/g) ?? []);
+    const marks = (cells!.match(/<td[^>]*>[\s\S]*?<\/td>/g) ?? []);
     assert.equal(marks.length, 4);
-    for (const none of marks.slice(0, 3)) assert.ok(none.includes('aria-label="Not included"'), 'only Enterprise has these');
+    for (const none of marks.slice(0, 3)) assert.ok(none.includes('Not included'), 'only Enterprise has these');
   }
-  const enterprise = featureRows.map(([, , cells]) => (cells!.match(/<td>[\s\S]*?<\/td>/g) ?? [])[3]!);
-  assert.equal(enterprise.filter((cell) => cell.includes('class="pricing-soon"')).length, ENTERPRISE_FEATURES.filter((f) => !f.ready).length, 'what is not built is marked coming');
-  assert.equal(enterprise.filter((cell) => cell.includes('aria-label="Included"')).length, ENTERPRISE_FEATURES.filter((f) => f.ready).length);
-  assert.ok(table.includes('role="img"'), 'marks have words for a screen reader');
+  const enterprise = featureRows.map(([, , cells]) => (cells!.match(/<td[^>]*>[\s\S]*?<\/td>/g) ?? [])[3]!);
+  assert.equal(enterprise.filter((cell) => cell === `<td>${en.pricing.soon}</td>`).length, ENTERPRISE_FEATURES.filter((f) => !f.ready).length, 'what is not built is marked coming');
+  assert.equal(enterprise.filter((cell) => cell === '<td>Included</td>').length, ENTERPRISE_FEATURES.filter((f) => f.ready).length);
 });
 
 test('the comparison table follows the interval and the storage of the server\'s list', () => {
@@ -370,17 +368,16 @@ const escaped = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt
 const QUESTION_IDS = ['public', 'seats', 'renew', 'cancel', 'refund', 'storage', 'pay'] as const;
 
 for (const locale of ['en', 'ko'] as const) {
-  test(`${locale}: the questions are answered, one open by itself with the keyboard`, () => {
+  test(`${locale}: every question stands with its answer`, () => {
     const html = render(createElement(Pricing, {}), [signedOut, [['billing-plans'], live]], locale);
-    assert.equal((html.match(/<details class="pricing-question"/g) ?? []).length, QUESTION_IDS.length);
     assert.ok(html.includes(translate(locale, 'pricing.faqTitle')));
     for (const id of QUESTION_IDS) {
-      assert.ok(html.includes(`<summary>${escaped(translate(locale, `pricing.faq_${id}_q`))}</summary>`), `${locale} question ${id}`);
+      assert.ok(html.includes(`${escaped(translate(locale, `pricing.faq_${id}_q`))}</h3>`), `${locale} question ${id}`);
       assert.ok(html.includes(escaped(translate(locale, `pricing.faq_${id}_a`))), `${locale} answer ${id}`);
       assert.ok(translate(locale, `pricing.faq_${id}_a`).length > 60, `${locale} answer ${id} says something`);
     }
-    assert.ok(!html.includes('<details class="pricing-question" open'), 'every answer starts closed');
-    assert.ok(!html.includes('pricing-question-link'), 'without published terms there is no link to them');
+    assert.ok(!html.includes('<details'), 'no answer is folded away');
+    assert.ok(!html.includes('legal/terms') && !html.includes('legal/refund'), 'without published terms there is no link to them');
   });
 }
 

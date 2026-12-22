@@ -4,18 +4,19 @@ import { RepositoryTransferInbox, repositoryTransfersQuery } from './NamespaceAd
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { useMe, useRepositories } from '../hooks';
-import { accountPath, navigate, replacePath, repositoryCreationPath, repositoryPath } from '../route';
-import { Logo } from './Logo';
-import { avatarColor } from './Avatar';
+import { accountPath, replacePath, repositoryCreationPath } from '../route';
+import { AppBar } from './AppBar';
+import { AvatarSquare } from './Avatar';
 import { useLocale, useT } from '../i18n';
-import { LockIcon } from './Breadcrumb';
+import { Breadcrumb } from './Breadcrumb';
 import { HeaderActions } from './HeaderActions';
 import { AppLink } from './AppLink';
-import { safeAvatarUrl } from '../urls';
+import { Failure } from './Failure';
+import { RepositoryCards } from './RepositoryCards';
 import { OrganizationProfile } from './OrganizationProfile';
-import { SpaceNotFound } from './SpaceParts';
+import { LoadingNote, SpaceNotFound } from './SpaceParts';
 import { TokenActivity, useTokenActivity } from './TokenActivity';
-import type { PublicProfile, PublicUser, User } from '../types';
+import type { PublicProfile, PublicRepository, PublicUser, Repository, User } from '../types';
 
 /**
  * A profile address (/<name>): a person's page or an organization's. It is drawn
@@ -26,7 +27,7 @@ import type { PublicProfile, PublicUser, User } from '../types';
  */
 export function UserProfile({ username, onLogin }: { username: string; onLogin?: () => void }) {
   const t = useT();
-  const [locale] = useLocale();
+  const locale = useLocale();
   const account = useMe();
   const me = account.data;
   const namespace = useQuery({
@@ -49,40 +50,15 @@ export function UserProfile({ username, onLogin }: { username: string; onLogin?:
     if (answeredSlug && answeredSlug !== username) replacePath(`/${encodeURIComponent(answeredSlug)}${location.search}`);
   }, [answeredSlug, username]);
 
-  if (namespace.isPending) return <div className="loading" role="status">{t('common.loadingLabel')}</div>;
+  if (namespace.isPending) return <div className="app ds" lang={locale}><AppBar home={me ? `/${encodeURIComponent(me.username)}` : '/'} /><div className="ds-wrap ds-page-main"><LoadingNote /></div></div>;
 
   const data = namespace.data;
   const canonicalSlug = !data ? username : data.kind === 'user' ? data.user.username : data.slug;
   return (
-    <div className="app" lang={locale}>
-      <header className="topbar">
-        <div className="topbar-left">
-          <button className="linkish-logo" onClick={() => navigate(me ? `/${encodeURIComponent(me.username)}` : '/')} aria-label={t('common.home')}>
-            <div className="brand sm">
-              <Logo />
-            </div>
-          </button>
-          <nav className="topbar-crumb" aria-label={t('common.currentLocation')}>
-            <button
-              type="button"
-              className="crumb-user"
-              onClick={() => navigate(`/${canonicalSlug}`)}
-              title={canonicalSlug}
-            >
-              {canonicalSlug}
-            </button>
-          </nav>
-        </div>
-        <div className="who">
-          {account.isPending ? null : me ? (
-            <HeaderActions user={me} />
-          ) : (
-            <button className="ghost" onClick={() => onLogin?.()}>
-              {t('common.signIn')}
-            </button>
-          )}
-        </div>
-      </header>
+    <div className="app ds" lang={locale}>
+      <AppBar home={me ? `/${encodeURIComponent(me.username)}` : '/'} crumb={<Breadcrumb owner={canonicalSlug} />}>
+        {account.isPending ? null : me ? <HeaderActions user={me} /> : <button type="button" className="app-bar-btn" onClick={() => onLogin?.()}>{t('common.signIn')}</button>}
+      </AppBar>
 
       {!data ? (
         <SpaceNotFound title={t('profile.namespaceNotFound')} detail={username} />
@@ -110,85 +86,42 @@ function ProfileBody({
   const t = useT();
   const u: PublicUser = data.user;
   const displayName = u.nickname || u.name || u.username;
-  const initial = (displayName || u.username || '?').trim().charAt(0).toUpperCase();
   const joinedRepositories = useRepositories(isSelf);
   const repositories = (isSelf ? joinedRepositories.data : data.repositories) ?? [];
   const repositoriesLoading = accountPending || (isSelf && joinedRepositories.isPending);
   const repositoriesError = isSelf && joinedRepositories.isError;
-  const avatar = safeAvatarUrl(u.avatar);
   // The heatmap's year of days takes longest to draw, and its answer often comes with the
   // name's: it is drawn just after the rest of the page, so the page is not held back by it.
   const [heatmapDrawn, drawHeatmap] = useState(false);
   useEffect(() => startTransition(() => drawHeatmap(true)), []);
 
   return (
-    <div className="profile">
-      <div className="profile-grid">
-      <aside className="profile-side">
-        {avatar ? (
-          <img className="avatar-lg avatar-img" src={avatar} alt={displayName} />
-        ) : (
-          <div className="avatar-lg" style={{ background: avatarColor(u.username) }} aria-hidden="true">
-            {initial}
-          </div>
-        )}
-        <div className="profile-id">
-          <h1 className="profile-name">{displayName}</h1>
-          <div className="profile-handle">{u.username}</div>
+    <div className="ds-wrap acct-cols">
+      <aside className="ds-stack">
+        <AvatarSquare size="l" user={u} />
+        <div className="ds-stack ds-stack-s">
+          <h1 className="ds-any">{displayName}</h1>
+          <p className="ds-mono ds-soft ds-any">{u.username}</p>
         </div>
-        {isSelf && me && <AppLink className="edit-profile-btn" href={accountPath('account')}>{t('settings.editProfile')}</AppLink>}
+        {isSelf && me && <AppLink className="ds-btn" href={accountPath('account')}>{t('settings.editProfile')}</AppLink>}
       </aside>
 
-      <main className="profile-main">
-        <div className="profile-section-head">
-          <h2 className="profile-section">{t('common.repositories')}</h2>
-          {!repositoriesLoading && !repositoriesError && <span className="count-badge">{repositories.length}</span>}
-          {isSelf && repositories.length > 0 && <AppLink className="profile-new-link" href={repositoryCreationPath()}>{t('profile.newRepository')}</AppLink>}
-        </div>
-        {repositoriesLoading ? (
-          <p className="hint" role="status">{t('common.loadingLabel')}</p>
-        ) : repositoriesError ? (
-          <div className="empty-box">
-            <p className="err" role="alert">{t('profile.repositoriesLoadError')}</p>
-            <button className="ghost" disabled={joinedRepositories.isFetching} onClick={() => void joinedRepositories.refetch()}>
-              {t('profile.retryRepositories')}
-            </button>
-          </div>
-        ) : repositories.length === 0 ? (
-          isSelf ? <FirstRepository username={u.username} /> : <div className="empty-box">{t('profile.noRepositoriesPublic')}</div>
-        ) : (
-          <div className="repository-cards">
-            {repositories.map((repository) => (
-              <button key={repository.id} className="repository-card" onClick={() => navigate(repositoryPath(repository))}>
-                <span className="repository-card-top">
-                  <span className="repository-card-name" title={`${repository.owner_username}/${repository.name}`}>
-                    {repository.owner_username}/{repository.name}
-                  </span>
-                  <span className="repository-card-vis">
-                    {repository.visibility === 'public' ? (
-                      t('common.public')
-                    ) : (
-                      <>
-                        <LockIcon /> {t('common.private')}
-                      </>
-                    )}
-                  </span>
-                </span>
-                {repository.slug !== repository.name && (
-                  <span className="repository-card-path">
-                    {repository.owner_username}/{repository.slug}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-        )}
-
+      <main className="ds-stack ds-stack-l">
+        {/* What waits for an answer comes first. */}
         {isSelf && <RepositoryTransferInbox />}
         {isSelf && <InvitationInbox />}
+        <section className="ds-stack ds-wide" aria-labelledby="profile-repositories">
+          <div className="ds-row ds-row-end">
+            <h2 id="profile-repositories">{t('common.repositories')} {!repositoriesLoading && !repositoriesError && <span className="ds-count">{repositories.length}</span>}</h2>
+            {isSelf && repositories.length > 0 && <AppLink className="ds-btn ds-btn-1" href={repositoryCreationPath()}>{t('profile.newRepository')}</AppLink>}
+          </div>
+          {repositoriesLoading ? <LoadingNote />
+            : repositoriesError ? <Failure message={t('profile.repositoriesLoadError')} error={joinedRepositories.error} retry={joinedRepositories.isFetching ? undefined : () => void joinedRepositories.refetch()} />
+              : repositories.length === 0 ? (isSelf ? <FirstRepository username={u.username} /> : <p className="ds-soft">{t('profile.noRepositoriesPublic')}</p>)
+                : <RepositoryCards<Repository | PublicRepository> repositories={repositories} />}
+        </section>
         {heatmapDrawn && <TokenActivity username={u.username} isSelf={isSelf} />}
       </main>
-      </div>
     </div>
   );
 }
@@ -196,17 +129,16 @@ function ProfileBody({
 /** A new account's first step: what a repository keeps and how to get the first one going. */
 function FirstRepository({ username }: { username: string }) {
   const t = useT();
-  const example = `cxt setup ${location.origin}/${username}/my-project`;
   return (
-    <section className="first-repository" aria-labelledby="first-repository-title">
+    <section className="ds-box ds-wide" aria-labelledby="first-repository-title">
       <h3 id="first-repository-title">{t('profile.noRepositoriesSelf')}</h3>
-      <p>{t('profile.firstRepositoryWhat')}</p>
-      <ol>
+      <p className="ds-read">{t('profile.firstRepositoryWhat')}</p>
+      <ol className="ds-steps">
         <li>{t('profile.firstRepositoryCreate')}</li>
-        <li>{t('profile.firstRepositorySetup')} <code>{example}</code></li>
+        <li><div className="ds-stack ds-stack-s"><p>{t('profile.firstRepositorySetup')}</p><code className="ds-any">{`cxt setup ${location.origin}/${username}/my-project`}</code></div></li>
         <li>{t('profile.firstRepositoryGitHub')}</li>
       </ol>
-      <AppLink className="first-repository-create" href={repositoryCreationPath()}>{t('createMenu.repository')}</AppLink>
+      <AppLink className="ds-btn ds-btn-1" href={repositoryCreationPath()}>{t('createMenu.repository')}</AppLink>
     </section>
   );
 }

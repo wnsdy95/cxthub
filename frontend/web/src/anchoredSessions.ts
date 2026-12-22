@@ -23,32 +23,60 @@ export function anchoredShortSha(sha: string): string {
   return sha.slice(0, 10);
 }
 
-/**
- * What a session is about, as far as its report says: the subject of the newest commit it made, or, for a session
- * that made none, the branch or worktree its uncommitted work was done on. Nothing is guessed from the conversation.
- */
-export type AnchoredSessionTitle = { subject: string } | { place: string } | undefined;
-export function anchoredSessionTitle(summary: Pick<AnchoredSessionSummary, 'commits' | 'uncommitted'>): AnchoredSessionTitle {
+/** The parent of a session, when the reader has its summary: a parent that is not listed is never named. */
+export function anchoredParent(index: Pick<AnchoredIndex, 'sessions' | 'archived'>, summary: Pick<AnchoredSessionSummary, 'provider' | 'parent'> | undefined): AnchoredSessionSummary | undefined {
+  if (!summary?.parent) return undefined;
+  const key = anchoredKey(summary.provider, summary.parent);
+  return index.sessions.get(key) ?? index.archived.get(key);
+}
+
+/** The subject of the newest of some commits; a commit without a subject names nothing. */
+function newestSubject(commits: AnchoredSessionSummary['commits']): string | undefined {
   const at = (commit: AnchoredSessionSummary['commits'][number]) => Date.parse(commit.created_at ?? commit.authored_at ?? '') || 0;
-  const named = summary.commits.filter(commit => commit.subject?.trim());
-  if (named.length > 0) {
-    const newest = named.reduce((best, commit) => (at(commit) > at(best) || (at(commit) === at(best) && commit.segment_no > best.segment_no) ? commit : best));
-    return { subject: newest.subject!.trim() };
-  }
+  const named = commits.filter(commit => commit.subject?.trim());
+  if (named.length === 0) return undefined;
+  return named.reduce((best, commit) => (at(commit) > at(best) || (at(commit) === at(best) && commit.segment_no > best.segment_no) ? commit : best)).subject!.trim();
+}
+
+/**
+ * The segment of its parent a session without a commit of its own belongs to, with the subject of the commit that closed
+ * that segment. Undefined when it made a commit, when it was spawned after the parent's last commit, or when the reader
+ * has no summary of the parent: then nothing says that its work was committed.
+ */
+export function anchoredSpawnedWithin(summary: Pick<AnchoredSessionSummary, 'commits' | 'spawned_in'>, parent: Pick<AnchoredSessionSummary, 'commits'> | undefined): { segment: number; subject: string } | undefined {
+  const segment = summary.spawned_in?.segment_no;
+  if (!parent || !segment || summary.commits.length > 0) return undefined;
+  const closing = parent.commits.filter(commit => commit.segment_no === segment);
+  if (closing.length === 0) return undefined;
+  return { segment, subject: newestSubject(closing) ?? anchoredShortSha(closing[0].sha) };
+}
+
+/**
+ * What a session is about, as far as its report says: the subject of the newest commit it made; for a session that made
+ * none, the segment of its parent it worked in, else the branch or worktree its uncommitted work was done on. Nothing is
+ * guessed from the conversation.
+ */
+export type AnchoredSessionTitle = { subject: string } | { within: { segment: number; subject: string } } | { place: string } | undefined;
+export function anchoredSessionTitle(summary: Pick<AnchoredSessionSummary, 'commits' | 'uncommitted' | 'spawned_in'>, parent?: Pick<AnchoredSessionSummary, 'commits'>): AnchoredSessionTitle {
+  const subject = newestSubject(summary.commits);
+  if (subject) return { subject };
+  const within = anchoredSpawnedWithin(summary, parent);
+  if (within) return { within };
   const place = summary.uncommitted?.places.find(entry => entry.branch || entry.worktree);
   if (place) return { place: place.branch || place.worktree };
   return undefined;
 }
 
 /**
- * The name a session goes by everywhere it is listed or opened: its newest commit's subject, or, before its first
- * commit, the place it is on (worded by notCommitted). Undefined when nothing names it.
+ * The name a session goes by everywhere it is listed or opened: its newest commit's subject, or, without a commit of its
+ * own, its place in its parent or the place it is on, each in the words given. Undefined when nothing names it.
  */
-export function anchoredSessionName(summary: Pick<AnchoredSessionSummary, 'commits' | 'uncommitted'> | undefined,
-  notCommitted: (place: string) => string): string | undefined {
-  const title = summary && anchoredSessionTitle(summary);
+export function anchoredSessionName(index: Pick<AnchoredIndex, 'sessions' | 'archived'>, summary: AnchoredSessionSummary | undefined,
+  words: { within: (segment: number, subject: string) => string; notCommitted: (place: string) => string }): string | undefined {
+  const title = summary && anchoredSessionTitle(summary, anchoredParent(index, summary));
   if (!title) return undefined;
-  return 'subject' in title ? title.subject : notCommitted(title.place);
+  if ('subject' in title) return title.subject;
+  return 'within' in title ? words.within(title.within.segment, title.within.subject) : words.notCommitted(title.place);
 }
 
 /**
@@ -718,6 +746,18 @@ export function anchoredStart(parts: AnchoredPart[], first: number): number | un
 /** The first events of the open parts that hold events: where reading goes on after a part that is not open. */
 export function anchoredOpenStarts(parts: AnchoredPart[]): number[] {
   return parts.filter(part => !part.hidden && part.events > 0).map(part => part.firstEvent).sort((a, b) => a - b);
+}
+
+const samePlace = (a: AnchoredOrigin, b: AnchoredOrigin) => a.kind === b.kind && a.session === b.session && a.computer === b.computer;
+/**
+ * Where a session was worked, said once for all of its parts: the place most of them name, the first of them when several
+ * are named as often. `elsewhere` tells the parts that were worked somewhere else or do not say.
+ */
+export function anchoredMainPlace(parts: AnchoredPart[]): { origin?: AnchoredOrigin; elsewhere: (part: AnchoredPart) => boolean } {
+  const origins = parts.flatMap(part => (part.origin && !part.hidden ? [part.origin] : []));
+  const count = (origin: AnchoredOrigin) => origins.filter(other => samePlace(origin, other)).length;
+  const main = origins.reduce<AnchoredOrigin | undefined>((best, origin) => (best && count(best) >= count(origin) ? best : origin), undefined);
+  return { ...(main ? { origin: main } : {}), elsewhere: part => Boolean(main) && !part.hidden && !(part.origin && samePlace(main!, part.origin)) };
 }
 
 type AnchoredStreamItem<Event> = { kind: 'divider'; part: AnchoredPart } | { kind: 'events'; part: AnchoredPart; events: Event[] };

@@ -33,9 +33,10 @@ assert.equal(errorText(tKo, new ApiError('500 Internal Server Error', '', 500)),
 assert.equal(errorText(tEn, new Error('boom')), en.accountErrors.generic);
 // A fault in the page is not a lost connection: only a failed fetch says to check the network.
 assert.equal(errorText(tEn, new TypeError("Cannot read properties of undefined (reading 'id')")), en.accountErrors.generic);
-// A refusal the person can fix keeps the server's words; a bare status line does not.
-assert.equal(errorText(tEn, new ApiError('Repository name already taken', 'conflict', 409)), 'Repository name already taken');
-assert.equal(errorText(tEn, new ApiError('409 Conflict', '', 409)), en.accountErrors.generic);
+// The server's own words are never the sentence, in either language: they stand folded away under it.
+assert.equal(errorText(tEn, new ApiError('Repository name already taken', 'conflict', 409)), en.accountErrors.conflict);
+assert.equal(errorText(tKo, new ApiError('name must be shorter', 'invalid', 400)), ko.accountErrors.rejected);
+assert.equal(errorText(tEn, new ApiError('rate limited', '', 429)), en.accountErrors.tooMany);
 
 // Roles are words, in both languages; an unknown value is shown as it is.
 assert.equal(spaceRoleLabel(tEn, 'owner'), 'Owner');

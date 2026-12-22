@@ -1,0 +1,66 @@
+/* The activity heatmap (components/ActivityHeatmap.tsx). SPEC.md section 30 gives its head, its four figures, its foot,
+   its tip and its colors (.ds-hm, .ds-stats, .ds-tip in components.css); what is here is how its three views lay out
+   their days, and how each scrolls in its own box. */
+.heatmap { --heatmap-axis: calc(var(--avatar-size) + var(--space-3)); }
+.heatmap > * { min-width: 0; }
+.heatmap .heatmap-tip { justify-self: auto; }
+
+/* Weekday labels stay outside the scroll box, so they remain while the weeks scroll. */
+.heatmap-body { display: flex; align-items: flex-start; min-width: 0; }
+.heatmap-axis { flex: none; display: grid; grid-template-rows: repeat(7, var(--heatmap-cell-size)); row-gap: var(--heatmap-cell-gap); width: var(--heatmap-axis);
+  padding-top: calc(var(--space-1) + var(--size-icon) + var(--heatmap-cell-gap)); }
+.heatmap-axis span, .heatmap-month-labels span, .heatmap-rowhead, .heatmap-month-name { font-family: var(--font-mono); font-size: var(--font-size-11); letter-spacing: 0; color: var(--color-ink-soft); white-space: nowrap; }
+.heatmap-axis span, .heatmap-rowhead { line-height: var(--heatmap-cell-size); }
+
+/* The scroll box fades only an edge that still hides something. */
+.heatmap-scroll { flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior-inline: contain; padding: var(--space-1); scroll-padding-inline: var(--space-6); }
+.heatmap-scroll[data-fade="right"] { mask-image: linear-gradient(to right, currentColor calc(100% - var(--space-6)), transparent); }
+.heatmap-scroll[data-fade="left"] { mask-image: linear-gradient(to right, transparent, currentColor var(--space-6)); }
+.heatmap-scroll[data-fade="both"] { mask-image: linear-gradient(to right, transparent, currentColor var(--space-6), currentColor calc(100% - var(--space-6)), transparent); }
+
+.heatmap-grid { width: max-content; }
+.heatmap-cell { flex: none; width: var(--heatmap-cell-size); height: var(--heatmap-cell-size); background: var(--heat-0); box-shadow: inset 0 0 0 var(--border-width-hairline) var(--color-hairline); }
+.heatmap-cell[data-level="1"] { background: var(--heat-1); box-shadow: none; }
+.heatmap-cell[data-level="2"] { background: var(--heat-2); box-shadow: none; }
+.heatmap-cell[data-level="3"] { background: var(--heat-3); box-shadow: none; }
+.heatmap-cell[data-level="4"] { background: var(--heat-4); box-shadow: none; }
+.heatmap-cell[data-empty] { background: transparent; box-shadow: none; }
+.heatmap-legend .heatmap-cell { margin: 0; }
+.heatmap-grid .heatmap-cell[tabindex]:hover { outline: var(--border-width-hairline) solid var(--color-ink); }
+.heatmap-grid .heatmap-cell[tabindex]:focus { outline: var(--focus-width) solid var(--color-focus); outline-offset: var(--border-width-hairline); }
+
+/* Calendar: weeks as columns, weekdays as rows. */
+.heatmap-month-labels, .heatmap-grid[data-view="calendar"] .heatmap-row { display: grid; grid-template-columns: repeat(var(--heatmap-weeks), var(--heatmap-cell-size)); column-gap: var(--heatmap-cell-gap); }
+.heatmap-month-labels { width: max-content; height: var(--size-icon); margin-bottom: var(--heatmap-cell-gap); }
+.heatmap-month-labels span { grid-row: 1; line-height: var(--size-icon); }
+.heatmap-grid[data-view="calendar"] { display: grid; gap: var(--heatmap-cell-gap); }
+
+/* Weekdays: one bar for each weekday, its heaviest days first. */
+.heatmap-grid[data-view="weekdays"] { display: grid; gap: var(--space-1); }
+.heatmap-grid[data-view="weekdays"] .heatmap-row { display: flex; align-items: center; gap: var(--heatmap-cell-gap); }
+.heatmap-rowhead { flex: none; width: calc(var(--space-9) + var(--space-6)); padding-right: var(--space-2); overflow: hidden; text-overflow: ellipsis; }
+
+/* Months: a column for each month, its active days stacked two wide from the bottom. */
+.heatmap-grid[data-view="months"] { display: flex; align-items: flex-end; gap: var(--space-3); }
+.heatmap-month, .heatmap-stack { --heatmap-pair: calc(2 * var(--heatmap-cell-size) + var(--heatmap-cell-gap)); }
+.heatmap-month { display: flex; flex-direction: column-reverse; align-items: center; gap: var(--space-1); min-width: var(--heatmap-pair); }
+.heatmap-stack { display: flex; flex-wrap: wrap-reverse; align-content: flex-start; gap: var(--heatmap-cell-gap); width: var(--heatmap-pair);
+  height: calc(var(--heatmap-stack-rows, 1) * (var(--heatmap-cell-size) + var(--heatmap-cell-gap)) - var(--heatmap-cell-gap)); }
+.heatmap-month-name { line-height: 1; }
+
+.heatmap-note { flex: 1 1 var(--layout-width-2); min-width: 0; }
+.heatmap-legend { flex: none; margin-left: auto; font-size: var(--font-size-12); line-height: var(--line-height-12); color: var(--color-ink-soft); }
+
+/* One tip, fixed to the viewport: no scroll box or edge fade can clip it. */
+.heatmap-tip { position: fixed; top: 0; left: 0; z-index: var(--z-menu); max-width: calc(100vw - var(--space-4)); white-space: nowrap; pointer-events: none; opacity: 0; visibility: hidden;
+  transition: opacity var(--duration-fast) var(--easing-in-out), visibility 0s var(--duration-fast); }
+.heatmap-tip[data-open="true"] { opacity: 1; visibility: visible; transition: opacity var(--duration-fast) var(--easing-in-out); }
+
+@media (max-width: 800px) {
+  .heatmap-legend { margin-left: 0; }
+}
+@media (forced-colors: active) {
+  .heatmap .heatmap-cell { forced-color-adjust: none; outline: var(--border-width-hairline) solid CanvasText; outline-offset: calc(var(--border-width-hairline) * -1); }
+  .heatmap .heatmap-cell[data-empty] { outline: none; }
+  .heatmap-grid .heatmap-cell[tabindex]:focus { outline: var(--focus-width) solid Highlight; outline-offset: var(--border-width-hairline); }
+}

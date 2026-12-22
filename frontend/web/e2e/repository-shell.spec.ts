@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { capturePageErrors, installApiFixture } from './api-fixture';
+import { capturePageErrors, installApiFixture, openDetails } from './api-fixture';
 
 async function repositoryFixture(page: Page, anonymous = false) {
   const user = { id: 'owner', username: 'alice', name: 'Alice', locale: 'en' };
@@ -35,7 +35,7 @@ test('repository name opens searchable switching with keyboard, history and outs
   const errors = capturePageErrors(page);
   const fixture = await repositoryFixture(page);
   await page.goto('/alice/cxthub');
-  await expect(page.locator('.tab.on')).toHaveText('Sessions');
+  await expect(page.locator('.app-tabs [aria-current="page"]')).toHaveText('Sessions');
   await expect(page.locator('.app-side-left, .repository-list')).toHaveCount(0);
   const trigger = page.getByRole('button', { name: /, Switch repository$/ });
   await expect(trigger).toContainText('cxthub');
@@ -68,10 +68,10 @@ test('repository name opens searchable switching with keyboard, history and outs
   await expect(trigger).toBeFocused();
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await trigger.click();
-  await page.locator('.repository-head h2').click();
+  await page.mouse.click(1000, 600);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await trigger.click();
-  await page.getByRole('option', { name: 'design-system alice' }).click();
+  await page.getByRole('option', { name: /^design-system alice/ }).click();
   await expect(page).toHaveURL(/\/alice\/design-system$/);
   await page.reload();
   await expect(trigger).toContainText('design-system');
@@ -93,7 +93,7 @@ test('profile plus menu opens a dedicated repository page and preserves creation
   await page.goto('/alice');
   await page.getByRole('button', { name: 'Create new', exact: true }).click();
   await page.screenshot({ path: testInfo.outputPath('profile-create-menu.png'), fullPage: true });
-  await page.getByRole('menuitem', { name: 'New repository', exact: true }).click();
+  await page.getByRole('link', { name: 'New repository', exact: true }).click();
   await expect(page).toHaveURL(/\/settings\/repositories\/new$/);
   await expect(page.getByRole('heading', { name: 'New repository' })).toBeVisible();
   await page.reload();
@@ -114,52 +114,55 @@ test('profile plus menu opens a dedicated repository page and preserves creation
   await expect(page.getByRole('button', { name: 'Switch repository' })).toContainText('new-project');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: 'Switch repository' }).click();
-  await expect(page.locator('.crumb-menu form, .crumb-create')).toHaveCount(0);
+  await expect(page.locator('.app-switch form')).toHaveCount(0);
   await page.getByRole('combobox', { name: 'Search repositories' }).press('Escape');
-  await page.getByRole('button', { name: 'alice', exact: true }).click();
-  await expect(page.locator('.repository-card-name').filter({ hasText: 'new-project' })).toBeVisible();
+  await page.getByRole('link', { name: 'alice', exact: true }).click();
+  await expect(page.locator('.ds-card .ds-mono').filter({ hasText: 'new-project' })).toBeVisible();
   expect(errors).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
 });
 
-test('right details are collapsible without reading the sessions again and persist on reload', async ({ page }, testInfo) => {
+test('the details are a view of the side menu, in the address, opened without reading the sessions again', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   const errors = capturePageErrors(page);
   const fixture = await repositoryFixture(page);
   await page.goto('/alice/cxthub?tab=sessions&show=all');
-  const panel = page.getByRole('complementary', { name: 'Repository details' });
+  const sessionReads = () => fixture.reads.filter(path => path.endsWith('/anchored-sessions')).length;
+  await expect.poll(sessionReads).toBeGreaterThan(0);
+  await page.waitForLoadState('networkidle');
+  const reads = sessionReads();
+  const panel = page.getByRole('region', { name: 'Repository details' });
+  await expect(panel).toHaveCount(0);
+  await openDetails(page);
+  await expect(page).toHaveURL(/\?tab=sessions&show=details$/);
   await expect(panel).toContainText('Team defaults');
   await expect(panel).toContainText('.cxtsecrets');
   // Nothing is set: the panel says what the secrets are for instead of offering to save them.
   await expect(panel).toContainText('Values listed here are masked before a conversation is uploaded.');
   await expect(panel.getByRole('button', { name: 'Save locally' })).toHaveCount(0);
-  await expect(page.locator('.tab.on')).toHaveText('Sessions');
-  const main = page.locator('main');
-  const before = await main.boundingBox();
-  const side = await panel.boundingBox();
-  expect(before!.x).toBe(0);
-  expect(side!.x).toBeGreaterThanOrEqual(before!.x + before!.width - 1);
+  await expect(page.locator('.app-tabs [aria-current="page"]')).toHaveText('Sessions');
   await page.screenshot({ path: testInfo.outputPath('repository-details.png'), fullPage: true });
-  const sessionReads = () => fixture.reads.filter(path => path.endsWith('/anchored-sessions')).length;
-  const reads = sessionReads();
-  expect(reads).toBeGreaterThan(0);
-  await panel.getByRole('button', { name: 'Close', exact: true }).click();
-  await expect(panel).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Show repository details' })).toBeFocused();
-  expect((await main.boundingBox())!.width).toBeGreaterThan(before!.width + 200);
-  await expect(page).toHaveURL(/\?tab=sessions&show=all$/);
   expect(sessionReads()).toBe(reads);
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Show repository details' })).toBeVisible();
-  await expect(panel).toHaveCount(0);
-  await page.getByRole('button', { name: 'Show repository details' }).click();
-  await panel.getByRole('button', { name: 'Close', exact: true }).focus();
-  await page.keyboard.press('Escape');
-  await expect(panel).toHaveCount(0);
-  await page.getByRole('button', { name: 'Show repository details' }).click();
-  await page.locator('.tabs').getByRole('button', { name: /^Code repositories/ }).click();
   await expect(panel).toBeVisible();
-  await expect(page.locator('.tab.on')).toContainText('Code repositories');
+  await page.goBack();
+  await expect(page).toHaveURL(/show=all$/);
+  await expect(panel).toHaveCount(0);
+
+  // The menu beside the content closes and stays closed on reload.
+  const menu = page.getByRole('navigation', { name: 'Sessions, branches and pull requests' });
+  const button = page.getByRole('button', { name: 'Menu', exact: true });
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  const before = (await page.locator('main').boundingBox())!;
+  await button.click();
+  await expect(menu).toBeHidden();
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  expect((await page.locator('main').boundingBox())!.width).toBeGreaterThan(before.width + 200);
+  await page.reload();
+  await expect(page.locator('main')).toBeVisible();
+  await expect(menu).toBeHidden();
+  await button.click();
+  await expect(menu).toBeVisible();
   expect(errors).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
 });
@@ -173,20 +176,17 @@ test('signed-in public nonmembers retain accessible mobile header controls', asy
   for (const width of [375, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto('/alice/cxthub');
-    const header = page.locator('.public-topbar');
+    const header = page.locator('.app-bar');
     await expect(header).toBeVisible();
-    const navigation = (await header.locator('.topbar-left').boundingBox())!;
-    const controls = (await header.locator('.who').boundingBox())!;
-    expect(controls.y).toBeGreaterThanOrEqual(navigation.y + navigation.height);
     const trigger = header.getByRole('button', { name: /, Switch repository$/ });
     expect((await trigger.boundingBox())!.width).toBeGreaterThan(40);
     await trigger.click();
     await expect(page.getByRole('combobox', { name: 'Search repositories' })).toBeFocused();
     await page.keyboard.press('Escape');
     await header.getByRole('button', { name: 'Create new', exact: true }).click();
-    await expect(page.getByRole('menuitem', { name: 'New repository', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'New repository', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
-    await header.getByRole('button', { name: 'Profile menu', exact: true }).click();
+    await header.getByRole('button', { name: /, Profile menu$/ }).click();
     await expect(page.getByRole('link', { name: 'Account settings', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -197,7 +197,8 @@ test('signed-in public nonmembers retain accessible mobile header controls', asy
 test('public guests see only About and cannot list private repositories or team assets', async ({ page }) => {
   const fixture = await repositoryFixture(page, true);
   await page.goto('/alice/cxthub');
-  const panel = page.getByRole('complementary', { name: 'Repository details' });
+  await openDetails(page);
+  const panel = page.getByRole('region', { name: 'Repository details' });
   await expect(panel).toContainText('About');
   await expect(panel).not.toContainText('Team defaults');
   await expect(panel).not.toContainText('.cxtsecrets');
@@ -220,14 +221,18 @@ for (const width of [390, 900]) {
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
     await page.screenshot({ path: testInfo.outputPath(`repository-menu-${width}.png`), fullPage: true });
     await page.getByRole('combobox', { name: 'Search repositories' }).press('Escape');
-    // Below 1000px the details start closed, so the sessions come first; opened, they follow the content.
-    await page.getByRole('button', { name: 'Show repository details' }).click();
-    const details = page.getByRole('complementary', { name: 'Repository details' });
-    await expect(details).toBeVisible();
-    expect((await details.boundingBox())!.y).toBeGreaterThan((await page.locator('main').boundingBox())!.y);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await page.getByRole('button', { name: 'Hide repository details' }).click();
-    await expect(page.locator('main')).toBeVisible();
+    // Here the menu is a drawer over the page. It takes the focus, and Escape gives it back to its button.
+    const button = page.getByRole('button', { name: 'Menu', exact: true });
+    const menu = page.getByRole('navigation', { name: 'Sessions, branches and pull requests' });
+    await expect(menu).toBeHidden();
+    await button.click();
+    await expect(menu).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(button).toBeFocused();
+    // Following a link closes it.
+    await openDetails(page);
+    await expect(menu).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     expect(fixture.unexpected).toEqual([]);
   });

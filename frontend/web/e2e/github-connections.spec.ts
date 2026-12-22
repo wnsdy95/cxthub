@@ -107,7 +107,7 @@ test('repository Settings say which GitHub repository it is paired with, or how 
   return undefined;
  });
  await page.goto('/alex/demo?tab=settings');
- const section = page.locator('.repository-github');
+ const section = page.getByRole('region', { name: 'GitHub', exact: true });
  await expect(section.getByText('Not paired with a GitHub repository yet.')).toBeVisible();
  await expect(section.getByRole('heading', { name: 'How to pair a repository with GitHub' })).toBeVisible();
  for (const scheme of ['light', 'dark'] as const) {
@@ -126,7 +126,7 @@ test('repository Settings say which GitHub repository it is paired with, or how 
  await page.setViewportSize({ width: 1280, height: 900 });
  paired = false;
  await page.reload();
- await section.getByRole('button', { name: 'Open GitHub connections' }).click();
+ await section.getByRole('link', { name: 'Open GitHub connections' }).click();
  await expect(page).toHaveURL(/\/connect\/github\?repository=alex%2Fdemo$/);
  expect(unexpected).toEqual([]); expect(errors).toEqual([]);
 });
@@ -151,7 +151,6 @@ test('an empty GitHub list says how to add the repository to the installation, a
  await page.reload();
  await expect(personal.getByText('No GitHub repository is left to pair.')).toBeVisible();
  await expect(personal.getByRole('link', { name: 'Open the installation settings on GitHub' })).toHaveAttribute('href', settings);
- await expect(personal.getByRole('link', { name: 'Missing a repository?' })).toHaveAttribute('href', settings);
  // With nothing left to pair, the menu still offers to add a repository on GitHub.
  await personal.getByRole('button', { name: /^GitHub repository/ }).click();
  await expect(personal.getByRole('menuitem', { name: 'Add repository…' })).toHaveAttribute('href', settings);
@@ -181,7 +180,7 @@ test('a repository added on GitHub in a new tab is offered for pairing when this
  await page.goto('/connect/github');
  const personal = page.getByRole('region', { name: 'alex', exact: true });
  // The CXTHub repository whose remote the installation cannot read yet is listed by name.
- const toAdd = personal.locator('.github-to-add');
+ const toAdd = personal.locator('.ds-box-dash');
  await expect(toAdd.getByText('alex/new · https://github.com/alex/new.git')).toBeVisible();
  await expect(personal.getByRole('heading', { name: 'Ready to pair' })).toHaveCount(0);
  // The keyboard reaches the last item of the menu, which opens GitHub in a new tab and keeps the choice.

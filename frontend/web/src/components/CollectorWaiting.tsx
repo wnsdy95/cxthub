@@ -12,6 +12,7 @@ import { useNameCollector, useSetPushOriginWait, useStopWaitingForCollector } fr
 import { when } from '../timeFormat';
 import { useT } from '../i18n';
 import { AppLink } from './AppLink';
+import { onEscape } from './fold';
 
 /** What naming a collector, and acting on it, needs from the view around it. */
 export interface CollectorContext {
@@ -55,7 +56,7 @@ export function CollectorName({ collector }: { collector: PushCollector }) {
       <span className="collector-name" data-collector={collector.id ?? ''}>
         <strong>{text(collector)}</strong>
         {own && (
-          <> <button type="button" className="ghost mini" onClick={() => { setDraft(collector.name ?? ''); rename.reset(); setEditing(true); }}>
+          <> <button type="button" className="ds-btn ds-btn-s" onClick={() => { setDraft(collector.name ?? ''); rename.reset(); setEditing(true); }}>
             {t('anchored.collectorRename')}
           </button></>
         )}
@@ -66,11 +67,11 @@ export function CollectorName({ collector }: { collector: PushCollector }) {
   return (
     <form className="collector-rename" data-collector={collector.id ?? ''} onSubmit={event => { event.preventDefault(); save(draft); }}>
       <label htmlFor={field}>{t('anchored.collectorRenameLabel')}</label>
-      <input id={field} value={draft} maxLength={80} autoFocus placeholder={text({ ...collector, name: undefined })}
-        onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setEditing(false); }} />
-      <button type="submit" className="mini" disabled={rename.isPending}>{t('anchored.collectorRenameSave')}</button>
-      {collector.name && <button type="button" className="ghost mini" disabled={rename.isPending} onClick={() => save('')}>{t('anchored.collectorRenameClear')}</button>}
-      <button type="button" className="ghost mini" onClick={() => setEditing(false)}>{t('anchored.collectorRenameCancel')}</button>
+      <input id={field} className="ds-input" value={draft} maxLength={80} autoFocus placeholder={text({ ...collector, name: undefined })}
+        onChange={event => setDraft(event.target.value)} onKeyDown={onEscape(() => setEditing(false))} />
+      <button type="submit" className="ds-btn ds-btn-s ds-btn-1" disabled={rename.isPending}>{t('anchored.collectorRenameSave')}</button>
+      {collector.name && <button type="button" className="ds-btn ds-btn-s" disabled={rename.isPending} onClick={() => save('')}>{t('anchored.collectorRenameClear')}</button>}
+      <button type="button" className="ds-btn ds-btn-s" onClick={() => setEditing(false)}>{t('anchored.collectorRenameCancel')}</button>
       <p className="anchor-card-meta">{t('anchored.collectorRenameHint')}</p>
       {rename.error && <p role="alert" className="anchor-card-meta">{t('anchored.collectorRenameFailed')}</p>}
     </form>
@@ -124,7 +125,7 @@ function WaitedFor({ collector, waitEnds, pushes }: { collector: PushCollector; 
         {' · '}{t('anchored.collectorWaitedBy', { count: pushes })}
       </span>
       {mayStopWaiting(collector, write, manage) && (
-        <button type="button" className="ghost mini" disabled={stop.isPending} title={t('anchored.stopWaitingHint')}
+        <button type="button" className="ds-btn ds-btn-s" disabled={stop.isPending} title={t('anchored.stopWaitingHint')}
           onClick={() => stop.mutate({ repoId, collectorId: collector.id as string })}>
           {t('anchored.stopWaiting')}
         </button>
@@ -168,16 +169,16 @@ export function WaitingSection({ view, commitHref }: { view: PushOriginView | un
   const hidden = waiting.pushes.length - WAITING_SHOWN;
   return (
     <section className="anchor-waiting" aria-labelledby={heading} data-waiting={waiting.pushes.length}>
-      <h5 className="label" id={heading}>
-        {t('anchored.waitingTitle')} <span className="count-badge">{waiting.pushes.length}</span>
-      </h5>
+      <h2 className="ds-h1" id={heading}>
+        {t('anchored.waitingTitle')} <span className="ds-count">{waiting.pushes.length}</span>
+      </h2>
       <p className="anchor-card-meta">{t('anchored.waitingLead')}</p>
-      <h6>{t('anchored.waitingCommits')}</h6>
+      <h3 className="ds-lbl">{t('anchored.waitingCommits')}</h3>
       <ul className="anchor-waiting-commits">
         {waiting.pushes.slice(0, WAITING_SHOWN).map(push => (
           <li key={`${push.branch}\u0000${push.sha}`} data-waiting-commit={push.sha}>
             <AppLink href={commitHref(push.sha)}><code>{anchoredShortSha(push.sha)}</code></AppLink>{' '}
-            <span className="ref-badge branch">{push.branch}</span>{' '}
+            <span className="ds-tag">{push.branch}</span>{' '}
             <span className="anchor-card-meta">
               {t('anchored.waitingPushed')} <time dateTime={push.at}>{when(push.at, true)}</time>
               {push.wait_until && <>{' · '}{t('anchored.collectorWaitEnds')} <time dateTime={push.wait_until}>{when(push.wait_until, true)}</time></>}
@@ -186,7 +187,7 @@ export function WaitingSection({ view, commitHref }: { view: PushOriginView | un
         ))}
       </ul>
       {hidden > 0 && <p className="anchor-card-meta">{t('anchored.waitingMore', { count: hidden })}</p>}
-      <h6>{t('anchored.waitingFor')}</h6>
+      <h3 className="ds-lbl">{t('anchored.waitingFor')}</h3>
       <ul className="anchor-waiting-collectors">
         {waiting.collectors.map(entry => (
           <WaitedFor key={entry.collector.id ?? `${entry.collector.by}\u0000${entry.collector.heard_at}`} collector={entry.collector}

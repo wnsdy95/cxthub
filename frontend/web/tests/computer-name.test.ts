@@ -44,7 +44,7 @@ test("a hidden computer is shown as whose computer it is, numbered from the seco
 
 function renderPreference(user: User): string {
   const client = new QueryClient();
-  const stored: Record<string, string> = { 'cxt.locale': 'en' };
+  const stored: Record<string, string> = {};
   const globals = globalThis as { localStorage?: unknown };
   globals.localStorage = { getItem: (key: string) => stored[key] ?? null, setItem: () => {}, removeItem: () => {} };
   try {
@@ -57,11 +57,10 @@ function renderPreference(user: User): string {
 test('the account setting is a switch, off by default, and absent on a server without it', () => {
   const user: User = { id: 'alex-id', username: 'alex', name: 'Alex', email: 'alex@example.test' };
   const off = renderPreference({ ...user, show_computer_name: false });
-  assert.match(off, /<label class="account-field-label" for="account-computer-name">Show my computer&#x27;s name on my sessions<\/label>/);
-  assert.match(off, /<input id="account-computer-name" type="checkbox" role="switch" class="account-switch" aria-describedby="account-computer-name-hint"\/>/);
+  assert.match(off, /<span id="([^"]+)">Show my computer&#x27;s name on my sessions<\/span><button[^>]*role="switch" aria-checked="false" aria-labelledby="\1"/);
   assert.match(off, /alex&#x27;s computer 2/, 'the hint shows what others see instead');
   assert.match(off, /including the computer recorded for each part of a session/);
-  assert.match(renderPreference({ ...user, show_computer_name: true }), /role="switch"[^>]*checked=""/);
+  assert.match(renderPreference({ ...user, show_computer_name: true }), /role="switch" aria-checked="true"/);
   assert.equal(renderPreference(user), '', 'a server that does not send the setting has none to change');
   for (const key of ['computerNameLabel', 'computerNameHint', 'computerNameError'] as const) assert.ok(ko.accountUI[key], key);
 });

@@ -77,7 +77,7 @@ const RESULT_READS = 3;
  */
 export function StatusBadge({ status }: { status: string }) {
   const t = useT();
-  return <span className={UNFINISHED.has(status) ? 'ref-badge failed' : 'ref-badge'}>{knownStatus(status) ? t(STATUSES[status]) : status}</span>;
+  return <span className={UNFINISHED.has(status) ? 'ds-b ds-b-bad' : 'ds-b'}>{knownStatus(status) ? t(STATUSES[status]) : status}</span>;
 }
 
 type RowProps = { event: DocViewEvent; exchange: AgentExchange; repoId: string; hash: string };
@@ -316,7 +316,7 @@ function DelegateResultView({ result, linked }: { result: DelegateResult; linked
   if (result.error) {
     return (
       <div className="agent-report" data-agent-error="">
-        <p className="agent-head"><span className="ref-badge failed">{t('anchored.agentCallFailed')}</span></p>
+        <p className="agent-head"><span className="ds-b ds-b-bad">{t('anchored.agentCallFailed')}</span></p>
         <AgentText text={result.error} json />
       </div>
     );

@@ -18,7 +18,7 @@ test('domain challenges require owners and preserve revision/audit through real 
   const endpoint = `/api/v1/enterprises/${e.id}/domains`;
   expect((await member.post(endpoint, { data: { domain: 'example.test', revision: '' } })).status()).toBe(403);
   await page.goto(`/enterprises/${e.slug}`);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('link',{name:'Settings',exact:true}).click();
   const section = page.getByRole('region', { name: 'Verified domains' });
   await expect(section).toContainText('It does not connect accounts, add members or enable SSO.');
   await section.getByLabel('Company domain', { exact: true }).fill('Example.Test');

@@ -51,7 +51,7 @@ export function CopyButton({ text, label, target, onCopy }: { text: string; labe
   }, [outcome]);
   return (
     <>
-      <button type="button" className={`copy mini${outcome === 'copied' ? ' done' : ''}`} aria-label={label ? `${t('common.copy')}: ${label}` : undefined}
+      <button type="button" className={`ds-btn ds-btn-s copy-btn${outcome === 'copied' ? ' done' : ''}`} aria-label={label ? `${t('common.copy')}: ${label}` : undefined}
         onClick={(event) => {
           const button = event.currentTarget;
           const element = target ? target(button) : button.parentElement?.querySelector('code') ?? null;
@@ -59,7 +59,7 @@ export function CopyButton({ text, label, target, onCopy }: { text: string; labe
         }}>
         {outcome === 'copied' ? t('common.copied') : t('common.copy')}
       </button>
-      <span className={outcome === 'selected' ? 'copy-manual' : 'sr-only'} role="status">
+      <span className={outcome === 'selected' ? 'ds-meta copy-manual' : 'ds-vh'} role="status">
         {outcome === 'copied' ? t('common.copied') : outcome === 'selected' ? t('common.copyManual') : ''}
       </span>
     </>
@@ -69,7 +69,7 @@ export function CopyButton({ text, label, target, onCopy }: { text: string; labe
 /** A command in its own box: it wraps after slashes on a narrow screen, and Copy stays beside it. */
 export function CopyCommand({ text, onCopy }: { text: string; onCopy?: (outcome: CopyOutcome) => void }) {
   return (
-    <span className="copy-command">
+    <span className="ds-cmd copy-command">
       <code>{commandBreaks(text).map((part, index) => <Fragment key={index}>{index > 0 && <wbr />}{part}</Fragment>)}</code>
       <CopyButton text={text} label={text} onCopy={onCopy} />
     </span>

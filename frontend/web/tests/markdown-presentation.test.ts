@@ -238,19 +238,19 @@ test('malformed headings become literal paragraphs and always advance', () => {
 test('renderer keeps existing element structure, literal content and URL security', () => {
   const render = (source: string) => renderToStaticMarkup(React.createElement(Markdown, { text: source }));
   assert.equal(render('# First\n## Second\n### Third\n- **bold**\n* `code`\n1) [link](https://example.test)\n```\n<literal>\n```\nlast'),
-    '<div class="md"><h4>First</h4><h5>Second</h5><h6>Third</h6><ul><li><strong>bold</strong></li><li><code>code</code></li></ul><ol><li><a href="https://example.test/" target="_blank" rel="noopener noreferrer">link</a></li></ol><pre>&lt;literal&gt;</pre><p>last</p></div>');
-  assert.equal(render('[credentials](https://user:pass@example.test/private) [invalid](https://?)'), '<div class="md"><p>credentials invalid</p></div>');
-  assert.equal(render('<script>alert(1)</script> [label](javascript:alert(1))'), '<div class="md"><p>&lt;script&gt;alert(1)&lt;/script&gt; [label](javascript:alert(1))</p></div>');
-  assert.equal(render('# before\u2028after'), '<div class="md"><p># before\u2028after</p></div>');
+    '<div class="md ds-md"><h4>First</h4><h5>Second</h5><h6>Third</h6><ul><li><strong>bold</strong></li><li><code>code</code></li></ul><ol><li><a href="https://example.test/" target="_blank" rel="noopener noreferrer">link</a></li></ol><pre>&lt;literal&gt;</pre><p>last</p></div>');
+  assert.equal(render('[credentials](https://user:pass@example.test/private) [invalid](https://?)'), '<div class="md ds-md"><p>credentials invalid</p></div>');
+  assert.equal(render('<script>alert(1)</script> [label](javascript:alert(1))'), '<div class="md ds-md"><p>&lt;script&gt;alert(1)&lt;/script&gt; [label](javascript:alert(1))</p></div>');
+  assert.equal(render('# before\u2028after'), '<div class="md ds-md"><p># before\u2028after</p></div>');
 });
 
 test('renderer draws tables, quotes, rules, italics, minor headings and the first number of a list', () => {
   const render = (source: string) => renderToStaticMarkup(React.createElement(Markdown, { text: source }));
   assert.equal(render('| a | b |\n|:-|-:|\n| *x* | **`y`** |'),
-    '<div class="md"><div class="md-table"><table><thead><tr><th style="text-align:left">a</th><th style="text-align:right">b</th></tr></thead>'
+    '<div class="md ds-md"><div class="md-table ds-tbl-box"><table class="ds-tbl"><thead><tr><th style="text-align:left">a</th><th style="text-align:right">b</th></tr></thead>'
     + '<tbody><tr><td style="text-align:left"><em>x</em></td><td style="text-align:right"><strong><code>y</code></strong></td></tr></tbody></table></div></div>');
   assert.equal(render('> quote\n\n***\n#### four\n3. three\n   - sub'),
-    '<div class="md"><blockquote><p>quote</p></blockquote><hr/><h6 class="md-minor">four</h6><ol start="3"><li>three<ul><li>sub</li></ul></li></ol></div>');
+    '<div class="md ds-md"><blockquote><p>quote</p></blockquote><hr/><h6 class="md-minor">four</h6><ol start="3"><li>three<ul><li>sub</li></ul></li></ol></div>');
 });
 
 test('standalone frontend exports retain the shared presentation fixture without a parent monorepo', () => {

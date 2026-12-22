@@ -4,6 +4,8 @@ import { useT } from '../i18n';
 import { accountPath } from '../route';
 import { usageLabel, type RepositoryStorage } from '../billing';
 import { AppLink } from './AppLink';
+import { Failure } from './Failure';
+import { Note } from './Form';
 import { useDateFormat } from './SpaceParts';
 
 /**
@@ -16,20 +18,18 @@ import { useDateFormat } from './SpaceParts';
 export function RepositoryStorageUsage({ repositoryId, isPublic = false }: { repositoryId: string; isPublic?: boolean }) {
   const t = useT();
   const usage = useQuery({ queryKey: ['repository-storage', repositoryId], queryFn: ({ signal }) => api.repositoryStorage(repositoryId, signal), retry: false });
-  return <section className="settings-upload repository-storage" aria-label={t('repositoryStorage.title')}>
-    <span className="label">{t('repositoryStorage.title')}</span>
-    {usage.isPending ? <p className="hint" aria-live="polite">{t('repositoryStorage.loading')}</p>
+  return <div className="ds-stack ds-wide" aria-busy={usage.isPending || undefined}>
+    {usage.isPending ? <><p role="status">{t('repositoryStorage.loading')}</p><div className="ds-sk" aria-hidden="true"><i /><i /></div></>
       : usage.isError ? <RepositoryStorageError error={usage.error} retry={() => void usage.refetch()} />
         : <RepositoryStorageView storage={usage.data} isPublic={isPublic} />}
-  </section>;
+  </div>;
 }
 
 /** A server that reports no storage (503) says so; any other failure is a load that can be tried again. */
 export function RepositoryStorageError({ error, retry }: { error: unknown; retry?: () => void }) {
   const t = useT();
-  if (error instanceof ApiError && error.status === 503) return <p className="hint">{t('repositoryStorage.unavailable')}</p>;
-  return <p className="hint" role="alert">{t('repositoryStorage.failed')}{retry && <>{' '}
-    <button type="button" className="ghost mini" onClick={retry}>{t('repositoryStorage.retry')}</button></>}</p>;
+  if (error instanceof ApiError && error.status === 503) return <p className="ds-soft">{t('repositoryStorage.unavailable')}</p>;
+  return <Failure message={t('repositoryStorage.failed')} error={error} retry={retry} />;
 }
 
 const PLAN_NAMES = {
@@ -49,30 +49,31 @@ export function RepositoryStorageView({ storage, isPublic = false }: { storage: 
   const plan = planKey ? t(planKey) : '';
   const share = limited ? Math.min(1, storage.current_bytes / storage.limit_bytes) : 0;
   const repository = usageLabel(storage.repository_bytes);
-  return <div className={`repository-storage-usage ${storage.state}`}>
-    <p className="repository-storage-line">
+  return <div className="ds-stack ds-wide">
+    <p>
       <strong>{hidden ? t('repositoryStorage.holds', { repository })
         : limited ? t('repositoryStorage.used', { used: usageLabel(storage.current_bytes), limit: usageLabel(storage.limit_bytes) })
           : t('repositoryStorage.usedNoLimit', { used: usageLabel(storage.current_bytes) })}</strong>
-      {plan && <> · {t('repositoryStorage.plan', { plan })}</>}
+      {plan && <span className="ds-soft"> · {t('repositoryStorage.plan', { plan })}</span>}
     </p>
-    {limited && <div className="billing-bar" role="meter" aria-valuemin={0} aria-valuemax={storage.limit_bytes}
-      aria-valuenow={Math.min(storage.current_bytes, storage.limit_bytes)} aria-label={t('repositoryStorage.title')}>
-      <span style={{ width: `${Math.round(share * 1000) / 10}%` }} />
+    {limited && <div className="ds-meter" role="meter" aria-valuemin={0} aria-valuemax={storage.limit_bytes}
+      aria-valuenow={Math.min(storage.current_bytes, storage.limit_bytes)} aria-label={t('repositoryStorage.title')}
+      aria-valuetext={t('repositoryStorage.used', { used: usageLabel(storage.current_bytes), limit: usageLabel(storage.limit_bytes) })}>
+      <i style={{ width: `${Math.round(share * 1000) / 10}%` }} />
     </div>}
-    <p className="hint">{storage.scope === 'repository' ? t('repositoryStorage.own')
+    <p className="ds-meta ds-read">{storage.scope === 'repository' ? t('repositoryStorage.own')
       : hidden ? t(storage.plan === 'enterprise' ? 'repositoryStorage.enterpriseHidden' : 'repositoryStorage.sharedHidden')
         : shared && storage.plan === 'enterprise' ? t('repositoryStorage.enterprise', { repository })
           : shared ? t('repositoryStorage.shared', { repository })
             : isPublic ? t('repositoryStorage.publicFree')
               : t('repositoryStorage.none')}</p>
-    {limited && storage.state === 'metering' && <p className="hint">{t('repositoryStorage.metering')}</p>}
-    {storage.state === 'warning' && <p className="hint">{t('repositoryStorage.warning')}</p>}
+    {limited && storage.state === 'metering' && <p>{t('repositoryStorage.metering')}</p>}
+    {storage.state === 'warning' && <Note level="warn" word={t('repositoryStorage.nearWord')} role="status"><p>{t('repositoryStorage.warning')}</p></Note>}
     {storage.grace_until && storage.grace_limit_bytes
-      ? <p className="hint">{t('repositoryStorage.grace', { date: date(storage.grace_until), limit: usageLabel(storage.grace_limit_bytes) })}</p>
-      : hidden && storage.state === 'grace' ? <p className="hint">{t('repositoryStorage.graceHidden')}</p> : null}
-    {storage.state === 'read_only' && <p className="warn-red">{t(shared ? 'repositoryStorage.fullSpace' : 'repositoryStorage.full')}</p>}
-    {storage.can_upgrade && (storage.plan === 'free' || storage.plan === 'basic' || storage.plan === 'pro') && <p className="hint">
+      ? <Note level="warn" word={t('repositoryStorage.graceWord')} role="status"><p>{t('repositoryStorage.grace', { date: date(storage.grace_until), limit: usageLabel(storage.grace_limit_bytes) })}</p></Note>
+      : hidden && storage.state === 'grace' ? <Note level="warn" word={t('repositoryStorage.graceWord')} role="status"><p>{t('repositoryStorage.graceHidden')}</p></Note> : null}
+    {storage.state === 'read_only' && <Note level="warn" word={t('repositoryStorage.fullWord')} role="status"><p>{t(shared ? 'repositoryStorage.fullSpace' : 'repositoryStorage.full')}</p></Note>}
+    {storage.can_upgrade && (storage.plan === 'free' || storage.plan === 'basic' || storage.plan === 'pro') && <p className="ds-small">
       {t(storage.plan === 'free' ? 'repositoryStorage.moreFree' : storage.plan === 'basic' ? 'repositoryStorage.moreBasic' : 'repositoryStorage.morePro')}{' '}
       <AppLink href={accountPath('billing')}>{t('billing.title')}</AppLink>
     </p>}
@@ -105,9 +106,9 @@ export function RepositoryStorageNotice({ storage }: { storage: RepositoryStorag
     : inGrace ? t(shared ? 'repositoryStorage.noticeGraceSpace' : 'repositoryStorage.noticeGrace',
       { ...vars, date: date(storage.grace_until ?? undefined), grace: usageLabel(storage.grace_limit_bytes ?? 0) })
       : t(shared ? 'repositoryStorage.noticeFullSpace' : 'repositoryStorage.noticeFull', vars);
-  return <div className={`storage-notice ${inGrace ? 'grace' : 'read_only'}`} role="status">
+  return <Note level="warn" word={t(inGrace ? 'repositoryStorage.graceWord' : 'repositoryStorage.fullWord')} role="status" className="storage-notice">
     <p>{text}</p>
-    <p className="hint">{t(storage.can_upgrade ? 'repositoryStorage.noticeKept' : 'repositoryStorage.noticeKeptAsk')}
+    <p className="ds-small">{t(storage.can_upgrade ? 'repositoryStorage.noticeKept' : 'repositoryStorage.noticeKeptAsk')}
       {storage.can_upgrade && <>{' '}<AppLink href={accountPath('billing')}>{t('billing.title')}</AppLink></>}</p>
-  </div>;
+  </Note>;
 }

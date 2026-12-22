@@ -17,6 +17,8 @@ type ShownEvent = DocViewEvent & { seed_summary?: boolean; empty_reasoning?: boo
 export type ConversationMode = 'chat' | 'prompts' | 'all';
 export const CONVERSATION_MODES: readonly ConversationMode[] = ['chat', 'prompts', 'all'];
 export const DEFAULT_CONVERSATION_MODE: ConversationMode = 'chat';
+/** A mode as an address carries it: nothing for the default. */
+export const viewOf = (mode: ConversationMode): { view?: 'prompts' | 'all' } => (mode === 'chat' ? {} : { view: mode });
 
 /**
  * What an event is in the conversation. `prompt`: what the person wrote. `answer`: what the agent said, or a summary of

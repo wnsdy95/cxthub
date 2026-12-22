@@ -24,7 +24,7 @@ export function formatDate(value: string | undefined, locale: string): string {
 /**
  * What to tell a person when a request failed. A lost connection, an expired sign-in, a missing
  * permission, a missing item and a server failure each get a sentence in the reader's language.
- * A refusal the person can fix (a taken name, a stale form) keeps the server's own words.
+ * The server's own words are never the sentence: they stand folded away under it (Failure).
  */
 export function errorText(t: Translate, error: unknown): string {
   // api.ts turns a failed fetch into ApiTransportError. Any other TypeError is a fault in the page,
@@ -39,11 +39,16 @@ export function errorText(t: Translate, error: unknown): string {
     if (error.status === 401) return t('accountErrors.signedOut');
     if (error.status === 403) return t('accountErrors.forbidden');
     if (error.status === 404) return t('accountErrors.notFound');
-    if (error.status >= 400 && error.status < 500 && error.message && !/^\d{3}\b/.test(error.message)) return error.message;
+    if (error.status === 409 || error.status === 412) return t('accountErrors.conflict');
+    if (error.status === 429) return t('accountErrors.tooMany');
+    if (error.status >= 400 && error.status < 500) return t('accountErrors.rejected');
     return t('accountErrors.generic');
   }
   return t('accountErrors.generic');
 }
+
+/** Whether an enterprise's own rule refused the request: its network or its sign-in. Trying again changes nothing. */
+export const refusedByEnterprise = (error: unknown): boolean => Boolean(networkRefusal(error) || enterpriseAccessRefusal(error));
 
 export const ORGANIZATION_ROLES = ['member', 'admin', 'owner'] as const;
 export type SpaceRole = (typeof ORGANIZATION_ROLES)[number];

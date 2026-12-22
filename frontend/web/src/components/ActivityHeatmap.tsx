@@ -2,7 +2,7 @@
 // (calendar), each weekday as a bar (weekdays), and each month as a stack of its
 // active days (months). It knows nothing about what the value is: the caller names
 // it through `describeValue`. Written for this app; the arithmetic is in
-// ../activityHeatmap.ts. Styles are in ../activity-heatmap.css, imported by App.tsx.
+// ../activityHeatmap.ts. Styles are in ../ui/heatmap.css.
 //
 // Accessibility: one tab stop with roving focus over role="grid" cells, arrow keys
 // as described at `move`, and one tooltip that repeats each cell's accessible
@@ -110,9 +110,9 @@ export interface ActivityHeatmapProps {
   label: string;
   /** The value in full words: "51,234 output tokens", "No tokens". */
   describeValue: (value: number) => string;
-  /** The heading, shown on the line of the view switch. */
+  /** The heading, above everything. */
   title?: ReactNode;
-  /** A line under the heading. */
+  /** A line beside the view switch. */
   summary?: ReactNode;
   /** A note beside the legend. */
   note?: ReactNode;
@@ -140,8 +140,8 @@ function fadeOf(box: HTMLElement): Fade {
 
 const TIP_GAP = 8;
 const EDGE = 8;
-/** The sticky topbar's height: a tooltip above a cell must clear it. */
-const TOPBAR = 52;
+/** Where the page starts under the sticky top bar: a tooltip above a cell must clear it. */
+const barBottom = () => Math.max(0, document.querySelector('.app-bar')?.getBoundingClientRect().bottom ?? 0);
 
 export function ActivityHeatmap({
   days: input,
@@ -159,7 +159,7 @@ export function ActivityHeatmap({
   className,
 }: ActivityHeatmapProps) {
   const t = useT();
-  const [locale] = useLocale();
+  const locale = useLocale();
   const formats = useMemo(() => heatmapFormats(locale), [locale]);
   const reducedMotion = usePrefersReducedMotion();
   const ids = useId();
@@ -233,7 +233,7 @@ export function ActivityHeatmap({
     const width = tip.offsetWidth;
     const height = tip.offsetHeight;
     let top = rect.top - TIP_GAP - height;
-    if (top < TOPBAR + EDGE) top = rect.bottom + TIP_GAP;
+    if (top < barBottom() + EDGE) top = rect.bottom + TIP_GAP;
     const left = Math.min(Math.max(EDGE, rect.left + rect.width / 2 - width / 2), Math.max(EDGE, window.innerWidth - EDGE - width));
     tip.style.left = `${Math.round(left)}px`;
     tip.style.top = `${Math.round(top)}px`;
@@ -317,26 +317,26 @@ export function ActivityHeatmap({
   }
 
   return (
-    <div className={className ? `heatmap ${className}` : 'heatmap'} data-view={view}>
-      <div className="heatmap-head">
-        {title}
-        <fieldset className="heatmap-views">
-          <legend className="heatmap-sr">{t('heatmap.views')}</legend>
+    <div className={className ? `heatmap ds-hm ${className}` : 'heatmap ds-hm'} data-view={view}>
+      {title}
+      <div className="ds-row ds-row-end">
+        {summary}
+        <fieldset className="ds-seg heatmap-views">
+          <legend className="ds-vh">{t('heatmap.views')}</legend>
           {HEATMAP_VIEWS.map((choice) => (
-            <label key={choice} className="heatmap-view">
+            <label key={choice}>
               <input type="radio" name={`${ids}-view`} value={choice} checked={view === choice} onChange={() => chooseView(choice)} />
-              <span>{t(choice === 'calendar' ? 'heatmap.viewCalendar' : choice === 'weekdays' ? 'heatmap.viewWeekdays' : 'heatmap.viewMonths')}</span>
+              {t(choice === 'calendar' ? 'heatmap.viewCalendar' : choice === 'weekdays' ? 'heatmap.viewWeekdays' : 'heatmap.viewMonths')}
             </label>
           ))}
         </fieldset>
       </div>
-      {summary}
-      <dl className="heatmap-stats">
+      <dl className="ds-stats heatmap-stats">
         <div>
           <dt>{t('heatmap.statTotal')}</dt>
           <dd title={formats.number(totals.total)}>
             <span aria-hidden="true">{formats.compact(totals.total)}</span>
-            <span className="heatmap-sr">{formats.number(totals.total)}</span>
+            <span className="ds-vh">{formats.number(totals.total)}</span>
           </dd>
         </div>
         <div>
@@ -352,7 +352,6 @@ export function ActivityHeatmap({
           <dd>{t('heatmap.days', { count: totals.currentStreak })}</dd>
         </div>
       </dl>
-      <div className="heatmap-panel">
       <div className="heatmap-body">
         {layout.kind === 'calendar' && (
           <div className="heatmap-axis" aria-hidden="true">
@@ -393,17 +392,16 @@ export function ActivityHeatmap({
           </div>
         </div>
       </div>
-      <p id={`${ids}-keys`} className="heatmap-sr">{t('heatmap.keyboardHint')}</p>
-      <div className="heatmap-foot">
+      <p id={`${ids}-keys`} className="ds-vh">{t('heatmap.keyboardHint')}</p>
+      <div className="ds-hm-foot">
         {note}
-        <div className="heatmap-legend" aria-hidden="true">
+        <div className="ds-hm-key heatmap-legend" aria-hidden="true">
           <span>{t('heatmap.less')}</span>
           {[0, 1, 2, 3, 4].map((level) => <span key={level} className="heatmap-cell" data-level={level} />)}
           <span>{t('heatmap.more')}</span>
         </div>
       </div>
-      </div>
-      <div ref={tipRef} className="heatmap-tip" aria-hidden="true" data-open={tipCell ? 'true' : 'false'}>
+      <div ref={tipRef} className="ds-tip heatmap-tip" aria-hidden="true" data-open={tipCell ? 'true' : 'false'}>
         {tipText && (
           <>
             <strong>{describeValue(tipText.value)}</strong>

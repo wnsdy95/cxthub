@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { capturePageErrors, installApiFixture, type ApiRequest, type ApiResponse } from './api-fixture';
+import { alex, spacePagesAnswer } from './space-pages-fixture';
 import { en } from '../src/i18n/locales/en';
 import { ko } from '../src/i18n/locales/ko';
 
@@ -7,28 +8,39 @@ const anonymous: ApiResponse = { status: 401, body: { error: { message: 'anonymo
 const signedOut = ({ method, pathname }: ApiRequest): ApiResponse | undefined =>
   method === 'GET' && pathname === '/api/v1/me' ? anonymous : undefined;
 
-test.describe('a browser set to Korean', () => {
-  test.use({ locale: 'ko-KR' });
+// The browser's first preference decides; what an earlier version saved, or the account holds, does not.
+for (const [language, shown] of [['ko-KR', 'ko'], ['en-US', 'en'], ['ja-JP', 'en']] as const) {
+  test.describe(`a browser set to ${language}`, () => {
+    test.use({ locale: language });
 
-  test('sees English on a first visit, and a switch to Korean is remembered', async ({ page }) => {
-    const pageErrors = capturePageErrors(page);
-    const unexpected = await installApiFixture(page, signedOut);
-    await page.goto('/');
-    expect(await page.evaluate(() => navigator.language)).toBe('ko-KR');
-    await expect(page.getByText(en.landing.heroTitle1)).toBeVisible();
-    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
-
-    await page.locator('select.locale-switch').first().selectOption('ko');
-    await expect(page.getByText(ko.landing.heroTitle1)).toBeVisible();
-    await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
-
-    await page.reload();
-    await expect(page.getByText(ko.landing.heroTitle1)).toBeVisible();
-    await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
-    expect(pageErrors).toEqual([]);
-    expect(unexpected).toEqual([]);
+    test(`sees the app in ${shown}, whatever was chosen before`, async ({ page }) => {
+      const other = shown === 'ko' ? 'en' : 'ko';
+      const words = shown === 'ko' ? ko : en;
+      const pageErrors = capturePageErrors(page);
+      let signedIn = false;
+      const sent: string[] = [];
+      const unexpected = await installApiFixture(page, (request) => {
+        if (request.method !== 'GET') sent.push(`${request.method} ${request.pathname}`);
+        if (request.pathname !== '/api/v1/me') return spacePagesAnswer(request);
+        return signedIn ? { body: { ...alex, locale: other } } : anonymous;
+      });
+      await page.goto('/');
+      await page.evaluate((value) => localStorage.setItem('cxt.locale', value), other);
+      await page.reload();
+      await expect(page.getByText(words.landing.heroTitle1)).toBeVisible();
+      await expect(page.locator('html')).toHaveAttribute('lang', shown);
+      expect(await page.evaluate(() => localStorage.getItem('cxt.locale'))).toBeNull();
+      signedIn = true;
+      await page.goto('/settings/account');
+      await expect(page.getByRole('heading', { level: 1, name: words.settings.account })).toBeVisible();
+      await expect(page.getByRole('switch').first()).toBeVisible();
+      await expect(page.locator('html')).toHaveAttribute('lang', shown);
+      expect(sent).toEqual([]);
+      expect(pageErrors).toEqual([]);
+      expect(unexpected).toEqual([]);
+    });
   });
-});
+}
 
 test('each public page names its title, description and canonical address; private screens are noindex', async ({ page }) => {
   const unexpected = await installApiFixture(page, (request) => {

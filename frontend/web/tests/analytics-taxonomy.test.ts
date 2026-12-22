@@ -29,6 +29,7 @@ assert.equal(allowedValue('command_copied', 'command', 'cxt login secret-token')
 assert.equal(allowedValue('github_repository_paired', 'action', 'unpaired'), true);
 assert.equal(allowedValue('plan_selected', 'plan', 'free'), true);
 assert.equal(allowedValue('profile_changed', 'field', 'email'), false);
-assert.equal(allowedValue('locale_changed', 'locale_to', 'fr'), false);
+assert.equal(allowedValue('plan_selected', 'plan', 'gold'), false);
+assert.equal('locale_changed' in ANALYTICS_EVENTS, false, 'there is no language to switch');
 assert.ok('token_changed' in ANALYTICS_EVENTS && 'mcp_app_changed' in ANALYTICS_EVENTS);
 console.log('analytics taxonomy: ok');

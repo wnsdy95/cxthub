@@ -63,7 +63,6 @@ export const ANALYTICS_EVENTS = {
   plan_selected: { plan: ['free', 'basic', 'pro', 'enterprise'], billing_period: BILLING_PERIODS, signed_in: BOOLEAN },
   billing_period_toggled: { billing_period: BILLING_PERIODS },
   contact_clicked: { surface: ['pricing', 'billing'] },
-  locale_changed: { locale_to: ['en', 'ko'], signed_in: BOOLEAN },
   profile_changed: { field: ['username', 'nickname', 'avatar', 'token_activity', 'computer_name'], result: RESULTS, error_category: ERROR_CATEGORIES },
   invitation_changed: { scope: SCOPES, action: ['created', 'accepted', 'declined', 'cancelled', 'resent'], result: RESULTS, error_category: ERROR_CATEGORIES },
   /** `role` is the new role, only on a role change: a repository role, or an organization's `admin`. */

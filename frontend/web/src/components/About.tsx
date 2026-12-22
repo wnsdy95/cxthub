@@ -1,7 +1,7 @@
-// About mirrors GitHub's repository About panel at the top of the right rail. It shows
+// About mirrors GitHub's repository About panel as a view of the sessions tab. It shows
 // description, website, and topics, with an edit modal. TeamSettings and SecretsPanel
 // are independent sections below it, each with its own settings modal.
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Repo } from '../types';
 import { useUpdateAbout, usePutSettings, useSettingsBundle, useSecretsEnvelope } from '../hooks';
@@ -10,7 +10,9 @@ import { encryptSecrets, decryptSecrets, fingerprint } from '../secretscrypto';
 import { generatePassphrase, passphraseError } from '../passphrase';
 import { buildZip, b64ToBytes, saveBlob } from '../zip';
 import { useT, Rich } from '../i18n';
-import { Modal } from './Portal';
+import { Failure } from './Failure';
+import { Check, Field, FileButton, type FieldControl } from './Form';
+import { Sheet } from './Sheet';
 import { trackFailure, trackSuccess } from '../telemetry/events';
 
 // Chromium File System Access API support for writing .cxtsecrets directly to a selected local folder.
@@ -20,17 +22,29 @@ declare global {
   }
 }
 
-// GearBtn is the shared settings control used across repository, team, secrets, account, and repository panels.
-function GearBtn({ label, onClick }: { label: string; onClick: () => void }) {
+/** One part of the details: its name, and at the right the button that opens the sheet that edits it. */
+function Part({ title, badge, edit, onEdit, children }: { title: string; badge?: string; edit?: string | false; onEdit?: () => void; children: ReactNode }) {
   return (
-    <button className="gear" aria-label={label} title={label} onClick={onClick}>
-      <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-        <path d="M8 5.3a2.7 2.7 0 1 0 0 5.4 2.7 2.7 0 0 0 0-5.4Zm0 4a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6Z" />
-        <path d="M9.1 1l.4 1.6c.4.14.77.33 1.12.56l1.55-.55 1.1 1.9-1.16 1.06c.04.28.06.57.06.86l1.17 1.05-1.1 1.9-1.55-.54c-.35.23-.73.42-1.12.56L9.1 15H6.9l-.4-1.6a5.5 5.5 0 0 1-1.12-.56l-1.55.55-1.1-1.9 1.16-1.06A5.7 5.7 0 0 1 3.83 8L2.66 6.95l1.1-1.9 1.55.54c.35-.23.73-.42 1.12-.56L6.9 1h2.2ZM8 3.5 7.7 2.4h-.02l-.28 1.1a4.2 4.2 0 0 0-2.1 1.05l-1.07-.38-.01.02.8.73A4.4 4.4 0 0 0 4.63 8c0 .38.05.75.14 1.1l-.8.72.01.02 1.07-.37a4.2 4.2 0 0 0 2.1 1.04l.28 1.1h.02l.28-1.1a4.2 4.2 0 0 0 2.1-1.04l1.07.37.01-.02-.8-.72c.1-.35.14-.72.14-1.1 0-.37-.05-.74-.14-1.09l.8-.73-.01-.02-1.07.38a4.2 4.2 0 0 0-2.1-1.05L8.02 2.4 8 3.5Z" />
-      </svg>
-    </button>
+    <section className="app-details-part" aria-label={title}>
+      <div className="ds-row ds-row-end">
+        <div className="ds-row"><h3 className="ds-h2">{title}</h3>{badge && <span className="ds-b ds-b-ok">{badge}</span>}</div>
+        {edit && <button type="button" className="ds-btn ds-btn-s" onClick={onEdit}>{edit}</button>}
+      </div>
+      {children}
+    </section>
   );
 }
+
+/** What came of something the person did here: a success in words, or what was wrong. */
+type Outcome = { ok: boolean; text: string; error?: unknown };
+function Said({ outcome }: { outcome: Outcome | null }) {
+  if (!outcome) return null;
+  if (outcome.error) return <Failure message={outcome.text || undefined} error={outcome.error} />;
+  return <p className={outcome.ok ? 'ds-small' : 'ds-err'} role={outcome.ok ? 'status' : 'alert'}>{outcome.text}</p>;
+}
+/** A mistake this page found itself, already in the reader's words. */
+class Told extends Error {}
+const failed = (error: unknown): Outcome => (error instanceof Told ? { ok: false, text: error.message } : { ok: false, text: '', error });
 
 function normalizeWebsiteInput(raw: string): string | null {
   const value = raw.trim();
@@ -69,7 +83,7 @@ async function readFolder(
     const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
     const segs = rel.split('/');
     if (segs[0] !== kind) {
-      throw new Error(t('about.folderNameErr', { kind, got: segs[0] }));
+      throw new Told(t('about.folderNameErr', { kind, got: segs[0] }));
     }
     const path = segs.slice(1).join('/');
     if (!path || path.startsWith('.git/')) continue;
@@ -81,7 +95,7 @@ async function readFolder(
     });
     out.push({ path, content_b64: b64 });
   }
-  if (out.length === 0) throw new Error(t('about.noFiles'));
+  if (out.length === 0) throw new Told(t('about.noFiles'));
   return out;
 }
 
@@ -123,77 +137,35 @@ export function About({ repo, canEdit }: { repo: Repo; canEdit: boolean }) {
   const websiteDisplay = repo.website ? displayWebsite(repo.website) : null;
 
   return (
-    <div className="about">
-      <div className="about-head">
-        <span className="label">{t('about.label')}</span>
-        {canEdit && <GearBtn label={t('about.editDetails')} onClick={() => setOpen(true)} />}
-      </div>
-
-      {empty ? (
-        <p className="about-empty">{t('about.empty')}</p>
-      ) : (
-        <div className="about-body">
-          {repo.description && <p>{repo.description}</p>}
-          {repo.website && websiteDisplay ? (
-            <a href={websiteDisplay.href} target="_blank" rel="noopener noreferrer" className="about-link">
-              {websiteDisplay.label} ↗
-            </a>
-          ) : repo.website ? (
-            <span className="about-link about-link-disabled">{repo.website}</span>
-          ) : null}
-          {(repo.topics ?? []).length > 0 && (
-            <div className="about-topics">
-              {(repo.topics ?? []).map((t) => (
-                <span key={t} className="topic-chip">
-                  {t}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
+    <Part title={t('about.label')} edit={canEdit && t('about.editDetails')} onEdit={() => { save.reset(); setOpen(true); }}>
+      {empty ? <p className="ds-soft">{t('about.empty')}</p> : <>
+        {repo.description && <p className="ds-read ds-any">{repo.description}</p>}
+        {repo.website && (websiteDisplay
+          ? <p><a className="ds-any" href={websiteDisplay.href} target="_blank" rel="noopener noreferrer">{websiteDisplay.label}</a></p>
+          : <p className="ds-any">{repo.website}</p>)}
+        {(repo.topics ?? []).length > 0 && <p className="ds-row">{(repo.topics ?? []).map((topic) => <span key={topic} className="ds-tag">{topic}</span>)}</p>}
+      </>}
       {open && (
-        <Modal label={t('about.editDetails')} onClose={() => setOpen(false)}>
-            <h3>{t('about.editDetails')}</h3>
-            <form onSubmit={submit} className="form">
-              <label>
-                {t('about.description')}
-                <input value={desc} onChange={(e) => setDesc(e.target.value)} placeholder={t('about.descPlaceholder')} />
-              </label>
-              <label>
-                {t('about.website')}
-                <input
-                  value={website}
-                  onChange={(e) => {
-                    setWebsite(e.target.value);
-                    if (websiteErr) setWebsiteErr('');
-                  }}
-                  placeholder={t('about.urlPlaceholder')}
-                />
-              </label>
-              <label>
-                {t('about.topics')}
-                <input value={topics} onChange={(e) => setTopics(e.target.value)} placeholder="context ai team" />
-              </label>
-              <div className="modal-actions">
-                <button type="button" className="ghost" onClick={() => setOpen(false)}>
-                  {t('common.cancel')}
-                </button>
-                <button type="submit" disabled={save.isPending}>
-                  {save.isPending ? t('common.saving') : t('about.saveChanges')}
-                </button>
-              </div>
-              {websiteErr && <p className="err">{websiteErr}</p>}
-              {save.error && <p className="err">{save.error.message}</p>}
-            </form>
-        </Modal>
+        <Sheet title={t('about.editDetails')} onClose={() => setOpen(false)}>
+          <form onSubmit={submit} className="ds-form">
+            <Field label={t('about.description')}>{(control) => <input {...control} className="ds-input" value={desc} onChange={(e) => setDesc(e.target.value)} placeholder={t('about.descPlaceholder')} />}</Field>
+            <Field label={t('about.website')} error={websiteErr}>{(control) => (
+              <input {...control} className="ds-input" value={website} placeholder={t('about.urlPlaceholder')} onChange={(e) => { setWebsite(e.target.value); if (websiteErr) setWebsiteErr(''); }} />
+            )}</Field>
+            <Field label={t('about.topics')} hint={t('about.topicsHint')}>{(control) => <input {...control} className="ds-input" value={topics} onChange={(e) => setTopics(e.target.value)} placeholder="context ai team" />}</Field>
+            {save.error && <Failure error={save.error} />}
+            <div className="ds-row">
+              <button type="submit" className="ds-btn ds-btn-1 ds-btn-l" disabled={save.isPending} aria-busy={save.isPending || undefined}>{save.isPending ? t('common.saving') : t('about.saveChanges')}</button>
+              <button type="button" className="ds-btn ds-btn-l" onClick={() => setOpen(false)}>{t('common.cancel')}</button>
+            </div>
+          </form>
+        </Sheet>
       )}
-    </div>
+    </Part>
   );
 }
 
-// TeamSettings manages shared .claude/.agents/.codex defaults in the side rail.
+// TeamSettings manages shared .claude/.agents/.codex defaults in the side menu.
 // Pullers can view status and download. Public repositories keep the management
 // affordance visible, but deny it before mounting the dialog when canWrite is false.
 /** Names an account by the member list, for who uploaded something; an account that is not listed is "a member". */
@@ -214,145 +186,85 @@ export function TeamSettings({
   const [open, setOpen] = useState(false);
   const [denied, setDenied] = useState(false);
   return (
-    <div className="side-sec">
-      <div className="about-head">
-        <span className="label">{t('about.teamSettings')}</span>
-        {(canWrite || showLockedControl) && (
-          <GearBtn
-            label={t('about.uploadTeamSettings')}
-            onClick={() => {
-              if (!canWrite) {
-                setDenied(true);
-                return;
-              }
-              setDenied(false);
-              setOpen(true);
-            }}
-          />
-        )}
-      </div>
-      <p className="side-hint"><Rich>{t('about.teamDefaultsHint')}</Rich></p>
-      <SettingsRow repoId={repoId} kind="claude" nameOf={nameOf} />
-      <SettingsRow repoId={repoId} kind="agents" nameOf={nameOf} />
-      <SettingsRow repoId={repoId} kind="codex" nameOf={nameOf} />
-      {denied && (
-        <p className="err slot-msg" role="alert">
-          {t('about.teamSettingsAccessDenied')}
-        </p>
-      )}
-
+    <Part title={t('about.teamSettings')} edit={(canWrite || showLockedControl) && t('about.uploadTeamSettings')} onEdit={() => { setDenied(!canWrite); setOpen(canWrite); }}>
+      <p className="ds-small ds-read"><Rich>{t('about.teamDefaultsHint')}</Rich></p>
+      <ul className="ds-rows">{KINDS.map((kind) => <SettingsRow key={kind} repoId={repoId} kind={kind} nameOf={nameOf} />)}</ul>
+      {denied && <p className="ds-err" role="alert">{t('about.teamSettingsAccessDenied')}</p>}
       {open && (
-        <Modal label={t('about.uploadTeamSettings')} onClose={() => setOpen(false)}>
-            <h3>{t('about.uploadTeamSettings')}</h3>
-            <div className="guide">
-              <p>
-                <Rich>{t('about.teamGuideIntro')}</Rich>
-              </p>
-              <ul>
-                <li>
-                  <Rich>{t('about.teamGuide1')}</Rich>
-                </li>
-                <li>
-                  <Rich>{t('about.teamGuide2')}</Rich>
-                </li>
-                <li>
-                  <Rich>{t('about.teamGuide3')}</Rich>
-                </li>
-                <li>
-                  <Rich>{t('about.teamGuide4')}</Rich>
-                </li>
-              </ul>
-            </div>
-            <SettingsSlot repoId={repoId} kind="claude" nameOf={nameOf} />
-            <SettingsSlot repoId={repoId} kind="agents" nameOf={nameOf} />
-            <SettingsSlot repoId={repoId} kind="codex" nameOf={nameOf} />
-            <div className="modal-actions">
-              <button type="button" className="ghost" onClick={() => setOpen(false)}>
-                {t('common.close')}
-              </button>
-            </div>
-        </Modal>
+        <Sheet title={t('about.uploadTeamSettings')} onClose={() => setOpen(false)}>
+          <p className="ds-read"><Rich>{t('about.teamGuideIntro')}</Rich></p>
+          <ul className="ds-bullets ds-small ds-read">
+            {(['about.teamGuide1', 'about.teamGuide2', 'about.teamGuide3', 'about.teamGuide4'] as const).map((key) => <li key={key}><Rich>{t(key)}</Rich></li>)}
+          </ul>
+          <ul className="ds-rows">{KINDS.map((kind) => <SettingsSlot key={kind} repoId={repoId} kind={kind} nameOf={nameOf} />)}</ul>
+          <button type="button" className="ds-btn ds-btn-1" onClick={() => setOpen(false)}>{t('common.close')}</button>
+        </Sheet>
       )}
+    </Part>
+  );
+}
+
+const KINDS = ['claude', 'agents', 'codex'] as const;
+type Kind = (typeof KINDS)[number];
+
+/** A folder's name, how many files it holds and who uploaded them. */
+function FolderState({ kind, bundle, nameOf }: { kind: Kind; bundle: ReturnType<typeof useSettingsBundle>['data']; nameOf: NameOf }) {
+  const t = useT();
+  return (
+    <div>
+      <p className="ds-mono">.{kind}/</p>
+      <p className="ds-meta">{bundle ? `${t('about.filesN', { count: bundle.files.length })}${bundle.updated_by ? ` \u00b7 ${t('about.byName', { name: nameOf(bundle.updated_by) })}` : ''}` : t('common.unset')}</p>
     </div>
   );
 }
 
-// SettingsRow — Row for displaying the rail: current status (file count, uploader) and download button (zip).
-function SettingsRow({ repoId, kind, nameOf }: { repoId: string; kind: 'claude' | 'agents' | 'codex'; nameOf: NameOf }) {
+/** One shared folder in the details, with its download. */
+function SettingsRow({ repoId, kind, nameOf }: { repoId: string; kind: Kind; nameOf: NameOf }) {
   const t = useT();
-  const current = useSettingsBundle(repoId, kind, true);
+  const bundle = useSettingsBundle(repoId, kind, true).data;
   function download() {
-    const b = current.data;
-    if (!b) return;
-    const zip = buildZip(b.files.map((f) => ({ path: `${kind}/${f.path}`, bytes: b64ToBytes(f.content_b64) })));
-    saveBlob(zip, `${kind}-settings.zip`);
+    if (!bundle) return;
+    saveBlob(buildZip(bundle.files.map((f) => ({ path: `${kind}/${f.path}`, bytes: b64ToBytes(f.content_b64) }))), `${kind}-settings.zip`);
   }
   return (
-    <div className="settings-slot">
-      <div className="settings-slot-info">
-        <code>{kind}</code> <span className="arrow">→ .{kind}/</span>
-        <em>
-          {current.data
-            ? `${t('about.filesN', { count: current.data.files.length })}${current.data.updated_by ? ` · ${t('about.byName', { name: nameOf(current.data.updated_by) })}` : ''}`
-            : t('common.unset')}
-        </em>
-      </div>
-      {current.data && (
-        <button type="button" className="ghost mini" onClick={download}>
-          {t('about.download')}
-        </button>
-      )}
-    </div>
+    <li>
+      <FolderState kind={kind} bundle={bundle} nameOf={nameOf} />
+      {bundle && <div className="ds-acts"><button type="button" className="ds-btn ds-btn-s" onClick={download}>{t('about.download')}<span className="ds-vh"> .{kind}</span></button></div>}
+    </li>
   );
 }
 
-// SettingsSlot — Upload row in the ⚙ modal: status + folder selection.
-function SettingsSlot({ repoId, kind, nameOf }: { repoId: string; kind: 'claude' | 'agents' | 'codex'; nameOf: NameOf }) {
+/** The same folder in the sheet, where it can be replaced. */
+function SettingsSlot({ repoId, kind, nameOf }: { repoId: string; kind: Kind; nameOf: NameOf }) {
   const t = useT();
   const put = usePutSettings();
-  const current = useSettingsBundle(repoId, kind, true);
-  const [msg, setMsg] = useState<string | null>(null);
+  const bundle = useSettingsBundle(repoId, kind, true).data;
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
 
   async function onFolder(files: FileList | null) {
     if (!files || files.length === 0) return;
-    setMsg(null);
+    setOutcome(null);
     try {
-      const bundle = await readFolder(files, kind, t);
-      put.mutate(
-        { repoId, kind, files: bundle },
-        {
-          onSuccess: (r) => setMsg(t('about.uploaded', { count: r.files })),
-          onError: (x) => setMsg(t('about.failed', { msg: x.message })),
-        },
-      );
-    } catch (x) {
-      setMsg(x instanceof Error ? x.message : String(x));
+      put.mutate({ repoId, kind, files: await readFolder(files, kind, t) }, {
+        onSuccess: (result) => setOutcome({ ok: true, text: t('about.uploaded', { count: result.files }) }),
+        onError: (error) => setOutcome(failed(error)),
+      });
+    } catch (error) {
+      setOutcome(failed(error));
     }
   }
-
+  // The attribute that picks a folder is not in React's types.
+  const folder = { webkitdirectory: '' } as object;
   return (
-    <div className="settings-slot">
-      <div className="settings-slot-info">
-        <code>{kind}</code> <span className="arrow">→ .{kind}/</span>
-        <em>
-          {current.data
-            ? `${t('about.filesN', { count: current.data.files.length })}${current.data.updated_by ? ` · ${t('about.byName', { name: nameOf(current.data.updated_by) })}` : ''}`
-            : t('common.unset')}
-        </em>
+    <li>
+      <FolderState kind={kind} bundle={bundle} nameOf={nameOf} />
+      <div className="ds-acts">
+        <FileButton {...folder} multiple disabled={put.isPending} aria-label={`${bundle ? t('about.replace') : t('about.pickFolder')} .${kind}`} onChange={(event) => void onFolder(event.target.files)}>
+          {put.isPending ? t('about.uploading') : bundle ? t('about.replace') : t('about.pickFolder')}
+        </FileButton>
       </div>
-      <label className="file-btn">
-        {put.isPending ? t('about.uploading') : current.data ? t('about.replace') : t('about.pickFolder')}
-        <input
-          type="file"
-          // @ts-expect-error Non-standard folder selection attribute
-          webkitdirectory=""
-          multiple
-          style={{ display: 'none' }}
-          onChange={(e) => onFolder(e.target.files)}
-        />
-      </label>
-      {msg && <p className={msg.startsWith('✓') ? 'hint ok-msg slot-msg' : 'err slot-msg'}>{msg}</p>}
-    </div>
+      {outcome && <div className="ds-full"><Said outcome={outcome} /></div>}
+    </li>
   );
 }
 
@@ -373,8 +285,6 @@ export function SecretsPanel({
   nameOf: NameOf;
 }) {
   const t = useT();
-  const passId = useId();
-  const newPassId = useId();
   const [open, setOpen] = useState(false);
   const [lines, setLines] = useState('');
   const [pass, setPass] = useState('');
@@ -382,7 +292,9 @@ export function SecretsPanel({
   const [showPass, setShowPass] = useState(false);
   const [rotate, setRotate] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<Outcome | null>(null);
+  const wrong = (text: string) => setMsg({ ok: false, text });
+  const done = (text: string) => setMsg({ ok: true, text });
   const [baseline, setBaseline] = useState<{ repo: string; revision: string; fingerprint?: string } | null>(null);
   const [previousDrafts, setPreviousDrafts] = useState<string[]>([]);
   const [conflict, setConflict] = useState(false);
@@ -397,38 +309,38 @@ export function SecretsPanel({
     setBusy(true);
     try {
       const env = await api.getSecrets(repoId);
-      if (env && !env.revision) throw new Error(t('secrets.revisionRequired'));
+      if (env && !env.revision) throw new Told(t('secrets.revisionRequired'));
       setBaseline({ repo: repoId, revision: env?.revision ?? 'absent', fingerprint: env?.fingerprint });
-    } catch (x) { setMsg(x instanceof Error ? x.message : String(x)); }
+    } catch (x) { setMsg(failed(x)); }
     finally { setBusy(false); }
   }
 
   async function requireEnvelope() {
     const env = await api.getSecrets(repoId);
-    if (!env) throw new Error(t('secrets.notConfigured'));
+    if (!env) throw new Told(t('secrets.notConfigured'));
     return env;
   }
 
   async function save() {
     if (!pass || !lines.trim()) {
       setOpen(true);
-      setMsg(!pass ? t('about.needPass') : t('about.needSecrets'));
+      wrong(!pass ? t('about.needPass') : t('about.needSecrets'));
       return;
     }
     const pe = passphraseError(pass); // Enforce 4+ word passphrase, 12+ characters
     if (pe) {
       setOpen(true);
-      setMsg(t(pe));
+      wrong(t(pe));
       return;
     }
     setBusy(true);
     setMsg(null);
     try {
       // Team passphrase consistency: If a fingerprint already exists, the input passphrase's fingerprint must match to proceed (mismatched replaces the tab). The server also re-verifies with 409.
-      if (!baseline || baseline.repo !== repoId) throw new Error(t('secrets.revisionRequired'));
+      if (!baseline || baseline.repo !== repoId) throw new Told(t('secrets.revisionRequired'));
       const existing = baseline.fingerprint;
       if (existing && (await fingerprint(pass, repoId)) !== existing) {
-        setMsg(t('secrets.mismatch', { id: existing }));
+        wrong(t('secrets.mismatch', { id: existing }));
         return;
       }
       const env = await encryptSecrets(pass, lines.endsWith('\n') ? lines : lines + '\n', repoId);
@@ -436,14 +348,14 @@ export function SecretsPanel({
       setBaseline({ repo: repoId, revision: result.revision, fingerprint: env.fingerprint });
       setConflict(false);
       qc.invalidateQueries({ queryKey: ['secrets', repoId] });
-      setMsg(t('about.encryptedSaved'));
+      done(t('about.encryptedSaved'));
       setLines('');
       trackSuccess('repository_setting_changed', { setting: 'secrets' });
     } catch (x) {
       trackFailure('repository_setting_changed', { setting: 'secrets' }, x);
       const changed = x instanceof ApiError && x.code === 'secrets_conflict';
       if (changed) setConflict(true);
-      setMsg(changed ? t('secrets.editConflict') : x instanceof Error ? x.message : String(x));
+      setMsg(changed ? { ok: false, text: t('secrets.editConflict') } : failed(x));
     } finally {
       setBusy(false);
     }
@@ -452,12 +364,12 @@ export function SecretsPanel({
   // Re-encrypt exactly the revision just decrypted. Same-key concurrent edits conflict too.
   async function rotateSecrets() {
     if (!pass) {
-      setMsg(t('about.needPassDecrypt'));
+      wrong(t('about.needPassDecrypt'));
       return;
     }
     const pe = passphraseError(newPass); // enforces new passphrase format
     if (pe) {
-      setMsg(t(pe));
+      wrong(t(pe));
       return;
     }
     setBusy(true);
@@ -466,18 +378,18 @@ export function SecretsPanel({
       const cur = await requireEnvelope();
       const plain = await decryptSecrets(pass, cur, repoId, t); // decrypts with current passphrase (throws if incorrect)
       const env = await encryptSecrets(newPass, plain, repoId); // re-encrypts with new passphrase
-      if (!cur.revision) throw new Error(t('secrets.revisionRequired'));
+      if (!cur.revision) throw new Told(t('secrets.revisionRequired'));
       await api.putSecrets(repoId, env, cur.revision, true, cur.fingerprint ?? '');
       // Retain an open content draft and its old revision: rotation must not bless stale edits.
       qc.invalidateQueries({ queryKey: ['secrets', repoId] });
-      setMsg(t('secrets.rotated'));
+      done(t('secrets.rotated'));
       setPass('');
       setNewPass('');
       setRotate(false);
     } catch (x) {
       const changed = x instanceof ApiError && x.code === 'secrets_conflict';
       if (changed) setConflict(true);
-      setMsg(changed ? t('secrets.editConflict') : x instanceof Error ? x.message : String(x));
+      setMsg(changed ? { ok: false, text: t('secrets.editConflict') } : failed(x));
     } finally {
       setBusy(false);
     }
@@ -486,25 +398,25 @@ export function SecretsPanel({
   async function load() {
     if (!pass) {
       setOpen(true);
-      setMsg(t('about.needPassDecrypt'));
+      wrong(t('about.needPassDecrypt'));
       return;
     }
     setBusy(true);
     setMsg(null);
     try {
       const env = await requireEnvelope();
-      if (!env.revision) throw new Error(t('secrets.revisionRequired'));
+      if (!env.revision) throw new Told(t('secrets.revisionRequired'));
       const latest = await decryptSecrets(pass, env, repoId, t);
       if (lines && lines !== latest) setPreviousDrafts(drafts => drafts.includes(lines) ? drafts : [...drafts, lines]);
       setLines(latest);
       setBaseline({ repo: repoId, revision: env.revision, fingerprint: env.fingerprint });
       setConflict(false);
       setOpen(true); // decryption result confirmed and editable in modal
-      setMsg(t('about.decrypted') + (env.updated_at ? ` (${env.updated_at.slice(0, 10)})` : ''));
+      done(t('about.decrypted') + (env.updated_at ? ` (${env.updated_at.slice(0, 10)})` : ''));
     } catch (x) {
       const changed = x instanceof ApiError && x.code === 'secrets_conflict';
       if (changed) setConflict(true);
-      setMsg(changed ? t('secrets.editConflict') : x instanceof Error ? x.message : String(x));
+      setMsg(changed ? { ok: false, text: t('secrets.editConflict') } : failed(x));
     } finally {
       setBusy(false);
     }
@@ -515,7 +427,7 @@ export function SecretsPanel({
   async function saveLocal() {
     if (!pass) {
       setOpen(true);
-      setMsg(t('about.needPassDecrypt'));
+      wrong(t('about.needPassDecrypt'));
       return;
     }
     setBusy(true);
@@ -535,209 +447,83 @@ export function SecretsPanel({
         const w = await fh.createWritable();
         await w.write(text);
         await w.close();
-        setMsg(t('about.savedTo', { dir: dir.name }) + warn);
+        done(t('about.savedTo', { dir: dir.name }) + warn);
       } else {
         saveBlob(new Blob([text], { type: 'text/plain' }), 'cxtsecrets');
-        setMsg(t('about.noFsApi'));
+        done(t('about.noFsApi'));
       }
     } catch (x) {
       if (x instanceof DOMException && x.name === 'AbortError') return; // Folder selection canceled
       const changed = x instanceof ApiError && x.code === 'secrets_conflict';
       if (changed) setConflict(true);
-      setMsg(changed ? t('secrets.editConflict') : x instanceof Error ? x.message : String(x));
+      setMsg(changed ? { ok: false, text: t('secrets.editConflict') } : failed(x));
     } finally {
       setBusy(false);
     }
   }
 
   const status = envelope.data
-    ? `${t('about.configured')}${envelope.data.fingerprint ? ` · ${t('about.fingerprint', { id: envelope.data.fingerprint })}` : ''}${envelope.data.updated_at ? ` · ${envelope.data.updated_at.slice(0, 10)}` : ''}${envelope.data.updated_by ? ` · ${t('about.byName', { name: nameOf(envelope.data.updated_by) })}` : ''}`
+    ? [t('about.configured'), envelope.data.fingerprint && t('about.fingerprint', { id: envelope.data.fingerprint }), envelope.data.updated_at?.slice(0, 10), envelope.data.updated_by && t('about.byName', { name: nameOf(envelope.data.updated_by) })].filter(Boolean).join(' \u00b7 ')
     : t('common.unset');
+  /** A passphrase field: Show and Hide, and for whoever may write, one made up. */
+  const passphrase = (label: string, value: string, set: (value: string) => void, generate: boolean) => (
+    <Field label={label}>{(control: FieldControl) => (
+      <div className="ds-with-btn">
+        <input {...control} className="ds-input" type={showPass ? 'text' : 'password'} value={value} onChange={(e) => set(e.target.value)} autoComplete="new-password" spellCheck={false} />
+        <button type="button" className="ds-btn" aria-pressed={showPass} aria-controls={control.id} aria-label={t('secrets.togglePass')} onClick={() => setShowPass((shown) => !shown)}>{showPass ? t('common.hide') : t('common.show')}</button>
+        {generate && <button type="button" className="ds-btn" aria-label={t('secrets.generateAria')} onClick={() => { set(generatePassphrase()); setShowPass(true); }}>{t('secrets.generate')}</button>}
+      </div>
+    )}</Field>
+  );
 
   return (
-    <div className="side-sec">
-      <div className="about-head">
-        <span className="label">.cxtsecrets</span>
-        {(canWrite || showLockedControl) && (
-          <GearBtn
-            label={t('about.secretsSettings')}
-            onClick={() => {
-              if (!canWrite) {
-                setMsg(t('about.secretsSettingsAccessDenied'));
-                return;
-              }
-              void openEditor();
-            }}
-          />
-        )}
-      </div>
-      <div className="settings-slot">
-        <div className="settings-slot-info">
-          <span className="arrow">{t('about.e2e')}</span>
-          <em>{status}</em>
-        </div>
-      </div>
-      {/* What is listed here can be written to a clone only once something is set; until then the panel says what it is for. */}
+    <Part title=".cxtsecrets" badge={t('about.e2e')} edit={(canWrite || showLockedControl) && t('about.secretsSettings')}
+      onEdit={() => { if (canWrite) void openEditor(); else wrong(t('about.secretsSettingsAccessDenied')); }}>
+      <p>{status}</p>
+      {/* What is listed here can be written to a clone only once something is set; until then the part says what it is for. */}
       {envelope.data ? (
-        <div className="settings-row">
-          <button type="button" className="ghost mini" onClick={saveLocal} disabled={busy}>
-            {busy ? '…' : t('about.saveLocal')}
-          </button>
-        </div>
-      ) : (
-        <p className="side-hint">
-          {t('about.secretsUnsetHint')}
-          {canWrite && <> <button type="button" className="ghost mini" onClick={() => void openEditor()}>{t('about.secretsSetUp')}</button></>}
-        </p>
-      )}
-      {!open && msg && (
-        <p className={msg.startsWith('✓') ? 'hint ok-msg slot-msg' : 'err slot-msg'} role="alert">
-          {msg}
-        </p>
-      )}
+        <p><button type="button" className="ds-btn ds-btn-s" onClick={saveLocal} disabled={busy} aria-busy={busy || undefined}>{t('about.saveLocal')}</button></p>
+      ) : <>
+        <p className="ds-small ds-read">{t('about.secretsUnsetHint')}</p>
+        {canWrite && <p><button type="button" className="ds-btn ds-btn-s" onClick={() => void openEditor()}>{t('about.secretsSetUp')}</button></p>}
+      </>}
+      {!open && <Said outcome={msg} />}
 
       {open && (
-        <Modal label={t('about.secretsSettings')} onClose={() => setOpen(false)}>
-            <h3>{t('about.secretsSettings')}</h3>
-            <div className="guide">
-              <p>
-                <Rich>{t('about.secretsGuideIntro')}</Rich>
-              </p>
-              <ul>
-                <li>
-                  <Rich>{t('about.secretsGuide1')}</Rich>
-                </li>
-                <li>
-                  <Rich>{t('about.secretsGuide2')}</Rich>
-                </li>
-                <li>
-                  <Rich>{t('about.secretsGuide3')}</Rich>
-                </li>
-                <li>
-                  <Rich>{t('about.secretsGuide4')}</Rich>
-                </li>
-              </ul>
+        <Sheet title={t('about.secretsSettings')} onClose={() => setOpen(false)}>
+          <p className="ds-read"><Rich>{t('about.secretsGuideIntro')}</Rich></p>
+          {!rotate && (
+            <Field label={t('secrets.editorLabel')}>{(control) => (
+              <textarea {...control} className="ds-input ds-mono" rows={5} placeholder={'sk-\u2026\nAKIA\u2026'} disabled={busy || !baseline} value={lines} onChange={(e) => setLines(e.target.value)} spellCheck={false} />
+            )}</Field>
+          )}
+          {previousDrafts.length > 0 && <details open><summary>{t('secrets.previousDraft')}</summary>
+            <div className="ds-stack ds-stack-s ds-wide">
+              {previousDrafts.map((draft, index) => <textarea key={index} readOnly className="ds-input ds-mono" aria-label={`${t('secrets.previousDraft')} ${index + 1}`} value={draft} />)}
+              <p><button type="button" className="ds-btn ds-btn-s" onClick={() => setPreviousDrafts([])}>{t('secrets.clearDraft')}</button></p>
             </div>
-            {!rotate && (
-              <textarea
-                disabled={busy || !baseline}
-                aria-label={t('secrets.editorLabel')}
-                className="secrets-area"
-                rows={5}
-                placeholder={'sk-…\nAKIA…'}
-                value={lines}
-                onChange={(e) => setLines(e.target.value)}
-                spellCheck={false}
-              />
-            )}
-            {previousDrafts.length > 0 && <details open className="guide"><summary>{t('secrets.previousDraft')}</summary>
-              {previousDrafts.map((draft, index) => <textarea key={index} readOnly className="secrets-area" aria-label={`${t('secrets.previousDraft')} ${index + 1}`} value={draft} />)}
-              <button type="button" className="ghost" onClick={() => setPreviousDrafts([])}>{t('secrets.clearDraft')}</button>
-            </details>}
-            <label className="label" htmlFor={passId}>{rotate ? t('secrets.curPassPlaceholder') : t('about.passPlaceholder')}</label>
-            <div className="settings-row">
-              <input
-                id={passId}
-                type={showPass ? 'text' : 'password'}
-                placeholder={rotate ? t('secrets.curPassPlaceholder') : t('about.passPlaceholder')}
-                value={pass}
-                onChange={(e) => setPass(e.target.value)}
-                autoComplete="new-password"
-                spellCheck={false}
-              />
-              <button
-                type="button"
-                className="mini"
-                onClick={() => setShowPass((v) => !v)}
-                aria-pressed={showPass}
-                aria-label={t('secrets.togglePass')}
-                title={t('secrets.togglePass')}
-              >
-                {showPass ? '🙈' : '👁'}
-              </button>
-              {canWrite && !rotate && (
-                <button
-                  type="button"
-                  className="mini"
-                  onClick={() => {
-                    setPass(generatePassphrase());
-                    setShowPass(true);
-                  }}
-                  aria-label={t('secrets.generateAria')}
-                >
-                  {t('secrets.generate')}
-                </button>
-              )}
-            </div>
-            {rotate && (<>
-              <label className="label" htmlFor={newPassId}>{t('secrets.newPassPlaceholder')}</label>
-              <div className="settings-row">
-                <input
-                  id={newPassId}
-                  type={showPass ? 'text' : 'password'}
-                  placeholder={t('secrets.newPassPlaceholder')}
-                  value={newPass}
-                  onChange={(e) => setNewPass(e.target.value)}
-                  autoComplete="new-password"
-                  spellCheck={false}
-                />
-                {canWrite && (
-                  <button
-                    type="button"
-                    className="mini"
-                    onClick={() => {
-                      setNewPass(generatePassphrase());
-                      setShowPass(true);
-                    }}
-                    aria-label={t('secrets.generateAria')}
-                  >
-                    {t('secrets.generate')}
-                  </button>
-                )}
-              </div>
-            </>)}
-            {canWrite && envelope.data?.fingerprint && (
-              <label className="rotate-row">
-                <input
-                  type="checkbox"
-                  checked={rotate}
-                  onChange={(e) => {
-                    setRotate(e.target.checked);
-                    if (!e.target.checked) setNewPass('');
-                  }}
-                />
-                <span>{t('secrets.rotateLabel')}</span>
-                <em className="hint">{t('secrets.rotateHint')}</em>
-              </label>
-            )}
-            {msg && <p className={msg.startsWith('✓') ? 'hint ok-msg slot-msg' : 'err slot-msg'}>{msg}</p>}
-            <div className="modal-actions">
-              <button type="button" className="ghost" onClick={() => setOpen(false)}>
-                {t('common.close')}
-              </button>
-              {!rotate && (
-                <button type="button" className="ghost" onClick={load} disabled={busy}>
-                  {conflict ? t('secrets.loadCompare') : t('about.load')}
-                </button>
-              )}
-              {!rotate && (
-                <button type="button" className="ghost" onClick={saveLocal} disabled={busy}>
-                  {t('about.saveLocal')}
-                </button>
-              )}
-              {canWrite &&
-                (rotate ? (
-                  <button type="button" onClick={rotateSecrets} disabled={busy}>
-                    {busy ? '…' : t('secrets.rotateAction')}
-                  </button>
-                ) : (
-                  <button type="button" onClick={save} disabled={busy || !baseline || conflict}>
-                    {busy ? '…' : t('about.encryptSave')}
-                  </button>
-                ))}
-            </div>
-        </Modal>
+          </details>}
+          {passphrase(rotate ? t('secrets.curPassPlaceholder') : t('about.passPlaceholder'), pass, setPass, canWrite && !rotate)}
+          {rotate && passphrase(t('secrets.newPassPlaceholder'), newPass, setNewPass, canWrite)}
+          {canWrite && envelope.data?.fingerprint && (
+            <Check label={t('secrets.rotateLabel')} hint={t('secrets.rotateHint')} checked={rotate} onChange={(e) => { setRotate(e.target.checked); if (!e.target.checked) setNewPass(''); }} />
+          )}
+          <Said outcome={msg} />
+          <div className="ds-row">
+            {canWrite && (rotate
+              ? <button type="button" className="ds-btn ds-btn-1" onClick={rotateSecrets} disabled={busy} aria-busy={busy || undefined}>{t('secrets.rotateAction')}</button>
+              : <button type="button" className="ds-btn ds-btn-1" onClick={save} disabled={busy || !baseline || conflict} aria-busy={busy || undefined}>{t('about.encryptSave')}</button>)}
+            {!rotate && <button type="button" className="ds-btn" onClick={load} disabled={busy}>{conflict ? t('secrets.loadCompare') : t('about.load')}</button>}
+            {!rotate && <button type="button" className="ds-btn" onClick={saveLocal} disabled={busy}>{t('about.saveLocal')}</button>}
+            <button type="button" className="ds-btn" onClick={() => setOpen(false)}>{t('common.close')}</button>
+          </div>
+          <details><summary>{t('about.secretsHow')}</summary>
+            <ul className="ds-bullets ds-small ds-read">
+              {(['about.secretsGuide1', 'about.secretsGuide2', 'about.secretsGuide3', 'about.secretsGuide4'] as const).map((key) => <li key={key}><Rich>{t(key)}</Rich></li>)}
+            </ul>
+          </details>
+        </Sheet>
       )}
-    </div>
+    </Part>
   );
 }

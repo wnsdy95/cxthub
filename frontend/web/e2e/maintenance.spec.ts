@@ -1,6 +1,6 @@
 // The server is down: what is shown, what counts as down, and how the page goes on.
 import { expect, test, type Page } from '@playwright/test';
-import { capturePageErrors, installApiFixture, type ApiRequest, type ApiResponse } from './api-fixture';
+import { capturePageErrors, installApiFixture, openDetails, type ApiRequest, type ApiResponse } from './api-fixture';
 import { expectAccessible } from './axe';
 
 const WINDOW = { windows: [{ start: '2031-01-02T13:00:00Z', end: '2031-01-02T13:30:00Z' }] };
@@ -55,7 +55,7 @@ async function untilDown(page: Page, shown: string) {
 async function nextAsk(page: Page) {
   await page.clock.fastForward('03:10');
 }
-const PAGE = 'main.maintenance';
+const PAGE = 'main.not-found';
 const BAND = '.maintenance-band';
 
 for (const width of [1440, 375]) {
@@ -135,7 +135,7 @@ test('one failed request, an error of the server\'s own and the reader\'s own ne
   await expect(page.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
   await pass(page, 6);
   state.network = false;
-  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
   await expect(async () => { await page.clock.runFor(1000); expect(state.files).toBeGreaterThan(0); }).toPass({ timeout: 15_000 });
   await pass(page, 3);
   await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
@@ -158,11 +158,11 @@ test('signing out while it is down is refused, and says why', async ({ page }) =
   await expect(page.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
   await pass(page, 6);
   state.down = true;
-  await page.locator('.account-menu-trigger').click();
-  await page.locator('.account-menu-logout').click();
+  await page.getByRole('button', { name: 'Profile menu' }).click();
+  await page.getByRole('button', { name: 'Sign out' }).click();
   await untilDown(page, BAND);
-  await page.locator('.account-menu-logout').click();
-  await expect(page.locator('.account-menu-panel .err')).toHaveText('CXTHub is down for maintenance. Nothing was sent.');
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.locator('.app-menu-panel [role="alert"]')).toHaveText('CXTHub is down for maintenance. Nothing was sent.');
   expect(state.writes).toHaveLength(1);
 });
 
@@ -201,7 +201,7 @@ test('the front page of somebody signed in says that the server is down, and kno
   state.down = false;
   await nextAsk(page);
   // The front page is the same for everybody; signed in, it has the reader's menu.
-  await expect(page.locator('.account-menu-trigger')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Profile menu' })).toBeVisible();
   await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -209,8 +209,8 @@ test('the front page of somebody signed in says that the server is down, and kno
 test('an open page stays under a band: what is typed stays, nothing is sent, another screen is the page, and back shows what was open', async ({ page }) => {
   const errors = capturePageErrors(page);
   const state = await setUp(page);
-  await page.goto('/alice/app?tab=members');
-  await expect(page.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
+  await page.goto('/alice/app');
+  await openDetails(page);
   await page.getByRole('button', { name: 'Edit repository details' }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit repository details' });
   const text = dialog.getByLabel('Description');
@@ -220,12 +220,12 @@ test('an open page stays under a band: what is typed stays, nothing is sent, ano
   await dialog.getByRole('button', { name: 'Save changes' }).click();
   // The first request that is cut off: nobody can say whether it arrived.
   await untilDown(page, BAND);
-  await expect(dialog.locator('.err')).toContainText('CXTHub stopped answering while this was sent.');
+  await expect(dialog.getByRole('alert')).toContainText('CXTHub stopped answering while this was sent.');
   await expect(text).toHaveValue('A sentence I do not want to type twice');
   expect(state.writes).toHaveLength(1);
   // From here on nothing leaves the page.
   await dialog.getByRole('button', { name: 'Save changes' }).click();
-  await expect(dialog.locator('.err')).toHaveText('CXTHub is down for maintenance. Nothing was sent.');
+  await expect(dialog.getByRole('alert')).toContainText('CXTHub is down for maintenance. Nothing was sent.');
   await pass(page, 5);
   expect(state.writes).toHaveLength(1);
   // The server comes back while the dialog is open.
@@ -235,21 +235,23 @@ test('an open page stays under a band: what is typed stays, nothing is sent, ano
   await expect(dialog).toBeVisible();
   await expect(text).toHaveValue('A sentence I do not want to type twice');
   expect(state.writes, 'nothing is sent again by itself').toHaveLength(1);
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('link', { name: /^Members/ }).click();
+  await expect(page.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
 
   // Down again, noticed on the way to another screen, for longer than what was read is usually kept.
   await pass(page, 6);
   state.down = true;
   state.now = '2031-01-02T13:12:00Z';
-  await page.locator('.linkish-logo').click();
+  await page.locator('.app-bar-logo').click();
   await untilDown(page, PAGE);
   await pass(page, 3);
   await page.clock.fastForward('08:00');
   await page.goBack();
   await expect(page.locator(BAND)).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
-  await expect(page.locator('.main')).toContainText('alice');
-  await expect(page.locator('.err, .err-banner')).toHaveCount(0);
+  await expect(page.getByRole('main')).toContainText('Members 1');
+  await expect(page.locator('[role="alert"]')).toHaveCount(0);
   await expectAccessible(page, 'the band');
   expect(errors).toEqual([]);
 });

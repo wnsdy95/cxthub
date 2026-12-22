@@ -750,6 +750,7 @@ jobs:
           npm test
           npm run check:architecture
           npm run check:i18n
+          npm run check:styles
           npm run check:design
           npm run check:vercel
           npx tsc --noEmit
@@ -763,6 +764,7 @@ jobs:
           npm run test:unit
           npm run check:architecture
           npm run check:i18n
+          npm run check:styles
           npm run check:design
           npm run check:vercel
           npm run build

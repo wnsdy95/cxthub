@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { firebaseEnabled, githubLoginEnabled, AuthStepError } from '../auth';
+import { firebaseEnabled, githubLoginEnabled, AuthFailure, AuthStepError } from '../auth';
 import { useLogin, useSignUp } from '../hooks';
 import { useT, Rich } from '../i18n';
-import { LocaleSwitcher } from './LocaleSwitcher';
+import { EntryCard } from './EntryCard';
+import { Failure } from './Failure';
+import { Field, Note, SecretInput } from './Form';
 import { track, type AuthSource } from '../telemetry/events';
 
 /**
@@ -36,6 +38,7 @@ export function Login({ initialMode = 'login', source = 'gate', reason, onBack }
 
   function submit(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     if (!firebaseEnabled) {
       login.mutate({ mode: 'dev', email, name });
       return;
@@ -57,122 +60,67 @@ export function Login({ initialMode = 'login', source = 'gate', reason, onBack }
     }
   }
 
+  const signingUp = firebaseEnabled && authMode === 'signup';
+  const stopped = err instanceof AuthFailure && err.category === 'cancelled';
+  // The form's own refusal is said over its button. What a provider or a further step says stands under the form.
+  const onForm = Boolean(err) && !step && !stopped && (signUp.error !== null || login.variables?.mode === 'email' || login.variables?.mode === 'dev');
+  // Only the sentences written for people are shown as they are; anything else gets the sentence for its kind.
+  const said = err instanceof AuthStepError || (err instanceof AuthFailure && err.known) ? err.message : undefined;
+
   return (
-    <div className="auth-wrap">
-      <div className="auth-card">
-        {onBack && (
-          <button type="button" className="ghost auth-back" onClick={onBack}>
-            ← {t('auth.back')}
-          </button>
-        )}
-        <div className="auth-head">
-          <div className="brand">
-            cxthub<span>/</span>
-          </div>
-          <div className="auth-head-side">
-            {!firebaseEnabled && <span className="mode-chip">DEV</span>}
-            <LocaleSwitcher className="in-form" />
-          </div>
-        </div>
-        <p className="auth-tagline">{t('auth.tagline')}</p>
-        {reason && <p className="auth-reason" role="status">{reason}</p>}
+    <EntryCard title={t('auth.tagline')} badge={firebaseEnabled ? undefined : 'DEV'}>
+      {reason && <p className="ds-small entry-reason" role="status">{reason}</p>}
 
-        {firebaseEnabled && (
-          <div className="auth-tabs" role="tablist" aria-label={t('auth.tabsLabel')}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={authMode === 'login'}
-              className={authMode === 'login' ? 'on' : ''}
-              onClick={() => switchMode('login')}
-            >
-              {t('auth.tabLogin')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={authMode === 'signup'}
-              className={authMode === 'signup' ? 'on' : ''}
-              onClick={() => switchMode('signup')}
-            >
-              {t('common.signUp')}
-            </button>
-          </div>
-        )}
+      {firebaseEnabled && (
+        <fieldset className="ds-seg">
+          <legend className="ds-vh">{t('auth.tabsLabel')}</legend>
+          {(['login', 'signup'] as const).map((mode) => (
+            <label key={mode}><input type="radio" name="auth-mode" checked={authMode === mode} onChange={() => switchMode(mode)} />{t(mode === 'login' ? 'auth.tabLogin' : 'common.signUp')}</label>
+          ))}
+        </fieldset>
+      )}
 
-        {signedUp && (
-          <p className="hint ok-msg" role="status">
-            {t('auth.verifySent')}
-          </p>
-        )}
+      {signedUp && <Note level="info" word={t('auth.sentWord')} role="status"><p>{t('auth.verifySent')}</p></Note>}
 
-        <form onSubmit={submit} className="form">
-          <input
-            type="email"
-            placeholder="you@team.com"
-            aria-label={t('auth.emailAria')}
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            autoFocus
-          />
-          {firebaseEnabled ? (
-            <input
-              type="password"
-              placeholder={t('auth.password')}
-              aria-label={t('auth.password')}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
-            />
-          ) : (
-            <input
-              type="text"
-              placeholder={t('auth.namePlaceholder')}
-              aria-label={t('auth.nameDevAria')}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          )}
-          <button type="submit" disabled={busy}>
-            {busy
-              ? t('auth.signingIn')
-              : !firebaseEnabled
-                ? t('auth.submitDev')
-                : authMode === 'signup'
-                  ? t('common.signUp')
-                  : t('auth.tabLogin')}
-          </button>
-        </form>
+      <form onSubmit={submit} className="ds-form entry-form">
+        <Field label={t('auth.emailAria')}>{(control) => (
+          <input {...control} className="ds-input" type="email" placeholder="you@team.com" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus autoComplete="username" />
+        )}</Field>
+        {firebaseEnabled ? (
+          <Field label={t('auth.password')}>{(control) => (
+            <SecretInput {...control} name={t('auth.passwordName')} value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete={signingUp ? 'new-password' : 'current-password'} />
+          )}</Field>
+        ) : (
+          <Field label={t('auth.nameDevAria')}>{(control) => (
+            <input {...control} className="ds-input" type="text" value={name} onChange={(e) => setName(e.target.value)} />
+          )}</Field>
+        )}
+        {onForm && (said ? <p className="ds-err" role="alert">{said}</p> : <Failure error={err} />)}
+        {/* Not disabled while it waits: focus stays on it, and a second press sends nothing. */}
+        <button type="submit" className="ds-btn ds-btn-1 ds-btn-l" aria-busy={busy || undefined}>
+          {busy ? t('auth.signingIn') : !firebaseEnabled ? t('auth.submitDev') : signingUp ? t('common.signUp') : t('auth.tabLogin')}
+        </button>
+      </form>
 
-        {firebaseEnabled && (
-          <button className="google" type="button" disabled={busy} onClick={() => login.mutate({ mode: 'google' })}>
-            {t('auth.google')}
-          </button>
-        )}
-        {githubLoginEnabled && (
-          <button className="google" type="button" disabled={busy} onClick={() => login.mutate({ mode: 'github' })}>
-            {t('auth.github')}
-          </button>
-        )}
-        {(step === 'verify-email' || step === 'missing-email') && <div className="form">
-          {step === 'missing-email' && <button type="button" disabled={busy || !email.trim()} onClick={() => login.mutate({ mode: 'verification', action: 'email', email })}>{t('auth.verifyAddress')}</button>}
-          <button type="button" disabled={busy} onClick={() => login.mutate({ mode: 'verification', action: 'check' })}>{t('auth.verificationDone')}</button>
-          {step === 'verify-email' && <button type="button" className="ghost" disabled={busy} onClick={() => login.mutate({ mode: 'verification', action: 'resend' })}>{t('auth.resendVerification')}</button>}
-        </div>}
+      {err && !onForm && (stopped
+        ? <Note word={t('auth.stoppedWord')} role="status"><p>{err.message}</p></Note>
+        : step === 'verify-email'
+          ? <Note level={err instanceof AuthStepError && err.sent ? 'info' : 'warn'} word={t(err instanceof AuthStepError && err.sent ? 'auth.sentWord' : 'common.checkWord')} role="alert"><p>{err.message}</p></Note>
+          : <Failure message={said} error={err} />)}
+      {(step === 'verify-email' || step === 'missing-email') && <div className="ds-stack ds-wide">
+        {step === 'missing-email' && <button type="button" className="ds-btn" disabled={busy || !email.trim()} onClick={() => login.mutate({ mode: 'verification', action: 'email', email })}>{t('auth.verifyAddress')}</button>}
+        <button type="button" className="ds-btn ds-btn-1" disabled={busy} onClick={() => login.mutate({ mode: 'verification', action: 'check' })}>{t('auth.verificationDone')}</button>
+        {step === 'verify-email' && <button type="button" className="ds-btn" disabled={busy} onClick={() => login.mutate({ mode: 'verification', action: 'resend' })}>{t('auth.resendVerification')}</button>}
+      </div>}
 
-        {!firebaseEnabled && (
-          <p className="hint">
-            <Rich>{t('auth.firebaseHint')}</Rich>
-          </p>
-        )}
-        {err && (
-          <p className="err" role="alert">
-            {err.message}
-          </p>
-        )}
-      </div>
-    </div>
+      {firebaseEnabled && <>
+        <p className="ds-or">{t('auth.or')}</p>
+        <button className="ds-btn ds-btn-l" type="button" disabled={busy} onClick={() => login.mutate({ mode: 'google' })}>{t('auth.google')}</button>
+        {githubLoginEnabled && <button className="ds-btn ds-btn-l" type="button" disabled={busy} onClick={() => login.mutate({ mode: 'github' })}>{t('auth.github')}</button>}
+      </>}
+
+      {!firebaseEnabled && <p className="ds-meta"><Rich>{t('auth.firebaseHint')}</Rich></p>}
+      {onBack && <p><button type="button" className="ds-quiet" onClick={onBack}>{t('auth.back')}</button></p>}
+    </EntryCard>
   );
 }

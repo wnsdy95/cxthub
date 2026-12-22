@@ -29,16 +29,16 @@ test('accepted repository invitations appear on the member profile and disappear
     const invitation = await invitationResponse.json();
     await page.goto(`/invite/${encodeURIComponent(invitation.token)}`);
     await expect(page).toHaveURL(`${origin}/${repository.owner_username}/${repository.slug}`);
-    await page.getByRole('button', { name: 'Profile menu', exact: true }).click();
+    await page.getByRole('button', { name: /, Profile menu$/ }).click();
     await page.getByRole('link', { name: 'My profile', exact: true }).click();
-    await expect(page.locator('.repository-card-name')).toHaveText(`${repository.owner_username}/project`);
-    await expect(page.locator('.profile-section-head .count-badge')).toHaveText('1');
+    await expect(page.locator('.ds-card .ds-mono')).toHaveText(`${repository.owner_username}/project`);
+    await expect(page.locator('#profile-repositories .ds-count')).toHaveText('1');
 
     const ownResponse = await member.post('/api/v1/repositories', { headers, data: { name: 'project' } });
     expect(ownResponse.ok(), await ownResponse.text()).toBe(true);
     await page.reload();
-    await expect(page.locator('.repository-card-name')).toHaveText([`${repository.owner_username}/project`, `${memberUser.username}/project`]);
-    await expect(page.locator('.profile-section-head .count-badge')).toHaveText('2');
+    await expect(page.locator('.ds-card .ds-mono')).toHaveText([`${repository.owner_username}/project`, `${memberUser.username}/project`]);
+    await expect(page.locator('#profile-repositories .ds-count')).toHaveText('2');
 
     for (const visitor of [owner, anonymous]) {
       const response = await visitor.get(`/api/v1/public/users/${memberUser.username}`);
@@ -48,8 +48,8 @@ test('accepted repository invitations appear on the member profile and disappear
     const removed = await owner.delete(`/api/v1/repositories/${repository.id}/members/${encodeURIComponent(memberUser.id)}`);
     expect(removed.ok(), await removed.text()).toBe(true);
     await page.reload();
-    await expect(page.locator('.repository-card-name')).toHaveText(`${memberUser.username}/project`);
-    await expect(page.locator('.profile-section-head .count-badge')).toHaveText('1');
+    await expect(page.locator('.ds-card .ds-mono')).toHaveText(`${memberUser.username}/project`);
+    await expect(page.locator('#profile-repositories .ds-count')).toHaveText('1');
     const denied = await member.get(`/api/v1/public/repositories/${repository.owner_username}/${repository.slug}`);
     expect(denied.status()).toBe(404);
     await page.screenshot({ path: testInfo.outputPath('profile-after-revocation.png'), fullPage: true });

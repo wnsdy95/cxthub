@@ -4,7 +4,9 @@ import { api, ApiError } from '../api';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import { formatAllowlist, parseAllowlist, singleAddressNetwork, type IPAllowlistView } from '../enterpriseIPAllowlist';
-import { useDateFormat } from './SpaceParts';
+import { Failure } from './Failure';
+import { Check, Field, Note, Section } from './Form';
+import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 
 /**
  * The enterprise's IP allowlist. Owners and admins see it and the address the server sees for this
@@ -26,43 +28,36 @@ export function EnterpriseIPAllowlist({ id }: { id: string }) {
  });
  const edit = (patch: Partial<typeof form>) => { setDraft({ ...form, ...patch }); setConfirm({ lockout: false, allowAll: false }); };
  const code = save.error instanceof ApiError ? save.error.code : '';
- if (data && !data.available) return <section className="management-policy" aria-label={t('enterpriseIPAllowlist.title')}>
-  <h2>{t('enterpriseIPAllowlist.title')}</h2><p className="hint">{t('enterpriseIPAllowlist.unavailable')}</p>
- </section>;
+ if (data && !data.available) return <Section title={t('enterpriseIPAllowlist.title')}><p className="ds-soft">{t('enterpriseIPAllowlist.unavailable')}</p></Section>;
  const entries = parseAllowlist(form.text);
  const address = data?.address_resolved ? data.current_address : '';
  const listed = address !== '' && entries.some((entry) => entry.cidr === address || entry.cidr === singleAddressNetwork(address));
  const busy = save.isPending;
- return <section className="management-policy enterprise-ip-allowlist" aria-label={t('enterpriseIPAllowlist.title')}>
-  <h2>{t('enterpriseIPAllowlist.title')}</h2>
-  <p className="hint">{t('enterpriseIPAllowlist.note')}</p>
-  {view.isPending && <p className="hint">{t('common.loading')}</p>}
-  {data && <div className="enterprise-domain-card">
-   <p><span className="role">{t(data.enabled ? 'enterpriseIPAllowlist.on' : 'enterpriseIPAllowlist.off')}</span>{' '}
-    {data.enabled ? t('enterpriseIPAllowlist.networks', { count: String(data.entries.length) }) : null}</p>
-   <p className="hint">{address ? t('enterpriseIPAllowlist.yourAddress', { address }) : t('enterpriseIPAllowlist.addressUnknown')}{' '}
-    {data.enabled && <strong className={data.current_allowed ? undefined : 'warn-red'}>{t(data.current_allowed ? 'enterpriseIPAllowlist.youAreIn' : 'enterpriseIPAllowlist.youAreOut')}</strong>}</p>
-   {data.updated_at && <p className="hint">{t('enterpriseIPAllowlist.updated')} <time>{dateTime(data.updated_at)}</time></p>}
-   {data.repair_until && <p className="hint" role="status">{t('enterpriseIPAllowlist.repairUntil')} <time>{dateTime(data.repair_until)}</time></p>}
-   {data.enabled && !data.current_allowed && data.can_edit && !data.repair_until && <p className="warn-red" role="status">{t('enterpriseIPAllowlist.outsideOwner')}</p>}
+ return <Section title={t('enterpriseIPAllowlist.title')} lead={t('enterpriseIPAllowlist.note')} className="enterprise-ip-allowlist"><div className="ds-stack ds-wide">
+  {view.isPending && <LoadingNote />}
+  {data && <div className="ds-stack ds-stack-s ds-wide">
+   <p className="ds-row"><span className={`ds-b${data.enabled ? ' ds-b-ok' : ''}`}>{t(data.enabled ? 'enterpriseIPAllowlist.on' : 'enterpriseIPAllowlist.off')}</span>{data.enabled && <span>{t('enterpriseIPAllowlist.networks', { count: String(data.entries.length) })}</span>}</p>
+   <p className="ds-small">{address ? t('enterpriseIPAllowlist.yourAddress', { address }) : t('enterpriseIPAllowlist.addressUnknown')}{' '}
+    {data.enabled && <strong>{t(data.current_allowed ? 'enterpriseIPAllowlist.youAreIn' : 'enterpriseIPAllowlist.youAreOut')}</strong>}</p>
+   {data.updated_at && <p className="ds-meta">{t('enterpriseIPAllowlist.updated')} <time dateTime={data.updated_at}>{dateTime(data.updated_at)}</time></p>}
+   {data.repair_until && <p className="ds-meta" role="status">{t('enterpriseIPAllowlist.repairUntil')} <time dateTime={data.repair_until}>{dateTime(data.repair_until)}</time></p>}
+   {data.enabled && !data.current_allowed && data.can_edit && !data.repair_until && <Note level="warn" word={t('common.warningWord')} role="status"><p>{t('enterpriseIPAllowlist.outsideOwner')}</p></Note>}
   </div>}
-  {data?.can_edit && <form className="management-form" onSubmit={(event) => { event.preventDefault(); save.mutate(); }}>
-   <label>{t('enterpriseIPAllowlist.entries')}
-    <textarea rows={6} value={form.text} onChange={(event) => edit({ text: event.target.value })} placeholder={'203.0.113.0/24 Head office\n2001:db8::/32 Head office (IPv6)'}
-     spellCheck={false} autoComplete="off" disabled={busy} />
-   </label>
-   <p className="hint">{t('enterpriseIPAllowlist.entriesHint', { max: String(data.max_entries) })}</p>
-   {address && !listed && <button type="button" className="ghost" disabled={busy} onClick={() => edit({ text: `${form.text.trim() ? `${form.text.trim()}\n` : ''}${singleAddressNetwork(address)} ${t('enterpriseIPAllowlist.myAddressLabel')}` })}>
+  {data?.can_edit && <form className="ds-form" onSubmit={(event) => { event.preventDefault(); save.mutate(); }}>
+   <Field label={t('enterpriseIPAllowlist.entries')} hint={t('enterpriseIPAllowlist.entriesHint', { max: String(data.max_entries) })}>{control => <textarea {...control} className="ds-input ds-mono" rows={6} value={form.text} onChange={(event) => edit({ text: event.target.value })} placeholder={'203.0.113.0/24 Head office\n2001:db8::/32 Head office (IPv6)'}
+     spellCheck={false} autoComplete="off" disabled={busy} />}</Field>
+   {address && !listed && <button type="button" className="ds-btn" disabled={busy} onClick={() => edit({ text: `${form.text.trim() ? `${form.text.trim()}\n` : ''}${singleAddressNetwork(address)} ${t('enterpriseIPAllowlist.myAddressLabel')}` })}>
     {t('enterpriseIPAllowlist.addMine', { address })}
    </button>}
-   <label className="checkbox"><input type="checkbox" checked={form.enabled} onChange={(event) => edit({ enabled: event.target.checked })} disabled={busy} /> {t('enterpriseIPAllowlist.enable')}</label>
-   {code === 'ip_allowlist_lockout' && (data.recovery_ready
-    ? <label className="checkbox warn-red"><input type="checkbox" checked={confirm.lockout} onChange={(event) => setConfirm({ ...confirm, lockout: event.target.checked })} disabled={busy} /> {t('enterpriseIPAllowlist.confirmLockout', { address: address || t('accountErrors.addressUnknown') })}</label>
-    : <p className="warn-red" role="status">{t('enterpriseIPAllowlist.lockoutNoRecovery', { address: address || t('accountErrors.addressUnknown') })}</p>)}
-   {code === 'ip_allowlist_allow_all' && <label className="checkbox warn-red"><input type="checkbox" checked={confirm.allowAll} onChange={(event) => setConfirm({ ...confirm, allowAll: event.target.checked })} disabled={busy} /> {t('enterpriseIPAllowlist.confirmAllowAll')}</label>}
-   <button disabled={busy || (form.enabled && entries.length === 0) || entries.length > data.max_entries}>{t('enterpriseIPAllowlist.save')}</button>
+   <Check label={t('enterpriseIPAllowlist.enable')} checked={form.enabled} onChange={(event) => edit({ enabled: event.target.checked })} disabled={busy} />
+   {/* A list that shuts the owner out, or lets everyone in, is confirmed by a box of its own, never by the same button. */}
+   {code === 'ip_allowlist_lockout' && <Note level="warn" word={t('common.warningWord')} role="status">{data.recovery_ready
+    ? <Check label={t('enterpriseIPAllowlist.confirmLockout', { address: address || t('accountErrors.addressUnknown') })} checked={confirm.lockout} onChange={(event) => setConfirm({ ...confirm, lockout: event.target.checked })} disabled={busy} />
+    : <p>{t('enterpriseIPAllowlist.lockoutNoRecovery', { address: address || t('accountErrors.addressUnknown') })}</p>}</Note>}
+   {code === 'ip_allowlist_allow_all' && <Note level="warn" word={t('common.warningWord')} role="status"><Check label={t('enterpriseIPAllowlist.confirmAllowAll')} checked={confirm.allowAll} onChange={(event) => setConfirm({ ...confirm, allowAll: event.target.checked })} disabled={busy} /></Note>}
+   <button className="ds-btn ds-btn-1" disabled={busy || (form.enabled && entries.length === 0) || entries.length > data.max_entries}>{t('enterpriseIPAllowlist.save')}</button>
   </form>}
-  {save.error && code !== 'ip_allowlist_lockout' && code !== 'ip_allowlist_allow_all' && <p className="err" role="alert">{code === 'enterprise_ip_not_allowed' ? t('enterpriseIPAllowlist.outsideOwner') : save.error.message}</p>}
-  {view.error && <p className="err" role="alert">{view.error.message}</p>}
- </section>;
+  {save.error && code !== 'ip_allowlist_lockout' && code !== 'ip_allowlist_allow_all' && (code === 'enterprise_ip_not_allowed' ? <Failure message={t('enterpriseIPAllowlist.outsideOwner')} error={save.error} /> : <ErrorText error={save.error} />)}
+  <ErrorText error={view.error} />
+ </div></Section>;
 }

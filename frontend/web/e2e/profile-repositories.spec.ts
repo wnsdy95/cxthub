@@ -29,11 +29,11 @@ test('own profile lists owned, invited and team repositories with owner-qualifie
   const errors = capturePageErrors(page);
   const fixture = await profileFixture(page);
   await page.goto('/bob');
-  await expect(page.locator('.repository-card-name')).toHaveText(['bob/project', 'alice/project', 'acme/project']);
-  await expect(page.locator('.profile-section-head .count-badge')).toHaveText('3');
+  await expect(page.locator('.ds-card .ds-mono')).toHaveText(['bob/project', 'alice/project', 'acme/project']);
+  await expect(page.locator('#profile-repositories .ds-count')).toHaveText('3');
   await page.screenshot({ path: testInfo.outputPath('profile-repositories-desktop.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator('.repository-card-name')).toHaveText(['bob/project', 'alice/project', 'acme/project']);
+  await expect(page.locator('.ds-card .ds-mono')).toHaveText(['bob/project', 'alice/project', 'acme/project']);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({ path: testInfo.outputPath('profile-repositories-mobile.png'), fullPage: true });
   expect(fixture.reads.filter(pathname => pathname === '/api/v1/repositories')).toHaveLength(1);
@@ -44,11 +44,11 @@ test('own profile lists owned, invited and team repositories with owner-qualifie
 test('a member with no owned repositories still sees invited repositories and the canonical destination', async ({ page }) => {
   const fixture = await profileFixture(page, { repositories: [invited] });
   await page.goto('/bob');
-  await expect(page.locator('.repository-card-name')).toHaveText('alice/project');
+  await expect(page.locator('.ds-card .ds-mono')).toHaveText('alice/project');
   await expect(page.getByText('No repositories yet.', { exact: true })).toHaveCount(0);
   await page.route('**/api/v1/repos?**', route => route.fulfill({ json: [] }));
   await page.route('**/api/v1/repositories/invited/members', route => route.fulfill({ json: [] }));
-  await page.locator('.repository-card').click();
+  await page.locator('.ds-card').getByRole('link').click();
   await expect(page).toHaveURL(/\/alice\/project$/);
   expect(fixture.unexpected).toEqual([]);
 });
@@ -57,7 +57,7 @@ for (const anonymous of [false, true]) {
   test(`${anonymous ? 'anonymous' : 'signed-in'} visitors only see the public profile repositories`, async ({ page }) => {
     const fixture = await profileFixture(page, { anonymous });
     await page.goto('/alice');
-    await expect(page.locator('.repository-card-name')).toHaveText('alice/public-project');
+    await expect(page.locator('.ds-card .ds-mono')).toHaveText('alice/public-project');
     expect(fixture.reads).not.toContain('/api/v1/repositories');
     expect(fixture.unexpected).toEqual([]);
   });
@@ -66,13 +66,13 @@ for (const anonymous of [false, true]) {
 test('switching to another profile never renders the cached private membership list', async ({ page }) => {
   const fixture = await profileFixture(page);
   await page.goto('/bob');
-  await expect(page.locator('.repository-card')).toHaveCount(3);
+  await expect(page.locator('.ds-card')).toHaveCount(3);
   await page.evaluate(() => {
     history.pushState({}, '', '/alice');
     window.dispatchEvent(new PopStateEvent('popstate'));
   });
-  await expect(page.locator('.profile-handle')).toHaveText('alice');
-  await expect(page.locator('.repository-card-name')).toHaveText('alice/public-project');
+  await expect(page.locator('.acct-cols > aside .ds-mono')).toHaveText('alice');
+  await expect(page.locator('.ds-card .ds-mono')).toHaveText('alice/public-project');
   expect(fixture.unexpected).toEqual([]);
 });
 
@@ -103,15 +103,17 @@ test('accepting an invitation replaces an in-flight pre-membership repository li
   const accepted = page.waitForResponse(response => response.url().endsWith('/invites/member-invitation/accept'));
   try {
     await page.goto('/invite/member-invitation');
+    // Leaving the card while it is joining asks for the repositories before the membership is there.
+    await page.locator('.app-bar-logo').click();
     await (await accepted).finished();
     await expect.poll(() => repositoryReads).toBe(2);
     await expect(page).toHaveURL(/\/alice\/project$/);
     const staleResponse = page.waitForResponse(response => response.url().endsWith('/api/v1/repositories'));
     releaseInitial();
     await (await staleResponse).finished();
-    await page.getByRole('button', { name: 'Profile menu', exact: true }).click();
+    await page.getByRole('button', { name: /, Profile menu$/ }).click();
     await page.getByRole('link', { name: 'My profile', exact: true }).click();
-    await expect(page.locator('.repository-card-name')).toHaveText('alice/project');
+    await expect(page.locator('.ds-card .ds-mono')).toHaveText('alice/project');
     expect(repositoryReads).toBe(2);
     expect(fixture.unexpected).toEqual([]);
   } finally {
@@ -129,24 +131,24 @@ test('repository loading is not displayed as an empty membership list', async ({
   });
   try {
     await page.goto('/bob');
-    await expect(page.locator('.profile-main').getByRole('status')).toBeVisible();
+    await expect(page.locator('.acct-cols > main').getByRole('status')).toBeVisible();
     await expect(page.getByText('No repositories yet.', { exact: true })).toHaveCount(0);
-    await expect(page.locator('.profile-section-head .count-badge')).toHaveCount(0);
+    await expect(page.locator('#profile-repositories .ds-count')).toHaveCount(0);
   } finally {
     release();
   }
-  await expect(page.locator('.repository-card-name')).toHaveText('alice/project');
+  await expect(page.locator('.ds-card .ds-mono')).toHaveText('alice/project');
 });
 
 test('repository lookup failures are explicit and retryable rather than silently showing only owned repositories', async ({ page }) => {
   const fixture = await profileFixture(page, { failList: true });
   await page.goto('/bob');
   await expect(page.getByRole('alert')).toContainText('Could not load your repositories.', { timeout: 15_000 });
-  await expect(page.locator('.repository-card')).toHaveCount(0);
-  await expect(page.locator('.profile-section-head .count-badge')).toHaveCount(0);
+  await expect(page.locator('.ds-card')).toHaveCount(0);
+  await expect(page.locator('#profile-repositories .ds-count')).toHaveCount(0);
   fixture.state.failList = false;
-  await page.getByRole('button', { name: 'Retry repositories' }).click();
-  await expect(page.locator('.repository-card-name')).toHaveText(['bob/project', 'alice/project', 'acme/project']);
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(page.locator('.ds-card .ds-mono')).toHaveText(['bob/project', 'alice/project', 'acme/project']);
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(fixture.unexpected).toEqual([]);
 });

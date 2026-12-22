@@ -209,10 +209,10 @@ test('owner recovery confirms saved codes, rejects stale state and never restore
  await section.getByLabel('Re-enter the saved new code').fill(secret);
  await section.getByRole('button', { name: 'Confirm saved code' }).click();
  await expect(section.getByRole('alert')).toContainText('Recovery changed');
- await expect(section.getByRole('status')).toContainText('No confirmed recovery code');
+ await expect(section.getByRole('status').first()).toContainText('No confirmed recovery code');
  stale = false;
  await section.getByRole('button', { name: 'Confirm saved code' }).click();
- await expect(section.getByRole('status')).toContainText('A saved recovery code is ready');
+ await expect(section.getByRole('status').first()).toContainText('A saved recovery code is ready');
  await expect(section.locator('.recovery-code')).toHaveCount(0);
  fresh = false; await page.reload();
  await expect(section.getByRole('button', { name: 'Prepare replacement code' })).toBeDisabled();
@@ -220,7 +220,7 @@ test('owner recovery confirms saved codes, rejects stale state and never restore
  await section.getByText('Use a saved recovery code', { exact: true }).click();
  await section.getByLabel('Saved recovery code', { exact: true }).fill(secret);
  await section.getByRole('button', { name: 'Use code and verify recovery' }).click();
- await expect(section.getByRole('status')).toContainText('Recovery code used');
+ await expect(section.getByRole('status').first()).toContainText('Recovery code used');
  await expect(section.getByLabel('Saved recovery code', { exact: true })).toHaveValue('');
  await expect(section).toContainText('Recovery verification for this browser expires:');
  expect(await page.evaluate(value => JSON.stringify([localStorage, sessionStorage]).includes(value), secret)).toBe(false);
@@ -267,8 +267,9 @@ test('Require SSO is changed only from a verified browser, with recovery in plac
  await section.getByLabel('Require SSO for repository access').check();
  await section.getByLabel('Also require multi-factor sign-in').check();
  await section.getByLabel('Accepted OIDC amr values (one per line)').fill(' mfa \nmfa\nhwk');
- page.once('dialog', dialog => { expect(dialog.message()).toContain('CLI tokens and MCP connections'); void dialog.accept(); });
  await section.getByRole('button', { name: 'Save policy' }).click();
+ await expect(page.getByRole('dialog')).toContainText('CLI tokens and MCP connections'); expect(saved).toBeUndefined();
+ await page.getByRole('dialog').getByRole('button', { name: 'Save policy' }).click();
  await expect(section.getByRole('status').first()).toContainText('Require SSO is on.');
  expect(saved).toMatchObject({ require_sso: true, require_mfa: true, accepted_amr: ['mfa', 'hwk'], accepted_acr: [] });
  expect(saved?.revision).toBeTruthy();

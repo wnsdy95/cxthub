@@ -54,18 +54,19 @@ test('Accept says Waiting…, is sent once, waits however long the move takes, a
   const errors = capturePageErrors(page);
   await page.clock.install();
   const { state, unexpected } = await inboxFixture(page);
-  const dialogs: string[] = [];
-  page.on('dialog', (dialog) => { dialogs.push(dialog.message()); void dialog.accept(); });
   await page.goto('/alice');
   const accept = row(page).getByRole('button', { name: 'Accept and move', exact: true });
   await expect(accept).toBeEnabled();
 
-  await pressTwice(accept);
+  await accept.click();
+  const question = page.getByRole('dialog', { name: /^Move bob\/app/ });
+  expect(state.posts, 'nothing is sent before the question is answered').toEqual([]);
+  await pressTwice(question.getByRole('button', { name: 'Accept and move', exact: true }));
+  await expect(question).toHaveCount(0);
   await expect(row(page).getByRole('button', { name: 'Waiting…', exact: true })).toBeDisabled();
   await expect(row(page).getByRole('button', { name: 'Decline', exact: true })).toBeDisabled();
   await expect(row(page)).toHaveAttribute('aria-busy', 'true');
   await expect(row(page).getByText('Moving a large repository can take a few minutes. Keep this tab open', { exact: false })).toBeVisible();
-  expect(dialogs).toHaveLength(1);
   expect(state.posts).toEqual(['POST /api/v1/repository-transfers/rt_in/accept']);
 
   // Ten minutes pass with no answer: still waiting, nothing sent again, nothing called an error.
@@ -82,7 +83,6 @@ test('Accept says Waiting…, is sent once, waits however long the move takes, a
   expect(state.listReads).toBeGreaterThan(readsBefore);
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(state.posts).toHaveLength(1);
-  expect(dialogs).toHaveLength(1);
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);
 });
@@ -121,9 +121,9 @@ test('Decline says Declining…, is sent once; a real failure shows the error an
 test('a conflict other than "already answered" is shown, and the request stays to be answered', async ({ page }) => {
   const errors = capturePageErrors(page);
   const { state, unexpected } = await inboxFixture(page);
-  page.on('dialog', (dialog) => void dialog.accept());
   await page.goto('/alice');
   await row(page).getByRole('button', { name: 'Accept and move', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Accept and move', exact: true }).click();
   await expect(row(page).getByRole('button', { name: 'Waiting…', exact: true })).toBeDisabled();
   state.reply.answer(409, { error: { code: 'conflict', message: 'conflict: the destination already has a repository at this address' } });
   await expect(page.getByRole('alert')).toBeVisible();
@@ -159,9 +159,11 @@ test('Send transfer request says Sending… and is sent once', async ({ page }) 
     await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
   });
   await page.goto('/alice/notes?tab=settings');
+  await page.getByRole('button', { name: 'Send transfer request', exact: true }).click();
+  const box = page.getByRole('group', { name: 'Request a repository transfer', exact: true });
   await page.getByLabel('Destination creator', { exact: true }).fill('bob');
   await page.getByLabel('Ask bob to take alice/notes. Its address changes when they accept', { exact: true }).check();
-  await pressTwice(page.getByRole('button', { name: 'Send transfer request', exact: true }));
+  await pressTwice(box.getByRole('button', { name: 'Send transfer request', exact: true }));
   await expect(page.getByRole('button', { name: 'Sending…', exact: true })).toBeDisabled();
   expect(posts).toEqual([{ destination: 'bob', expected_namespace_id: 'ns-alice', expected_slug: 'notes' }]);
 

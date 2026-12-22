@@ -3,14 +3,17 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { ConsentBanner } from './components/ConsentBanner';
-import { I18nProvider } from './i18n';
+import { I18nProvider, startLanguage } from './i18n';
 import { upgradeLegacyHash } from './route';
 import { startServerStatus } from './serverStatus';
 import { startAnalytics } from './telemetry/analytics';
 import { startErrorTracking } from './telemetry/errorTracking';
-import '../design-system/tokens.css';
-import './fonts.css';
-import './styles.css';
+import { startTheme } from './theme';
+import './ui/index.css';
+
+// First, so that nothing is drawn in the other theme.
+startTheme();
+startLanguage();
 
 // Does nothing unless this build was given VITE_SENTRY_DSN.
 startErrorTracking();

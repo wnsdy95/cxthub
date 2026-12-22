@@ -40,6 +40,8 @@ try {
       // Vite serves an imported SVG as its URL; a data URL is the same kind of string.
       loader: { '.svg': 'dataurl' },
     });
+    // The app follows the browser's language: here an English one, whatever this machine's or an earlier test's is.
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: { language: 'en-US', languages: ['en-US'] } });
     await import(pathToFileURL(outfile).href);
     executed++;
   }

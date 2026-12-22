@@ -4,7 +4,9 @@ import { api } from '../api';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import type { PreparedOwnerRecovery } from '../federation';
-import { useDateFormat } from './SpaceParts';
+import { Field, Note, SecretInput, Section } from './Form';
+import { ShownOnce } from './ShownOnce';
+import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 
 export function EnterpriseOwnerRecovery({ id }: { id: string }) {
  const t = useT(); const qc = useQueryClient(); const { dateTime } = useDateFormat();
@@ -33,31 +35,33 @@ export function EnterpriseOwnerRecovery({ id }: { id: string }) {
   return () => window.clearTimeout(timer);
  }, [until, data?.repair_until, draft, qc, id]);
  const error = query.error || prepare.error || confirm.error || revoke.error || redeem.error;
- return <section className="management-policy enterprise-identity owner-recovery" aria-label={t('ownerRecovery.title')}>
-  <h2>{t('ownerRecovery.title')}</h2><p className="hint">{t('ownerRecovery.note')}</p>
-  {error && <p className="err" role="alert">{error.message}</p>}
-  {query.isPending && <p>{t('common.loading')}</p>}
-  {data && !data.available && <p>{t('enterpriseIdentity.unavailable')}</p>}
+ return <Section title={t('ownerRecovery.title')} lead={t('ownerRecovery.note')} className="owner-recovery"><div className="ds-stack ds-wide">
+  <ErrorText error={error} />
+  {query.isPending && <LoadingNote />}
+  {data && !data.available && <p className="ds-soft">{t('enterpriseIdentity.unavailable')}</p>}
   {data?.available && <>
    <p role="status">{t(`ownerRecovery.${data.state}`)}</p>
-   {data.repair_until && new Date(data.repair_until).getTime() > Date.now() && <p>{t('ownerRecovery.repairUntil')} <time>{dateTime(data.repair_until)}</time></p>}
-   {!fresh && <p className="hint">{t('ownerRecovery.verifyFirst')}</p>}
-   <button className="ghost" disabled={query.isFetching} onClick={() => { void refresh(); }}>{t('ownerRecovery.refresh')}</button>
-   <button disabled={!fresh || busy} onClick={() => prepare.mutate()}>{t(data.ready ? 'ownerRecovery.replace' : 'ownerRecovery.prepare')}</button>
-   {draft && <div className="recovery-draft">
-    <p>{t('ownerRecovery.saveNote')}</p><code className="recovery-code">{draft.code}</code>
-    <form onSubmit={e => { e.preventDefault(); confirm.mutate(); }}>
-     <label>{t('ownerRecovery.confirmCode')}<input type="password" autoComplete="off" value={confirmation} onChange={e => setConfirmation(e.target.value)} maxLength={128} required disabled={busy} /></label>
-     <button disabled={busy || !fresh || !confirmation}>{t('ownerRecovery.confirm')}</button>
+   {data.repair_until && new Date(data.repair_until).getTime() > Date.now() && <p className="ds-small">{t('ownerRecovery.repairUntil')} <time dateTime={data.repair_until}>{dateTime(data.repair_until)}</time></p>}
+   {!fresh && <Note level="warn" word={t('common.noteWord')}><p>{t('ownerRecovery.verifyFirst')}</p></Note>}
+   <div className="ds-row">
+    <button type="button" className="ds-btn ds-btn-1" disabled={!fresh || busy} onClick={() => prepare.mutate()}>{t(data.ready ? 'ownerRecovery.replace' : 'ownerRecovery.prepare')}</button>
+    <button type="button" className="ds-btn" disabled={query.isFetching} onClick={() => { void refresh(); }}>{t('ownerRecovery.refresh')}</button>
+    {data.ready && <button type="button" className="ds-btn" disabled={!fresh || busy} onClick={() => revoke.mutate()}>{t('ownerRecovery.revoke')}</button>}
+   </div>
+   {draft && <ShownOnce title={t('ownerRecovery.savedCode')} note={t('ownerRecovery.saveNote')}>
+    <code className="ds-any recovery-code">{draft.code}</code>
+    <form className="ds-form" onSubmit={e => { e.preventDefault(); confirm.mutate(); }}>
+     <Field label={t('ownerRecovery.confirmCode')}>{control => <SecretInput {...control} name={t('ownerRecovery.confirmCode')} value={confirmation} onChange={e => setConfirmation(e.target.value)} maxLength={128} required disabled={busy} />}</Field>
+     <button className="ds-btn ds-btn-1" disabled={busy || !fresh || !confirmation}>{t('ownerRecovery.confirm')}</button>
     </form>
-   </div>}
-   {data.ready && <button className="ghost" disabled={!fresh || busy} onClick={() => revoke.mutate()}>{t('ownerRecovery.revoke')}</button>}
-   <details><summary>{t('ownerRecovery.use')}</summary><p className="hint">{t('ownerRecovery.useNote')}</p>
-    <form onSubmit={e => { e.preventDefault(); redeem.mutate(); }}>
-     <label>{t('ownerRecovery.savedCode')}<input type="password" autoComplete="off" value={code} onChange={e => setCode(e.target.value)} maxLength={128} required disabled={busy} /></label>
-     <button disabled={busy || !code}>{t('ownerRecovery.redeem')}</button>
+   </ShownOnce>}
+   <details className="ds-stack-details"><summary>{t('ownerRecovery.use')}</summary>
+    <form className="ds-form" onSubmit={e => { e.preventDefault(); redeem.mutate(); }}>
+     <p className="ds-small ds-read">{t('ownerRecovery.useNote')}</p>
+     <Field label={t('ownerRecovery.savedCode')}>{control => <SecretInput {...control} name={t('ownerRecovery.savedCode')} value={code} onChange={e => setCode(e.target.value)} maxLength={128} required disabled={busy} />}</Field>
+     <button className="ds-btn ds-btn-1" disabled={busy || !code}>{t('ownerRecovery.redeem')}</button>
     </form>
    </details>
   </>}
- </section>;
+ </div></Section>;
 }

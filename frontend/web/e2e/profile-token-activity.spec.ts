@@ -60,7 +60,6 @@ async function shot(page: Page, testInfo: TestInfo, name: string, target: Locato
 
 interface FixtureOptions {
   viewer?: 'self' | 'other' | 'anonymous';
-  locale?: Locale;
   days?: Day[];
   hidden?: boolean;
   status?: number;
@@ -73,12 +72,11 @@ const isActivity = (url: string | URL) => new URL(url).pathname === '/api/v1/pub
 
 async function tokenFixture(page: Page, options: FixtureOptions = {}) {
   const viewer = options.viewer ?? 'self';
-  const locale = options.locale ?? 'en';
   const state = {
     status: options.status ?? 200,
     hidden: options.hidden ?? false,
     days: options.days ?? sampleDays(todayIn(TZ)),
-    me: { ...bob, locale, ...options.me },
+    me: { ...bob, ...options.me },
     failPatch: false,
     patches: [] as unknown[],
     /** What happened, in order: 'me answered', and 'activity asked' for each token activity request the page sent. */
@@ -92,7 +90,6 @@ async function tokenFixture(page: Page, options: FixtureOptions = {}) {
   page.on('requestfinished', (request) => {
     if (isActivity(request.url())) state.finished.push(new URL(request.url()).searchParams.toString());
   });
-  if (viewer === 'anonymous' && locale === 'ko') await page.addInitScript(() => localStorage.setItem('cxt.locale', 'ko'));
   const unexpected = await installApiFixture(page, (request) => {
     const { method, pathname } = request;
     if (pathname === '/api/v1/me' && method === 'PATCH') {
@@ -104,7 +101,7 @@ async function tokenFixture(page: Page, options: FixtureOptions = {}) {
     if (method !== 'GET') return undefined;
     if (pathname === '/api/v1/me') {
       if (viewer === 'anonymous') return { status: 401, body: { error: { message: 'anonymous fixture' } } };
-      return { body: viewer === 'other' ? { ...carol, locale } : state.me };
+      return { body: viewer === 'other' ? carol : state.me };
     }
     if (pathname === '/api/v1/public/namespaces/bob') return { body: { kind: 'user', user: { name: 'Bob', username: 'bob', created_at: '2026-01-01T00:00:00Z' }, repositories: [] } };
     if (pathname === '/api/v1/public/users/bob/token-activity') {
@@ -172,98 +169,101 @@ function expectSameColor(actual: Rgb, expected: Rgb, what: string) {
 const rgbOf = (value: string): Rgb => value.match(/\d+/g)!.slice(0, 3).map(Number) as Rgb;
 
 for (const locale of ['en', 'ko'] as const) {
-  test(`the owner reads a year of tokens with the keyboard and the tooltip (1280px, ${locale})`, async ({ page }, testInfo) => {
-    const errors = capturePageErrors(page);
-    // The account answers late, as over a slow network: the page asks without waiting for it, and keeps
-    // the answer under the account /me then names.
-    const fixture = await tokenFixture(page, { locale, meDelay: 400 });
-    const t = messages[locale];
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto('/bob');
-    await expect(grid(page)).toBeVisible();
-    const to = todayIn(TZ);
-    const from = daysBefore(to, 364);
-    // The page asks in its own zone for a year, once, before it knows who is asking: a second request
-    // after /me answered, or an answer kept under the wrong viewer (the owner's copy below would be the
-    // visitor's), would show here. (Development's StrictMode may abort the first request and send it
-    // again; an aborted request is never read.)
-    expect(fixture.state.order[0]).toBe('activity asked');
-    expect(fixture.state.order.slice(fixture.state.order.indexOf('me answered'))).not.toContain('activity asked');
-    expect(fixture.state.finished).toEqual([new URLSearchParams({ tz: TZ, days: '365' }).toString()]);
-    await expect(section(page).locator('.heatmap-note')).toContainText(t.profile.tokens.scopeSelf);
+  test.describe(`the browser is in ${locale}`, () => {
+    test.use({ locale });
+    test(`the owner reads a year of tokens with the keyboard and the tooltip (1280px, ${locale})`, async ({ page }, testInfo) => {
+      const errors = capturePageErrors(page);
+      // The account answers late, as over a slow network: the page asks without waiting for it, and keeps
+      // the answer under the account /me then names.
+      const fixture = await tokenFixture(page, { meDelay: 400 });
+      const t = messages[locale];
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.goto('/bob');
+      await expect(grid(page)).toBeVisible();
+      const to = todayIn(TZ);
+      const from = daysBefore(to, 364);
+      // The page asks in its own zone for a year, once, before it knows who is asking: a second request
+      // after /me answered, or an answer kept under the wrong viewer (the owner's copy below would be the
+      // visitor's), would show here. (Development's StrictMode may abort the first request and send it
+      // again; an aborted request is never read.)
+      expect(fixture.state.order[0]).toBe('activity asked');
+      expect(fixture.state.order.slice(fixture.state.order.indexOf('me answered'))).not.toContain('activity asked');
+      expect(fixture.state.finished).toEqual([new URLSearchParams({ tz: TZ, days: '365' }).toString()]);
+      await expect(section(page).locator('.heatmap-note')).toContainText(t.profile.tokens.scopeSelf);
 
-    await expect(section(page).getByRole('heading', { level: 2 })).toHaveText(t.profile.tokens.heading);
-    const expected = expectedStats(fixture.state.days, to);
-    const stats = section(page).locator('.heatmap-stats dd');
-    await expect(stats).toHaveCount(4);
-    await expect(stats.nth(0).locator('[aria-hidden="true"]')).toHaveText(compact(locale, expected.total));
-    await expect(stats.nth(0)).toHaveAttribute('title', new Intl.NumberFormat(locale).format(expected.total));
-    await expect(stats.nth(1)).toHaveText(String(expected.active));
-    await expect(stats.nth(2)).toHaveText(plural(t.heatmap.days, expected.longest));
-    await expect(stats.nth(3)).toHaveText(plural(t.heatmap.days, expected.current));
-    await expect(grid(page).getByRole('gridcell')).toHaveCount(371);
-    await expect(grid(page).locator('[tabindex="0"]')).toHaveCount(1);
-    await expect(grid(page).locator('[tabindex="0"]')).toHaveAttribute('data-date', to);
-    // The profile specs find these strictly; the section adds none of them.
-    await expect(section(page).locator('[role="status"], [role="alert"], .count-badge')).toHaveCount(0);
+      await expect(section(page).getByRole('heading', { level: 2 })).toHaveText(t.profile.tokens.heading);
+      const expected = expectedStats(fixture.state.days, to);
+      const stats = section(page).locator('.heatmap-stats dd');
+      await expect(stats).toHaveCount(4);
+      await expect(stats.nth(0).locator('[aria-hidden="true"]')).toHaveText(compact(locale, expected.total));
+      await expect(stats.nth(0)).toHaveAttribute('title', new Intl.NumberFormat(locale).format(expected.total));
+      await expect(stats.nth(1)).toHaveText(String(expected.active));
+      await expect(stats.nth(2)).toHaveText(plural(t.heatmap.days, expected.longest));
+      await expect(stats.nth(3)).toHaveText(plural(t.heatmap.days, expected.current));
+      await expect(grid(page).getByRole('gridcell')).toHaveCount(371);
+      await expect(grid(page).locator('[tabindex="0"]')).toHaveCount(1);
+      await expect(grid(page).locator('[tabindex="0"]')).toHaveAttribute('data-date', to);
+      // The profile specs find these strictly; the section adds none of them.
+      await expect(section(page).locator('[role="status"], [role="alert"], .count-badge')).toHaveCount(0);
 
-    // Tab from the view switch into the grid: the stop is today.
-    await page.locator('.heatmap-views input[value="calendar"]').focus();
-    await page.keyboard.press('Tab');
-    await expect(focusedCell(page)).toHaveAttribute('data-date', to);
-    await expect(tooltip(page)).toHaveAttribute('data-open', 'true');
-    await expect(tooltip(page)).toContainText(longDate(locale, to));
-    await page.keyboard.press('ArrowLeft');
-    await expect(focusedCell(page)).toHaveAttribute('data-date', daysBefore(to, 7));
-    await expect(tooltip(page)).toContainText(longDate(locale, daysBefore(to, 7)));
-    await page.keyboard.press('ArrowUp');
-    await expect(focusedCell(page)).toHaveAttribute('data-date', daysBefore(to, 8));
-    await page.keyboard.press('Home');
-    const firstSameWeekday = [...Array(7).keys()].map((i) => daysBefore(from, -i)).find((date) => new Date(`${date}T00:00:00Z`).getUTCDay() === new Date(`${daysBefore(to, 8)}T00:00:00Z`).getUTCDay());
-    await expect(focusedCell(page)).toHaveAttribute('data-date', firstSameWeekday!);
-    await page.keyboard.press('End');
-    await expect(focusedCell(page)).toHaveAttribute('data-date', daysBefore(to, 1));
-    await page.keyboard.press('Control+Home');
-    await expect(focusedCell(page)).toHaveAttribute('data-date', from);
-    await page.keyboard.press('Control+End');
-    await expect(focusedCell(page)).toHaveAttribute('data-date', to);
-    await expect(grid(page).locator('[tabindex="0"]')).toHaveAttribute('data-date', to);
-    const tip = await tooltip(page).boundingBox();
-    expect(tip!.x).toBeGreaterThanOrEqual(8);
-    expect(tip!.x + tip!.width).toBeLessThanOrEqual(1280 - 8);
-    await shot(page, testInfo, `token-activity-1280-${locale}-tooltip.png`, page.locator('.profile-main'));
+      // Tab from the view switch into the grid: the stop is today.
+      await page.locator('.heatmap-views input[value="calendar"]').focus();
+      await page.keyboard.press('Tab');
+      await expect(focusedCell(page)).toHaveAttribute('data-date', to);
+      await expect(tooltip(page)).toHaveAttribute('data-open', 'true');
+      await expect(tooltip(page)).toContainText(longDate(locale, to));
+      await page.keyboard.press('ArrowLeft');
+      await expect(focusedCell(page)).toHaveAttribute('data-date', daysBefore(to, 7));
+      await expect(tooltip(page)).toContainText(longDate(locale, daysBefore(to, 7)));
+      await page.keyboard.press('ArrowUp');
+      await expect(focusedCell(page)).toHaveAttribute('data-date', daysBefore(to, 8));
+      await page.keyboard.press('Home');
+      const firstSameWeekday = [...Array(7).keys()].map((i) => daysBefore(from, -i)).find((date) => new Date(`${date}T00:00:00Z`).getUTCDay() === new Date(`${daysBefore(to, 8)}T00:00:00Z`).getUTCDay());
+      await expect(focusedCell(page)).toHaveAttribute('data-date', firstSameWeekday!);
+      await page.keyboard.press('End');
+      await expect(focusedCell(page)).toHaveAttribute('data-date', daysBefore(to, 1));
+      await page.keyboard.press('Control+Home');
+      await expect(focusedCell(page)).toHaveAttribute('data-date', from);
+      await page.keyboard.press('Control+End');
+      await expect(focusedCell(page)).toHaveAttribute('data-date', to);
+      await expect(grid(page).locator('[tabindex="0"]')).toHaveAttribute('data-date', to);
+      const tip = await tooltip(page).boundingBox();
+      expect(tip!.x).toBeGreaterThanOrEqual(8);
+      expect(tip!.x + tip!.width).toBeLessThanOrEqual(1280 - 8);
+      await shot(page, testInfo, `token-activity-1280-${locale}-tooltip.png`, page.locator('.acct-cols > main'));
 
-    // Escape hides the tooltip until the next move; the pointer shows another day without taking focus.
-    await page.keyboard.press('Escape');
-    await expect(tooltip(page)).toHaveAttribute('data-open', 'false');
-    const hovered = grid(page).locator(`[data-date="${daysBefore(to, 30)}"]`);
-    await hovered.hover();
-    await expect(tooltip(page)).toHaveAttribute('data-open', 'true');
-    await expect(tooltip(page)).toContainText(longDate(locale, daysBefore(to, 30)));
-    await expect(focusedCell(page)).toHaveAttribute('data-date', to);
-    await page.mouse.move(5, 5);
-    await expect(tooltip(page)).toContainText(longDate(locale, to), { timeout: 2_000 });
+      // Escape hides the tooltip until the next move; the pointer shows another day without taking focus.
+      await page.keyboard.press('Escape');
+      await expect(tooltip(page)).toHaveAttribute('data-open', 'false');
+      const hovered = grid(page).locator(`[data-date="${daysBefore(to, 30)}"]`);
+      await hovered.hover();
+      await expect(tooltip(page)).toHaveAttribute('data-open', 'true');
+      await expect(tooltip(page)).toContainText(longDate(locale, daysBefore(to, 30)));
+      await expect(focusedCell(page)).toHaveAttribute('data-date', to);
+      await page.mouse.move(5, 5);
+      await expect(tooltip(page)).toContainText(longDate(locale, to), { timeout: 2_000 });
 
-    // The legend stays inside the section, under the grid, at the right.
-    const bounds = await section(page).evaluate((element) => {
-      const legend = element.querySelector('.heatmap-legend')!.getBoundingClientRect();
-      const box = element.getBoundingClientRect();
-      const scroll = element.querySelector<HTMLElement>('.heatmap-scroll')!;
-      return { legendRight: legend.right, sectionRight: box.right, overflow: scroll.scrollWidth - scroll.clientWidth, fade: scroll.dataset.fade };
+      // The legend stays inside the section, under the grid, at the right.
+      const bounds = await section(page).evaluate((element) => {
+        const legend = element.querySelector('.heatmap-legend')!.getBoundingClientRect();
+        const box = element.getBoundingClientRect();
+        const scroll = element.querySelector<HTMLElement>('.heatmap-scroll')!;
+        return { legendRight: legend.right, sectionRight: box.right, overflow: scroll.scrollWidth - scroll.clientWidth, fade: scroll.dataset.fade };
+      });
+      expect(bounds.legendRight).toBeLessThanOrEqual(bounds.sectionRight + 0.5);
+      expect(bounds.overflow).toBeLessThanOrEqual(0);
+      expect(bounds.fade).toBe('none');
+      await expectNoOverflow(page);
+      await page.locator('body').click({ position: { x: 5, y: 300 } });
+      await page.mouse.move(5, 5);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await shot(page, testInfo, `token-activity-1280-${locale}.png`);
+      await shot(page, testInfo, `token-activity-1280-${locale}-section.png`, section(page));
+      // Nothing asked again while the person read and moved about.
+      expect(fixture.state.finished).toHaveLength(1);
+      expect(errors).toEqual([]);
+      expect(fixture.unexpected).toEqual([]);
     });
-    expect(bounds.legendRight).toBeLessThanOrEqual(bounds.sectionRight + 0.5);
-    expect(bounds.overflow).toBeLessThanOrEqual(0);
-    expect(bounds.fade).toBe('none');
-    await expectNoOverflow(page);
-    await page.locator('body').click({ position: { x: 5, y: 300 } });
-    await page.mouse.move(5, 5);
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await shot(page, testInfo, `token-activity-1280-${locale}.png`);
-    await shot(page, testInfo, `token-activity-1280-${locale}-section.png`, section(page));
-    // Nothing asked again while the person read and moved about.
-    expect(fixture.state.finished).toHaveLength(1);
-    expect(errors).toEqual([]);
-    expect(fixture.unexpected).toEqual([]);
   });
 }
 
@@ -315,9 +315,9 @@ test('reduced motion turns the tooltip fade off', async ({ page }) => {
   await page.goto('/bob');
   await expect(grid(page)).toBeVisible();
   const duration = () => tooltip(page).evaluate((element) => getComputedStyle(element).transitionDuration);
-  expect(await duration()).toContain('0.12s');
+  expect(await duration()).toContain('0.1s');
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  expect(await duration()).toBe('0s');
+  expect((await duration()).split(', ').every((value) => value === '0s')).toBe(true);
   expect(await grid(page).evaluate((element) => getComputedStyle(element).animationName)).toBe('none');
   expect(fixture.unexpected).toEqual([]);
 });
@@ -328,83 +328,86 @@ test.describe('on an iPhone 13', () => {
   test.use({ ...iPhone13 });
 
   for (const locale of ['en', 'ko'] as const) {
-    test(`the newest weeks show first, only the hidden side fades, and a tap shows a day (${locale})`, async ({ page }, testInfo) => {
-      const errors = capturePageErrors(page);
-      const to = todayIn(TZ);
-      const from = daysBefore(to, 364);
-      // The first and the last day are the heaviest, so either edge would show a fade over it.
-      const days = sampleDays(to).map((day) => (day.date === from || day.date === to ? { ...day, tokens: 9_000_000 } : day));
-      if (!days.some((day) => day.date === from)) days.unshift({ date: from, tokens: 9_000_000 });
-      const fixture = await tokenFixture(page, { locale, days });
-      const t = messages[locale];
-      await page.goto('/bob');
-      await expect(grid(page)).toBeVisible();
-      await expectNoOverflow(page);
-      const scrollBox = page.locator('.heatmap-scroll');
-      const scroll = await scrollBox.evaluate((box) => ({ left: box.scrollLeft, width: box.clientWidth, content: box.scrollWidth, fade: (box as HTMLElement).dataset.fade }));
-      expect(scroll.content).toBeGreaterThan(scroll.width);
-      expect(scroll.left + scroll.width).toBeGreaterThanOrEqual(scroll.content - 1);
-      expect(scroll.fade).toBe('left');
-      expect(await page.locator('.heatmap-stats').evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)).toBe(2);
-      await expect(section(page).getByRole('heading', { level: 2 })).toHaveText(t.profile.tokens.heading);
-      await shot(page, testInfo, `token-activity-iphone13-${locale}.png`);
-      await shot(page, testInfo, `token-activity-iphone13-${locale}-section.png`, section(page));
-      // Bring the grid on screen by scrolling the page only: the box keeps its own scroll.
-      await scrollBox.evaluate((box) => box.scrollIntoView({ block: 'center', inline: 'nearest' }));
-      expect(await scrollBox.evaluate((box) => box.scrollLeft)).toBe(scroll.left);
+    test.describe(`the browser is in ${locale}`, () => {
+      test.use({ locale });
+      test(`the newest weeks show first, only the hidden side fades, and a tap shows a day (${locale})`, async ({ page }, testInfo) => {
+        const errors = capturePageErrors(page);
+        const to = todayIn(TZ);
+        const from = daysBefore(to, 364);
+        // The first and the last day are the heaviest, so either edge would show a fade over it.
+        const days = sampleDays(to).map((day) => (day.date === from || day.date === to ? { ...day, tokens: 9_000_000 } : day));
+        if (!days.some((day) => day.date === from)) days.unshift({ date: from, tokens: 9_000_000 });
+        const fixture = await tokenFixture(page, { days });
+        const t = messages[locale];
+        await page.goto('/bob');
+        await expect(grid(page)).toBeVisible();
+        await expectNoOverflow(page);
+        const scrollBox = page.locator('.heatmap-scroll');
+        const scroll = await scrollBox.evaluate((box) => ({ left: box.scrollLeft, width: box.clientWidth, content: box.scrollWidth, fade: (box as HTMLElement).dataset.fade }));
+        expect(scroll.content).toBeGreaterThan(scroll.width);
+        expect(scroll.left + scroll.width).toBeGreaterThanOrEqual(scroll.content - 1);
+        expect(scroll.fade).toBe('left');
+        expect(await page.locator('.heatmap-stats').evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)).toBe(2);
+        await expect(section(page).getByRole('heading', { level: 2 })).toHaveText(t.profile.tokens.heading);
+        await shot(page, testInfo, `token-activity-iphone13-${locale}.png`);
+        await shot(page, testInfo, `token-activity-iphone13-${locale}-section.png`, section(page));
+        // Bring the grid on screen by scrolling the page only: the box keeps its own scroll.
+        await scrollBox.evaluate((box) => box.scrollIntoView({ block: 'center', inline: 'nearest' }));
+        expect(await scrollBox.evaluate((box) => box.scrollLeft)).toBe(scroll.left);
 
-      // As drawn: the newest day, at the right edge, looks like its legend swatch, which no fade covers;
-      // the left edge, which hides older weeks, is faded.
-      const newest = grid(page).locator(`[data-date="${to}"]`);
-      const oldest = grid(page).locator(`[data-date="${from}"]`);
-      await expect(newest).toHaveAttribute('data-level', '4');
-      await expect(oldest).toHaveAttribute('data-level', '4');
-      const swatch = await drawnColor(page, section(page).locator('.heatmap-legend .heatmap-cell[data-level="4"]'));
-      expectSameColor(await drawnColor(page, newest), swatch, 'the newest day at the right end');
-      expect(await scrollBox.evaluate((box) => getComputedStyle(box).maskImage)).not.toBe('none');
+        // As drawn: the newest day, at the right edge, looks like its legend swatch, which no fade covers;
+        // the left edge, which hides older weeks, is faded.
+        const newest = grid(page).locator(`[data-date="${to}"]`);
+        const oldest = grid(page).locator(`[data-date="${from}"]`);
+        await expect(newest).toHaveAttribute('data-level', '4');
+        await expect(oldest).toHaveAttribute('data-level', '4');
+        const swatch = await drawnColor(page, section(page).locator('.heatmap-legend .heatmap-cell[data-level="4"]'));
+        expectSameColor(await drawnColor(page, newest), swatch, 'the newest day at the right end');
+        expect(await scrollBox.evaluate((box) => getComputedStyle(box).maskImage)).not.toBe('none');
 
-      const day = grid(page).locator(`[data-date="${daysBefore(to, 2)}"]`);
-      await day.tap();
-      await expect(focusedCell(page)).toHaveAttribute('data-date', daysBefore(to, 2));
-      await expect(tooltip(page)).toHaveAttribute('data-open', 'true');
-      await expect(tooltip(page)).toContainText(longDate(locale, daysBefore(to, 2)));
-      const tip = await tooltip(page).boundingBox();
-      const viewport = page.viewportSize()!;
-      expect(tip!.x).toBeGreaterThanOrEqual(0);
-      expect(tip!.x + tip!.width).toBeLessThanOrEqual(viewport.width);
-      // The tooltip lies outside the scroll box, and nothing around it masks, filters or moves it
-      // (a fixed box inside any of those is clipped by it, or placed by it instead of the viewport).
-      const around = await tooltip(page).evaluate((element) => {
-        const effects: string[] = [];
-        for (let node = element.parentElement; node; node = node.parentElement) {
-          const style = getComputedStyle(node);
-          for (const name of ['mask-image', '-webkit-mask-image', 'filter', 'backdrop-filter', 'transform', 'perspective', 'clip-path']) {
-            const value = style.getPropertyValue(name);
-            if (value && value !== 'none') effects.push(`${node.className || node.tagName} ${name}: ${value}`);
+        const day = grid(page).locator(`[data-date="${daysBefore(to, 2)}"]`);
+        await day.tap();
+        await expect(focusedCell(page)).toHaveAttribute('data-date', daysBefore(to, 2));
+        await expect(tooltip(page)).toHaveAttribute('data-open', 'true');
+        await expect(tooltip(page)).toContainText(longDate(locale, daysBefore(to, 2)));
+        const tip = await tooltip(page).boundingBox();
+        const viewport = page.viewportSize()!;
+        expect(tip!.x).toBeGreaterThanOrEqual(0);
+        expect(tip!.x + tip!.width).toBeLessThanOrEqual(viewport.width);
+        // The tooltip lies outside the scroll box, and nothing around it masks, filters or moves it
+        // (a fixed box inside any of those is clipped by it, or placed by it instead of the viewport).
+        const around = await tooltip(page).evaluate((element) => {
+          const effects: string[] = [];
+          for (let node = element.parentElement; node; node = node.parentElement) {
+            const style = getComputedStyle(node);
+            for (const name of ['mask-image', '-webkit-mask-image', 'filter', 'backdrop-filter', 'transform', 'perspective', 'clip-path']) {
+              const value = style.getPropertyValue(name);
+              if (value && value !== 'none') effects.push(`${node.className || node.tagName} ${name}: ${value}`);
+            }
+            if (/paint|layout|strict|content/.test(style.contain)) effects.push(`${node.className || node.tagName} contain: ${style.contain}`);
+            if (/transform|filter|perspective/.test(style.willChange)) effects.push(`${node.className || node.tagName} will-change: ${style.willChange}`);
           }
-          if (/paint|layout|strict|content/.test(style.contain)) effects.push(`${node.className || node.tagName} contain: ${style.contain}`);
-          if (/transform|filter|perspective/.test(style.willChange)) effects.push(`${node.className || node.tagName} will-change: ${style.willChange}`);
-        }
-        return { inScrollBox: element.closest('.heatmap-scroll') !== null, effects };
+          return { inScrollBox: element.closest('.heatmap-scroll') !== null, effects };
+        });
+        expect(around).toEqual({ inScrollBox: false, effects: [] });
+        // And as drawn: its own color shows, in the padding left of its text.
+        const tipColor = rgbOf(await tooltip(page).evaluate((element) => getComputedStyle(element).backgroundColor));
+        expectSameColor(await drawnColorIn(page, { x: tip!.x + 2, y: tip!.y + tip!.height / 2 - 2, width: 5, height: 4 }), tipColor, 'the tooltip');
+        await shot(page, testInfo, `token-activity-iphone13-${locale}-tap.png`, 'viewport');
+
+        // Scrolling back shows the fade at the other side only: the oldest day, now at the left edge, is not faded.
+        await scrollBox.evaluate((box) => { box.scrollLeft = 0; });
+        await expect(scrollBox).toHaveAttribute('data-fade', 'right');
+        expectSameColor(await drawnColor(page, oldest), swatch, 'the oldest day at the left end');
+        await scrollBox.evaluate((box) => { box.scrollLeft = box.scrollWidth / 3; });
+        await expect(scrollBox).toHaveAttribute('data-fade', 'both');
+
+        await section(page).getByRole('heading', { level: 2 }).tap();
+        await expect(tooltip(page)).toHaveAttribute('data-open', 'false');
+        await expectNoOverflow(page);
+        expect(errors).toEqual([]);
+        expect(fixture.unexpected).toEqual([]);
       });
-      expect(around).toEqual({ inScrollBox: false, effects: [] });
-      // And as drawn: its own color shows, in the padding left of its text.
-      const tipColor = rgbOf(await tooltip(page).evaluate((element) => getComputedStyle(element).backgroundColor));
-      expectSameColor(await drawnColorIn(page, { x: tip!.x + 2, y: tip!.y + tip!.height / 2 - 2, width: 5, height: 4 }), tipColor, 'the tooltip');
-      await shot(page, testInfo, `token-activity-iphone13-${locale}-tap.png`, 'viewport');
-
-      // Scrolling back shows the fade at the other side only: the oldest day, now at the left edge, is not faded.
-      await scrollBox.evaluate((box) => { box.scrollLeft = 0; });
-      await expect(scrollBox).toHaveAttribute('data-fade', 'right');
-      expectSameColor(await drawnColor(page, oldest), swatch, 'the oldest day at the left end');
-      await scrollBox.evaluate((box) => { box.scrollLeft = box.scrollWidth / 3; });
-      await expect(scrollBox).toHaveAttribute('data-fade', 'both');
-
-      await section(page).getByRole('heading', { level: 2 }).tap();
-      await expect(tooltip(page)).toHaveAttribute('data-open', 'false');
-      await expectNoOverflow(page);
-      expect(errors).toEqual([]);
-      expect(fixture.unexpected).toEqual([]);
     });
   }
 });
@@ -424,7 +427,7 @@ test('an error is quiet and can be retried; a server without the endpoint shows 
   const answered = renderedAnswer(page, isActivity);
   await page.reload();
   expect((await answered).status()).toBe(404);
-  await expect(page.locator('.repository-cards, .first-repository')).toHaveCount(1);
+  await expect(page.locator('.ds-cards, [aria-labelledby="first-repository-title"]')).toHaveCount(1);
   await expect(section(page)).toHaveCount(0);
   expect(errors).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
@@ -457,7 +460,7 @@ for (const viewer of ['anonymous', 'other'] as const) {
       const answered = renderedAnswer(page, isActivity);
       await page.reload();
       expect(await (await answered).json()).toMatchObject({ view: 'open', days: [], total: 0 });
-      await expect(page.locator('.profile-name')).toHaveText('Bob');
+      await expect(page.locator('.acct-cols h1')).toHaveText('Bob');
       await expect(section(page)).toHaveCount(0);
     }
     expect(errors).toEqual([]);
@@ -471,8 +474,8 @@ test('the account setting shows token activity to others or to nobody else, at o
   await page.goto('/settings/account');
   const toggle = page.getByRole('switch', { name: en.accountUI.tokenActivityLabel, exact: true });
   await expect(toggle).toBeChecked();
-  await expect(page.locator('#account-token-activity-hint')).toHaveText(en.accountUI.tokenActivityHint);
-  await shot(page, testInfo, 'token-activity-setting-1280-en.png', page.locator('section[aria-labelledby="account-preferences-title"]'));
+  await expect(toggle).toHaveAccessibleDescription(en.accountUI.tokenActivityHint);
+  await shot(page, testInfo, 'token-activity-setting-1280-en.png', page.getByRole('region', { name: en.accountUI.preferencesTitle, exact: true }));
   await toggle.click();
   await expect(toggle).not.toBeChecked();
   expect(fixture.state.patches).toEqual([{ show_token_activity: false }]);
@@ -503,14 +506,17 @@ test('the account setting shows token activity to others or to nobody else, at o
 test('a server without the setting shows no switch', async ({ page }) => {
   const fixture = await tokenFixture(page, { me: { show_token_activity: undefined } });
   await page.goto('/settings/account');
-  await expect(page.locator('#account-preferences-title')).toBeVisible();
+  await expect(page.getByRole('region', { name: en.accountUI.preferencesTitle, exact: true })).toBeVisible();
   await expect(page.getByRole('switch')).toHaveCount(0);
   expect(fixture.unexpected).toEqual([]);
 });
 
-test('Korean settings name the switch in Korean', async ({ page }) => {
-  const fixture = await tokenFixture(page, { locale: 'ko' });
-  await page.goto('/settings/account');
-  await expect(page.getByRole('switch', { name: ko.accountUI.tokenActivityLabel, exact: true })).toBeChecked();
-  expect(fixture.unexpected).toEqual([]);
+test.describe('the browser is in Korean', () => {
+  test.use({ locale: 'ko-KR' });
+  test('Korean settings name the switch in Korean', async ({ page }) => {
+    const fixture = await tokenFixture(page);
+    await page.goto('/settings/account');
+    await expect(page.getByRole('switch', { name: ko.accountUI.tokenActivityLabel, exact: true })).toBeChecked();
+    expect(fixture.unexpected).toEqual([]);
+  });
 });

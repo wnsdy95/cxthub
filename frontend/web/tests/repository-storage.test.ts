@@ -36,7 +36,7 @@ test('each repository of a space shows what it holds against its own limit, and 
   ]);
   const row = (slug: string) => {
     const start = shown.indexOf(`>${slug}</code>`);
-    const next = shown.indexOf('billing-repository-head', start + 1);
+    const next = shown.indexOf('bill-repo-head', start + 1);
     return shown.slice(start, next < 0 ? undefined : next);
   };
   assert.match(row('alice/free'), /role="meter"[^>]*aria-valuemax="1073741824"/, 'Free counts against 1 GiB');
@@ -45,7 +45,7 @@ test('each repository of a space shows what it holds against its own limit, and 
   assert.ok(old.includes('10 GiB'), 'the grace names its limit');
   assert.ok(old.includes(grace('en').slice(-20)) || old.includes(grace('ko').slice(-20)), 'the grace is shown');
   assert.doesNotMatch(row('alice/free'), /10 GiB/, 'no grace without one');
-  assert.ok(row('alice/full').includes('class="warn-red"'), 'a full repository says it takes no new uploads');
+  assert.ok(row('alice/full').includes('ds-note-bad'), 'a full repository says it takes no new uploads');
 });
 
 test('a repository its space covers shows no limit of its own, nor a Basic to buy', () => {

@@ -1,0 +1,247 @@
+import { expect, test, type Page } from '@playwright/test';
+import { capturePageErrors, installApiFixture, type ApiRequest, type ApiResponse } from './api-fixture';
+import { expectNoAxeViolations } from './axe';
+import { en } from '../src/i18n/locales/en';
+import { ko } from '../src/i18n/locales/ko';
+import { spacePagesAnswer } from './space-pages-fixture';
+
+// The entry screens: signing in, approving a computer, an MCP connection, an address nobody knows, and the band that
+// asks about analytics.
+
+const POSTHOG = { VITE_POSTHOG_KEY: 'phc_e2e', VITE_POSTHOG_HOST: 'https://ph.e2e.invalid' };
+const FIREBASE = { VITE_FIREBASE_API_KEY: 'e2e-key', VITE_FIREBASE_AUTH_DOMAIN: 'e2e.invalid', VITE_FIREBASE_PROJECT_ID: 'e2e', VITE_GITHUB_LOGIN: 'true' };
+
+/** Serves the app's modules as a build with these variables would have them. Without them there is no band and no provider. */
+async function withBuildVariables(page: Page, variables: Record<string, string>): Promise<void> {
+  await page.route(/\/src\/.*\.tsx?(\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(/import\.meta\.env = (\{.*?\});/, (_, env: string) => `import.meta.env = ${JSON.stringify({ ...JSON.parse(env) as object, ...variables })};`);
+    await route.fulfill({ response, body });
+  });
+  await page.route('https://ph.e2e.invalid/**', (route) => route.fulfill({ json: {} }));
+}
+
+const consentRequest = { client_name: 'An agent with quite a long name of its own', resource: 'https://cxthub.example.test/mcp', redirect_uri: 'http://localhost:3118/callback/with/a/long/path/that/must/be/read/in/full' };
+function answer(signedOut = false) {
+  return (request: ApiRequest): ApiResponse | undefined => {
+    if (request.pathname === '/api/v1/oauth/requests/req_1') return { body: consentRequest };
+    if (request.pathname === '/api/v1/oauth/requests/req_old') return { status: 404, body: { error: { code: 'not_found', message: 'authorization request expired' } } };
+    if (request.pathname === '/api/v1/auth/device/approve') return { status: 404, body: { error: { code: 'not_found', message: 'pairing not found' } } };
+    if (request.pathname === '/api/v1/invites/inv_old/accept') return { status: 410, body: { error: { code: 'expired', message: 'invite expired' } } };
+    return spacePagesAnswer(request, { signedOut });
+  };
+}
+
+const SIGNED_IN = { device: '/login/device?code=WDJB-MJHT', 'device without a code': '/login/device', consent: '/connect/mcp?request=req_1', 'consent, gone': '/connect/mcp?request=req_old', 'repository invitation, gone': '/invite/inv_old', 'not found': '/settings/no-such-page' };
+const SIGNED_OUT = { 'sign in for a computer': '/login/device?code=WDJB-MJHT', 'not found, signed out': '/settings/no-such-page' };
+
+for (const locale of ['en', 'ko'] as const) {
+  test.describe(`the browser is in ${locale}`, () => {
+    test.use({ locale });
+    test(`the entry screens are accessible and fit every width in ${locale}`, async ({ page }) => {
+      test.setTimeout(120_000);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await withBuildVariables(page, FIREBASE);
+      let signedOut = false;
+      const unexpected = await installApiFixture(page, (request) => answer(signedOut)(request));
+      for (const out of [false, true]) {
+        signedOut = out;
+        for (const [name, path] of Object.entries(out ? SIGNED_OUT : SIGNED_IN)) {
+          await page.goto(path);
+          await expect(page.locator('main h1')).toHaveCount(1);
+          await expect(page.getByText((locale === 'ko' ? ko : en).oauth.loading)).toHaveCount(0);
+          await expect(page.getByText((locale === 'ko' ? ko : en).app.joining)).toHaveCount(0);
+          for (const width of [375, 768, 1440]) {
+            await page.setViewportSize({ width, height: 900 });
+            expect(await page.evaluate(() => document.documentElement.scrollWidth), `${name} at ${width}`).toBeLessThanOrEqual(width);
+          }
+          for (const colorScheme of ['light', 'dark'] as const) {
+            await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+            await expectNoAxeViolations(page, `${name}, ${locale}, ${colorScheme}`);
+          }
+        }
+      }
+      expect(unexpected).toEqual([]);
+    });
+  });
+}
+
+test('the form keeps what was typed and the focus when the sign-in is refused', async ({ page }) => {
+  await withBuildVariables(page, FIREBASE);
+  await installApiFixture(page, answer(true));
+  let answered = 0;
+  await page.route('https://identitytoolkit.googleapis.com/**', (route) => { answered += 1; return route.fulfill({ status: 400, json: { error: { code: 400, message: 'INVALID_LOGIN_CREDENTIALS', errors: [] } } }); });
+  await page.goto('/login/device?code=WDJB-MJHT');
+  await expect(page.getByLabel('Email', { exact: true })).toBeFocused();
+  // The two forms are one choice of a radio group, moved with the arrow keys.
+  await page.getByRole('radio', { name: 'Sign in', exact: true }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('radio', { name: 'Sign up', exact: true })).toBeChecked();
+  await expect(page.getByLabel('Password', { exact: true })).toHaveAttribute('autocomplete', 'new-password');
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.getByLabel('Password', { exact: true })).toHaveAttribute('autocomplete', 'current-password');
+  await page.getByLabel('Email', { exact: true }).fill('alex@example.test');
+  await page.getByLabel('Password', { exact: true }).fill('not-the-one');
+  await page.getByRole('button', { name: 'Show password', exact: true }).click();
+  await expect(page.getByLabel('Password', { exact: true })).toHaveAttribute('type', 'text');
+  await page.getByLabel('Password', { exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('form [role="alert"]')).toHaveText('Incorrect email or password.');
+  await expect(page.getByLabel('Password', { exact: true })).toBeFocused();
+  await expect(page.getByLabel('Password', { exact: true })).toHaveValue('not-the-one');
+  await expect(page.getByLabel('Email', { exact: true })).toHaveValue('alex@example.test');
+  expect(answered).toBe(1);
+  // A code of the provider that has no sentence of its own is not shown as it is.
+  await page.route('https://identitytoolkit.googleapis.com/**', (route) => route.fulfill({ status: 400, json: { error: { code: 400, message: 'SOMETHING_NOBODY_KNOWS', errors: [] } } }));
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.locator('form [role="alert"] > div > p')).toHaveText(en.accountErrors.generic);
+});
+
+test('approving a computer is a choice: nothing is focused, and the button waits for the answer', async ({ page }) => {
+  const pageErrors = capturePageErrors(page);
+  let release!: () => void; const held = new Promise<void>((resolve) => { release = resolve; });
+  const unexpected = await installApiFixture(page, (request) => (request.pathname === '/api/v1/auth/device/approve' ? undefined : answer()(request)));
+  let sent = 0;
+  await page.route('**/api/v1/auth/device/approve', async (route) => { sent += 1; await held; await route.fulfill({ status: 204, body: '' }); });
+  await page.goto('/login/device?code=WDJB-MJHT');
+  const approve = page.getByRole('button', { name: 'Approve', exact: true });
+  await expect(approve).toBeVisible();
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  await approve.focus();
+  await page.keyboard.press('Enter');
+  const waiting = page.getByRole('button', { name: /Approving/ });
+  await expect(waiting).toBeFocused();
+  await page.keyboard.press('Enter');
+  release();
+  await expect(page.locator('main h1')).toHaveText('Approved');
+  await expect(page.getByRole('button', { name: /Approv/ })).toHaveCount(0);
+  expect(sent).toBe(1);
+  expect(pageErrors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+const band = (page: Page) => page.getByRole('region', { name: en.analyticsConsent.title });
+const stored = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter((key) => key === 'cxt.analytics-consent' || key.startsWith('ph_')));
+
+test('the analytics choice keeps its own room, offers both answers alike, and stores nothing before one is given', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await withBuildVariables(page, POSTHOG);
+  await installApiFixture(page, answer(true));
+  for (const width of [1440, 768, 375]) {
+    await page.setViewportSize({ width, height: 812 });
+    await page.goto('/legal/terms');
+    await expect(band(page)).toBeVisible();
+    expect(await stored(page)).toEqual([]);
+    const accept = band(page).getByRole('button', { name: 'Accept', exact: true }); const decline = band(page).getByRole('button', { name: 'Decline', exact: true });
+    const [a, d, b] = await Promise.all([accept.boundingBox(), decline.boundingBox(), band(page).boundingBox()]);
+    expect(a!.x).toBeLessThan(d!.x);
+    expect(a!.y).toBe(d!.y);
+    expect([d!.width, d!.height]).toEqual([a!.width, a!.height]);
+    expect(d!.x - a!.x - a!.width).toBe(12);
+    // Under the text at the left where the window is narrow; and nothing in it took the focus by itself.
+    if (width <= 800) expect(a!.x - b!.x).toBeLessThan(40);
+    expect(await band(page).evaluate((el) => el.contains(document.activeElement))).toBe(false);
+    const type = (button: typeof accept) => button.evaluate((el) => { const s = getComputedStyle(el); return [s.fontSize, s.fontWeight, s.opacity]; });
+    expect(await type(decline)).toEqual(await type(accept));
+    // It stands at the bottom of the window, with its buttons in sight and most of the page above it.
+    expect(Math.round(b!.y + b!.height)).toBe(812);
+    expect(b!.y).toBeGreaterThan(812 * 0.4);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    // At the end of the page nothing is behind it.
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const foot = await page.locator('.pub-foot').boundingBox(); const at = await band(page).boundingBox();
+    expect(foot!.y + foot!.height).toBeLessThanOrEqual(at!.y + 1);
+    for (const colorScheme of ['light', 'dark'] as const) { await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' }); await expectNoAxeViolations(page, `analytics choice at ${width}, ${colorScheme}`); }
+  }
+  // One press, no second question.
+  await band(page).getByRole('button', { name: 'Decline', exact: true }).click();
+  await expect(band(page)).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('cxt.analytics-consent'))).toBe('denied');
+  expect(await stored(page)).toEqual(['cxt.analytics-consent']);
+});
+
+test('the analytics choice takes at most half the window, only its text scrolls, and in a very low window it is the end of the page', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await withBuildVariables(page, POSTHOG);
+  await installApiFixture(page, answer(true));
+  const text = band(page).getByRole('group', { name: en.analyticsConsent.title });
+  for (const [width, height] of [[1440, 900], [1440, 420], [768, 700], [375, 700], [375, 568]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto('/legal/terms');
+    const at = `${width}x${height}`;
+    const [box, title, accept] = await Promise.all([band(page).boundingBox(), band(page).getByRole('heading').boundingBox(), band(page).getByRole('button', { name: 'Accept', exact: true }).boundingBox()]);
+    expect(box!.height, at).toBeLessThanOrEqual(height / 2 + 1);
+    expect(Math.round(box!.y + box!.height), at).toBe(height);
+    expect(title!.y, at).toBeGreaterThanOrEqual(box!.y);
+    expect(accept!.y + accept!.height, at).toBeLessThanOrEqual(height);
+    if (width === 375) {
+      await expect(text).toHaveAttribute('tabindex', '0');
+      const seen = (await text.boundingBox())!;
+      expect(seen.y + seen.height, at).toBeLessThanOrEqual(accept!.y);
+      expect(accept!.height, at).toBe(44);
+      await text.focus();
+      await page.keyboard.press('End');
+      await expect.poll(() => text.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    }
+  }
+  await page.setViewportSize({ width: 568, height: 300 });
+  await expect(text).toHaveCount(0);
+  await expect(band(page)).toHaveCSS('position', 'static');
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(band(page).getByRole('button', { name: 'Accept', exact: true })).toBeInViewport({ ratio: 1 });
+  // Room again: it goes back to the bottom of the window.
+  await page.setViewportSize({ width: 768, height: 900 });
+  await expect(band(page)).toHaveCSS('position', 'sticky');
+});
+
+test('the analytics choice opens again from the footer with the answer given, and gives the focus back', async ({ page }) => {
+  await withBuildVariables(page, POSTHOG);
+  await installApiFixture(page, answer(true));
+  await page.addInitScript(() => localStorage.setItem('cxt.analytics-consent', 'denied'));
+  await page.goto('/legal/terms');
+  await expect(band(page)).toHaveCount(0);
+  const link = page.locator('.pub-foot').getByRole('button', { name: en.analyticsConsent.footerLink, exact: true });
+  await link.focus();
+  await page.keyboard.press('Enter');
+  await expect(band(page).getByRole('heading')).toBeFocused();
+  await expect(band(page).getByRole('status')).toHaveText(en.analyticsConsent.current_denied);
+  await band(page).getByRole('button', { name: 'Close', exact: true }).press('Enter');
+  await expect(band(page)).toHaveCount(0);
+  await expect(link).toBeFocused();
+  expect(await page.evaluate(() => localStorage.getItem('cxt.analytics-consent'))).toBe('denied');
+  // Safari gives a clicked button no focus: the link is still where it goes back to.
+  await page.evaluate(() => { document.addEventListener('mousedown', (event) => { event.preventDefault(); (document.activeElement as HTMLElement).blur(); }, true); });
+  await link.click();
+  await expect(band(page).getByRole('heading')).toBeFocused();
+  await band(page).getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(link).toBeFocused();
+});
+
+test('a page of the app ends above the analytics choice', async ({ page }) => {
+  await withBuildVariables(page, POSTHOG);
+  await installApiFixture(page, answer());
+  await page.goto('/connect/github');
+  await expect(band(page)).toBeVisible();
+  await expect(page.locator('.app main')).toBeVisible();
+  const main = await page.locator('.app').boundingBox(); const at = await band(page).boundingBox();
+  expect(at!.y + at!.height).toBeLessThanOrEqual(page.viewportSize()!.height + 1);
+  expect(main!.height).toBeGreaterThan(0);
+});
+
+test('news in the corner is closed with Escape and does not take the focus', async ({ page }) => {
+  const joined = { id: 'repo-joined', name: 'checkout-service', slug: 'checkout-service', owner_id: 'user-2', owner_username: 'mina', effective_role: 'member', visibility: 'private', created_at: '2026-08-01T00:00:00Z' };
+  await installApiFixture(page, (request) => {
+    if (request.pathname === '/api/v1/invites/inv_1/accept') return { body: joined };
+    if (request.pathname === '/api/v1/repositories') return { body: [joined] };
+    if (request.pathname === '/api/v1/repos' || request.pathname.endsWith('/members')) return { body: [] };
+    return answer()(request);
+  });
+  await page.goto('/invite/inv_1');
+  const toast = page.locator('.app-toast');
+  await expect(toast).toHaveAttribute('role', 'status');
+  await expect(toast.locator('p')).toHaveText('Joined repository "checkout-service" as Member.');
+  expect(await toast.evaluate((el) => el.contains(document.activeElement))).toBe(false);
+  await toast.getByRole('button', { name: 'Close', exact: true }).focus();
+  await page.keyboard.press('Escape');
+  await expect(toast).toHaveCount(0);
+});

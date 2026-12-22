@@ -17,12 +17,12 @@ for (const kind of ['organization', 'enterprise'] as const) {
    const created=await owner.post(`/api/v1/${kind}s`,{headers,data:{name:'Invitation Space',slug:`invite-${kind}-${suffix}`}});
    expect(created.ok(),await created.text()).toBeTruthy();const space=await created.json();
    await page.goto(kind==='organization'?`/${space.slug}`:`/enterprises/${space.slug}`);
-   if(kind==='organization') await page.getByRole('button',{name:'People',exact:true}).click();
-   else await page.getByRole('button',{name:'Administration members',exact:true}).click();
+   if(kind==='organization') await page.getByRole('link',{name:'People',exact:true}).click();
+   else await page.getByRole('link',{name:'Administration members',exact:true}).click();
    await page.getByLabel('Email or @username').fill('@'+guest.username);
    await page.getByRole('button',{name:'Create invitation',exact:true}).click();
-   await expect(page.locator('.collaboration-invitations .management-rows')).toContainText(guest.email);
-   await expect(page.locator('.collaboration-invitations .management-rows')).toContainText('Pending');
+   await expect(page.locator('section[aria-labelledby$="-invitations"] .ds-rows')).toContainText(guest.email);
+   await expect(page.locator('section[aria-labelledby$="-invitations"] .ds-rows')).toContainText('Pending');
    await expect(page.locator('.invitation-email-status')).toHaveText('No email sent. Copy the link.');
    const members=await(await owner.get(`/api/v1/${kind}s/${space.id}/members`)).json();
    expect(members.some((m:{user_id:string})=>m.user_id===guest.id)).toBe(false);
@@ -30,7 +30,7 @@ for (const kind of ['organization', 'enterprise'] as const) {
    const other=await recipientContext.newPage();const guestErrors=capturePageErrors(other);
    await other.goto(`/${guest.username}`);
    await expect(other.getByRole('heading',{name:'Invitation inbox',exact:true})).toBeVisible();
-   await other.getByRole('button',{name:'View invitation',exact:true}).click();
+   await other.getByRole('link',{name:'View invitation',exact:true}).click();
    await expect(other).toHaveURL(new RegExp(`/invite/${inbox[0].id}$`));
    await expect(other.locator('main')).toContainText('Invitation Space');
    // Merely opening the URL must not accept.
@@ -40,11 +40,11 @@ for (const kind of ['organization', 'enterprise'] as const) {
    expect((await(await recipient.get('/api/v1/me/invitations')).json())).toHaveLength(0);
    const after=await(await owner.get(`/api/v1/${kind}s/${space.id}/members`)).json();
    expect(after.find((m:{user_id:string})=>m.user_id===guest.id)?.role).toBe('member');
-   await other.getByRole('button',{name:'Open space',exact:true}).click();
-   await expect(other.locator('.profile-name')).toHaveText('Invitation Space');
+   await other.getByRole('link',{name:'Open space',exact:true}).click();
+   await expect(other.locator('.acct-cols h1')).toHaveText('Invitation Space');
    await page.getByRole('button',{name:'Refresh invitations',exact:true}).click();
-   await expect(page.locator('.collaboration-invitations .management-rows')).toContainText('Accepted');
-   if (kind === 'organization') await expect(page.locator('.organization-member-list')).toContainText(guest.username);
+   await expect(page.locator('section[aria-labelledby$="-invitations"] .ds-rows')).toContainText('Accepted');
+   if (kind === 'organization') await expect(page.locator('section[aria-labelledby="organization-members"]')).toContainText(guest.username);
    // Rendering contract: provider acceptance must not claim inbox delivery.
    let mailState='queued';
    await page.route(`**/api/v1/${kind}s/${space.id}/invitations`,async route=>{

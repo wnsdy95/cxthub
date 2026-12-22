@@ -1,9 +1,12 @@
 // What is shown while the server is down: a page of its own where nothing could be opened, and a band above a page that
 // was open already, which stays as it is. Both say the same and go by themselves when the server is back.
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import mark from '../assets/cxt-mark-dark-theme.svg';
 import { useLocale, useT } from '../i18n';
 import { countdown, outageAt, type Outage } from '../maintenance';
+import { useHeightVar } from '../heightVar';
 import { onServerStatus, serverStatus, serverTime, type ServerStatus } from '../serverStatus';
+import { AppLink } from './AppLink';
 
 export function useServerStatus(): ServerStatus {
   return useSyncExternalStore(onServerStatus, serverStatus, serverStatus);
@@ -26,7 +29,7 @@ export function endText(end: number, locale: string, timeZone?: string): string 
 
 function Words({ outage }: { outage: Outage }) {
   const t = useT();
-  const [locale] = useLocale();
+  const locale = useLocale();
   if (outage.kind !== 'planned') return <>{t(outage.kind === 'late' ? 'maintenance.late' : 'maintenance.unplanned')}</>;
   return <>{t('maintenance.planned', { end: endText(outage.end, locale) })}</>;
 }
@@ -42,13 +45,14 @@ export function MaintenancePage() {
   const t = useT();
   const outage = useOutage();
   return (
-    <div className="landing not-found-page">
-      <main className="not-found maintenance">
+    <div className="ds doc-page">
+      <header className="app-bar"><div className="app-bar-row"><AppLink className="app-bar-logo" href="/" aria-label={`CXTHub, ${t('common.home')}`}><img src={mark} alt="" /><span>CXTHub</span></AppLink></div></header>
+      <main className="not-found">
         <h1>{t(outage.kind === 'unplanned' ? 'maintenance.unplannedTitle' : 'maintenance.title')}</h1>
-        <p role="status"><Words outage={outage} /></p>
+        <p role="status" className="ds-read"><Words outage={outage} /></p>
         <TimeLeft outage={outage} />
-        <p>{t('maintenance.returns')}</p>
-        <p className="hint">{t('maintenance.recorded')} {t('maintenance.cloud')}</p>
+        <p className="ds-read">{t('maintenance.returns')}</p>
+        <p className="ds-soft ds-read">{t('maintenance.recorded')} {t('maintenance.cloud')}</p>
       </main>
     </div>
   );
@@ -58,17 +62,11 @@ export function MaintenancePage() {
 export function MaintenanceBand({ own }: { own: boolean }) {
   const t = useT();
   const outage = useOutage();
-  const band = useRef<HTMLDivElement>(null);
   // It stays in sight, and what else sticks to the top of the window sticks below it.
-  useLayoutEffect(() => {
-    const root = document.documentElement.style;
-    const sized = new ResizeObserver(() => root.setProperty('--band-height', `${band.current?.offsetHeight ?? 0}px`));
-    sized.observe(band.current!);
-    return () => { sized.disconnect(); root.removeProperty('--band-height'); };
-  }, []);
+  const band = useHeightVar<HTMLDivElement>('--band-height', true);
   return (
-    <div ref={band} className="maintenance-band">
-      <p role="status"><strong>{t(outage.kind === 'unplanned' ? 'maintenance.unplannedTitle' : 'maintenance.title')}.</strong> <Words outage={outage} /> {t(own ? 'maintenance.readable' : 'maintenance.stays')}</p>
+    <div ref={band} className="ds maintenance-band">
+      <p role="status"><b>{t(outage.kind === 'unplanned' ? 'maintenance.unplannedTitle' : 'maintenance.title')}.</b> <Words outage={outage} /> {t(own ? 'maintenance.readable' : 'maintenance.stays')}</p>
       <TimeLeft outage={outage} />
     </div>
   );

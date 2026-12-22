@@ -7,20 +7,22 @@ import { trackedOutcome } from '../telemetry/events';
 import { bytesLabel, GiB } from '../billing';
 import { navigate, repositoryPath } from '../route';
 import type { Repository, RepositoryTransfer } from '../types';
+import { DangerButtons, DangerRow } from './DangerZone';
+import { Check, Field, Note } from './Form';
+import { useAsk } from './Sheet';
 import { ErrorText, useDateFormat } from './SpaceParts';
 
 export function RenameSpace({kind,id,slug}:{kind:'organization'|'enterprise';id:string;slug:string}) {
  const t=useT();const qc=useQueryClient();const [next,setNext]=useState(slug);const [confirmed,setConfirmed]=useState(false);
  const target=next.trim();const changed=target!==''&&target!==slug;
  const mutation=useMutation({mutationFn:()=>api.renameSpace(kind,id,slug,next),...trackedOutcome('space_renamed',{kind}),onSuccess:async result=>{await qc.invalidateQueries();navigate(result.path);}});
- return <section className="danger-zone"><h3>{t(`namespace.rename_${kind}`)}</h3><p className="hint">{t(`namespace.renameHint_${kind}`)}</p>
-  <form className="management-form" onSubmit={event=>{event.preventDefault();mutation.mutate();}}>
-   <label>{t('namespace.slug')}<input value={next} onChange={event=>{setNext(event.target.value);setConfirmed(false);}} pattern="[a-z0-9][a-z0-9-]*" maxLength={64} required /></label>
-   {/* The confirmation names the new address, so it appears once there is one to name. */}
-   {changed && <label className="check-row"><input type="checkbox" checked={confirmed} onChange={event=>setConfirmed(event.target.checked)} />{t('namespace.confirmRename',{slug,next:target})}</label>}
-   <button disabled={!confirmed||!changed||mutation.isPending}>{t(`namespace.rename_${kind}`)}</button>
-  </form><ErrorText error={mutation.error} />
- </section>;
+ return <DangerRow name={t(`namespace.rename_${kind}`)} text={t(`namespace.renameHint_${kind}`)} action={t('settings.change')} onClose={()=>{setNext(slug);setConfirmed(false);mutation.reset();}}>{close=><>
+  <Field label={t('namespace.slug')}>{control=><input {...control} className="ds-input" value={next} onChange={event=>{setNext(event.target.value);setConfirmed(false);mutation.reset();}} pattern="[a-z0-9][a-z0-9-]*" maxLength={64} required spellCheck={false} autoComplete="off" />}</Field>
+  {/* The confirmation names the new address, so it appears once there is one to name. */}
+  {changed && <Check label={t('namespace.confirmRename',{slug,next:target})} checked={confirmed} onChange={event=>setConfirmed(event.target.checked)} />}
+  <ErrorText error={mutation.error} />
+  <DangerButtons action={t(`namespace.rename_${kind}`)} busy={mutation.isPending} disabled={!confirmed||!changed||mutation.isPending} onDo={()=>mutation.mutate()} onClose={close} />
+ </>}</DangerRow>;
 }
 const transferRequestKey = (repositoryId: string) => ['repository-transfer', repositoryId] as const;
 /** The signed-in person's transfer requests: incoming ones to answer, outgoing ones to follow. */
@@ -96,31 +98,33 @@ export function TransferNamespace({repository}:{repository:Repository}) {
  // Suggestions only: any person or organization may be named.
  const choices=[...(me&&me.username!==repository.owner_username?[{slug:me.username,name:me.username}]:[]),...(organizations.data??[]).filter(org=>org.effective_role==='owner'&&org.namespace_id!==repository.owner_namespace_id)];
  const listId=`transfer-destinations-${repository.id}`;
- return <section className="danger-zone"><span className="warn-red-label">{t('namespace.transfer')}</span><p className="hint">{t('namespace.transferHint')}</p>
-  {current.data?.repository_bytes!==undefined && <p className="hint">{t('namespace.sizeHint',{size:bytesLabel(current.data.repository_bytes)})}</p>}
-  {open ? <div className="management-form" role="status" aria-busy={cancel.waiting?.id===open.id||undefined}>
-   <p><strong>{t('namespace.pendingTitle',{destination:open.destination_slug})}</strong> <small>{t('namespace.pendingDetail',{date:date(open.expires_at)})}</small></p>
-   {open.can_cancel && <button type="button" className="ghost" disabled={Boolean(cancel.waiting)} onClick={()=>cancel.send({id:open.id,action:'cancel'})}>{cancel.waiting?.id===open.id?t('namespace.cancelling'):t('namespace.cancelRequest')}</button>}
-  </div> : <>
-   {latest && latest.status!=='accepted' && <p className="hint" role="status">{t(`namespace.last_${latest.status as 'declined'|'cancelled'|'expired'}`,{destination:latest.destination_slug})}</p>}
-   <div className="management-form" aria-busy={sending||undefined}>
-    <label>{t('namespace.destination')}<input value={destination} list={listId} onChange={event=>{setDestination(event.target.value);setConfirmed(false);}} placeholder={t('namespace.destinationPlaceholder')} autoComplete="off" spellCheck={false} /></label>
-    <datalist id={listId}>{choices.map(item=><option key={item.slug} value={item.slug}>{item.name}</option>)}</datalist>
-    {target!=='' && <label className="check-row"><input type="checkbox" checked={confirmed} onChange={event=>setConfirmed(event.target.checked)}/>{t('namespace.confirmTransfer',{path:`${repository.owner_username}/${repository.slug}`,destination:target})}</label>}
-    <button type="button" onClick={send} disabled={!target||!confirmed||sending}>{sending?t('namespace.sending'):t('namespace.sendRequest')}</button>
-   </div>
-  </>}
-  <ErrorText error={request.error??cancel.error??current.error??organizations.error} />
- </section>;
+ const error=request.error??cancel.error??current.error??organizations.error;
+ // An open request takes the place of the form: it can only be answered there or withdrawn here.
+ if(open)return <li aria-busy={cancel.waiting?.id===open.id||undefined}>
+  <div><p className="ds-name">{t('namespace.transfer')}</p>
+   <div role="status"><p>{t('namespace.pendingTitle',{destination:open.destination_slug})}</p><p className="ds-meta ds-read">{t('namespace.pendingDetail',{date:date(open.expires_at)})}</p></div></div>
+  <div className="ds-acts">{open.can_cancel && <button type="button" className="ds-btn" disabled={Boolean(cancel.waiting)} onClick={()=>cancel.send({id:open.id,action:'cancel'})}>{cancel.waiting?.id===open.id?t('namespace.cancelling'):t('namespace.cancelRequest')}</button>}</div>
+  {error && <div className="ds-full"><ErrorText error={error} /></div>}
+ </li>;
+ return <DangerRow name={t('namespace.transfer')} action={t('namespace.sendRequest')} startOpen={sending} text={<><p>{t('namespace.transferLead')}</p>
+  {latest && latest.status!=='accepted' && <p role="status">{t(`namespace.last_${latest.status as 'declined'|'cancelled'|'expired'}`,{destination:latest.destination_slug})}</p>}</>}>{close=><>
+   <p className="ds-small ds-read">{t('namespace.transferHint')}</p>
+   {current.data?.repository_bytes!==undefined && <p className="ds-small ds-read">{t('namespace.sizeHint',{size:bytesLabel(current.data.repository_bytes)})}</p>}
+   <Field label={t('namespace.destination')}>{control=><input {...control} className="ds-input" value={destination} list={listId} onChange={event=>{setDestination(event.target.value);setConfirmed(false);}} placeholder={t('namespace.destinationPlaceholder')} autoComplete="off" spellCheck={false} />}</Field>
+   <datalist id={listId}>{choices.map(item=><option key={item.slug} value={item.slug}>{item.name}</option>)}</datalist>
+   {target!=='' && <Check label={t('namespace.confirmTransfer',{path:`${repository.owner_username}/${repository.slug}`,destination:target})} checked={confirmed} onChange={event=>setConfirmed(event.target.checked)} />}
+   <ErrorText error={error} />
+   <DangerButtons action={sending?t('namespace.sending'):t('namespace.sendRequest')} busy={sending} disabled={!target||!confirmed||sending} onDo={send} onClose={close} />
+ </>}</DangerRow>;
 }
 
 /** One request as its recipient or its sender reads it. */
 function TransferLine({transfer,audience}:{transfer:RepositoryTransfer;audience:'incoming'|'outgoing'}) {
  const t=useT();const { date } = useDateFormat();
  const path=`${transfer.source_slug}/${transfer.repository_slug}`;
- return <span><strong>{t(`namespace.line_${audience}`,{path,destination:transfer.destination_slug})}</strong>
-  <small>{transfer.status==='pending'?t('namespace.expiresOn',{date:date(transfer.expires_at)}):t(`namespace.status_${transfer.status}`)}</small>
-  {audience==='incoming' && transfer.status==='pending' && <TransferSize transfer={transfer}/>}</span>;
+ return <div><p className="ds-name">{t(`namespace.line_${audience}`,{path,destination:transfer.destination_slug})}</p>
+  <p className="ds-meta">{transfer.status==='pending'?t('namespace.expiresOn',{date:date(transfer.expires_at)}):t(`namespace.status_${transfer.status}`)}</p>
+  {audience==='incoming' && transfer.status==='pending' && <TransferSize transfer={transfer}/>}</div>;
 }
 
 /** Before accepting: what the repository brings, against what this space holds and its limit. */
@@ -130,11 +134,11 @@ function TransferSize({transfer}:{transfer:RepositoryTransfer}) {
  if(size===undefined)return null;
  const used=transfer.destination_bytes;const limit=transfer.destination_limit_bytes;
  const tooBig=used!==undefined&&!!limit&&used+size>limit;
- return <span className="transfer-size">
-  <small>{used===undefined?t('namespace.sizeHint',{size:bytesLabel(size)}):limit?t('namespace.incomingSizeLimit',{size:bytesLabel(size),used:bytesLabel(used),limit:bytesLabel(limit)}):t('namespace.incomingSize',{size:bytesLabel(size),used:bytesLabel(used)})}</small>
-  {tooBig && <small className="warn-red" role="alert">{t('namespace.incomingTooBig',{limit:bytesLabel(limit!)})}</small>}
-  {!tooBig && !limit && size>GiB && <small className="warn-red">{t('namespace.incomingOverFree')}</small>}
- </span>;
+ return <>
+  <p className="ds-meta">{used===undefined?t('namespace.sizeHint',{size:bytesLabel(size)}):limit?t('namespace.incomingSizeLimit',{size:bytesLabel(size),used:bytesLabel(used),limit:bytesLabel(limit)}):t('namespace.incomingSize',{size:bytesLabel(size),used:bytesLabel(used)})}</p>
+  {tooBig && <Note level="warn" word={t('repositoryStorage.fullWord')} role="alert"><p>{t('namespace.incomingTooBig',{limit:bytesLabel(limit!)})}</p></Note>}
+  {!tooBig && !limit && size>GiB && <Note level="warn" word={t('repositoryStorage.graceWord')}><p>{t('namespace.incomingOverFree')}</p></Note>}
+ </>;
 }
 
 /**
@@ -148,7 +152,7 @@ function TransferSize({transfer}:{transfer:RepositoryTransfer}) {
  */
 export function RepositoryTransferInbox() {
  const t=useT();const qc=useQueryClient();
- const query=useQuery(repositoryTransfersQuery);
+ const query=useQuery(repositoryTransfersQuery);const [ask,sheet]=useAsk();
  const answer=useTransferAnswer(async(result,{action})=>{
   await qc.invalidateQueries();
   if(action==='accept'&&result)navigate(repositoryPath(result as Repository,'settings'));
@@ -158,15 +162,15 @@ export function RepositoryTransferInbox() {
  if(!query.error&&incoming.length===0&&outgoing.length===0)return null;
  const waiting=answer.waiting;
  const waitingOn=(item:RepositoryTransfer)=>waiting?.id===item.id?waiting.action:undefined;
- const confirmAccept=(item:RepositoryTransfer)=>{if(answerInFlight(qc))return;if(confirm(t('namespace.acceptConfirm',{path:`${item.source_slug}/${item.repository_slug}`,next:`${item.destination_slug}/${item.repository_slug}`})))answer.send({id:item.id,action:'accept'});};
- return <section className="profile-section-block" aria-live="polite"><div className="profile-section-head"><h2 className="profile-section">{t('namespace.inbox')}</h2><button className="ghost mini" disabled={query.isFetching} onClick={()=>void query.refetch()}>{t('namespace.refresh')}</button></div>
-  <ErrorText error={query.error??answer.error} />
-  {incoming.length>0 && <><p className="hint">{t('namespace.inboxHint')}</p><ul className="management-rows">{incoming.map(item=>{const action=waitingOn(item);return <li key={item.id} aria-busy={action?true:undefined}><TransferLine transfer={item} audience="incoming"/>
-   {item.can_answer && <span><button className="primary" disabled={Boolean(waiting)} onClick={()=>confirmAccept(item)}>{action==='accept'?t('namespace.accepting'):t('namespace.accept')}</button><button className="ghost" disabled={Boolean(waiting)} onClick={()=>answer.send({id:item.id,action:'decline'})}>{action==='decline'?t('namespace.declining'):t('namespace.decline')}</button></span>}
-   {action==='accept' && <small className="hint row-note">{t('namespace.acceptingHint')}</small>}
+ const confirmAccept=(item:RepositoryTransfer)=>{if(answerInFlight(qc))return;ask({text:t('namespace.acceptConfirm',{path:`${item.source_slug}/${item.repository_slug}`,next:`${item.destination_slug}/${item.repository_slug}`}),action:t('namespace.accept'),run:()=>answer.send({id:item.id,action:'accept'})});};
+ return <section className="ds-stack ds-wide" aria-labelledby="transfer-inbox-title"><div className="ds-row ds-row-end"><h2 id="transfer-inbox-title">{t('namespace.inbox')}</h2><button type="button" className="ds-btn ds-btn-s" disabled={query.isFetching} onClick={()=>void query.refetch()}>{t('namespace.refresh')}</button></div>
+  <div className="ds-stack ds-wide" aria-live="polite"><ErrorText error={query.error??answer.error} />
+  {incoming.length>0 && <><p className="ds-soft ds-read">{t('namespace.inboxHint')}</p><ul className="ds-rows">{incoming.map(item=>{const action=waitingOn(item);return <li key={item.id} aria-busy={action?true:undefined}><TransferLine transfer={item} audience="incoming"/>
+   {item.can_answer && <div className="ds-acts"><button type="button" className="ds-btn ds-btn-s ds-btn-1" disabled={Boolean(waiting)} onClick={()=>confirmAccept(item)}>{action==='accept'?t('namespace.accepting'):t('namespace.accept')}</button><button type="button" className="ds-btn ds-btn-s" disabled={Boolean(waiting)} onClick={()=>answer.send({id:item.id,action:'decline'})}>{action==='decline'?t('namespace.declining'):t('namespace.decline')}</button></div>}
+   {action==='accept' && <p className="ds-full ds-small">{t('namespace.acceptingHint')}</p>}
   </li>;})}</ul></>}
-  {outgoing.length>0 && <><h3>{t('namespace.sent')}</h3><ul className="management-rows">{outgoing.map(item=>{const action=waitingOn(item);return <li key={item.id} aria-busy={action?true:undefined}><TransferLine transfer={item} audience="outgoing"/>
-   {item.can_cancel && <button className="ghost" disabled={Boolean(waiting)} onClick={()=>answer.send({id:item.id,action:'cancel'})}>{action==='cancel'?t('namespace.cancelling'):t('namespace.cancelRequest')}</button>}
-  </li>;})}</ul></>}
+  {outgoing.length>0 && <><h3>{t('namespace.sent')}</h3><ul className="ds-rows">{outgoing.map(item=>{const action=waitingOn(item);return <li key={item.id} aria-busy={action?true:undefined}><TransferLine transfer={item} audience="outgoing"/>
+   {item.can_cancel && <div className="ds-acts"><button type="button" className="ds-btn ds-btn-s" disabled={Boolean(waiting)} onClick={()=>answer.send({id:item.id,action:'cancel'})}>{action==='cancel'?t('namespace.cancelling'):t('namespace.cancelRequest')}</button></div>}
+  </li>;})}</ul></>}</div>{sheet}
  </section>;
 }

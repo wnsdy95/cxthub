@@ -13,3 +13,10 @@ export async function expectAccessible(page: Page, where: string) {
   const found = results.violations.flatMap((violation) => violation.nodes.map((node) => `${violation.id}: ${node.target.join(' ')} ${node.failureSummary?.split('\n')[1]?.trim() ?? ''}`));
   expect(found, `accessibility of ${where}`).toEqual([]);
 }
+
+/** Every rule of WCAG 2.2 A and AA that axe can decide, for a screen the design system draws. */
+export async function expectNoAxeViolations(page: Page, where: string) {
+  const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+  const found = results.violations.flatMap((violation) => violation.nodes.map((node) => `${violation.id}: ${node.target.join(' ')} ${node.failureSummary?.split('\n')[1]?.trim() ?? ''}`));
+  expect(found, `accessibility of ${where}`).toEqual([]);
+}

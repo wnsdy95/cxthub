@@ -4,7 +4,10 @@ import { api } from '../api';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import { SCIM_ACTIVE_TOKENS, scimActiveTokens, scimRemainingAccess } from '../enterpriseSCIM';
-import { useDateFormat } from './SpaceParts';
+import { AskRow } from './AskRow';
+import { CopyField, Field, Section } from './Form';
+import { ShownOnce } from './ShownOnce';
+import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 
 /**
  * SCIM provisioning of an enterprise, in its settings. Owners create and revoke the
@@ -23,50 +26,53 @@ export function EnterpriseSCIM({ id, owner }: { id: string; owner: boolean }) {
  const data = view.data;
  const busy = create.isPending || revoke.isPending;
  const error = create.error || revoke.error || view.error;
- if (data && !data.available) return <section className="management-policy" aria-label={t('enterpriseSCIM.title')}>
-  <h2>{t('enterpriseSCIM.title')}</h2><p className="hint">{t('enterpriseSCIM.unavailable')}</p>
- </section>;
+ if (data && !data.available) return <Section title={t('enterpriseSCIM.title')}><p className="ds-soft">{t('enterpriseSCIM.unavailable')}</p></Section>;
  const full = scimActiveTokens(data) >= SCIM_ACTIVE_TOKENS;
- return <section className="management-policy enterprise-scim" aria-label={t('enterpriseSCIM.title')}>
-  <h2>{t('enterpriseSCIM.title')}</h2>
-  <p className="hint">{t('enterpriseSCIM.note')}</p>
-  {view.isPending && <p className="hint">{t('common.loading')}</p>}
-  {data?.base_url && <label>{t('enterpriseSCIM.baseURL')}<input readOnly value={data.base_url} onFocus={(event) => event.currentTarget.select()} /></label>}
-  {data?.join_url && <label>{t('enterpriseSCIM.joinURL')}<input readOnly value={data.join_url} onFocus={(event) => event.currentTarget.select()} /></label>}
-  {data?.join_url && <p className="hint">{t('enterpriseSCIM.joinNote')}</p>}
-  <h3>{t('enterpriseSCIM.tokens')}</h3>
-  {data && data.tokens.length === 0 && <p className="hint">{t('enterpriseSCIM.noTokens')}</p>}
-  {data?.tokens.map((token) => <article className="enterprise-domain-card" key={token.id}>
-   <p><strong>{token.name}</strong> <span className="role">{t(token.revoked_at ? 'enterpriseSCIM.revoked' : 'enterpriseSCIM.active')}</span></p>
-   <p className="hint">{t('enterpriseSCIM.created')} <time>{dateTime(token.created_at)}</time>{' · '}
-    {token.last_used_at ? <>{t('enterpriseSCIM.lastUsed')} <time>{dateTime(token.last_used_at)}</time></> : t('enterpriseSCIM.neverUsed')}
-    {token.revoked_at && <>{' · '}{t('enterpriseSCIM.revokedAt')} <time>{dateTime(token.revoked_at)}</time></>}</p>
-   {owner && !token.revoked_at && <button type="button" className="ghost danger" disabled={busy}
-    onClick={() => { if (window.confirm(t('enterpriseSCIM.revokeConfirm', { name: token.name }))) revoke.mutate(token.id); }}>{t('enterpriseSCIM.revoke')}</button>}
-  </article>)}
-  {secret && <div className="enterprise-domain-card" role="status">
-   <p>{t('enterpriseSCIM.secretOnce')}</p>
-   <label>{t('enterpriseSCIM.secret')}<input readOnly value={secret} onFocus={(event) => event.currentTarget.select()} /></label>
-   <button type="button" className="ghost" onClick={() => setSecret('')}>{t('enterpriseSCIM.secretSaved')}</button>
+ const people = t('enterpriseSCIM.identities', { count: String(data?.total ?? 0) });
+ return <Section title={t('enterpriseSCIM.title')} lead={t('enterpriseSCIM.note')} className="enterprise-scim"><div className="ds-stack ds-stack-l ds-wide">
+  {view.isPending && <LoadingNote />}
+  {(data?.base_url || data?.join_url) && <div className="ds-form">
+   {data.base_url && <CopyField label={t('enterpriseSCIM.baseURL')} value={data.base_url} />}
+   {data.join_url && <CopyField label={t('enterpriseSCIM.joinURL')} value={data.join_url} hint={t('enterpriseSCIM.joinNote')} />}
   </div>}
-  {owner && <form className="management-form" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
-   <label>{t('enterpriseSCIM.tokenName')}<input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} placeholder="Okta" required disabled={busy || full} /></label>
-   <button disabled={busy || full || !name.trim()}>{t('enterpriseSCIM.create')}</button>
-   {full && <p className="hint">{t('enterpriseSCIM.full', { count: String(SCIM_ACTIVE_TOKENS) })}</p>}
+  <div className="ds-stack ds-wide">
+  <h3>{t('enterpriseSCIM.tokens')}</h3>
+  {data && data.tokens.length === 0 && <p className="ds-soft">{t('enterpriseSCIM.noTokens')}</p>}
+  {Boolean(data?.tokens.length) && <ul className="ds-rows">{data!.tokens.map((token) => {
+   const about = <div>
+    <p className="ds-row"><span className="ds-name">{token.name}</span><span className={`ds-b${token.revoked_at ? '' : ' ds-b-ok'}`}>{t(token.revoked_at ? 'enterpriseSCIM.revoked' : 'enterpriseSCIM.active')}</span></p>
+    <p className="ds-meta">{t('enterpriseSCIM.created')} <time dateTime={token.created_at}>{dateTime(token.created_at)}</time>{' · '}
+     {token.last_used_at ? <>{t('enterpriseSCIM.lastUsed')} <time dateTime={token.last_used_at}>{dateTime(token.last_used_at)}</time></> : t('enterpriseSCIM.neverUsed')}
+     {token.revoked_at && <>{' · '}{t('enterpriseSCIM.revokedAt')} <time dateTime={token.revoked_at}>{dateTime(token.revoked_at)}</time></>}</p>
+   </div>;
+   return owner && !token.revoked_at
+    ? <AskRow key={token.id} action={t('enterpriseSCIM.revoke')} name={token.name} question={t('enterpriseSCIM.revokeConfirm', { name: token.name })} keep={t('settings.keepToken')} busy={busy} onDo={() => revoke.mutate(token.id)}>{about}</AskRow>
+    : <li key={token.id}>{about}</li>;
+  })}</ul>}
+  {secret && <ShownOnce title={t('enterpriseSCIM.secret')} note={t('enterpriseSCIM.secretOnce')} done={t('enterpriseSCIM.secretSaved')} onDone={() => setSecret('')}><CopyField label={t('enterpriseSCIM.secret')} value={secret} /></ShownOnce>}
+  {owner && <form className="ds-wide" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
+   <Field label={t('enterpriseSCIM.tokenName')} hint={full && t('enterpriseSCIM.full', { count: String(SCIM_ACTIVE_TOKENS) })}>{control => <div className="ds-with-btn">
+    <input {...control} className="ds-input" value={name} onChange={(event) => setName(event.target.value)} maxLength={100} placeholder="Okta" required disabled={busy || full} />
+    <button className="ds-btn" disabled={busy || full || !name.trim()}>{t('enterpriseSCIM.create')}</button>
+   </div>}</Field>
   </form>}
-  <h3>{t('enterpriseSCIM.identities', { count: String(data?.total ?? 0) })}</h3>
-  {data && data.identities.length === 0 && <p className="hint">{t('enterpriseSCIM.noIdentities')}</p>}
-  {data && data.identities.length > 0 && <table className="enterprise-scim-identities">
+  <ErrorText error={error} />
+  </div>
+  <div className="ds-stack ds-wide">
+  <h3>{people}</h3>
+  {data && data.identities.length === 0 && <p className="ds-soft">{t('enterpriseSCIM.noIdentities')}</p>}
+  {data && data.identities.length > 0 && <div className="ds-tbl-box" role="region" aria-label={people} tabIndex={0}><table className="ds-tbl enterprise-scim-identities">
+   <caption className="ds-vh">{people}</caption>
    <thead><tr><th scope="col">{t('enterpriseSCIM.userName')}</th><th scope="col">{t('enterpriseSCIM.state')}</th><th scope="col">{t('enterpriseSCIM.account')}</th><th scope="col">{t('enterpriseSCIM.updated')}</th></tr></thead>
    <tbody>{data.identities.map((identity) => <tr key={identity.id}>
-    <td>{identity.user_name}{identity.display_name ? <span className="hint"> · {identity.display_name}</span> : null}</td>
-    <td><span className="role">{t(`enterpriseSCIM.state_${identity.state}`)}</span>
-     {(identity.remaining_access ?? []).map((entry) => { const item = scimRemainingAccess(entry); return <p className="warn-red" key={entry}>{t(item.key, item.values)}</p>; })}</td>
+    <th scope="row">{identity.user_name}{identity.display_name ? <span className="ds-soft"> · {identity.display_name}</span> : null}</th>
+    <td><span className="ds-b">{t(`enterpriseSCIM.state_${identity.state}`)}</span>
+     {(identity.remaining_access ?? []).map((entry) => { const item = scimRemainingAccess(entry); return <p className="ds-small" key={entry}>{t(item.key, item.values)}</p>; })}</td>
     <td>{identity.linked_user ? `@${identity.linked_user.username}` : t('enterpriseSCIM.notLinked')}</td>
-    <td><time>{dateTime(identity.updated_at)}</time></td>
+    <td><time dateTime={identity.updated_at}>{dateTime(identity.updated_at)}</time></td>
    </tr>)}</tbody>
-  </table>}
-  {data && data.total > data.identities.length && <p className="hint">{t('enterpriseSCIM.more', { shown: String(data.identities.length), total: String(data.total) })}</p>}
-  {error && <p className="err" role="alert">{error.message}</p>}
- </section>;
+  </table></div>}
+  {data && data.total > data.identities.length && <p className="ds-meta">{t('enterpriseSCIM.more', { shown: String(data.identities.length), total: String(data.total) })}</p>}
+  </div>
+ </div></Section>;
 }

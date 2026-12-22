@@ -22,7 +22,7 @@ function base({ method, pathname }: ApiRequest): ApiResponse | undefined {
   return undefined;
 }
 async function openSecrets(page: Page) {
-  await page.goto('/alice/cxthub');
+  await page.goto('/alice/cxthub?tab=sessions&show=details');
   await page.getByRole('button', { name: '.cxtsecrets settings', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '.cxtsecrets settings' });
   await dialog.locator('input[type="password"]').first().fill(pass);

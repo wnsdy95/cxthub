@@ -13,6 +13,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "check:i18n": "node scripts/check-i18n.mjs",
+    "check:styles": "node --test scripts/check-styles.test.mjs && node scripts/check-styles.mjs",
     "check:design": "node --test scripts/design-system.test.mjs && node scripts/design-system.mjs check",
     "design:update": "node scripts/design-system.mjs update",
     "check:vercel": "node scripts/check-vercel-config.mjs",

@@ -7,7 +7,8 @@ import { navigate, repositoryPath } from '../route';
 import type { User } from '../types';
 import { AppLink } from './AppLink';
 import { HeaderActions } from './HeaderActions';
-import { Logo } from './Logo';
+import { AppBar } from './AppBar';
+import { Field, Note, Select } from './Form';
 import { ErrorText } from './SpaceParts';
 import { track } from '../telemetry/events';
 import { canCreateInOrganization, newRepositoryVisibility, requestedOwner } from '../accountText';
@@ -58,36 +59,35 @@ export function CreateRepositoryPage({ user }: { user: User }) {
     createPersonal.reset();
     createInOrganization.reset();
   }
-  return <div className="app">
-    <header className="topbar">
-      <AppLink href={`/${encodeURIComponent(user.username)}`} className="linkish-logo" aria-label={t('common.home')}><div className="brand sm"><Logo /></div></AppLink>
-      <div className="who"><HeaderActions user={user} /></div>
-    </header>
-    <main className="repository-create-page">
-      <h1>{t('createMenu.repository')}</h1>
-      <p className="repository-create-intro">{t('createMenu.repositoryHint')}</p>
-      <form className="form account-create-form" onSubmit={submit}>
-        {(organizations.data ?? []).length > 0 ? <label>{t('createMenu.owner')}
-          <select className="settings-select" value={owner} onChange={(event) => { setChosen(event.target.value); createPersonal.reset(); createInOrganization.reset(); }} disabled={busy}>
-            <option value={user.username}>{t('createMenu.personalOwner', { username: user.username })}</option>
-            {(organizations.data ?? []).map((item) => <option key={item.id} value={item.slug}>{t('createMenu.organizationOwner', { name: item.name, slug: item.slug })}</option>)}
-          </select>
-        </label> : <div className="repository-create-owner"><span>{t('createMenu.personalAccount')}</span><strong>@{user.username}</strong></div>}
-        {!allowed && policy.data && <p className="warn-red">{t('createMenu.notAllowed', { name: organization!.name })}</p>}
-        <label>{t('dashboard.newWsAria')}
-          <input autoFocus required maxLength={64} value={name} onChange={(event) => rename(event.target.value)} placeholder="my-project" spellCheck={false} autoComplete="off" disabled={busy} aria-describedby="repository-name-rule" aria-invalid={Boolean(trimmedName && !valid)} />
-        </label>
-        <p className={`hint${trimmedName && !valid ? ' err' : ''}`} id="repository-name-rule">{t('dashboard.nameRule')}</p>
-        <p className="hint">{t(visibility === 'public' ? 'createMenu.publicByPolicy' : visibility === 'privateOnly' ? 'createMenu.privateOnly' : 'createMenu.privateNote')}</p>
-        {oldAddress ? <div className="warn-red repository-address-in-use" role="alert">
-          <p><Rich>{t('createMenu.addressInUse', { owner: organization ? organization.slug : user.username, name: trimmedName })}</Rich></p>
-          <button type="button" className="danger-btn" disabled={busy} onClick={() => create(true)}>{t('createMenu.takeOverAddress')}</button>
-        </div> : <ErrorText error={error} />}
-        <div className="account-form-actions">
-          <AppLink href={profilePath}>{t('common.cancel')}</AppLink>
-          <button type="submit" disabled={!valid || busy || !allowed}>{t(busy ? 'common.creating' : 'common.create')}</button>
-        </div>
-      </form>
+  const creators = organizations.data ?? [];
+  return <div className="app ds">
+    <AppBar home={`/${encodeURIComponent(user.username)}`}><HeaderActions user={user} /></AppBar>
+    <main className="ds-wrap ds-page-main">
+      <div className="ds-stack ds-stack-l ds-one-column">
+        <h1>{t('createMenu.repository')}</h1>
+        <p className="ds-soft">{t('createMenu.repositoryHint')}</p>
+        <form className="ds-form" onSubmit={submit} aria-label={t('createMenu.repository')}>
+          <Field label={t('createMenu.owner')}>{(control) => creators.length > 0 ? (
+            <Select {...control} value={owner} onChange={(event) => { setChosen(event.target.value); createPersonal.reset(); createInOrganization.reset(); }} disabled={busy}>
+              <option value={user.username}>{t('createMenu.personalOwner', { username: user.username })}</option>
+              {creators.map((item) => <option key={item.id} value={item.slug}>{t('createMenu.organizationOwner', { name: item.name, slug: item.slug })}</option>)}
+            </Select>
+          ) : <input {...control} className="ds-input" readOnly value={t('createMenu.personalOwner', { username: user.username })} />}</Field>
+          {!allowed && policy.data && <Note word={t('common.noAccess')}><p>{t('createMenu.notAllowed', { name: organization!.name })}</p></Note>}
+          <Field label={t('dashboard.newWsAria')} hint={!(trimmedName && !valid) && t('dashboard.nameRule')} error={trimmedName && !valid && t('dashboard.nameRule')}>{(control) => (
+            <input {...control} className="ds-input" autoFocus required maxLength={64} value={name} onChange={(event) => rename(event.target.value)} placeholder="my-project" spellCheck={false} autoComplete="off" disabled={busy} />
+          )}</Field>
+          <p className="ds-small ds-read">{t(visibility === 'public' ? 'createMenu.publicByPolicy' : visibility === 'privateOnly' ? 'createMenu.privateOnly' : 'createMenu.privateNote')}</p>
+          {oldAddress ? <Note level="warn" word={t('settings.addressWord')} role="alert" className="repository-address-in-use">
+            <p><Rich>{t('createMenu.addressInUse', { owner: organization ? organization.slug : user.username, name: trimmedName })}</Rich></p>
+            <button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => create(true)}>{t('createMenu.takeOverAddress')}</button>
+          </Note> : <ErrorText error={error} />}
+          <div className="ds-row">
+            <button type="submit" className="ds-btn ds-btn-1 ds-btn-l" disabled={!valid || busy || !allowed} aria-busy={busy || undefined}>{t(busy ? 'common.creating' : 'common.create')}</button>
+            <AppLink className="ds-btn ds-btn-l" href={profilePath}>{t('common.cancel')}</AppLink>
+          </div>
+        </form>
+      </div>
     </main>
   </div>;
 }

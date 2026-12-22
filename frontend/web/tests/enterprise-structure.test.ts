@@ -59,7 +59,7 @@ test('an assigned member can be taken out of an organization only as an ordinary
   const organizations = [{ id: 'ent_1', name: 'Acme' }, { id: 'ent_2', name: 'Beta' }, { id: 'ent_3', name: 'Gamma' }] as Organization[];
   const html = render(createElement(MemberAssignment, { enterpriseId: 'ep_1', userId: 'u_bob', organizations, label: 'Bob', assignable: true,
     assignment: { user_id: 'u_bob', organizations: [{ organization_id: 'ent_1', role: 'member' }, { organization_id: 'ent_2', role: 'owner' }] } }));
-  assert.equal((html.match(/class="chip"/g) ?? []).length, 2);
+  assert.equal((html.match(/<span class="ds-b">/g) ?? []).length, 2);
   assert.equal((html.match(/aria-label="[^"]*Acme"/g) ?? []).length, 1, 'a member can be taken out');
   assert.doesNotMatch(html, /aria-label="[^"]*Beta"/, 'an organization’s owner stays the organization’s');
   assert.match(html, /<option value="ent_3">Gamma<\/option>/, 'an organization they are not in can be assigned');
