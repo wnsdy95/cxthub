@@ -16,6 +16,8 @@ type SuspectedAsked struct {
 	// Commit is the commit Opens speaks of.
 	Commit  string
 	Strings []SuspectedAskedString
+	// Total is how many strings the question has, answered ones too.
+	Total int
 	// Gone says that the record cannot be read any more, so nothing else is
 	// known. The strings stay masked.
 	Gone bool

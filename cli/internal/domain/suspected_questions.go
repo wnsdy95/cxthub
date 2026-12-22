@@ -32,6 +32,9 @@ type SuspectedState struct {
 	// first met. They stay so, whatever HEAD is later: the same records and
 	// the same answers give the same document.
 	Passed []string `json:"passed,omitempty"`
+	// Given are the questions given to agent sessions whose records may hold
+	// the answer.
+	Given []SuspectedGiven `json:"given,omitempty"`
 }
 
 // SuspectedQuestion asks about the strings of one source: one record of a

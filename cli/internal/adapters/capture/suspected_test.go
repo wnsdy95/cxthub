@@ -320,3 +320,19 @@ func TestSuspectedInDocFindsWhatThePlainSearchFinds(t *testing.T) {
 		}
 	}
 }
+
+// A string as cxt shortens it in a question is no secret; one that only holds
+// the same characters still is.
+func TestShortenedStringsAreNotAskedAbout(t *testing.T) {
+	long := suspectedTestValue("shortened", 40)
+	for _, value := range []string{domain.ShortenSuspected("short"), domain.ShortenSuspected(long), domain.ShortenSuspected(long) + `",`, domain.ShortenSuspected("short") + ")."} {
+		if !SuspectedPlaceholder(value) {
+			t.Errorf("%q is asked about", value)
+		}
+	}
+	for _, value := range []string{long, long[:5] + "…" + long[5:], long[:3] + "…" + long[:12]} {
+		if SuspectedPlaceholder(value) {
+			t.Error("a longer string is not asked about")
+		}
+	}
+}

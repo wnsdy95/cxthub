@@ -144,3 +144,76 @@ func TestSuspectedWordyIsForRandomLookingStringsOnly(t *testing.T) {
 		t.Fatalf("found as %q", found[name])
 	}
 }
+
+// The value of a secret-named assignment is asked about although base64 often
+// holds two slashes, and a real path as such a value is not. For a
+// random-looking string two slashes are enough, as before.
+// `CXT_MEASURE_WORDS=1 go test -v -run SuspectedPath` prints the counts that
+// docs/SUSPECTED_SECRETS.md gives.
+func TestSuspectedPathLeavesPathsAndCatchesKeys(t *testing.T) {
+	t.Parallel()
+	random := rand.New(rand.NewSource(142))
+	runs := 2000
+	if os.Getenv("CXT_MEASURE_WORDS") != "" {
+		runs = 20000
+	}
+	for _, size := range []int{18, 24, 30, 33, 48, 66} {
+		asked, slashed, made := 0, 0, 0
+		for slashed < runs {
+			raw := make([]byte, size)
+			random.Read(raw)
+			value := base64.StdEncoding.EncodeToString(raw)
+			made++
+			if !SuspectedPathLike(value) {
+				continue
+			}
+			slashed++
+			if !SuspectedPath(SuspectedEnv, value) {
+				asked++
+			}
+			if !SuspectedPath(SuspectedEntropy, value) {
+				t.Fatal("a random-looking string with two slashes is asked about")
+			}
+		}
+		t.Logf("base64 of %d characters: two slashes in %.1f %%, of those asked about %.2f %%", base64.StdEncoding.EncodedLen(size), 100*float64(slashed)/float64(made), 100*float64(asked)/float64(slashed))
+		if asked*1000 < slashed*985 {
+			t.Errorf("too many keys of %d characters are left out: %d of %d", base64.StdEncoding.EncodedLen(size), slashed-asked, slashed)
+		}
+	}
+	words := strings.Fields("run secrets keys certs app prod config live service token private server client shared data backup etc var opt home work deploy main vault tls ssl k8s db v2")
+	names := strings.Fields("ca.crt tls.key key.pem id_rsa id_ed25519 token db.txt secret.json privkey.pem signing-key.p8 apiKeys.json KeyStore.jks")
+	asked := 0
+	for range runs {
+		path := []string{"/", "~/", "./", "../", ""}[random.Intn(5)]
+		for range 2 + random.Intn(4) {
+			path += words[random.Intn(len(words))] + "/"
+		}
+		if !SuspectedPath(SuspectedEnv, path+names[random.Intn(len(names))]) {
+			asked++
+		}
+	}
+	t.Logf("paths made of words: %d of %d asked about", asked, runs)
+	if asked > 0 {
+		t.Errorf("%d of %d paths are asked about", asked, runs)
+	}
+	for _, path := range []string{"/run/secrets/db", "~/keys/x.pem", "./certs/dev/key.pem", "/mnt/k8s/tls.crt", "/var/run/secrets/kubernetes.io/serviceaccount/token", "$HOME/.ssh/id_ed25519",
+		"/etc/letsencrypt/live/example.com/privkey.pem", "https://vault.example.com/v1/secret/data/app", "/srv/3f2b8c1d-0a4e-4b6f-9c7d-112233445566/key.pem", "projects/my-app/secrets/api-key/versions/3", "/x/y"} {
+		if !SuspectedPath(SuspectedAssignment, path) {
+			t.Errorf("%s is asked about", path)
+		}
+	}
+}
+
+// From end to end: the same string is asked about after a secret name only.
+func TestSuspectedPathGoesByTheKind(t *testing.T) {
+	value := "Ab9" + "xK2/pQ7" + "vR4mT8/wL3" + "nZ6cY1sD5fG0hJ2kB7"
+	found := map[string]SuspectedKind{}
+	FindSuspected("DB_"+"PASSWORD="+value, found)
+	kind, ok := found[value]
+	if !ok || SuspectedPath(kind, value) || !SuspectedPath(SuspectedEntropy, value) {
+		t.Errorf("found as %q", kind)
+	}
+	if masked := MaskSuspectedText("DB_"+"PASSWORD="+value, nil); strings.Contains(masked, value) {
+		t.Error("the value is shown in a question")
+	}
+}

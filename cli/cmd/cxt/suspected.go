@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
@@ -34,10 +36,26 @@ func newSuspectedQuestions() (*app.SuspectedQuestionService, error) {
 	reports := app.NewSegmentReportService(gitctx.NewSessionGitRecords(),
 		sessionrecords.NewClaudeRecords(projects).Narrowed().WithLineIndex(lines),
 		sessionrecords.NewCodexRecords(filepath.Dir(codexSessions), gitctx.NormalizeRemoteURL).InRanges()).ReadingAtOnce()
+	rules, err := suspectedRules()
+	if err != nil {
+		return nil, err
+	}
 	return app.NewSuspectedQuestionService(reports, map[domain.ProviderKind]outbound.SessionContentSource{
 		domain.ProviderClaude: sessionrecords.NewClaudeContent().WithoutPatternScrub().ReadingAtOnce().WithLineIndex(lines),
 		domain.ProviderCodex:  sessionrecords.NewCodexContent(filepath.Dir(codexSessions)).WithoutPatternScrub(),
-	}, app.SuspectedRules{
+	}, rules, time.Now), nil
+}
+
+// suspectedRules are what the questions and their answers need of the
+// masking step and of Claude Code's records.
+func suspectedRules() (app.SuspectedRules, error) {
+	projects, err := providerfs.ClaudeProjectsDir()
+	if err != nil {
+		return app.SuspectedRules{}, err
+	}
+	answers := sessionrecords.NewClaudeAnswers(projects)
+	claude := domain.CollectorSessionKey(domain.ProviderClaude, "")
+	return app.SuspectedRules{
 		Load: func(root string) (domain.SuspectedState, bool, error) {
 			state, found, err := capture.SuspectedStrings.Load(root)
 			return state, found == capture.SuspectedStateRead, err
@@ -51,7 +69,17 @@ func newSuspectedQuestions() (*app.SuspectedQuestionService, error) {
 		Texts:    capture.SuspectedTexts,
 		Mask:     capture.MaskSuspectedText,
 		OnRemote: gitctx.CommitsOnOrigin,
-	}, time.Now), nil
+		SuspectedRecords: app.SuspectedRecords{
+			Place: func(session string) (string, int64) { return answers.Place(strings.TrimPrefix(session, claude)) },
+			Replies: func(ctx context.Context, session string, from map[string]int64, codes []string) ([]domain.SuspectedReply, error) {
+				id, ok := strings.CutPrefix(session, claude)
+				if !ok {
+					return nil, nil
+				}
+				return answers.Replies(ctx, id, from, codes)
+			},
+		},
+	}, nil
 }
 
 // suspectedSetting reads and sets secrets.suspected with what the state of
@@ -107,4 +135,36 @@ func uploadedUntil(ctx context.Context, cwd string) (map[string]string, error) {
 		}
 	}
 	return until, nil
+}
+
+// suspectedHookLine tells a Claude Code session, at its start and at the
+// first prompt after new questions, that strings were masked and wait for a
+// person's answer. told remembers it once the line was given. A run without
+// a person, such as claude -p, is told nothing.
+func suspectedHookLine(ctx context.Context, provider domain.ProviderKind, cwd, sessionID string, start bool) (line string, told func()) {
+	if provider != domain.ProviderClaude || strings.HasPrefix(os.Getenv("CLAUDE_CODE_ENTRYPOINT"), "sdk-") {
+		return "", nil
+	}
+	root, enabled := gitctx.ContextRoot(ctx, cwd)
+	if !enabled {
+		return "", nil
+	}
+	// A state that cannot be read keeps the strings masked and says nothing.
+	mode, err := capture.LoadSuspectedMode(root)
+	if err != nil || !mode.Ask {
+		return "", nil
+	}
+	listed, err := capture.LoadSecrets(root)
+	if err != nil {
+		return "", nil
+	}
+	codes, open := mode.State.OpenCodes(listed)
+	if open == 0 {
+		return "", nil
+	}
+	given := gitctx.NewSuspectedTold()
+	if !start && !given.New(ctx, root, sessionID, codes) {
+		return "", nil
+	}
+	return domain.SuspectedHookLine(open, len(codes)), func() { given.Tell(ctx, root, sessionID, codes) }
 }

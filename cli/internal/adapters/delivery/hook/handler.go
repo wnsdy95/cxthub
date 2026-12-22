@@ -8,7 +8,8 @@
 //	SessionStart, UserPromptSubmit: give the session the most recent
 //	    summaries along the branch its folder is on, once for each branch it
 //	    comes to; SessionStart also gives a short note on the CXTHub MCP
-//	    tools
+//	    tools, and both say in one line when strings masked as suspected
+//	    secrets wait for the person's answer (cxt secrets suspected)
 //	Stop, SessionEnd: wake the collector that reads the tools' own session
 //	    records and Git
 //
@@ -44,6 +45,7 @@ package hook
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -88,6 +90,10 @@ type Handler struct {
 	// is told about it; pending holds it until it is written.
 	notice  func(worktree string) string
 	pending string
+	// suspected gives the line about strings masked as suspected secrets
+	// that wait for the person's answer, empty when there is nothing to say,
+	// and told, called once the line was written.
+	suspected func(ctx context.Context, provider domain.ProviderKind, cwd, sessionID string, start bool) (line string, told func())
 	// user says the hook runs from the user-level settings (--event <Name>@user).
 	user   bool
 	stdin  io.Reader // for testing. nil means os.Stdin (no read from terminal)
@@ -128,6 +134,14 @@ func (h *Handler) WithOnce(claim func(ctx context.Context, provider, event strin
 // is told: which CXTHub repository and how to keep a checkout out.
 func (h *Handler) WithAdopt(adopt func(worktree string), notice func(worktree string) string) *Handler {
 	h.adopt, h.notice = adopt, notice
+	return h
+}
+
+// WithSuspected makes the start of a session and a prompt say in one line that
+// strings masked as suspected secrets wait for the person's answer. told is
+// called once the line was written.
+func (h *Handler) WithSuspected(line func(ctx context.Context, provider domain.ProviderKind, cwd, sessionID string, start bool) (string, func())) *Handler {
+	h.suspected = line
 	return h
 }
 
@@ -296,14 +310,35 @@ func (h *Handler) act(ctx context.Context, provider domain.ProviderKind, event, 
 	if h.claim != nil && !h.claim(ctx, string(provider), event, append([]byte(cwd+"\x00"), input...)) {
 		return nil
 	}
+	var told func()
+	if h.suspected != nil {
+		var line string
+		if line, told = h.suspected(ctx, provider, summarize, sessionID, event == "SessionStart"); line != "" {
+			if h.pending != "" {
+				line = h.pending + "\n\n" + line
+			}
+			h.pending = line
+		}
+	}
 	summaries := h.summaries
 	if above {
-		if h.summariesFor == nil {
-			return nil
+		summaries = nil
+		if h.summariesFor != nil {
+			summaries = h.summariesFor(summarize)
 		}
-		summaries = h.summariesFor(summarize)
 	}
-	return h.giveSummary(ctx, summaries, provider, event, summarize, sessionID, above)
+	err := h.giveSummary(ctx, summaries, provider, event, summarize, sessionID, above)
+	written := err == nil
+	// The tool reads one answer of a hook: what the summary did not take
+	// with it is written now.
+	if h.pending != "" {
+		werr := h.writeContext(event, nil)
+		written, err = werr == nil, errors.Join(err, werr)
+	}
+	if written && told != nil {
+		told()
+	}
+	return err
 }
 
 // WithBranchSummaries makes a session's hooks give it the most recent

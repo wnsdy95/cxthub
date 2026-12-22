@@ -100,8 +100,10 @@ func newSuspectedCounter(timed func(step string, took time.Duration, count int))
 		Shape: func(kind, value string) string {
 			return capture.SuspectedShape(capture.SuspectedKind(kind), value)
 		},
-		Shapes:      capture.SuspectedShapes,
-		PathLike:    capture.SuspectedPathLike,
+		Shapes: capture.SuspectedShapes,
+		PathLike: func(kind, value string) bool {
+			return capture.SuspectedPath(capture.SuspectedKind(kind), value)
+		},
 		Placeholder: capture.SuspectedPlaceholder,
 		Wordy: func(kind, value string) bool {
 			return kind == string(capture.SuspectedEntropy) && capture.SuspectedWordy(value)
@@ -254,6 +256,11 @@ func newSegmentUploader(cfg config, cache string, background bool) (*app.Segment
 	// told from one made on a computer where cxt does not run.
 	printed, _, _ := buildVersions()
 	service.WithCollectorReports(remote, gitctx.OriginPushes, printed)
+	service.WithSuspectedAnswers(func(ctx context.Context, cwd string) {
+		if rules, err := suspectedRules(); err == nil {
+			_, _ = app.TakeSuspectedAnswers(ctx, cwd, rules)
+		}
+	})
 	return service.WithBranchIDs(gitctx.NewBranchIDs(), remote, gitctx.NewBranchID).WithWorktreeList(remote), nil
 }
 

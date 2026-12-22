@@ -295,3 +295,51 @@ func TestHandlerTellsTheSessionOfAnAdoption(t *testing.T) {
 		t.Fatalf("told twice: %q %v", out.String(), err)
 	}
 }
+
+// The line about suspected secrets goes out in the one answer the tool reads,
+// before the summary, also when there is no summary or its server fails, and
+// counts as told only once it reached the tool.
+func TestHandlerSaysThatSuspectedSecretsWait(t *testing.T) {
+	cwd := gitRepository(t, true)
+	payload := hookPayload{Cwd: cwd, SessionID: "33333333-3333-4333-8333-333333333333"}
+	offline, closed := errors.New("server unreachable"), errors.New("output closed")
+	summaries := &hookSummaries{text: "SUMMARY"}
+	line, told, starts := "3 STRINGS WAIT", 0, []bool{}
+	h := NewHandler().WithBranchSummaries(summaries).WithSuspected(func(_ context.Context, provider domain.ProviderKind, at, session string, start bool) (string, func()) {
+		if provider != domain.ProviderClaude || at != cwd || session != payload.SessionID {
+			t.Errorf("asked for %s %s %s", provider, at, session)
+		}
+		starts = append(starts, start)
+		return line, func() { told++ }
+	})
+	var output bytes.Buffer
+	for index, c := range []struct {
+		event, summary string
+		fails          error
+		want           string
+	}{{"SessionStart", "SUMMARY", nil, "3 STRINGS WAIT\n\nSUMMARY"}, {"UserPromptSubmit", "", nil, "3 STRINGS WAIT"}, {"UserPromptSubmit", "SUMMARY", offline, "3 STRINGS WAIT"}} {
+		summaries.text, summaries.err = c.summary, c.fails
+		output.Reset()
+		if err := run(t, h, domain.ProviderClaude, c.event, payload, &output); !errors.Is(err, c.fails) {
+			t.Fatal(err)
+		}
+		if text := givenContext(t, output.Bytes(), c.event); text != c.want || told != index+1 {
+			t.Errorf("%s gives %q, told %d times", c.event, text, told)
+		}
+	}
+	if !reflect.DeepEqual(starts, []bool{true, false, false}) {
+		t.Errorf("starts: %v", starts)
+	}
+	summaries.err, told = nil, 0
+	h.stdout = hookWriter(func([]byte) (int, error) { return 0, closed })
+	for _, text := range []string{"SUMMARY", ""} {
+		summaries.text = text
+		if err := run(t, h, domain.ProviderClaude, "UserPromptSubmit", payload, nil); !errors.Is(err, closed) || told != 0 {
+			t.Errorf("a line that did not reach the tool: %v, told %d", err, told)
+		}
+	}
+	// The end of a turn says nothing.
+	if err := run(t, h, domain.ProviderClaude, "Stop", payload, &output); err != nil || len(starts) != 5 {
+		t.Errorf("the end of a turn: %v, asked %d times", err, len(starts))
+	}
+}

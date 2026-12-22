@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -40,13 +41,37 @@ type suspectedTerminal struct {
 	person bool
 	// answers says that answers can be given here.
 	answers bool
+	// session is the Claude Code session whose agent runs the command, as
+	// its CollectorSessionKey; empty for any other. The person answers in
+	// its records.
+	session string
+	// place is where that session runs, which says what it can offer. What
+	// counts is decided by the records.
+	place domain.SuspectedAskPlace
 }
 
 func terminalOf(in, out *os.File) suspectedTerminal {
 	t := suspectedTerminal{in: in, out: out, person: IsTerminal(in) && IsTerminal(out) && !startedByAgent(os.Getenv)}
 	// The questions are not tried in a Windows console yet.
 	t.answers = t.person && runtime.GOOS != "windows"
+	t.session, t.place = agentSession(os.Getenv)
 	return t
+}
+
+// agentSession is the Claude Code session that runs the command, and where it
+// runs.
+func agentSession(getenv func(string) string) (session string, place domain.SuspectedAskPlace) {
+	id := getenv("CLAUDE_CODE_SESSION_ID")
+	if getenv("CLAUDECODE") == "" || !domain.ValidAnchoredSessionID(id) {
+		return "", domain.SuspectedInApp
+	}
+	switch {
+	case domain.SuspectedPersonAnswers(getenv("CLAUDE_CODE_ENTRYPOINT")):
+		place = domain.SuspectedInTerminal
+	case getenv("CLAUDE_CODE_REMOTE") == "true":
+		place = domain.SuspectedInCloud
+	}
+	return domain.CollectorSessionKey(domain.ProviderClaude, id), place
 }
 
 // startedByAgent reports whether a coding agent's shell runs the command, as
@@ -125,6 +150,9 @@ func runSecretsSuspected(ctx context.Context, c *Container, cwd string, parsed p
 	t := terminalOf(os.Stdin, os.Stdout)
 	var released int
 	var err error
+	if len(parsed.positionals) == 3 && parsed.positionals[1] == "mask" {
+		return maskSuspected(ctx, c.Suspected, cwd, parsed.positionals[2], t)
+	}
 	if len(parsed.positionals) == 3 {
 		released, err = showSuspected(ctx, c.Suspected, cwd, parsed.positionals[2], parsed.has("--reveal"), t)
 	} else {
@@ -148,7 +176,7 @@ func showSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cw
 		return 0, errors.New("--reveal shows a string in full only in your own terminal")
 	}
 	if !reveal {
-		list, err := questions.Suspected(ctx, cwd, code)
+		list, err := takenSuspected(ctx, questions, cwd, code, t)
 		if err != nil {
 			return 0, err
 		}
@@ -160,6 +188,9 @@ func showSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cw
 		}
 		if errors.Is(err, io.EOF) {
 			err = nil
+		}
+		if err == nil && t.session != "" {
+			err = giveSuspected(ctx, questions, cwd, list, number, true, t)
 		}
 		return released, err
 	}
@@ -193,7 +224,7 @@ func suspectedCode(typed string) (string, int) {
 // askSuspected prints the open questions and, in a person's terminal, takes
 // the answers. It returns how many strings were said to be no secret.
 func askSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd string, t suspectedTerminal) (int, error) {
-	list, err := questions.Suspected(ctx, cwd, "")
+	list, err := takenSuspected(ctx, questions, cwd, "", t)
 	if err != nil {
 		return 0, err
 	}
@@ -226,6 +257,9 @@ func askSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd
 	if left := list.Questions - len(list.Asked); left > 0 {
 		fmt.Fprintf(t.out, "\n%d more questions: run cxt secrets suspected again once these are answered.\n", left)
 	}
+	if t.session != "" {
+		return released, giveSuspected(ctx, questions, cwd, list, 0, false, t)
+	}
 	if in == nil {
 		fmt.Fprintf(t.out, "\n%d suspected strings wait for an answer and stay masked until then. ", list.Strings)
 		if runtime.GOOS == "windows" {
@@ -237,7 +271,104 @@ func askSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd
 	return released, nil
 }
 
-var suspectedAskedKinds = map[string]string{"env_assignment": "assignment", "config_assignment": "assignment", "entropy_run": "random-looking"}
+// takenSuspected lists questions after the answers already in the records of
+// agent sessions are applied. A record that cannot be read stops no list.
+func takenSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd, code string, t suspectedTerminal) (domain.SuspectedAskedList, error) {
+	refused, _ := questions.Take(ctx, cwd)
+	for _, each := range refused {
+		if each.Session == t.session {
+			fmt.Fprintf(t.out, "The answer \"Not a secret\" about %s was not taken: %s. The string stays masked. %s\n\n", each.Ref, suspectedDoubts[each.Why], suspectedElsewhere(t.place, each.Ref))
+		}
+	}
+	return questions.Suspected(ctx, cwd, code)
+}
+
+var suspectedDoubts = map[domain.SuspectedDoubt]string{
+	domain.SuspectedNoTerminal: "outside a terminal the session's records do not show that a person gave it",
+	domain.SuspectedAutomatic:  "the session's records do not show that a person gave it: a hook, a time limit or a program had a part in it",
+	domain.SuspectedReworded:   "the question or its options were not exactly the ones cxt gave",
+}
+
+// suspectedElsewhere says how a person can say that ref is no secret when
+// this session cannot take it.
+func suspectedElsewhere(place domain.SuspectedAskPlace, ref string) string {
+	if place == domain.SuspectedInCloud {
+		return "In a cloud session it cannot be said that it is not a secret: that takes a session in a terminal of the person's own."
+	}
+	return "The person can say it in their own terminal, in this repository: " + domain.SuspectedCommand(ref)
+}
+
+// suspectedCardsAtOnce is how many questions Claude Code's question tool
+// takes in one call.
+const suspectedCardsAtOnce = 4
+
+// giveSuspected prints the questions as the agent asks them and notes that
+// they were given to its session. A session that could not be noted is given
+// none: an answer would not count.
+func giveSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd string, list domain.SuspectedAskedList, number int, each bool, t suspectedTerminal) error {
+	var cards []domain.SuspectedCard
+	for _, asked := range list.Asked {
+		for _, card := range domain.SuspectedCards(asked, each, t.place) {
+			if number == 0 || len(asked.Strings) == 1 || card.Ref == fmt.Sprintf("%s.%d", asked.Code, number) {
+				cards = append(cards, card)
+			}
+		}
+	}
+	if len(cards) == 0 {
+		return nil
+	}
+	if err := questions.Give(ctx, cwd, t.session, cards); err != nil {
+		fmt.Fprintln(t.out, "\nThe questions cannot be asked now: what cxt remembers about them could not be written. The strings stay masked.")
+		return err
+	}
+	fmt.Fprint(t.out, "\nFor the agent: ask the person now. Call AskUserQuestion once for each line below, with exactly that input:\n\n")
+	for from := 0; from < len(cards); from += suspectedCardsAtOnce {
+		type question struct {
+			Question    string                   `json:"question"`
+			Header      string                   `json:"header"`
+			MultiSelect bool                     `json:"multiSelect"`
+			Options     []domain.SuspectedOption `json:"options"`
+		}
+		var call struct {
+			Questions []question `json:"questions"`
+		}
+		for _, card := range cards[from:min(from+suspectedCardsAtOnce, len(cards))] {
+			call.Questions = append(call.Questions, question{Question: card.Question, Header: card.Ref, Options: card.Options})
+		}
+		encoder := json.NewEncoder(t.out)
+		encoder.SetEscapeHTML(false)
+		if err := encoder.Encode(call); err != nil {
+			return err
+		}
+	}
+	fmt.Fprint(t.out, `
+Without that tool, print each question with its options and ask the person to
+type one option exactly, alone in a message. Do not answer for them or advise
+"Not a secret". cxt reads the answer from this session's records; nothing else
+is to be run. If they pick "Choose one by one", run: cxt secrets suspected show <code>
+To only mask, as the person asks or if nobody is there: cxt secrets suspected mask <code>
+`)
+	if t.place != domain.SuspectedInTerminal {
+		fmt.Fprintf(t.out, `
+"Not a secret" cannot be taken in this session. If the person says so in any
+words, or picks "Decide …", tell them plainly in your next message: it was not
+taken, the string stays masked. %s
+`, suspectedElsewhere(t.place, "<code>"))
+	}
+	return nil
+}
+
+// maskSuspected answers a question with "mask on this computer only", which
+// anyone may: the strings are masked already.
+func maskSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd, typed string, t suspectedTerminal) error {
+	code, number := suspectedCode(typed)
+	masked, err := questions.Answer(ctx, cwd, code, number, domain.SuspectedMaskHere)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(t.out, "Strings of %s that stay masked on this computer and are not asked about again: %d.\n", code, masked)
+	return nil
+}
 
 func writeSuspectedAsked(w io.Writer, asked domain.SuspectedAsked, zone *time.Location, now time.Time) {
 	count := len(asked.Strings)
@@ -286,7 +417,7 @@ func writeSuspectedAsked(w io.Writer, asked domain.SuspectedAsked, zone *time.Lo
 		} else if each.Others > 1 {
 			others = fmt.Sprintf("; also in %d other sessions", each.Others)
 		}
-		fmt.Fprintf(w, "  %s%s%s (%s, %d characters%s)\n", label, line, context, suspectedName(suspectedAskedKinds, each.Kind), each.Length, others)
+		fmt.Fprintf(w, "  %s%s%s (%s, %d characters%s)\n", label, line, context, each.KindWord(), each.Length, others)
 	}
 	if asked.Gone {
 		return

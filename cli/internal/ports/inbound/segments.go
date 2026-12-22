@@ -108,4 +108,8 @@ type SuspectedQuestions interface {
 	// Answer records an answer a person gave: about one string by its
 	// number, or with zero about all that have none.
 	Answer(ctx context.Context, cwd, code string, number int, answer domain.SuspectedAnswer) (int, error)
+	// Give notes that cards were given to an agent session to ask a person,
+	// and Take applies what the records of those sessions say was answered.
+	Give(ctx context.Context, cwd, session string, cards []domain.SuspectedCard) error
+	Take(ctx context.Context, cwd string) ([]domain.SuspectedRefusal, error)
 }

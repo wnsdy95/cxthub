@@ -28,8 +28,8 @@ func MaskSuspectedText(text string, values []string) string {
 	}
 	found := map[string]SuspectedKind{}
 	FindSuspected(text, found)
-	for value := range found {
-		if !SuspectedPathLike(value) {
+	for value, kind := range found {
+		if !SuspectedPath(kind, value) {
 			mask[value] = ""
 		}
 	}

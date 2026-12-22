@@ -1751,7 +1751,8 @@ does not know and for a panic, and prints one line on standard error. Claude
 Code reads exit status 2 from a prompt hook as "block this prompt" and from a
 Stop hook as "do not stop", so no failure of cxt may turn into that. Standard
 output carries only what a start or prompt hook gives the session: one JSON
-object, with the note and the summaries in one text.
+object, with the note, the summaries and the line about suspected secrets in
+one text.
 
 The events are `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd`.
 `Stop` and `SessionEnd`, the end of a turn and of a session, wake the collector
@@ -1783,7 +1784,14 @@ answers from what the folder holds: a partial clone does not fetch a commit
 it lacks, and Git is not asked about more summaries than it takes to find
 three. A session is not given what it wrote itself.
 
-The text begins with a header. It names the branch, the history the summaries
+Where `secrets.suspected` is `ask` and strings wait for an answer, a start or
+prompt hook of Claude Code also gives one line: how many strings were masked,
+and that the agent is to run `cxt secrets suspected` and ask the person, not
+answer itself. It is given when a session starts and at the first prompt after
+new questions, from what is on the computer, whatever the server answers. A
+run without a person (`claude -p`, the Agent SDK) and Codex are not told.
+
+The text of the summaries begins with a header. It names the branch, the history the summaries
 were found in (along that branch as cxthub read it from GitHub, in the history
 the branch was made from, or among this folder's own commits), and for each
 summary the commit it was written at and, when the walk reached it through
@@ -1922,6 +1930,7 @@ hooks is not given them by `pull`.
 cxt secrets push [-p <passphrase>] [--remember] [--rotate]
 cxt secrets pull [-p <passphrase>] [--remember] [--force]
 cxt secrets suspected [show <code> [--reveal]]
+cxt secrets suspected mask <code>
 cxt secrets suspected --count [--json] [--timings]
 ```
 
@@ -1961,7 +1970,8 @@ set (off by default). There, text that looks like a secret but is neither in
 `«redacted:suspected»`: the value of a secret-named `NAME=value`, that of a
 settings-style assignment such as `password: …`, and a random-looking string of
 40 characters or more. It is masked wherever it stands in this clone's
-sessions. Paths, stand-ins such as `<your-key>`, random-looking names made of
+sessions. Paths (after a secret name only what reads as one, since base64 can
+hold slashes too), stand-ins such as `<your-key>`, random-looking names made of
 words such as a test's name, and strings a file the repository tracks at HEAD
 holds are left as they are. Nothing waits for an answer: Git, the agent and the
 upload go on.
@@ -1978,15 +1988,37 @@ of it. In a terminal the command then asks:
   is then read again by the next upload, once for all answers given before it;
   what the server holds already is not sent again.
 
-Answers are taken only in a terminal of your own, not from a coding agent's
-shell or a pipe, and not yet on Windows. `suspected show <code>` shows one
+In that way answers are taken only in a terminal of your own, not from a coding
+agent's shell or a pipe, and not yet on Windows.
+
+**In a Claude Code conversation** the agent asks you. A hook tells it that
+strings wait; it runs `cxt secrets suspected`, which then also prints the exact
+questions and options for the agent's question tool, and notes that they were
+given to this session. Pick an option, or type one exactly, alone in a message.
+Nobody runs another command: the next upload, at the end of the turn, reads your
+answer from the session's records. What the agent writes and what other tools
+print never counts, nor does an answer in another session or to a question that
+is not word for word the one cxt gave.
+
+"Not a secret" counts there only when Claude Code runs in your terminal and its
+records show that you gave the answer. In the desktop app, an editor, a cloud
+session or a program they cannot show it: a program can answer by itself and
+leaves the same record. There the agent offers to mask or to decide in a
+terminal, with the command for it, `cxt secrets suspected show <code>`; if you
+say "Not a secret" all the same, it tells you that it was not taken. A cloud
+session has no terminal of yours, so there a string can only stay masked. An answer does not count either when a hook filled it in or changed
+it, or when the question timed out; the next `cxt secrets suspected` in that
+session says so. The agent itself can only mask:
+`cxt secrets suspected mask <code>`. In a Codex session, answer in a terminal.
+
+`suspected show <code>` shows one
 question; with `--reveal`, in a terminal, the strings in full. A code can name
 one string, as in `S-7Q4K.2`.
 
 What cxt remembers is in `cxt/suspected-v1.json` in the clone's Git directory,
 shared by its worktrees: where each string stands in the tool's records, a
-keyed hash of it with a key that never leaves the computer, and your answers. It
-never holds a string. If the file is lost, everything that looks like a secret is
+keyed hash of it with a key that never leaves the computer, which questions were
+given to which session, and your answers. It never holds a string. If the file is lost, everything that looks like a secret is
 masked and asked about again. While it cannot be read, a session's report is
 uploaded without its conversation, and says why.
 

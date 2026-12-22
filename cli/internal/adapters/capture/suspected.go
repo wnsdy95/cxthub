@@ -735,9 +735,24 @@ func suspectedSourceRank(source SuspectedSource) int {
 // two or more slashes.
 func SuspectedPathLike(value string) bool { return strings.Count(value, "/") >= 2 }
 
+// SuspectedPath reports whether a suspected string is left out as a path. A
+// random-looking one is when it is path-like. The value of a secret-named
+// assignment also has to read as a path (suspectedReadsAsPath): base64 often
+// holds two slashes.
+func SuspectedPath(kind SuspectedKind, value string) bool {
+	return SuspectedPathLike(value) && (kind == SuspectedEntropy || suspectedReadsAsPath(value))
+}
+
 // SuspectedPlaceholder reports whether a suspected string stands for a value
 // rather than being one.
-func SuspectedPlaceholder(value string) bool { return suspectedPlaceholderRe.MatchString(value) }
+func SuspectedPlaceholder(value string) bool {
+	return suspectedPlaceholderRe.MatchString(value) || suspectedShortenedRe.MatchString(value)
+}
+
+// suspectedShortenedRe is a string as cxt shows it in a question
+// (domain.ShortenSuspected), with whatever stands right behind it: the agent
+// repeats the question in the conversation, and it is not asked about.
+var suspectedShortenedRe = regexp.MustCompile(`^(?:●●●|.{1,4}….{1,4}(?:[^\pL\pN].*)?$)`)
 
 // SuspectedRegistered returns the values of found that .cxtsecrets lists, as
 // LoadSecrets reads it.

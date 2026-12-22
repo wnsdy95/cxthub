@@ -129,6 +129,14 @@ func TestMeasureSuspectedStep(t *testing.T) {
 	for _, event := range []string{"SessionStart", "UserPromptSubmit"} {
 		timed("hook "+event, func() { _ = runHookEntry([]string{"cxt", "hook", "--provider", "claude", "--event", event}) })
 	}
+	var list string
+	timed("cxt secrets suspected, by an agent", func() { list = f.agent(last, "cli", "secrets", "suspected") })
+	call := suspectedCalls(t, list)[0]
+	timed("collector, the question open, nothing new", f.collect)
+	f.pick(last, call, "Mask on")
+	timed("collector, one answered: masked", f.collect)
+	f.pick(last, suspectedCalls(t, f.agent(last, "cli", "secrets", "suspected"))[0], "Not a secret")
+	timed("collector, one answered: not a secret", f.collect)
 	raw, _ := os.ReadFile(filepath.Join(f.repo, ".git", "cxt", "suspected-v1.json"))
 	t.Logf("state %d KB", len(raw)>>10)
 }

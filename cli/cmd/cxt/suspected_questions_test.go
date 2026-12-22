@@ -25,6 +25,7 @@ type suspectedCmdFixture struct {
 	fake       *segmentsTestServer
 	collected  string
 	printed    strings.Builder
+	lines      int
 }
 
 // newSuspectedCmdFixture is a repository cxt is set up in, with a server made
@@ -44,6 +45,10 @@ func newSuspectedCmdFixture(t *testing.T) *suspectedCmdFixture {
 	t.Setenv("CXT_REMOTE", server.URL+"/api/v1")
 	t.Setenv("CXT_TOKEN", "synthetic-token")
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(base, "home", ".cache"))
+	// The tests may run in an agent's own shell.
+	for _, name := range []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_REMOTE", "CLAUDE_PROJECT_DIR", "CODEX_THREAD_ID", "CODEX_SANDBOX"} {
+		t.Setenv(name, "")
+	}
 	return f
 }
 

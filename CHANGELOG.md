@@ -79,7 +79,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   uploaded conversations until you say what it is. `cxt secrets suspected`
   lists the questions, each with where the string comes from and the string
   shortened, and takes your answers in a terminal: mask it on this computer
-  only, or it is not a secret, which uploads it as written. Without the
+  only, or it is not a secret, which uploads it as written. In a Claude Code
+  session a hook tells the agent once that strings wait, the listing gives it
+  the exact questions, and your answer there counts without another command;
+  "Not a secret" counts only from a session in your terminal.
+  `cxt secrets suspected mask <code>` keeps strings masked. Without the
   setting every upload is what it was. `cxt secrets suspected --count` now
   leaves out random-looking names made of words, such as a test's name, and
   its JSON is version 3.

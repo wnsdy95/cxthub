@@ -62,6 +62,52 @@ func SuspectedWordy(value string) bool {
 	return words >= 2 && inWords*100 >= letters*suspectedAllInWords
 }
 
+// suspectedMixedInPath is how many hundredths of a path, at most, are in
+// parts of both cases that are not words.
+const suspectedMixedInPath = 30
+
+// suspectedReadsAsPath reports whether a string with slashes is a path rather
+// than base64: UUIDs are taken out, what is left is cut at / and the other
+// separators, and
+//
+//   - no part of 13 characters or more, other than one of digits only, has
+//     less than 80 % of its characters in words, as for names;
+//   - and less than 30 % of the characters are in parts that hold small and
+//     capital letters and have less than 65 % of their characters in words.
+func suspectedReadsAsPath(value string) bool {
+	value = suspectedUUIDRe.ReplaceAllString(value, "")
+	all, mixed := 0, 0
+	for _, part := range strings.FieldsFunc(value, func(r rune) bool { return strings.ContainsRune("/_-.+=~:@ ", r) }) {
+		held, digits, small, capital := 0, 0, false, false
+		for at := 0; at < len(part); {
+			end := suspectedWordEnd(part, at)
+			if end == at {
+				if part[at] >= '0' && part[at] <= '9' {
+					digits++
+				}
+				at++
+				continue
+			}
+			if end-at >= 3 && strings.ContainsAny(part[at:end], "aeiouyAEIOUY") {
+				held += end - at
+			}
+			at = end
+		}
+		for at := range len(part) {
+			small = small || part[at] >= 'a' && part[at] <= 'z'
+			capital = capital || part[at] >= 'A' && part[at] <= 'Z'
+		}
+		if len(part) >= suspectedLongPart && digits < len(part) && held*100 < len(part)*suspectedPartInWords {
+			return false
+		}
+		all += len(part)
+		if small && capital && held*100 < len(part)*suspectedAllInWords {
+			mixed += len(part)
+		}
+	}
+	return mixed == 0 || mixed*100 < all*suspectedMixedInPath
+}
+
 // suspectedWordEnd is where the letters at at that belong together end: lower
 // case with a capital before it or not, or capitals up to the one that begins
 // the next such word. It is at itself where no letter is.

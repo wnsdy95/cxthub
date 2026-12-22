@@ -198,6 +198,13 @@ questions, with a keyed hash and the place of each string but never the string,
 are written to `<git-dir>/cxt/suspected-v1.json` before anything is uploaded.
 A sealed part remembers which strings were masked up to it; when a string found
 later stands in one as written, the reader asks for the session from its start.
+`cxt secrets suspected`, run by a Claude Code session's agent, notes there
+which questions it gave to which session, with a keyed hash of each question
+and where the session's file ended. Before a run reads conversations or the
+masking policy, `app.TakeSuspectedAnswers` has
+`sessionrecords.ClaudeAnswers` read those files from there and applies what a
+person answered; `domain.SuspectedState.Take` decides what counts. A run that
+cannot do so leaves the strings masked.
 See [Suspected secrets](SUSPECTED_SECRETS.md).
 
 The CLI and backend are separate Go modules with no shared package. A parity

@@ -68,7 +68,7 @@ var commandArgSpecs = map[string]commandArgSpec{
 	"login":     {usage: "cxt login [token|-t <token>] [--server <server-url>]", maxArgs: 1, flags: commandFlags([]string{"-t", "--server"}, nil)},
 	"logout":    {usage: "cxt logout"},
 	"segments":  {usage: segmentsUsage, maxArgs: 3, flags: commandFlags([]string{"--at", "--branch", "--to"}, []string{"--json", "--yes", "--usage", "--drop-missing"})},
-	"secrets":   {usage: "cxt secrets push|pull [-p <passphrase>] [--remember] [--rotate (push only)] [--force (pull only)] | cxt secrets suspected [show <code> [--reveal]] | cxt secrets suspected --count [--json] [--timings]", minArgs: 1, maxArgs: 3, flags: commandFlags([]string{"-p"}, []string{"--remember", "--rotate", "--force", "--count", "--json", "--timings", "--reveal"})},
+	"secrets":   {usage: "cxt secrets push|pull [-p <passphrase>] [--remember] [--rotate (push only)] [--force (pull only)] | cxt secrets suspected [show <code> [--reveal]] | cxt secrets suspected mask <code> | cxt secrets suspected --count [--json] [--timings]", minArgs: 1, maxArgs: 3, flags: commandFlags([]string{"-p"}, []string{"--remember", "--rotate", "--force", "--count", "--json", "--timings", "--reveal"})},
 	"settings":  {usage: "cxt settings pull|list|restore [n]", minArgs: 1, maxArgs: 2},
 	"hooks":     {usage: "cxt hooks install|uninstall [--user]", minArgs: 1, maxArgs: 1, flags: commandFlags(nil, []string{"--user"})},
 	"hook":      {usage: "cxt hook --provider claude|codex --event <event>", flags: commandFlags([]string{"--provider", "--event"}, nil)},
@@ -337,7 +337,7 @@ func validateCommand(cmd string, p *parsedCommand, spec commandArgSpec) error {
 		_, count := flags["--count"]
 		valid = len(pos) == 1 && (sub == "push" && only("-p", "--remember", "--rotate") || sub == "pull" && only("-p", "--remember", "--force") ||
 			sub == "suspected" && (count && only("--count", "--json", "--timings") || only())) ||
-			sub == "suspected" && len(pos) == 3 && pos[1] == "show" && only("--reveal")
+			sub == "suspected" && len(pos) == 3 && (pos[1] == "show" && only("--reveal") || pos[1] == "mask" && only())
 	case "settings":
 		switch sub {
 		case "list":

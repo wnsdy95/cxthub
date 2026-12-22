@@ -71,7 +71,9 @@
 //	secrets suspected --count [--json] [--timings]
 //	                          count the strings that look like secrets in this repository's sessions, without showing any
 //	secrets suspected [show <code> [--reveal]]
-//	                          list the strings masked as suspected secrets, and answer about them in a terminal (cxt config secrets.suspected ask)
+//	                          list the strings masked as suspected secrets, and answer about them in a terminal, or let the agent ask you (cxt config secrets.suspected ask)
+//	secrets suspected mask <code>
+//	                          keep the strings of a question masked and be asked about them no more
 //	hooks install|uninstall   manage Git hooks manually
 //	hooks install|uninstall --user
 //	                          add, or remove and keep off, the agent hooks in ~/.claude/settings.json and ~/.codex/hooks.json

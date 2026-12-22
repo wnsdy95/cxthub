@@ -17,6 +17,9 @@ import (
 type suspectedQuestionsFake struct {
 	asked   []domain.SuspectedAsked
 	answers []string
+	given   []string
+	giveErr error
+	refused []domain.SuspectedRefusal
 }
 
 func (f *suspectedQuestionsFake) Suspected(_ context.Context, _, code string) (domain.SuspectedAskedList, error) {
@@ -34,6 +37,17 @@ func (f *suspectedQuestionsFake) Reveal(context.Context, string, string) (domain
 func (f *suspectedQuestionsFake) Answer(_ context.Context, _, code string, number int, answer domain.SuspectedAnswer) (int, error) {
 	f.answers = append(f.answers, fmt.Sprintf("%s.%d=%s", code, number, answer))
 	return 1, nil
+}
+
+func (f *suspectedQuestionsFake) Give(_ context.Context, _, session string, cards []domain.SuspectedCard) error {
+	for _, card := range cards {
+		f.given = append(f.given, session+" "+card.Ref)
+	}
+	return f.giveErr
+}
+
+func (f *suspectedQuestionsFake) Take(context.Context, string) ([]domain.SuspectedRefusal, error) {
+	return f.refused, nil
 }
 
 func suspectedAskedForTest() []domain.SuspectedAsked {
@@ -177,5 +191,66 @@ func TestSuspectedTurnsOfTodayGiveTheHourOnly(t *testing.T) {
 	writeSuspectedAsked(out, asked, time.UTC, time.Date(2031, 1, 5, 20, 0, 0, 0, time.UTC))
 	if !strings.Contains(out.String(), "Turn 12 · 2031-01-02 14:32 · ") {
 		t.Error(out)
+	}
+}
+
+func TestAnAgentIsGivenTheQuestionsToAsk(t *testing.T) {
+	asked := suspectedAskedForTest()
+	for index := range asked {
+		asked[index].Total = len(asked[index].Strings)
+	}
+	fake, out := &suspectedQuestionsFake{asked: asked, refused: []domain.SuspectedRefusal{{Session: "claude/s", Ref: "S-ZZZZ", Why: domain.SuspectedReworded}, {Session: "claude/other", Ref: "S-YYYY", Why: domain.SuspectedReworded}}}, &bytes.Buffer{}
+	terminal := suspectedTerminal{in: strings.NewReader("n\nn\n"), out: out, session: "claude/s", place: domain.SuspectedInTerminal}
+	if _, err := askSuspected(context.Background(), fake, "/work", terminal); err != nil {
+		t.Fatal(err)
+	}
+	// A string whose record is gone is asked about in no conversation.
+	if !reflect.DeepEqual(fake.given, []string{"claude/s S-AAAA"}) || fake.answers != nil {
+		t.Errorf("given %v, answers %v", fake.given, fake.answers)
+	}
+	for _, want := range []string{`about S-ZZZZ was not taken: the question or its options were not exactly`, `{"questions":[{"question":"2 suspected secrets from one source (S-AAAA): line 2 DB_PASSWORD=●●● (assignment, 14 characters); line 5 blob`,
+		`"label":"Choose one by one S-AAAA"`, "Do not answer for them", "cxt secrets suspected mask <code>"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out.String(), "S-YYYY") {
+		t.Error("another session's answer is reported")
+	}
+	// Shown alone, each string has its own question; .2 asks about that one.
+	fake.asked, fake.given = asked[:1], nil
+	if _, err := showSuspected(context.Background(), fake, "/work", "s-aaaa.2", false, terminal); err != nil || !reflect.DeepEqual(fake.given, []string{"claude/s S-AAAA.2"}) {
+		t.Errorf("given %v, %v", fake.given, err)
+	}
+	// What could not be noted is not given: its answer would not count.
+	out.Reset()
+	fake.giveErr = errors.New("locked")
+	if _, err := askSuspected(context.Background(), fake, "/work", terminal); err == nil || strings.Contains(out.String(), `{"questions"`) {
+		t.Errorf("%v:\n%s", err, out)
+	}
+	fake.answers = nil
+	if err := maskSuspected(context.Background(), fake, "/work", "s-aaaa.2", terminal); err != nil || !reflect.DeepEqual(fake.answers, []string{"S-AAAA.2=mask"}) {
+		t.Errorf("answers %v, %v", fake.answers, err)
+	}
+}
+
+func TestTheAgentSessionIsReadFromTheEnvironment(t *testing.T) {
+	const id = "0a0a0a0a-0000-4000-8000-000000000001"
+	for name, c := range map[string]struct {
+		env     map[string]string
+		session string
+		place   domain.SuspectedAskPlace
+	}{
+		"in a terminal":  {map[string]string{"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": id, "CLAUDE_CODE_ENTRYPOINT": "cli"}, "claude/" + id, domain.SuspectedInTerminal},
+		"in an app":      {map[string]string{"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": id, "CLAUDE_CODE_ENTRYPOINT": "claude-desktop"}, "claude/" + id, domain.SuspectedInApp},
+		"in the cloud":   {map[string]string{"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": id, "CLAUDE_CODE_ENTRYPOINT": "remote_desktop", "CLAUDE_CODE_REMOTE": "true"}, "claude/" + id, domain.SuspectedInCloud},
+		"nothing said":   {map[string]string{"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": id}, "claude/" + id, domain.SuspectedInApp},
+		"no agent":       {map[string]string{"CLAUDE_CODE_SESSION_ID": id}, "", domain.SuspectedInApp},
+		"no session":     {map[string]string{"CLAUDECODE": "1"}, "", domain.SuspectedInApp},
+		"no name at all": {map[string]string{"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "../x"}, "", domain.SuspectedInApp},
+	} {
+		if session, place := agentSession(func(key string) string { return c.env[key] }); session != c.session || place != c.place {
+			t.Errorf("%s: %q %v", name, session, place)
+		}
 	}
 }
