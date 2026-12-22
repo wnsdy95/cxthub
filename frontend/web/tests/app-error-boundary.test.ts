@@ -9,10 +9,11 @@ const failed = new AppErrorBoundary({ children: createElement('p', null, 'app') 
 failed.state = AppErrorBoundary.getDerivedStateFromError() as { failed: boolean };
 assert.deepEqual(failed.state, { failed: true });
 const markup = renderToStaticMarkup(createElement(I18nProvider, null, failed.render()));
-assert.match(markup, /class="landing not-found-page"/);
+assert.match(markup, /class="app-bar"/);
+assert.match(markup, /<h1>/);
 assert.match(markup, /class="not-found"/);
 assert.match(markup, /role="alert"/);
-assert.ok(markup.includes('<button class="btn-primary lg">'));
+assert.match(markup, /<button type="button" class="ds-btn ds-btn-1 ds-btn-l">/);
 
 // Without a failure it is its children and nothing else.
 const healthy = new AppErrorBoundary({ children: createElement('p', null, 'app') });

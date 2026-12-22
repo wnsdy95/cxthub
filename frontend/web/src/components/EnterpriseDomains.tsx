@@ -4,7 +4,8 @@ import { api } from '../api';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import type { EnterpriseDomain } from '../enterpriseDomains';
-import { useDateFormat } from './SpaceParts';
+import { CopyField, Field, Section } from './Form';
+import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 
 const DOMAIN_ACTIONS = { request: 'requested', verify: 'verified', release: 'released' } as const;
 
@@ -19,26 +20,27 @@ export function EnterpriseDomains({ id, owner }: { id: string; owner: boolean })
  });
  const run = (action: 'request' | 'verify' | 'release', row: EnterpriseDomain) => mutation.mutate({ action, domain: row.domain, revision: row.revision });
  const error = mutation.error || list.error;
- return <section className="management-policy enterprise-domains" aria-label={t('enterpriseDomains.title')}>
-  <h2>{t('enterpriseDomains.title')}</h2><p className="hint">{t('enterpriseDomains.note')}</p>
-  {owner && <form className="management-form" onSubmit={(event) => { event.preventDefault(); mutation.mutate({ action: 'request', domain: name, revision: '' }); }}>
-   <label>{t('enterpriseDomains.name')}<input value={name} onChange={(event) => setName(event.target.value)} required maxLength={253} placeholder="example.com" disabled={mutation.isPending} /></label>
-   <button disabled={mutation.isPending || !name.trim() || Boolean(list.error)}>{t('enterpriseDomains.request')}</button>
+ return <Section title={t('enterpriseDomains.title')} lead={t('enterpriseDomains.note')} className="enterprise-domains"><div className="ds-stack ds-wide">
+  {owner && <form className="ds-wide" onSubmit={(event) => { event.preventDefault(); mutation.mutate({ action: 'request', domain: name, revision: '' }); }}>
+   <Field label={t('enterpriseDomains.name')}>{control => <div className="ds-with-btn">
+    <input {...control} className="ds-input" value={name} onChange={(event) => setName(event.target.value)} required maxLength={253} placeholder="example.com" spellCheck={false} disabled={mutation.isPending} />
+    <button className="ds-btn" disabled={mutation.isPending || !name.trim() || Boolean(list.error)}>{t('enterpriseDomains.request')}</button>
+   </div>}</Field>
   </form>}
-  {error && <p className="err" role="alert">{error.message}</p>}
-  {list.isPending && <p className="hint">{t('common.loading')}</p>}
-  {list.data?.length === 0 && <p className="hint">{t('enterpriseDomains.empty')}</p>}
-  {list.data?.map((row) => <article className="enterprise-domain-card" key={row.domain}>
-   <h3>{row.domain} <span className="role">{t(`enterpriseDomains.${row.state}`)}</span></h3>
-   <label>{t('enterpriseDomains.recordName')}<input readOnly value={row.record_name} /></label>
-   <label>{t('enterpriseDomains.recordValue')}<input readOnly value={row.challenge} /></label>
-   <p className="hint">{t('enterpriseDomains.challengeExpiry')} <time>{dateTime(row.challenge_expires_at)}</time></p>
-   {row.state === 'verified' && <p className="hint">{t('enterpriseDomains.verifiedUntil')} <time>{dateTime(row.verified_until)}</time></p>}
-   {owner && <div className="management-form">
-    <button disabled={mutation.isPending} onClick={() => run('verify', row)}>{t('enterpriseDomains.verify')}</button>
-    <button className="ghost" disabled={mutation.isPending} onClick={() => run('request', row)}>{t('enterpriseDomains.renew')}</button>
-    <button className="ghost" disabled={mutation.isPending} onClick={() => run('release', row)}>{t('enterpriseDomains.release')}</button>
+  <ErrorText error={error} />
+  {list.isPending && <LoadingNote />}
+  {list.data?.length === 0 && <p className="ds-soft">{t('enterpriseDomains.empty')}</p>}
+  {list.data?.map((row) => <article className="ds-box" key={row.domain}>
+   <div className="ds-row"><h3 className="ds-any">{row.domain}</h3><span className={`ds-b${row.state === 'verified' ? ' ds-b-ok' : ' ds-b-warn'}`}>{t(`enterpriseDomains.${row.state}`)}</span></div>
+   <CopyField label={t('enterpriseDomains.recordName')} value={row.record_name} />
+   <CopyField label={t('enterpriseDomains.recordValue')} value={row.challenge} />
+   <p className="ds-meta">{t('enterpriseDomains.challengeExpiry')} <time dateTime={row.challenge_expires_at}>{dateTime(row.challenge_expires_at)}</time></p>
+   {row.state === 'verified' && <p className="ds-meta">{t('enterpriseDomains.verifiedUntil')} <time dateTime={row.verified_until}>{dateTime(row.verified_until)}</time></p>}
+   {owner && <div className="ds-row">
+    <button type="button" className="ds-btn ds-btn-1" disabled={mutation.isPending} onClick={() => run('verify', row)}>{t('enterpriseDomains.verify')}</button>
+    <button type="button" className="ds-btn" disabled={mutation.isPending} onClick={() => run('request', row)}>{t('enterpriseDomains.renew')}</button>
+    <button type="button" className="ds-btn" disabled={mutation.isPending} onClick={() => run('release', row)}>{t('enterpriseDomains.release')}</button>
    </div>}
   </article>)}
- </section>;
+ </div></Section>;
 }

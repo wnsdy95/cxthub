@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import {
-  DEFAULT_CATALOG, ENTERPRISE_FEATURES, LEGAL_LINKS, bytesLabel, contactLink, cycleTotal, legalLinksReady, perPerson, planOf, usd,
+  DEFAULT_CATALOG, ENTERPRISE_FEATURES, LEGAL_LINKS, bytesLabel, cycleTotal, legalLinksReady, perPerson, planOf, usd,
   type BillingCatalog, type BillingInterval, type BillingTier, type CatalogPlan,
 } from '../billing';
 import { useMe } from '../hooks';
@@ -10,7 +10,7 @@ import { useT } from '../i18n';
 import { checkoutPath, forgetChoice, rememberChoice, takeChoice } from '../pricingChoice';
 import { navigate } from '../route';
 import { MarketingFooter, MarketingHeader, type OpenSignIn } from './MarketingChrome';
-import { PlanComparison, PricingFaq } from './PricingDetails';
+import { ContactLink, PlanComparison, PricingFaq, PricingRules } from './PricingDetails';
 import { useDateFormat } from './SpaceParts';
 import { track } from '../telemetry/events';
 
@@ -49,28 +49,6 @@ export function promotionActive(catalog: BillingCatalog, now = Date.now()): bool
   return catalog.promotion_active && now <= Date.parse(catalog.promotion_until);
 }
 
-/** The enquiry for a custom contract: a link once its address is configured. */
-export function ContactLink({ className, surface = 'pricing' }: { className?: string; surface?: 'pricing' | 'billing' }) {
-  const t = useT();
-  const href = contactLink();
-  if (!href) return <span className={className}>{t('pricing.contactText')}</span>;
-  const counted = () => track('contact_clicked', { surface });
-  // A mail address opens the mail program, not a new tab.
-  return href.startsWith('mailto:')
-    ? <a className={className} href={href} onClick={counted}>{t('pricing.contact')}</a>
-    : <a className={className} href={href} target="_blank" rel="noopener noreferrer" onClick={counted}>{t('pricing.contact')}</a>;
-}
-
-export function EnterpriseFeatures() {
-  const t = useT();
-  return <ul className="pricing-features" aria-label={t('pricing.featuresTitle')}>
-    {ENTERPRISE_FEATURES.map((f) => <li key={f.key} className={f.ready ? undefined : 'soon'}>
-      <span>{t(`pricing.feature_${f.key}`)}</span>
-      {!f.ready && <span className="pricing-soon">{t('pricing.soon')}</span>}
-    </li>)}
-  </ul>;
-}
-
 /** What one unit of a plan costs a cycle, and how the page writes the unit: a seat, or a bundle of ten people. */
 function priceParts(plan: CatalogPlan, interval: BillingInterval, t: ReturnType<typeof useT>): { base: number; unit: string } {
   const monthly = interval === 'monthly';
@@ -93,36 +71,47 @@ function PlanCard({ plan, interval, promo, offer, onChoose, signedIn }: { plan: 
   const { base, unit } = priceParts(plan, interval, t);
   const first = promotion?.trial ? cycleTotal(promotion.trial, 1) : undefined;
   const period = t(interval === 'monthly' ? 'pricing.perMonth' : 'pricing.perYear');
-  return <article className={`pricing-card pricing-tier-${tier}`} aria-labelledby={`pricing-${tier}-title`}>
-    <div className="pricing-card-head">
-      <div>
-        <h2 id={`pricing-${tier}-title`}>{name}</h2>
-        <p className="pricing-summary">{t(`pricing.summary_${tier}`)}</p>
-      </div>
-      {offered && tier !== 'free' && <span className="pricing-badge">{interval === 'monthly' ? t('pricing.promoMonthly') : t('pricing.promoAnnual', { percent: plan.annual_promotion_percent })}</span>}
+  return <article className="pub-plan" data-tier={tier} aria-labelledby={`pricing-${tier}-title`}>
+    <div className="pub-plan-head">
+      <h2 id={`pricing-${tier}-title`} className="pub-h">{name}</h2>
+      {offered && tier !== 'free' && <span className="ds-b" data-part="offer">{interval === 'monthly' ? t('pricing.promoMonthly') : t('pricing.promoAnnual', { percent: plan.annual_promotion_percent })}</span>}
     </div>
-    <div className="pricing-price"><strong>{usd(base)}</strong>{tier !== 'free' && <span>{unit}</span>}</div>
-    <p className="pricing-first">{offered && first !== undefined
+    <p>{t(`pricing.summary_${tier}`)}</p>
+    <p className="pub-price" data-part="price">{usd(base)}{tier !== 'free' && <small>{unit}</small>}</p>
+    <p data-part="first">{offered && first !== undefined
       ? (interval === 'monthly' ? t('pricing.firstMonthFree', { regular: `${usd(base)}${unit}` }) : t('pricing.firstYear', { price: usd(first), regular: `${usd(base)}${unit}` }))
-      : interval === 'annual' && tier !== 'free' ? t('pricing.annualSave') : ' '}</p>
-    <ul className="pricing-includes">
-      <li><strong>{t('pricing.peopleUnlimited')}</strong></li>
-      {tier === 'free' && <li className="pricing-public-line">{t('pricing.publicFreeShort')}</li>}
-      <li className="pricing-unit">{t(`pricing.unit_${tier}`, { size: bytesLabel(plan.terms.storage_bytes), bundle: usd(base), period })}</li>
-      {enterprise && <li>{t('pricing.perPerson', { person: usd(perPerson(plan, interval)), period })}</li>}
-      {(tier === 'basic' || tier === 'pro') && <li>{t('pricing.seatMeans')}</li>}
-      {tier !== 'free' && <li>{t('pricing.readersFree')}</li>}
-      <li>{t('pricing.includeAgents')}</li>
-    </ul>
-    {enterprise && <>
-      <h3 className="pricing-features-title">{t('pricing.featuresTitle')}</h3>
-      <EnterpriseFeatures />
-    </>}
-    <button className={tier === 'pro' ? 'btn-primary lg' : 'btn-secondary lg'} type="button" disabled={offer !== 'open'} onClick={onChoose}>
+      : interval === 'annual' && tier !== 'free' ? t('pricing.annualSave') : ''}</p>
+    <button className={tier === 'pro' ? 'pub-btn pub-btn-ink' : 'pub-btn pub-btn-line'} type="button" disabled={offer !== 'open'} onClick={onChoose}>
       {offer === 'closed' ? t('pricing.unavailable') : tier === 'free' ? t(signedIn ? 'pricing.ctaAuthed' : 'pricing.ctaGuest') : t(signedIn ? 'pricing.ctaChoose' : 'pricing.ctaSignUp', { plan: name })}
     </button>
-    {enterprise && <p className="pricing-contact">{t('pricing.contactNote')} <ContactLink /></p>}
+    <div className="pub-plan-more">
+      <h3 className="ds-lbl">{t(`pricing.bought_${tier}`)}</h3>
+      <ul className="pub-list" data-part="includes">
+        <li><b>{t('pricing.peopleUnlimited')}</b></li>
+        {tier === 'free' && <li>{t('pricing.publicFreeShort')}</li>}
+        <li data-part="unit">{t(`pricing.unit_${tier}`, { size: bytesLabel(plan.terms.storage_bytes), bundle: usd(base), period })}</li>
+        {enterprise && <li>{t('pricing.perPerson', { person: usd(perPerson(plan, interval)), period })}</li>}
+        {(tier === 'basic' || tier === 'pro') && <li>{t('pricing.seatMeans')}</li>}
+        {tier !== 'free' && <li>{t('pricing.readersFree')}</li>}
+        <li>{t('pricing.includeAgents')}</li>
+      </ul>
+      {enterprise && <>
+        <h3 className="ds-lbl">{t('pricing.featuresTitle')}</h3>
+        <ul className="pub-list" data-part="features">
+          {ENTERPRISE_FEATURES.map((f) => <li key={f.key}>{t(`pricing.feature_${f.key}`)}{!f.ready && <> <span className="ds-b">{t('pricing.soon')}</span></>}</li>)}
+        </ul>
+        <p data-part="contact">{t('pricing.contactNote')} <ContactLink /></p>
+      </>}
+    </div>
   </article>;
+}
+
+/** Each plan's price in words, for the comparison. */
+export function priceTexts(catalog: BillingCatalog, interval: BillingInterval, t: ReturnType<typeof useT>): Record<BillingTier, string> {
+  return Object.fromEntries(TIERS.map((tier) => {
+    const { base, unit } = priceParts(planOf(catalog, tier), interval, t);
+    return [tier, tier === 'free' ? usd(0) : `${usd(base)}${unit}`];
+  })) as Record<BillingTier, string>;
 }
 
 export function Pricing({ onSignIn }: { onSignIn?: OpenSignIn }) {
@@ -141,10 +130,7 @@ export function Pricing({ onSignIn }: { onSignIn?: OpenSignIn }) {
     const choice = takeChoice();
     if (choice) navigate(checkoutPath(choice));
   }, [signedInAs]);
-  const prices = Object.fromEntries(TIERS.map((tier) => {
-    const { base, unit } = priceParts(planOf(catalog, tier), interval, t);
-    return [tier, tier === 'free' ? usd(0) : `${usd(base)}${unit}`];
-  })) as Record<BillingTier, string>;
+  const prices = priceTexts(catalog, interval, t);
   const offers = TIERS.map((tier) => offerOf(planOf(catalog, tier), state));
   // The launch offer is announced only while a plan that has it can be bought.
   const promo = state === 'ready' && promotionActive(catalog);
@@ -162,51 +148,52 @@ export function Pricing({ onSignIn }: { onSignIn?: OpenSignIn }) {
     onSignIn('signup', 'pricing_plan');
   };
   return (
-    <div className="landing pricing-page">
+    <div className="ds pub">
       <MarketingHeader onSignIn={onSignIn} page="pricing" />
-      <main className="pricing-main">
-        <section className="pricing-hero">
-          <span className="hero-eyebrow">{t('pricing.eyebrow')}</span>
-          <h1>{t('pricing.title')}</h1>
-          <p>{t('pricing.subtitle')}</p>
-          <p className="pricing-public" role="note">{t('pricing.publicFree')}</p>
-          <div className="auth-tabs pricing-interval" role="group" aria-label={t('pricing.intervalAria')}>
-            {(['monthly', 'annual'] as const).map((value) => <button key={value} type="button" className={interval === value ? 'on' : ''} aria-pressed={interval === value} onClick={() => { if (value !== interval) track('billing_period_toggled', { billing_period: value }); setBillingInterval(value); }}>{t(`pricing.${value}`)}</button>)}
-          </div>
-          {promo && offers.some((offer, i) => TIERS[i] !== 'free' && offer === 'open') && <p className="pricing-notice" role="note">{t('pricing.promoUntil', { date: date(catalog.promotion_until) })}</p>}
+      <main>
+        <section className="pub-hero" aria-labelledby="pricing-title">
+          <div className="pub-in"><h1 id="pricing-title" className="pub-statement">{t('pricing.title')}</h1></div>
         </section>
-        <section className="pricing-grid pricing-tiers" aria-label={t('pricing.planAria')}>
-          {TIERS.map((tier, i) => <PlanCard key={tier} plan={planOf(catalog, tier)} interval={interval} promo={promo} offer={offers[i]!} signedIn={!!me} onChoose={() => choose(tier)} />)}
-        </section>
-        <p className="pricing-legal">
-          <span>{t('pricing.legalNote')}</span>
-          {legalLinksReady() && <>
-            {' '}<a href={LEGAL_LINKS.terms} target="_blank" rel="noopener noreferrer">{t('pricing.legalTerms')}</a>
-            {' · '}<a href={LEGAL_LINKS.refund} target="_blank" rel="noopener noreferrer">{t('pricing.legalRefund')}</a>
-          </>}
-        </p>
-        <PlanComparison catalog={catalog} prices={prices} />
-        <PricingFaq />
-        <section className="pricing-explainer">
-          <div className="pricing-section-head">
-            <h2>{t('pricing.basicTitle')}</h2>
-            <p>{t('pricing.basicBody')}</p>
-          </div>
-          <div className="pricing-section-head">
-            <h2>{t('pricing.spacesTitle')}</h2>
-            <p>{t('pricing.spacesBody')}</p>
-          </div>
-          <div className="pricing-section-head">
-            <h2>{t('pricing.storageTitle')}</h2>
-            <p>{t('pricing.storageBody')}</p>
-          </div>
-          <div className="pricing-section-head">
-            <h2>{t('pricing.enterpriseTitle')}</h2>
-            <p>{t('pricing.enterpriseBody')}</p>
-          </div>
-        </section>
+        <div className="pub-in">
+          <section className="pub-band pub-thirds pub-terms" aria-label={t('pricing.eyebrow')}>
+            <div>
+              <p>{t('pricing.subtitle')}</p>
+              <p className="pub-after">{t('pricing.publicFree')}</p>
+            </div>
+            <div>
+              <fieldset className="pub-interval">
+                <legend className="ds-lbl">{t('pricing.intervalAria')}</legend>
+                <div className="ds-seg">
+                  {(['monthly', 'annual'] as const).map((value) => (
+                    <label key={value}>
+                      <input type="radio" name="pricing-interval" value={value} checked={interval === value}
+                        onChange={() => { track('billing_period_toggled', { billing_period: value }); setBillingInterval(value); }} />
+                      <span>{t(`pricing.${value}`)}{value === 'annual' && <> · <b>{t('pricing.annualSave')}</b></>}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </div>
+            <div>
+              {promo && offers.some((offer, i) => TIERS[i] !== 'free' && offer === 'open') && <p data-part="launch-offer">{t('pricing.promoUntil', { date: date(catalog.promotion_until) })}</p>}
+            </div>
+          </section>
+          <section className="pub-plans" aria-label={t('pricing.planAria')}>
+            {TIERS.map((tier, i) => <PlanCard key={tier} plan={planOf(catalog, tier)} interval={interval} promo={promo} offer={offers[i]!} signedIn={!!me} onChoose={() => choose(tier)} />)}
+          </section>
+          <p className="pub-legal">
+            {t('pricing.legalNote')}
+            {legalLinksReady() && <>
+              {' '}<a href={LEGAL_LINKS.terms} target="_blank" rel="noopener noreferrer">{t('pricing.legalTerms')}</a>
+              {' · '}<a href={LEGAL_LINKS.refund} target="_blank" rel="noopener noreferrer">{t('pricing.legalRefund')}</a>
+            </>}
+          </p>
+          <PricingRules />
+          <PlanComparison catalog={catalog} prices={prices} />
+          <PricingFaq />
+        </div>
       </main>
-      <MarketingFooter />
+      <MarketingFooter current="pricing" />
     </div>
   );
 }

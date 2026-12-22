@@ -8,18 +8,20 @@ import { EnterpriseSAML } from './EnterpriseSAML';
 import { EnterpriseCredentialAssurances } from './EnterpriseCredentialAssurances';
 import { EnterpriseOwnerRecovery } from './EnterpriseOwnerRecovery';
 import { EnterpriseAccessPolicy } from './EnterpriseAccessPolicy';
-import { useDateFormat } from './SpaceParts';
+import { ConnectionState } from './EnterpriseConnectionState';
+import { CopyField, Field, SecretInput, Section, Select } from './Form';
+import { ErrorText, LoadingNote } from './SpaceParts';
 
 export function EnterpriseIdentity({ id, owner, admin = owner }: { id: string; owner: boolean; admin?: boolean }) {
- return <><IdentityIntro /><OIDCIdentity id={id} owner={owner} /><EnterpriseSAML id={id} owner={owner} /><EnterpriseCredentialAssurances id={id} owner={owner} />{admin && <EnterpriseAccessPolicy key={`access-${id}`} id={id} owner={owner} />}{owner && <EnterpriseOwnerRecovery key={id} id={id} />}</>;
+ return <div className="ds-wide"><IdentityIntro /><OIDCIdentity id={id} owner={owner} /><EnterpriseSAML id={id} owner={owner} /><EnterpriseCredentialAssurances id={id} owner={owner} />{admin && <EnterpriseAccessPolicy key={`access-${id}`} id={id} owner={owner} />}{owner && <EnterpriseOwnerRecovery key={id} id={id} />}</div>;
 }
 /** What the Identity tab is for, said once above its parts. */
 function IdentityIntro() {
  const t = useT();
- return <p className="organization-access-note enterprise-identity-intro">{t('enterpriseIdentity.intro')}</p>;
+ return <p className="ds-read enterprise-identity-intro">{t('enterpriseIdentity.intro')}</p>;
 }
 function OIDCIdentity({ id, owner }: { id: string; owner: boolean }) {
- const t = useT(); const qc = useQueryClient(); const { dateTime } = useDateFormat();
+ const t = useT(); const qc = useQueryClient();
  const key = ['enterpriseOIDC', id];
  const query = useQuery({ queryKey: key, queryFn: () => api.oidcView(id) });
  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
@@ -27,35 +29,33 @@ function OIDCIdentity({ id, owner }: { id: string; owner: boolean }) {
  const disable = useMutation({ mutationFn: (revision: string) => api.oidcDisable(id, revision), ...trackedOutcome('enterprise_setting_changed', { setting: 'oidc', action: 'disabled' }, refresh) });
  const error = query.error || verify.error || disable.error;
  const view = query.data;
- return <section className="management-policy enterprise-identity" aria-label={t('enterpriseIdentity.title')}>
-  <h2>{t('enterpriseIdentity.title')}</h2>
-  {error && <p className="err" role="alert">{error.message}</p>}
-  {query.isPending && <p className="hint">{t('common.loading')}</p>}
-  {view && !view.available && <p className="hint">{t('enterpriseIdentity.unavailable')}</p>}
+ return <Section title={t('enterpriseIdentity.title')}><div className="ds-stack ds-wide">
+  <ErrorText error={error} />
+  {query.isPending && <LoadingNote />}
+  {view && !view.available && <p className="ds-soft">{t('enterpriseIdentity.unavailable')}</p>}
   {view?.available && <>
-   {view.configured ? <>
-    <p>{t('enterpriseIdentity.provider')} <code>{view.connection?.issuer}</code></p>
-    <p className="hint">{view.verified_until ? <>{t('enterpriseIdentity.verified')} <time>{dateTime(view.verified_until)}</time></> : t('enterpriseIdentity.unverified')}</p>
-    <button disabled={verify.isPending} onClick={() => verify.mutate()}>{t('enterpriseIdentity.verify')}</button>
-   </> : <p className="hint">{t('enterpriseIdentity.empty')}</p>}
-   {owner && <>
-    <OIDCEditor key={view.connection?.revision ?? 'new'} id={id} view={view} onSaved={refresh} />
-    {view.connection && <button className="ghost" disabled={disable.isPending} onClick={() => disable.mutate(view.connection!.revision)}>{t('enterpriseIdentity.disable')}</button>}
-   </>}
+   <ConnectionState issuer={view.configured ? view.connection?.issuer : undefined} verifiedUntil={view.verified_until} />
+   {(view.configured || view.connection) && <div className="ds-row">
+    {view.configured && <button type="button" className="ds-btn ds-btn-1" disabled={verify.isPending} onClick={() => verify.mutate()}>{t('enterpriseIdentity.verify')}</button>}
+    {owner && view.connection && <button type="button" className="ds-btn" disabled={disable.isPending} onClick={() => disable.mutate(view.connection!.revision)}>{t('enterpriseIdentity.disable')}</button>}
+   </div>}
+   {owner && <OIDCEditor key={view.connection?.revision ?? 'new'} id={id} view={view} onSaved={refresh} />}
   </>}
- </section>;
+ </div></Section>;
 }
 
 function OIDCEditor({ id, view, onSaved }: { id: string; view: OIDCView; onSaved: () => Promise<unknown> }) {
  const t = useT();
  const [form, setForm] = useState<OIDCInput>({ domain: view.connection?.domain ?? '', issuer: view.connection?.issuer ?? '', client_id: view.connection?.client_id ?? '', client_secret: '', auth_method: view.connection?.auth_method ?? 'client_secret_basic', revision: view.connection?.revision ?? '' });
  const mutation = useMutation({ mutationFn: () => api.oidcConfigure(id, form), ...trackedOutcome('enterprise_setting_changed', { setting: 'oidc', action: 'configured' }), onSuccess: async () => { setForm((f) => ({ ...f, client_secret: '' })); await onSaved(); } });
- return <details className="identity-editor"><summary>{t('enterpriseIdentity.configure')}</summary><form onSubmit={(e) => { e.preventDefault(); mutation.mutate(); }}>
-  <p className="hint">{t('enterpriseIdentity.setupNote')}</p>
-  <label>{t('enterpriseIdentity.callback')}<input readOnly value={view.callback_uri} /></label>
-  {(['domain', 'issuer', 'client_id', 'client_secret'] as const).map((field) => <label key={field}>{t(`enterpriseIdentity.${field}`)}<input type={field === 'client_secret' ? 'password' : 'text'} autoComplete={field === 'client_secret' ? 'new-password' : 'off'} value={form[field]} onChange={(e) => setForm({ ...form, [field]: e.target.value })} required maxLength={field === 'client_secret' ? 4096 : 512} disabled={mutation.isPending} /></label>)}
-  <label>{t('enterpriseIdentity.method')}<select value={form.auth_method} onChange={(e) => setForm({ ...form, auth_method: e.target.value as OIDCInput['auth_method'] })}><option value="client_secret_basic">client_secret_basic</option><option value="client_secret_post">client_secret_post</option></select></label>
-  <button disabled={mutation.isPending}>{t('enterpriseIdentity.save')}</button>
-  {mutation.error && <p className="err" role="alert">{mutation.error.message}</p>}
+ const stored = Boolean(view.connection);
+ return <details className="ds-stack-details"><summary>{t('enterpriseIdentity.configure')}</summary><form className="ds-form" onSubmit={(e) => { e.preventDefault(); mutation.mutate(); }}>
+  <p className="ds-small ds-read">{t('enterpriseIdentity.setupNote')}</p>
+  <CopyField label={t('enterpriseIdentity.callback')} value={view.callback_uri} />
+  {(['domain', 'issuer', 'client_id'] as const).map((field) => <Field key={field} label={t(`enterpriseIdentity.${field}`)}>{control => <input {...control} className="ds-input" type="text" autoComplete="off" spellCheck={false} value={form[field]} onChange={(e) => setForm({ ...form, [field]: e.target.value })} required maxLength={512} disabled={mutation.isPending} />}</Field>)}
+  <Field label={t('enterpriseIdentity.client_secret')} hint={stored ? t('enterpriseIdentity.secretAgain') : undefined}>{control => <SecretInput {...control} name={t('enterpriseIdentity.client_secret')} autoComplete="new-password" value={form.client_secret} onChange={(e) => setForm({ ...form, client_secret: e.target.value })} required maxLength={4096} disabled={mutation.isPending} />}</Field>
+  <Field label={t('enterpriseIdentity.method')}>{control => <Select {...control} value={form.auth_method} onChange={(e) => setForm({ ...form, auth_method: e.target.value as OIDCInput['auth_method'] })}><option value="client_secret_basic">client_secret_basic</option><option value="client_secret_post">client_secret_post</option></Select>}</Field>
+  <button className="ds-btn ds-btn-1" disabled={mutation.isPending} aria-busy={mutation.isPending || undefined}>{t('enterpriseIdentity.save')}</button>
+  <ErrorText error={mutation.error} />
  </form></details>;
 }

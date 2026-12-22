@@ -31,7 +31,7 @@ for (const role of ['member', 'owner'] as const) {
       return undefined;
     });
     await page.goto(`/${organization.slug}?tab=policies`);
-    await expect(page.locator('.policy-row').first()).toBeVisible();
+    await expect(page.locator('main .ds-form .ds-field').first()).toBeVisible();
     const form = page.locator('form.setting-change-request');
     if (role === 'owner') {
       await expect(page.getByRole('button', { name: en.common.save, exact: true })).toBeVisible();
@@ -51,7 +51,7 @@ for (const role of ['member', 'owner'] as const) {
     // The limit, and a note past 500 characters, which is not sent.
     answer = { status: 429, body: { error: { code: 'rate_limited', message: 'Too many requests' } } };
     await form.getByRole('button', { name: en.settingRequest.send }).click();
-    await expect(form.getByRole('alert')).toHaveText(en.settingRequest.rateLimited);
+    await expect(form.getByRole('alert').getByText(en.settingRequest.rateLimited, { exact: true })).toBeVisible();
     await form.getByLabel(en.settingRequest.message).fill('x'.repeat(501));
     await expect(form.getByRole('button', { name: en.settingRequest.send })).toBeDisabled();
     expect(sent).toHaveLength(2);
@@ -83,7 +83,7 @@ test('a recipient reads the request, with its note, from the e-mail\'s link', as
 
   found = false;
   await page.reload();
-  await expect(page.getByRole('alert')).toHaveText(en.settingRequest.pageMissing);
+  await expect(page.getByRole('alert')).toContainText(en.settingRequest.pageMissing);
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);
 });

@@ -137,7 +137,7 @@ export function useCreateOrganizationRepository() {
     },
   });
 }
-/** The profile fields a change sets, as product analytics names them; the language is counted as locale_changed. */
+/** The profile fields a change sets, as product analytics names them. */
 function profileFields(patch: UserPatch): ('username' | 'nickname' | 'avatar' | 'token_activity' | 'computer_name')[] {
   const fields: ('username' | 'nickname' | 'avatar' | 'token_activity' | 'computer_name')[] = [];
   if (patch.username !== undefined) fields.push('username');

@@ -3,7 +3,9 @@ import { ApiError, api } from '../api';
 import { useT } from '../i18n';
 import { enterprisePath } from '../route';
 import { AppLink } from './AppLink';
-import { LoadingNote } from './SpaceParts';
+import { EntryCard } from './EntryCard';
+import { Failure } from './Failure';
+import { ErrorText, LoadingNote } from './SpaceParts';
 
 /**
  * The page a person the enterprise's identity provider provisioned opens: they verify
@@ -18,19 +20,16 @@ export function EnterpriseJoinPage({ slug }: { slug: string }) {
   onSuccess: ({ url }) => window.location.assign(url),
  });
  const join = query.data;
- return <main className="invitation-page enterprise-join-page">
-  <h1>{join ? t('enterpriseJoin.title', { name: join.name }) : t('enterpriseJoin.titleGeneric')}</h1>
+ return <EntryCard title={join ? t('enterpriseJoin.title', { name: join.name }) : t('enterpriseJoin.titleGeneric')}>
   {query.isLoading && <LoadingNote />}
-  {query.error && <p className="err" role="alert">{query.error instanceof ApiError && query.error.status === 404 ? t('enterpriseJoin.missing') : query.error.message}</p>}
+  {query.error && (query.error instanceof ApiError && query.error.status === 404 ? <Failure message={t('enterpriseJoin.missing')} error={query.error} /> : <ErrorText error={query.error} />)}
   {join && <>
    <p>{t('enterpriseJoin.note')}</p>
-   {join.member && <p className="hint">{t('enterpriseJoin.member')} <AppLink href={enterprisePath(join.slug)}>{t('enterpriseJoin.open')}</AppLink></p>}
-   {!join.oidc && !join.saml && <p className="hint">{t('enterpriseJoin.noConnection')}</p>}
-   <p>
-    {join.oidc && <button type="button" disabled={verify.isPending} onClick={() => verify.mutate('oidc')}>{t('enterpriseJoin.oidc')}</button>}{' '}
-    {join.saml && <button type="button" disabled={verify.isPending} onClick={() => verify.mutate('saml')}>{t('enterpriseJoin.saml')}</button>}
-   </p>
-   {verify.error && <p className="err" role="alert">{verify.error.message}</p>}
+   {join.member && <p className="ds-small">{t('enterpriseJoin.member')} <AppLink href={enterprisePath(join.slug)}>{t('enterpriseJoin.open')}</AppLink></p>}
+   {!join.oidc && !join.saml && <p className="ds-soft">{t('enterpriseJoin.noConnection')}</p>}
+   {join.oidc && <button type="button" className="ds-btn ds-btn-1 ds-btn-l" disabled={verify.isPending} onClick={() => verify.mutate('oidc')}>{t('enterpriseJoin.oidc')}</button>}
+   {join.saml && <button type="button" className={`ds-btn ds-btn-l${join.oidc ? '' : ' ds-btn-1'}`} disabled={verify.isPending} onClick={() => verify.mutate('saml')}>{t('enterpriseJoin.saml')}</button>}
+   <ErrorText error={verify.error} />
   </>}
- </main>;
+ </EntryCard>;
 }

@@ -1,29 +1,23 @@
 // The page for an address the app does not know.
 import { useMe } from '../hooks';
 import { useT } from '../i18n';
-import { navigate } from '../route';
+import { AppLink } from './AppLink';
 import type { OpenSignIn } from './MarketingChrome';
-import { MarketingFooter, MarketingHeader } from './MarketingChrome';
+import { MarketingFooter, PublicBar } from './MarketingChrome';
 
 export function NotFound({ onSignIn }: { onSignIn?: OpenSignIn }) {
   const t = useT();
   const me = useMe().data;
   return (
-    <div className="landing not-found-page">
-      <MarketingHeader onSignIn={onSignIn} />
+    <div className="ds doc-page not-found-page">
+      <PublicBar onSignIn={onSignIn} />
       <main className="not-found">
-        <span className="hero-eyebrow">404</span>
+        <p className="ds-big">404</p>
         <h1>{t('common.pageNotFound')}</h1>
-        <p>{t('common.notFoundBody')}</p>
-        <div className="landing-actions">
-          {me && (
-            <button className="btn-primary lg" onClick={() => navigate(`/${encodeURIComponent(me.username)}`)}>
-              {t('landing.goRepositories')}
-            </button>
-          )}
-          <button className={me ? 'landing-secondary lg' : 'btn-primary lg'} onClick={() => navigate('/')}>
-            {t('common.home')}
-          </button>
+        <p className="ds-soft ds-read">{t('common.notFoundBody')}</p>
+        <div className="ds-row">
+          {me && <AppLink className="ds-btn ds-btn-1 ds-btn-l" href={`/${encodeURIComponent(me.username)}`}>{t('landing.goRepositories')}</AppLink>}
+          <AppLink className={`ds-btn ds-btn-l${me ? '' : ' ds-btn-1'}`} href="/">{t('common.home')}</AppLink>
         </div>
       </main>
       <MarketingFooter />

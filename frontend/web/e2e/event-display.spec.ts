@@ -15,7 +15,7 @@ const reactModule = await import('/@id/react');
 const clientModule = await import('/@id/react-dom/client');
 const React = reactModule.default ?? reactModule;
 const ReactDOMClient = clientModule.default ?? clientModule;
-await import('/src/styles.css');
+await import('/src/ui/index.css');
 const { I18nProvider } = await import('/src/i18n/index.tsx');
 const { EventStream } = await import('/src/components/EventStream.tsx');
 ReactDOMClient.createRoot(document.getElementById('root')).render(React.createElement(I18nProvider, null,

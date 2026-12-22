@@ -58,6 +58,8 @@ export interface BillingSubscription {
   current_period_end: string | null;
   promo: boolean;
   activated_at: string | null;
+  /** What the next payment charges, in cents; left out when the server is not certain of it. */
+  next_payment_cents?: number;
   /** The payment by which the seats or bundles should cover the subject's people. */
   shortfall_due_at: string | null;
   created_at: string;
@@ -246,6 +248,17 @@ export function planOf(catalog: BillingCatalog, tier: BillingTier): CatalogPlan 
 export function scheduleFor(plan: CatalogPlan, interval: BillingInterval, promo: boolean): Schedule | null {
   if (promo) return interval === 'monthly' ? plan.monthly_promotion : plan.annual_promotion;
   return interval === 'monthly' ? plan.monthly : plan.annual;
+}
+
+/**
+ * What a subscription's next payment charges for a quantity, in cents: the server's own amount for the seats it has, and that
+ * amount's price of one seat for another count. Undefined when the server gives none.
+ */
+export function nextPayment(space: BillingSpace, quantity = space.subscription?.quantity ?? 0): number | undefined {
+  const sub = space.subscription;
+  if (!sub?.next_payment_cents || !space.next_billing_at) return undefined;
+  if (quantity === sub.quantity) return sub.next_payment_cents;
+  return sub.next_payment_cents % sub.quantity === 0 ? (sub.next_payment_cents / sub.quantity) * quantity : undefined;
 }
 
 /** The price of one person on a bundle, in cents (Enterprise: $190 for ten is $19). */

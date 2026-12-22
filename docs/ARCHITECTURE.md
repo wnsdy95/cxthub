@@ -339,11 +339,15 @@ read through the session routes, page by page.
 
 ### Language and search
 
-The web app is in English unless a person chose Korean: the language switcher
-saves the choice in the browser (`cxt.locale`), and a signed-in person's
-account keeps it and applies it when they sign in on another device. The
-browser's own language is not consulted. `index.html` declares `lang="en"`;
-the app declares Korean once it starts with that choice.
+The web app follows the browser's language: it is in Korean when the
+browser's first preferred language is Korean, and in English for every other
+language. There is no setting and no saved choice. `index.html` declares
+`lang="en"` and holds English text for search engines; the app declares the
+language it shows once it starts. The account's `locale` stays in the API
+(`GET` and `PATCH /me`), but the web app neither sends nor reads it. Only the
+legal pages also take a language in their address (`?lang=ko`, `?lang=en`),
+since the Korean version governs and everyone must be able to open it; the
+canonical address stays the plain one.
 
 `index.html` carries the site's title, description and Open Graph and
 Twitter card text (no preview image yet), but no canonical link or `og:url`:
@@ -370,6 +374,9 @@ so a repository name in it reaches neither.
 - Web `npm run check:architecture` uses the TypeScript parser and module resolver,
   including aliases and barrel exports, to reject runtime dependency cycles.
   Explicit type-only edges are exempt; mixed and side-effect imports are checked.
+- Web `npm run check:styles` rejects a raw color, size, duration or weight, a
+  breakpoint of its own and a design-system primitive in `src/ui/*.css` and in the
+  components' inline styles; every value is a token of `design-system/tokens.css`.
 - `scripts/e2e.sh` and `scripts/e2e-sync.sh` run the real `cxt` and `cxtd`
   binaries; the second runs the chain a Git hook starts, on the file store or,
   with `CXT_E2E_DSN`, on PostgreSQL.

@@ -1,0 +1,191 @@
+/* The Sessions tab: the commit list with the graph, the open commit, and the views that take the place of both. */
+
+/* ---- The panes on a narrow screen: the list, or what was opened from it ---- */
+.app-back { display: none; }
+@media (max-width: 960px) {
+  .app-panes[data-open="false"] > .app-pane-detail, .app-panes[data-open="true"] > .app-pane-list { display: none; }
+  .app-back { display: flex; align-items: center; min-height: var(--layout-row-min-height); padding: 0 var(--space-4); border-bottom: var(--border-width-hairline) solid var(--color-ink); }
+}
+.app-toast { position: fixed; z-index: var(--z-toast); bottom: calc(var(--space-6) + var(--consent-height, 0px)); left: var(--space-6); max-width: calc(100vw - var(--space-6) * 2); background: none; animation: app-toast-in var(--duration-base) var(--easing-out); }
+@keyframes app-toast-in { from { opacity: 0; transform: translateY(var(--space-3)); } }
+@media (max-width: 600px) { .app-toast { left: var(--space-4); right: var(--space-4); max-width: none; } .app-toast .ds-toast { max-width: none; } }
+@media (prefers-reduced-motion: reduce) { .app-toast { animation: none; } }
+
+/* ---- The bar over the commit list ---- */
+.anchor-commits-head { position: sticky; top: 0; z-index: var(--z-sticky); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-5); border-bottom: var(--border-width-hairline) solid var(--color-ink); background: var(--color-paper); }
+.anchor-commits-head > .ds-meta { margin-left: auto; }
+.anchor-commits-head > h2 + .ds-btn, .anchor-commits-head > .anchor-pill + .ds-btn { margin-left: auto; }
+.anchor-pill { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; padding: var(--space-half) var(--space-1) var(--space-half) var(--space-2); background: var(--color-mark); color: var(--color-on-mark); font-family: var(--font-mono); font-size: var(--font-size-11); line-height: var(--line-height-11); font-weight: var(--font-weight-bold); letter-spacing: 0; overflow-wrap: anywhere; }
+.anchor-pill a { flex: none; display: inline-grid; place-items: center; min-width: var(--layout-target-min); min-height: var(--layout-target-min); box-shadow: inset 0 0 0 var(--border-width-hairline) var(--color-on-mark); font-weight: var(--font-weight-regular); text-decoration: none; }
+.anchor-pill a:hover { background: var(--color-on-mark); color: var(--color-mark); }
+.anchor-pill a:focus-visible { outline-color: var(--color-on-mark); }
+.anchor-commits > .ds-sk, .anchor-commits > .anchor-empty { width: auto; margin: var(--space-4) var(--space-5); }
+.anchor-unpushed { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-5) 0; font-family: var(--font-mono); font-size: var(--font-size-11); line-height: var(--line-height-label); font-weight: var(--font-weight-bold); letter-spacing: 0; }
+.anchor-unpushed .ds-b { font-weight: var(--font-weight-regular); }
+
+/* ---- One commit: its lanes, and its text beside them ---- */
+.anchor-commit-row { --row-ground: var(--color-paper); position: relative; border-bottom: var(--border-width-hairline) solid var(--color-hairline); }
+.anchor-commit-row.pending:not(.last-pending) { border-bottom-color: transparent; }
+.anchor-commit-row.last-pending { border-bottom-color: var(--color-ink); }
+.anchor-lanes { position: absolute; top: 0; left: 0; height: calc(100% + var(--border-width-hairline)); overflow: visible; pointer-events: none; }
+.anchor-commit { display: block; padding: var(--space-4) var(--space-5) var(--space-4) calc(var(--lanes) + var(--space-3)); text-decoration: none; }
+.anchor-commit:has(+ .anchor-commit-rel) { padding-bottom: 0; }
+.anchor-commit-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
+.anchor-commit-subject { min-width: 0; font-size: var(--font-size-14); line-height: var(--line-height-14); font-weight: var(--font-weight-bold); letter-spacing: var(--letter-spacing-ui); overflow-wrap: anywhere; }
+.anchor-commit-top > code { flex: none; font-size: var(--font-size-11); line-height: var(--line-height-11); color: var(--color-ink-soft); }
+a.anchor-commit:hover .anchor-commit-subject { text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
+.anchor-commit:focus-visible { outline: var(--focus-width) solid var(--color-focus); outline-offset: var(--focus-offset-inset); }
+.anchor-commit-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin-top: var(--space-2); }
+.anchor-commit-tags > * { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.anchor-commit-tags .ds-b, .anchor-meta-row .ds-b { padding: var(--graph-label-padding-y) var(--graph-label-padding-x); font-size: var(--font-size-11); line-height: var(--line-height-label); }
+.anchor-commit-meta { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-3); margin-top: var(--space-2); font-size: var(--font-size-12); line-height: var(--line-height-12); color: var(--color-ink-soft); }
+.anchor-commit-held { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); font-size: var(--font-size-11); line-height: var(--line-height-label); color: var(--color-ink); }
+/* A cloud session's name, on one line. */
+.anchor-commit-held .anchor-origin { max-width: var(--layout-name-max-width); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.anchor-commit-held .anchor-none { color: var(--color-ink-soft); }
+.anchor-commit-rel { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-2) var(--space-5) var(--space-4) calc(var(--lanes) + var(--space-3)); }
+.anchor-relation { gap: var(--space-1); }
+.anchor-relation a { display: inline-block; min-height: var(--layout-target-min); line-height: var(--layout-target-min); }
+.anchor-relation code { font-size: inherit; }
+
+/* Under the pointer or the focus in the switcher: every commit the same segment ends at. In a range: a commit of the
+   chosen branch or pull request, or between two compared ones. Both are pale yellow; the open commit is an ink fill. */
+.anchor-commit-row:is(.hl, .in) { --row-ground: var(--color-mark-tint); background: var(--color-mark-tint); }
+.anchor-commit-row:is(.hl, .in) :is(.anchor-commit-meta, .anchor-commit-top > code, .anchor-none) { color: var(--color-ink); }
+.anchor-commit-row.hl .ds-cg-ring { stroke: var(--color-ink); stroke-width: var(--graph-highlight-ring-width); }
+.anchor-commit-row:has(.anchor-commit:focus-visible) .ds-cg-ring { stroke: var(--color-focus); }
+.anchor-commit-row.on { --row-ground: var(--color-ink); background: var(--color-ink); color: var(--color-paper); border-bottom-color: var(--color-ink); --lane-main: var(--lane-main-on-ink); --lane-1: var(--lane-1-on-ink); --lane-2: var(--lane-2-on-ink); --lane-3: var(--lane-3-on-ink); --lane-4: var(--lane-4-on-ink); --lane-5: var(--lane-5-on-ink); --lane-6: var(--lane-6-on-ink); --lane-7: var(--lane-7-on-ink); }
+.anchor-commit-row.on :is(.anchor-commit-meta, .anchor-commit-held, .anchor-commit-top > code, .anchor-none) { color: var(--color-paper); }
+.anchor-commit-row.on :is(.ds-cg-branch, .ds-cg-rel, .ds-b:not(.ds-b-mark)) { border-color: var(--color-paper); background: transparent; color: var(--color-paper); }
+.anchor-commit-row.on .ds-ag::before { box-shadow: 0 0 0 var(--border-width-hairline) var(--color-paper); }
+.anchor-commit-row.on .ds-cg-ring { stroke: var(--color-paper); }
+.anchor-commit-row.on :focus-visible { outline-color: var(--color-paper); }
+.anchor-commits-more { padding: var(--space-4) var(--space-5) var(--space-6); }
+
+/* ---- The open commit ---- */
+.anchor-block { padding: var(--space-4) var(--space-6); border-bottom: var(--border-width-hairline) solid var(--color-ink); }
+.anchor-commit-title { font-size: var(--font-size-20); line-height: var(--line-height-20); letter-spacing: var(--letter-spacing-title); }
+.anchor-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); margin-top: var(--space-2); font-size: var(--font-size-13); line-height: var(--line-height-13); color: var(--color-ink-soft); }
+.anchor-meta-row > code { color: var(--color-ink); }
+.anchor-meta-row > * { max-width: 100%; }
+.anchor-meta-row a.ds-cg-branch, .ds-tag { white-space: normal; overflow-wrap: anywhere; }
+.anchor-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-4); }
+.anchor-fork > summary { list-style: none; }
+.anchor-fork > summary::-webkit-details-marker { display: none; }
+.anchor-fork[open] { flex-basis: 100%; min-width: 0; order: 2; }
+.anchor-fork[open] > summary { width: max-content; max-width: 100%; }
+.anchor-fork-in { display: grid; gap: var(--space-2); margin-top: var(--space-2); padding: var(--space-3) var(--space-4); border: var(--border-width-hairline) solid var(--color-ink); }
+.anchor-empty { width: 100%; max-width: var(--layout-measure); padding: var(--space-3) var(--space-4); border: var(--border-width-hairline) var(--border-style-pending) var(--color-ink); }
+.anchor-compare-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); font-size: var(--font-size-13); line-height: var(--line-height-13); }
+.anchor-compare-bar .ds-btn { margin-left: auto; }
+
+.anchor-segments { display: grid; gap: var(--space-2); }
+.anchor-segments > .ds-segsw-list { margin-top: 0; }
+.ds-segsw-row { width: 100%; text-align: left; }
+.ds-segsw-solo .ds-segsw-name { font-size: var(--font-size-15); font-weight: var(--font-weight-bold); }
+.ds-segsw-meta > * + *::before { content: "·"; margin-right: var(--space-2); }
+.ds-segsw-meta > .ds-b::before { content: none; }
+.ds-segsw-list:not(.all) .ds-segsw-extra { display: none; }
+@media (max-width: 600px) {
+  .ds-segsw-list:not(.all) .ds-segsw-extra { display: flex; }
+  .ds-segsw-more, .anchor-segments-what { display: none; }
+  .ds-segsw-row:not(.ds-segsw-solo) { width: auto; }
+}
+.anchor-folds { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); padding-top: var(--space-2); padding-bottom: var(--space-2); }
+.anchor-fold { min-width: 0; }
+.anchor-fold[open] { flex-basis: 100%; }
+.anchor-fold > summary { width: max-content; max-width: 100%; min-height: var(--layout-target-min); font-size: var(--font-size-13); line-height: var(--layout-target-min); font-weight: var(--font-weight-bold); cursor: pointer; }
+.anchor-fold > summary:hover { text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
+.anchor-fold > :not(summary) { margin: var(--space-2) 0 var(--space-3); }
+.anchor-fold ul:not(.anchor-sub) { display: grid; gap: var(--space-1); padding-left: var(--space-5); list-style: square; }
+.anchor-facts { display: grid; gap: var(--space-3); max-width: var(--layout-measure); font-size: var(--font-size-13); line-height: var(--line-height-13); }
+.anchor-facts dl { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: var(--space-2) var(--space-4); }
+.anchor-facts dt { color: var(--color-ink-soft); }
+.anchor-facts dd { overflow-wrap: anywhere; }
+@media (max-width: 600px) { .anchor-facts dl { grid-template-columns: minmax(0, 1fr); gap: 0; } .anchor-facts dd { margin-bottom: var(--space-2); } }
+
+/* ---- Manual notes ---- */
+.anchor-commit-pane > .anchor-notes { padding: var(--space-4) var(--space-6) var(--space-6); border-top: var(--border-width-hairline) solid var(--color-ink); }
+.anchor-block + .anchor-notes { border-top: 0; }
+.anchor-notes { display: grid; gap: var(--space-3); min-width: 0; }
+.anchor-note { display: grid; gap: var(--space-2); max-width: var(--layout-measure); padding: var(--space-3) var(--space-4); border: var(--border-width-hairline) solid var(--color-ink); }
+.anchor-note-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.anchor-note-form { display: grid; gap: var(--space-2); max-width: var(--layout-width-4); font-size: var(--font-size-13); line-height: var(--line-height-13); }
+.anchor-note-label { display: grid; gap: var(--space-2); }
+.anchor-note-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.anchor-note-hint { display: grid; gap: var(--space-3); justify-items: start; max-width: var(--layout-measure); font-size: var(--font-size-13); line-height: var(--line-height-13); }
+
+/* ---- Lists of sessions and commits in the views ---- */
+.anchor-detail { display: grid; gap: var(--space-4); align-content: start; padding: var(--space-5) var(--space-6) var(--space-8); }
+.anchor-page > * { max-width: var(--layout-width-6); }
+.anchor-use, .anchor-held-items { display: grid; gap: var(--space-2); min-width: 0; }
+.anchor-cards { width: 100%; border-top: var(--border-width-hairline) solid var(--color-ink); }
+.anchor-card { display: grid; gap: var(--space-2); padding: var(--space-3) 0; border-bottom: var(--border-width-hairline) solid var(--color-hairline); }
+.anchor-card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); min-width: 0; font-size: var(--font-size-13); line-height: var(--line-height-13); color: var(--color-ink-soft); }
+.anchor-card-head em, .anchor-card-meta em, .anchor-detail h2 em { font-style: normal; }
+.anchor-session-link { min-width: 0; flex: 0 1 auto; color: var(--color-ink); font-size: var(--font-size-14); line-height: var(--line-height-14); font-weight: var(--font-weight-bold); overflow-wrap: anywhere; }
+.anchor-session-id { font-size: var(--font-size-11); }
+.anchor-card-meta { max-width: var(--layout-measure); font-size: var(--font-size-13); line-height: var(--line-height-13); color: var(--color-ink-soft); overflow-wrap: anywhere; }
+.anchor-card-meta :is(a, code) { color: var(--color-ink); }
+.anchor-sub { display: grid; gap: var(--space-3); margin-top: var(--space-2); padding-left: var(--space-4); border-left: var(--border-width-strong) solid var(--color-hairline); }
+.anchor-sub-more { font-size: var(--font-size-13); line-height: var(--line-height-13); }
+.anchor-refs, .anchor-archived { width: 100%; border-top: var(--border-width-hairline) solid var(--color-hairline); }
+.anchor-refs > li, .anchor-archived > li { min-height: var(--layout-row-min-height); padding: var(--space-2) 0; border-bottom: var(--border-width-hairline) solid var(--color-hairline); overflow-wrap: anywhere; }
+.anchor-none { color: var(--color-ink-soft); }
+.anchor-hit-name { font-weight: var(--font-weight-bold); }
+.anchor-hit-time { color: var(--color-ink-soft); font-size: var(--font-size-12); }
+.anchor-held-fold > summary, .anchor-held-subs > summary, .anchor-card details > summary { min-height: var(--layout-target-min); line-height: var(--layout-target-min); font-size: var(--font-size-13); cursor: pointer; }
+.anchor-page .ds-note { width: 100%; }
+.ds-note > div:only-child { grid-column: 1 / -1; }
+.ds-note :is(pre, .failure code) { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--font-size-12); line-height: var(--line-height-12-read); }
+.failure summary { min-height: var(--layout-target-min); font-size: var(--font-size-13); line-height: var(--layout-target-min); cursor: pointer; }
+.ds-tag { display: inline-block; max-width: 100%; padding: var(--graph-label-padding-y) var(--graph-label-padding-x); border: var(--border-width-hairline) solid var(--color-ink); font-family: var(--font-mono); font-size: var(--font-size-11); line-height: var(--line-height-label); text-decoration: none; }
+a.ds-tag:hover, a.ds-b:hover { text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
+.anchor-setup { max-width: var(--layout-measure); }
+.anchor-setup .ds-steps > li > :not(:first-child) { grid-column: 2; }
+.anchor-setup .ds-steps > li { row-gap: var(--space-2); }
+
+/* ---- Pushes that wait for a computer ---- */
+.anchor-waiting { display: grid; gap: var(--space-3); width: 100%; }
+.anchor-waiting-commits, .anchor-waiting-collectors { width: 100%; border-top: var(--border-width-hairline) solid var(--color-ink); }
+.anchor-waiting-commits > li, .collector-waited { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); padding: var(--space-3) 0; border-bottom: var(--border-width-hairline) solid var(--color-hairline); }
+.collector-name, .collector-rename { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.collector-rename { width: 100%; }
+.collector-rename input { flex: 1 1 var(--layout-width-1); min-width: 0; }
+.collector-rename p { flex-basis: 100%; }
+.collector-wait { display: grid; gap: var(--space-2); max-width: var(--layout-width-4); margin-top: var(--space-2); }
+.collector-wait-row { display: flex; align-items: center; gap: var(--space-3); }
+.collector-wait-row input { flex: 1 1 auto; min-width: 0; min-height: var(--size-control); accent-color: var(--color-ink); }
+.collector-wait-row output { flex: none; font-variant-numeric: tabular-nums; }
+.anchor-wait-change > summary { min-height: var(--layout-target-min); font-size: var(--font-size-13); line-height: var(--layout-target-min); text-decoration: underline; text-underline-offset: var(--font-underline-offset); cursor: pointer; }
+.anchor-origin-note { display: grid; gap: var(--space-2); margin-top: var(--space-3); }
+
+/* ---- One whole session ---- */
+.anchor-session { display: grid; gap: var(--space-5); min-width: 0; }
+.anchor-session-head { display: grid; gap: var(--space-2); }
+.anchor-archive-confirm { display: grid; gap: var(--space-2); justify-items: start; max-width: var(--layout-measure); padding: var(--space-3) var(--space-4); border: var(--border-width-hairline) solid var(--color-ink); }
+.anchor-archive-remove { width: 100%; }
+.anchor-parts, .anchor-calls { display: grid; gap: var(--space-2); min-width: 0; }
+.anchor-lead { font-size: var(--font-size-13); line-height: var(--line-height-13); color: var(--color-ink-soft); }
+.anchor-parts > ol { border-top: var(--border-width-hairline) solid var(--color-hairline); }
+.anchor-parts > ol > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); min-height: var(--layout-row-min-height); padding: var(--space-2) var(--space-3); border-bottom: var(--border-width-hairline) solid var(--color-hairline); }
+.anchor-parts > ol > li.on { box-shadow: inset var(--border-width-bar) 0 0 var(--color-ink); }
+.anchor-parts > ol > li.on > a:first-child { font-weight: var(--font-weight-bold); }
+.anchor-parts > ol > li.hidden { color: var(--color-ink-soft); }
+.anchor-part-commit, .anchor-part-place { min-width: 0; font-size: var(--font-size-13); line-height: var(--line-height-13); overflow-wrap: anywhere; }
+.anchor-parts-more { justify-self: start; }
+.anchor-partners { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.anchor-call-list > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); padding: var(--space-1) 0; }
+.anchor-part-place { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
+
+/* ---- What the repository is about, and the team's settings and secrets ---- */
+
+@media (max-width: 960px) {
+  .anchor-commits-head { position: static; padding: var(--space-3) var(--space-4); }
+  .anchor-commit { padding: var(--space-3) var(--space-4) var(--space-3) calc(var(--lanes) + var(--space-2)); }
+  .anchor-commit-rel { padding: var(--space-2) var(--space-4) var(--space-3) calc(var(--lanes) + var(--space-2)); }
+  .anchor-block { padding: var(--space-3) var(--space-4); }
+  .anchor-commit-pane > .anchor-notes { padding: var(--space-4); }
+  .anchor-actions { margin-top: var(--space-3); }
+  .anchor-detail { padding: var(--space-4) var(--space-4) var(--space-7); }
+}

@@ -299,9 +299,10 @@ function render(options: { body?: TokenActivityBody; me?: User | null; isSelf?: 
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   client.setQueryData(['me'], me);
   if (options.body) client.setQueryData(tokenActivityKey('alice', browserTimeZone(), me?.id), options.body);
-  const stored: Record<string, string> = { 'cxt.locale': options.locale ?? 'en', ...(options.view ? { 'cxt.heatmapView': options.view } : {}) };
+  const stored: Record<string, string> = options.view ? { 'cxt.heatmapView': options.view } : {};
   const globals = globalThis as { localStorage?: unknown };
   globals.localStorage = { getItem: (key: string) => stored[key] ?? null, setItem: () => {}, removeItem: () => {} };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { languages: [options.locale ?? 'en'] } });
   // React reports what it dislikes on the console (a layout effect where it renders to a
   // string, a missing key) and renders anyway, and the runner does not fail on it: this does.
   const reports: unknown[][] = [];
@@ -347,7 +348,7 @@ test('the profile section shows four stats, one tab stop and no live regions (en
   assert.doesNotMatch(page, /segments push --usage/, 'the empty hint is for an empty year only');
   assert.match(html, /role="grid" aria-label="Output tokens per day from Dec 1, 2025 to Nov 30, 2026"/);
   assert.equal(count(html, /data-level="4"/g), 2, 'the largest day in the grid and in the legend');
-  assert.match(html, /class="heatmap-tip" aria-hidden="true"/);
+  assert.match(html, /class="ds-tip heatmap-tip" aria-hidden="true"/);
 });
 
 test('the profile section speaks Korean with Korean number and date formats', () => {
@@ -376,7 +377,7 @@ test('the profile section hides itself for visitors with nothing to see, and hel
 
   const loading = render({});
   assert.match(loading, /aria-busy="true"/);
-  assert.match(loading, /class="skel heatmap-skel"/);
+  assert.match(loading, /class="ds-sk" aria-hidden="true"/);
   assert.doesNotMatch(loading, /role="(status|alert)"/);
 
   const empty = render({ body: answer({ days: [], total: 0 }) });

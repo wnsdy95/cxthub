@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { api, type OAuthConsentRequest } from '../api';
 import { useMe } from '../hooks';
 import { useT } from '../i18n';
-import { entryErrorMessage } from '../entryErrors';
-import { LocaleSwitcher } from './LocaleSwitcher';
+import { entryErrorMessage, isGone } from '../entryErrors';
+import { EntryCard } from './EntryCard';
+import { Failure } from './Failure';
+import { Note } from './Form';
 import { errorCategory, track } from '../telemetry/events';
 
 export function MCPConsent({ requestId }: { requestId: string }) {
@@ -49,71 +51,38 @@ export function MCPConsent({ requestId }: { requestId: string }) {
     }
   }
 
-  const error = failure === 'invalid' ? t('oauth.invalidRequest') : failure ? entryErrorMessage(failure.cause, 'oauth', t) : '';
   // Without a request there is nothing to connect: say so instead of asking.
-  const unusable = Boolean(error) && !request;
+  const unusable = failure !== null && !request;
+  const refusal = failure === 'invalid'
+    ? <Note level="bad" word={t('common.errorWord')} role="alert"><p>{t('oauth.invalidRequest')}</p></Note>
+    : failure && <Failure message={isGone(failure.cause) ? entryErrorMessage(failure.cause, 'oauth', t) : undefined} error={failure.cause} />;
   // The client name is supplied by the requesting app: show it as typed, apart from the sentence.
   const [descriptionBefore, descriptionAfter = ''] = t('oauth.description', { client: '\u0000' }).split('\u0000');
 
   return (
-    <div className="auth-wrap">
-      <main className="auth-card mcp-consent-card">
-        <div className="auth-head">
-          <div className="brand">
-            cxthub<span>/</span>
-          </div>
-          <div className="auth-head-side">
-            <span className="mode-chip">{t('oauth.chip')}</span>
-            <LocaleSwitcher className="in-form" />
-          </div>
+    <EntryCard title={t(unusable ? 'oauth.unusableTitle' : 'oauth.title')} badge={t('oauth.chip')}>
+      {!request && !failure && <><p role="status">{t('oauth.loading')}</p><div className="ds-sk" aria-hidden="true"><i /><i /><i /><i /></div></>}
+      {request && (
+        <>
+          <p className="entry-client">{descriptionBefore}<b>{request.client_name}</b>{descriptionAfter}</p>
+          {me && <p className="ds-meta">{t('oauth.signedInAs', { email: me.email })}</p>}
+          <dl className="ds-dl">
+            <dt>{t('oauth.permission')}</dt><dd>{t('oauth.readContext')}</dd>
+            <dt>{t('oauth.resource')}</dt><dd><code>{request.resource}</code></dd>
+            <dt>{t('oauth.returnDestination')}</dt><dd><code>{request.redirect_uri}</code></dd>
+          </dl>
+          <p className="ds-meta">{t('oauth.boundary')}</p>
+          <Note level="warn" word={t('common.checkWord')}><p>{t('oauth.verifyDestination')}</p></Note>
+        </>
+      )}
+      {refusal}
+      {unusable && <p className="ds-meta">{t('oauth.restartHint')}</p>}
+      {request && (
+        <div className="ds-two">
+          <button type="button" className="ds-btn ds-btn-l" disabled={busy} onClick={() => void decide(false)}>{t('common.cancel')}</button>
+          <button type="button" className="ds-btn ds-btn-1 ds-btn-l" aria-busy={busy || undefined} onClick={() => { if (!busy) void decide(true); }}>{busy ? t('oauth.connecting') : t('oauth.approve')}</button>
         </div>
-        <h1>{unusable ? t('oauth.unusableTitle') : t('oauth.title')}</h1>
-        {!request && !error && <p className="sub">{t('oauth.loading')}</p>}
-        {request && (
-          <>
-            <p className="mcp-consent-desc">
-              {descriptionBefore}
-              <strong className="mcp-consent-client">{request.client_name}</strong>
-              {descriptionAfter}
-            </p>
-            {me && <p className="hint mcp-consent-account">{t('oauth.signedInAs', { email: me.email })}</p>}
-            <dl className="mcp-consent-scope">
-              <div>
-                <dt>{t('oauth.permission')}</dt>
-                <dd>{t('oauth.readContext')}</dd>
-              </div>
-              <div>
-                <dt>{t('oauth.resource')}</dt>
-                <dd>
-                  <code>{request.resource}</code>
-                </dd>
-              </div>
-              <div>
-                <dt>{t('oauth.returnDestination')}</dt>
-                <dd>
-                  <code>{request.redirect_uri}</code>
-                </dd>
-              </div>
-            </dl>
-            <p className="hint">{t('oauth.boundary')}</p>
-            <p className="hint mcp-consent-warning">{t('oauth.verifyDestination')}</p>
-            <div className="mcp-consent-actions">
-              <button type="button" className="ghost" disabled={busy} onClick={() => void decide(false)}>
-                {t('common.cancel')}
-              </button>
-              <button type="button" disabled={busy} onClick={() => void decide(true)}>
-                {busy ? t('oauth.connecting') : t('oauth.approve')}
-              </button>
-            </div>
-          </>
-        )}
-        {error && (
-          <p className="err" role="alert">
-            {error}
-          </p>
-        )}
-        {unusable && <p className="hint">{t('oauth.restartHint')}</p>}
-      </main>
-    </div>
+      )}
+    </EntryCard>
   );
 }

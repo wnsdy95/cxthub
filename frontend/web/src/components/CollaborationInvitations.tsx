@@ -3,11 +3,15 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/r
 import { api, ApiError } from '../api';
 import { useMe } from '../hooks';
 import { useT } from '../i18n';
-import { invitePath, navigate } from '../route';
+import { invitePath } from '../route';
 import { entryErrorMessage, isGone } from '../entryErrors';
 import { invitedSomeoneElse, spaceRoleLabel } from '../accountText';
 import type { CollaborationInvitation, OrganizationRole } from '../types';
 import { AppLink } from './AppLink';
+import { EntryCard } from './EntryCard';
+import { Failure } from './Failure';
+import { Field, Note, Select } from './Form';
+import { useAsk } from './Sheet';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 import { trackedOutcome } from '../telemetry/events';
 
@@ -35,23 +39,25 @@ export function InvitationManager({ kind, spaceId, owner }: { kind: 'organizatio
  const create = useMutation({mutationFn:()=>api.createCollaborationInvitation(kind,spaceId,recipient,role),...trackedOutcome('invitation_changed',{scope:kind,action:'created'}),onSuccess:async()=>{setRecipient('');await qc.invalidateQueries({queryKey:['invitations',kind,spaceId]});}});
  const action = useInvitationAction();
  const error = query.error ?? create.error ?? action.error;
- return <section className="collaboration-invitations"><h3>{t('invitations.title')}</h3>
-  <p className="hint">{t('invitations.note')}</p>
-  <form className="management-form" onSubmit={event=>{event.preventDefault();create.mutate();}}>
-   <label>{t('invitations.recipient')}<input required maxLength={254} value={recipient} onChange={event=>setRecipient(event.target.value)} placeholder="alice@example.com" /></label>
-   <label>{t('invitations.role')}<select value={role} onChange={event=>setRole(event.target.value as OrganizationRole)}>{(owner ? ['member','admin','owner'] : ['member']).map(item=><option key={item} value={item}>{spaceRoleLabel(t,item)}</option>)}</select></label>
-   <button disabled={create.isPending || !recipient.trim()}>{t('invitations.create')}</button>
+ return <section className="ds-stack ds-wide" aria-labelledby={`${kind}-invitations`}><h3 id={`${kind}-invitations`}>{t('invitations.title')}</h3>
+  <p className="ds-meta ds-read">{t('invitations.note')}</p>
+  <form className="ds-form" onSubmit={event=>{event.preventDefault();create.mutate();}}>
+   <Field label={t('invitations.recipient')}>{control=><input {...control} className="ds-input" required maxLength={254} value={recipient} onChange={event=>setRecipient(event.target.value)} placeholder="alice@example.com" />}</Field>
+   <Field label={t('invitations.role')} narrow>{control=><Select {...control} value={role} onChange={event=>setRole(event.target.value as OrganizationRole)}>{(owner ? ['member','admin','owner'] : ['member']).map(item=><option key={item} value={item}>{spaceRoleLabel(t,item)}</option>)}</Select>}</Field>
+   <button className="ds-btn ds-btn-1" disabled={create.isPending || !recipient.trim()}>{t('invitations.create')}</button>
   </form>
   <ErrorText error={error} />
-  <button className="ghost mini" onClick={()=>void Promise.all([query.refetch(), qc.invalidateQueries({queryKey: [kind === 'organization' ? 'organization-members' : 'enterpriseMembers', spaceId]})])} disabled={query.isFetching}>{t('invitations.refresh')}</button>
-  <ul className="management-rows">{query.data?.map(invite=><li key={invite.id}>
+  <p><button type="button" className="ds-btn ds-btn-s" onClick={()=>void Promise.all([query.refetch(), qc.invalidateQueries({queryKey: [kind === 'organization' ? 'organization-members' : 'enterpriseMembers', spaceId]})])} disabled={query.isFetching}>{t('invitations.refresh')}</button></p>
+  {Boolean(query.data?.length) && <ul className="ds-rows">{query.data!.map(invite=><li key={invite.id}>
    <InvitationDescription invite={invite} audience="inviter" />
-   {invite.status === 'pending' && <CopyInvitation invite={invite} />}
-   {(invite.status === 'pending' || invite.status === 'expired') && (owner || invite.role === 'member') && <>
-    <button className="ghost mini" disabled={action.isPending} onClick={()=>action.mutate({id:invite.id,action:'resend',scope:kind})}>{t('invitations.resend')}</button>
-    <button className="ghost mini" disabled={action.isPending} onClick={()=>action.mutate({id:invite.id,action:'revoke',scope:kind})}>{t('invitations.revoke')}</button>
-   </>}
-  </li>)}</ul>
+   <div className="ds-acts">
+    {invite.status === 'pending' && <CopyInvitation invite={invite} />}
+    {(invite.status === 'pending' || invite.status === 'expired') && (owner || invite.role === 'member') && <>
+     <button type="button" className="ds-btn ds-btn-s" disabled={action.isPending} onClick={()=>action.mutate({id:invite.id,action:'resend',scope:kind})}>{t('invitations.resend')}<span className="ds-vh"> {invite.email}</span></button>
+     <button type="button" className="ds-btn ds-btn-s" disabled={action.isPending} onClick={()=>action.mutate({id:invite.id,action:'revoke',scope:kind})}>{t('invitations.revoke')}<span className="ds-vh"> {invite.email}</span></button>
+    </>}
+   </div>
+  </li>)}</ul>}
  </section>;
 }
 
@@ -68,49 +74,56 @@ function emailStatus(t: ReturnType<typeof useT>, invite: CollaborationInvitation
 function InvitationDescription({invite, audience}:{invite:CollaborationInvitation; audience:'recipient'|'inviter'}) {
  const t=useT(); const { dateTime } = useDateFormat();
  const role = spaceRoleLabel(t, invite.role);
- const status = <>{t(`invitations.${invite.status}`)}{invite.status === 'pending' && <> · {t('invitations.expires',{date:dateTime(invite.expires_at)})}</>}</>;
+ const badge = <span className={`ds-b${STATUS_LEVEL[invite.status] ?? ''}`}>{t(`invitations.${invite.status}`)}</span>;
+ const expires = invite.status === 'pending' && t('invitations.expires',{date:dateTime(invite.expires_at)});
  if (audience === 'recipient') {
   // Once answered, the invitation is no longer an invitation: say what it became.
   const line = invite.status === 'pending' ? 'invitations.inviteLine' : invite.status === 'accepted' ? 'invitations.joinedLine' : 'invitations.closedLine';
-  return <span><strong>{t(line,{kind:t(`invitations.kind_${invite.kind}`),space:invite.space_name,role})}</strong>{invite.status !== 'accepted' && <small>{status}</small>}</span>;
+  return <div className="ds-stack ds-stack-s"><p className="ds-name">{t(line,{kind:t(`invitations.kind_${invite.kind}`),space:invite.space_name,role})}</p>{invite.status !== 'accepted' && <p className="ds-meta">{badge}{expires && <> {expires}</>}</p>}</div>;
  }
- return <span><strong>{invite.email}</strong> · {role}<small>{status}</small>{invite.email_status && <small className="invitation-email-status" title={invite.email_status === 'attention' ? invite.email_reason : undefined}>{emailStatus(t, invite)}</small>}</span>;
+ return <div><p className="ds-row"><span className="ds-name">{invite.email}</span>{badge}</p>
+  <p className="ds-meta">{role}{expires && <> · {expires}</>}</p>
+  {invite.email_status && <p className="ds-meta invitation-email-status" title={invite.email_status === 'attention' ? invite.email_reason : undefined}>{emailStatus(t, invite)}</p>}</div>;
 }
+/** How an invitation's state is colored; the word is always there. */
+const STATUS_LEVEL: Record<string, string> = { pending: ' ds-b-info', accepted: ' ds-b-ok', expired: ' ds-b-warn' };
+
 function CopyInvitation({invite}:{invite:CollaborationInvitation}) {
- const t=useT(); const [copied,setCopied]=useState(false); const [error,setError]=useState('');
- return <span><button className="ghost mini" onClick={async()=>{try {await navigator.clipboard.writeText(new URL(invitePath(invite.id),location.origin).href);setCopied(true);setError('');} catch(e) {setError(String(e));}}}>{t(copied?'invitations.copied':'invitations.copy')}</button>{error && <small role="alert">{error}</small>}</span>;
+ const t=useT(); const [state,setState]=useState<'idle'|'copied'|'failed'>('idle');
+ return <><button type="button" className="ds-btn ds-btn-s" onClick={async()=>{try {await navigator.clipboard.writeText(new URL(invitePath(invite.id),location.origin).href);setState('copied');} catch {setState('failed');}}}>{t(state==='copied'?'invitations.copied':'invitations.copy')}<span className="ds-vh"> {invite.email}</span></button>{state==='failed' && <span className="ds-err" role="alert">{t('invitations.copyFailed')} <code className="ds-any">{new URL(invitePath(invite.id),location.origin).href}</code></span>}</>;
 }
 /** The signed-in person's invitations; the profile asks it as soon as it knows the page is the person's own. */
 export const invitationInboxQuery = queryOptions({ queryKey: ['invitations', 'inbox'], queryFn: api.invitationInbox, refetchOnWindowFocus: true });
-/** Invitations waiting for this person. Nothing is drawn when there are none. */
+/** Invitations waiting for this person. Nothing is drawn when there are none. Each is answered on its own page. */
 export function InvitationInbox() {
  const t=useT();
  const query=useQuery(invitationInboxQuery);
  if (!query.error && !query.data?.length) return null;
- return <section className="profile-section-block"><div className="profile-section-head"><h2 className="profile-section">{t('invitations.inbox')}</h2><button className="ghost mini" disabled={query.isFetching} onClick={()=>void query.refetch()}>{t('invitations.refresh')}</button></div>
+ return <section className="ds-stack ds-wide" aria-labelledby="invitation-inbox"><div className="ds-row ds-row-end"><h2 id="invitation-inbox">{t('invitations.inbox')}</h2><button type="button" className="ds-btn ds-btn-s" disabled={query.isFetching} onClick={()=>void query.refetch()}>{t('invitations.refresh')}</button></div>
   <ErrorText error={query.error} />
-  <ul className="management-rows">{query.data?.map(invite=><li key={invite.id}><InvitationDescription invite={invite} audience="recipient"/><button onClick={()=>navigate(invitePath(invite.id))}>{t('invitations.view')}</button></li>)}</ul>
+  {Boolean(query.data?.length) && <ul className="ds-rows">{query.data!.map(invite=><li key={invite.id}><InvitationDescription invite={invite} audience="recipient"/><div className="ds-acts"><AppLink className="ds-btn ds-btn-1 ds-btn-s" href={invitePath(invite.id)}>{t('invitations.view')}</AppLink></div></li>)}</ul>}
  </section>;
 }
 export function InvitationPage({id}:{id:string}) {
  const t=useT(); const me=useMe().data; const query=useQuery({queryKey:['invitation',id],queryFn:()=>api.getCollaborationInvitation(id)});
  const action=useInvitationAction(); const invite=query.data;
+ const [ask, sheet] = useAsk();
  // After a 409 the invitation is read again (see useInvitationAction): Accept and Decline go, and the page says it
  // is closed unless it now reads as accepted, which says so itself.
  const closed = isClosed(action.error);
  const open = invite?.status === 'pending' && !closed;
  const error=query.error??(closed ? null : action.error);
- const decline = () => { if (invite && confirm(t('invitations.declineConfirm',{space:invite.space_name}))) action.mutate({id,action:'decline',scope:invite.kind}); };
- return <main className="invitation-page"><h1>{t('invitations.title')}</h1>
-  {query.error && isGone(query.error) ? <p className="err" role="alert">{entryErrorMessage(query.error, 'invitation', t)}</p> : <ErrorText error={error} />}
-  {closed && invite?.status !== 'accepted' && <p className="err" role="alert">{t('invitations.notOpen')} {t('invitations.askAgain')}</p>}
-  {query.error && <p className="invitation-next"><span className="hint">{t('invitations.askAgain')}</span> <AppLink className="account-secondary-button" href={me ? `/${encodeURIComponent(me.username)}` : '/'}>{t('common.home')}</AppLink></p>}
+ return <EntryCard title={t('invitations.title')}>
+  {query.error && isGone(query.error) ? <Failure message={entryErrorMessage(query.error, 'invitation', t)} error={query.error} /> : <ErrorText error={error} />}
+  {closed && invite?.status !== 'accepted' && <Failure message={`${t('invitations.notOpen')} ${t('invitations.askAgain')}`} error={action.error} />}
+  {query.error && <><p className="ds-small ds-soft">{t('invitations.askAgain')}</p><AppLink className="ds-btn" href={me ? `/${encodeURIComponent(me.username)}` : '/'}>{t('common.home')}</AppLink></>}
   {query.isLoading && <LoadingNote />}
   {invite && <><InvitationDescription invite={invite} audience="recipient"/>
    {open && <p>{t(`invitations.pendingIntro_${invite.kind}`,{space:invite.space_name})}</p>}
-   {open && me && invitedSomeoneElse(invite, me) && <p className="warn-red">{t('invitations.otherAccount',{me:me.email || `@${me.username}`,email:invite.email})}</p>}
-   {open && <div className="management-form"><button className="primary" disabled={action.isPending} onClick={()=>action.mutate({id,action:'accept',scope:invite?.kind})}>{t('invitations.accept')}</button><button className="ghost" disabled={action.isPending} onClick={decline}>{t('invitations.decline')}</button></div>}
-   {invite.status==='accepted' && <p className="invitation-next" role="status"><span className="hint">{t('invitations.joined')}</span> <button onClick={()=>navigate(invite.space_path)}>{t('invitations.open')}</button></p>}
+   {open && me && invitedSomeoneElse(invite, me) && <Note level="warn" word={t('common.noteWord')}><p>{t('invitations.otherAccount',{me:me.email || `@${me.username}`,email:invite.email})}</p></Note>}
+   {open && <div className="ds-two"><button type="button" className="ds-btn ds-btn-1" disabled={action.isPending} onClick={()=>action.mutate({id,action:'accept',scope:invite.kind})}>{t('invitations.accept')}</button><button type="button" className="ds-btn" disabled={action.isPending} onClick={() => ask({ text: t('invitations.declineConfirm',{space:invite.space_name}), action: t('invitations.decline'), run: () => action.mutate({id,action:'decline',scope:invite.kind}) })}>{t('invitations.decline')}</button></div>}
+   {invite.status==='accepted' && <><p role="status">{t('invitations.joined')}</p><AppLink className="ds-btn ds-btn-1" href={invite.space_path}>{t('invitations.open')}</AppLink></>}
   </>}
- </main>;
+  {sheet}
+ </EntryCard>;
 }

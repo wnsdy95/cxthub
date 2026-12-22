@@ -402,6 +402,7 @@
   --button-height-small:         var(--size-control-small);
   --button-height:               var(--size-control);
   --button-height-large:         var(--size-control-large);  /* page states, public pages */
+  --button-height-touch:         var(--layout-row-min-height);  /* at 800px and below: a large button, and every button of a public page */
   --button-padding-x-small:      var(--space-2);
   --button-padding-x:            var(--space-3);
   --button-padding-x-large:      var(--space-4);

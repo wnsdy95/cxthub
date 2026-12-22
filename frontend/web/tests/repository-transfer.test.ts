@@ -11,6 +11,7 @@ import { ko } from '../src/i18n/locales/ko.ts';
 import { en } from '../src/i18n/locales/en.ts';
 import { answeredAlready, answerInFlight, RepositoryTransferInbox, sendTransferAnswer, transferAnswerKey, TransferNamespace, transferSendKey,
   type TransferAnswer } from '../src/components/NamespaceAdministration.tsx';
+import { RowsStartOpen } from '../src/components/DangerZone.tsx';
 import { ApiError } from '../src/api.ts';
 import { BillingSettings } from '../src/components/BillingSettings.tsx';
 import type { BillingSpace } from '../src/billing.ts';
@@ -24,7 +25,7 @@ function render(element: ReactElement, data: [unknown[], unknown][] = [], prepar
   client.setQueryData(['me'], alice);
   for (const [key, value] of data) client.setQueryData(key, value);
   prepare?.(client);
-  return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client }, element)));
+  return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client }, createElement(RowsStartOpen.Provider, { value: true }, element))));
 }
 
 /** A mutation already on its way when the component is drawn, as after leaving the page and coming back to it. */
@@ -62,7 +63,7 @@ test('the creator side asks for a transfer and sees it waiting; nothing moves un
   assert.match(asking, /Nothing moves until they accept/);
   assert.match(asking, /the old address keeps working on the web, the API, MCP and cxt setup/);
   assert.match(asking, /Destination creator/);
-  assert.match(asking, /<button type="button" disabled="">Send transfer request<\/button>/, 'nothing to send before a destination is named and confirmed');
+  assert.match(asking, /<button type="button" class="ds-btn" disabled="">Send transfer request<\/button>/, 'nothing to send before a destination is named and confirmed');
 
   const waiting = render(createElement(TransferNamespace, { repository }), [[['organizations'], []], [['repository-transfer', 'ws_1'], { request: transfer() }]]);
   assert.match(waiting, /Waiting for bob to accept/);
@@ -88,7 +89,7 @@ test('the recipient sees incoming requests with accept and decline, and the send
   assert.match(shown, />Accept and move</);
   assert.match(shown, />Decline</);
   assert.match(shown, /You asked to move alice\/app to bob/);
-  assert.match(shown, /<small>Declined<\/small>/);
+  assert.match(shown, /<p class="ds-meta">Declined<\/p>/);
   assert.doesNotMatch(shown.slice(shown.indexOf('You asked')), /Cancel request/, 'an answered request cannot be withdrawn');
   assert.equal(render(createElement(RepositoryTransferInbox), [[['repository-transfers'], { incoming: [], outgoing: [] }]]), '', 'nothing to show');
 });
@@ -105,14 +106,14 @@ test('a pressed Accept says Waiting… and holds both buttons, from the query cl
   // A fresh inbox: the answer was sent by an earlier one, which is gone.
   const shown = render(createElement(RepositoryTransferInbox), [list], onItsWay(transferAnswerKey, { id: 'rt_in', action: 'accept' }));
   const row = shown.slice(shown.indexOf('Request to move bob/app'), shown.indexOf('Request to move carol/docs'));
-  assert.match(shown, /<li aria-busy="true"><span><strong>Request to move bob\/app to alice/);
-  assert.match(row, /<button class="primary" disabled="">Waiting…<\/button><button class="ghost" disabled="">Decline<\/button>/);
+  assert.match(shown, /<li aria-busy="true"><div><p class="ds-name">Request to move bob\/app to alice/);
+  assert.match(row, /<button type="button" class="ds-btn ds-btn-s ds-btn-1" disabled="">Waiting…<\/button><button type="button" class="ds-btn ds-btn-s" disabled="">Decline<\/button>/);
   assert.match(row, /Moving a large repository can take a few minutes\. Keep this tab open/);
   assert.doesNotMatch(row, /Accept and move/);
   // One answer at a time: the other request and the sent one wait too, with their own words.
   const other = shown.slice(shown.indexOf('Request to move carol/docs'));
-  assert.match(other, /<button class="primary" disabled="">Accept and move<\/button><button class="ghost" disabled="">Decline<\/button>/);
-  assert.match(other, /<button class="ghost" disabled="">Cancel request<\/button>/);
+  assert.match(other, /<button type="button" class="ds-btn ds-btn-s ds-btn-1" disabled="">Accept and move<\/button><button type="button" class="ds-btn ds-btn-s" disabled="">Decline<\/button>/);
+  assert.match(other, /<button type="button" class="ds-btn ds-btn-s" disabled="">Cancel request<\/button>/);
   assert.equal(shown.split('aria-busy').length - 1, 1, 'only the request being answered is busy');
   assert.equal(shown.split('Keep this tab open').length - 1, 1);
   assert.doesNotMatch(shown, /role="alert"/, 'waiting is not an error, however long it takes');
@@ -130,24 +131,23 @@ test('a pressed Decline or Cancel says so on its own button', () => {
     outgoing: [transfer({ id: 'rt_out' })],
   }];
   const declining = render(createElement(RepositoryTransferInbox), [list], onItsWay(transferAnswerKey, { id: 'rt_in', action: 'decline' }));
-  assert.match(declining, /<button class="primary" disabled="">Accept and move<\/button><button class="ghost" disabled="">Declining…<\/button>/);
+  assert.match(declining, /<button type="button" class="ds-btn ds-btn-s ds-btn-1" disabled="">Accept and move<\/button><button type="button" class="ds-btn ds-btn-s" disabled="">Declining…<\/button>/);
   assert.doesNotMatch(declining, /Keep this tab open/, 'declining moves nothing');
   const cancelling = render(createElement(RepositoryTransferInbox), [list], onItsWay(transferAnswerKey, { id: 'rt_out', action: 'cancel' }));
-  assert.match(cancelling, /<li aria-busy="true"><span><strong>You asked to move alice\/app to bob/);
-  assert.match(cancelling, /<button class="ghost" disabled="">Cancelling…<\/button>/);
+  assert.match(cancelling, /<li aria-busy="true"><div><p class="ds-name">You asked to move alice\/app to bob/);
+  assert.match(cancelling, /<button type="button" class="ds-btn ds-btn-s" disabled="">Cancelling…<\/button>/);
 
   // The creator side's own section, on the repository's settings.
   const open: [unknown[], unknown][] = [[['organizations'], []], [['repository-transfer', 'ws_1'], { request: transfer() }]];
   const withdrawing = render(createElement(TransferNamespace, { repository }), open, onItsWay(transferAnswerKey, { id: 'rt_1', action: 'cancel' }));
-  assert.match(withdrawing, /role="status" aria-busy="true"/);
-  assert.match(withdrawing, /<button type="button" class="ghost" disabled="">Cancelling…<\/button>/);
+  assert.match(withdrawing, /<li aria-busy="true">/);
+  assert.match(withdrawing, /<button type="button" class="ds-btn" disabled="">Cancelling…<\/button>/);
 });
 
 test('a transfer request on its way says Sending… and cannot be sent again', () => {
   const none: [unknown[], unknown][] = [[['organizations'], []], [['repository-transfer', 'ws_1'], { request: null }]];
   const sending = render(createElement(TransferNamespace, { repository }), none, onItsWay(transferSendKey('ws_1'), 'bob'));
-  assert.match(sending, /<div class="management-form" aria-busy="true">/);
-  assert.match(sending, /<button type="button" disabled="">Sending…<\/button>/);
+  assert.match(sending, /<button type="button" class="ds-btn" disabled="" aria-busy="true">Sending…<\/button>/);
   // Another repository's request is its own.
   const elsewhere = render(createElement(TransferNamespace, { repository }), none, onItsWay(transferSendKey('ws_2'), 'bob'));
   assert.match(elsewhere, /Send transfer request/);

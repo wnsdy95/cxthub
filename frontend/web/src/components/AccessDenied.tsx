@@ -8,7 +8,7 @@ import { AppLink } from './AppLink';
  */
 export function AccessDenied({ message, title, onSignIn }: {
   message: string;
-  /** The heading; "Access denied" when not given. */
+  /** The first line, when the words alone do not name what is missing. */
   title?: string;
   /** Opens sign-in for a person who is signed out. */
   onSignIn?: () => void;
@@ -18,23 +18,21 @@ export function AccessDenied({ message, title, onSignIn }: {
   const logout = useLogout();
 
   return (
-    <div className="access-denied" role="alert">
-      <span className="access-denied-mark" aria-hidden="true">
-        ⊘
-      </span>
+    <div className="ds-note access-denied" role="alert">
+      <b>{t('common.noAccess')}</b>
       <div>
-        <strong>{title ?? t('common.accessDenied')}</strong>
+        {title && <p><b>{title}</b></p>}
         <p>{message}</p>
-        <div className="access-denied-actions">
+        <div className="ds-row">
           {me ? (
-            <AppLink className="btn-primary" href={`/${encodeURIComponent(me.username)}`}>{t('landing.goRepositories')}</AppLink>
+            <AppLink className="ds-btn ds-btn-1" href={`/${encodeURIComponent(me.username)}`}>{t('landing.goRepositories')}</AppLink>
           ) : onSignIn ? (
-            <button type="button" className="btn-primary" onClick={onSignIn}>{t('common.signIn')}</button>
+            <button type="button" className="ds-btn ds-btn-1" onClick={onSignIn}>{t('common.signIn')}</button>
           ) : null}
-          <AppLink className="landing-secondary" href="/">{t('common.home')}</AppLink>
+          <AppLink className="ds-btn" href="/">{t('common.home')}</AppLink>
           {me && (
             // Signing out leads to the same address signed out, which offers sign-in.
-            <button type="button" className="landing-secondary" disabled={logout.isPending} onClick={() => logout.mutate()}>
+            <button type="button" className="ds-btn" disabled={logout.isPending} onClick={() => logout.mutate()}>
               {t('common.signInAnotherAccount')}
             </button>
           )}

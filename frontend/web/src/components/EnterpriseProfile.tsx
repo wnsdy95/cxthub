@@ -18,20 +18,23 @@ import { replacePath } from '../route';
 import { safeAvatarUrl } from '../urls';
 import { auditActionLabel, ENTERPRISE_TABS, enterpriseTabFromSearch, leaveEnterpriseTab, ORGANIZATION_ROLES, spaceRoleLabel, type EnterpriseTab } from '../accountText';
 import type { Enterprise, EnterpriseMembership, EnterprisePolicy } from '../types';
-import { Logo } from './Logo';
-import { avatarColor } from './Avatar';
+import { AppBar } from './AppBar';
+import { AvatarSpace, AvatarSquare } from './Avatar';
+import { Check, Field, SaveBar, Section, Select } from './Form';
+import { PictureUpload } from './PictureUpload';
+import { useAsk } from './Sheet';
+import { DangerSection, SpaceShell } from './SpaceShell';
 import { AppLink } from './AppLink';
 import { HeaderActions } from './HeaderActions';
-import { resizeToDataURL } from './Settings';
-import { AuditList, downloadAudit, ErrorText, SpaceNotFound } from './SpaceParts';
+import { AuditList, downloadAudit, ErrorText, LoadingNote, SpaceNotFound } from './SpaceParts';
 import { EnterpriseUsage, JoinRequestForm, JoinRequests, MemberAssignment } from './EnterpriseStructure';
 
 
 export function EnterpriseProfile({ slug }: { slug: string }) {
  const t = useT(); const me = useMe().data;
  const query = useQuery({ queryKey: ['enterprise', slug], queryFn: () => api.getEnterprise(slug), retry: false });
- return <div className="app"><header className="topbar"><AppLink className="linkish-logo" href={me ? `/${encodeURIComponent(me.username)}` : '/'} aria-label={t('common.home')}><div className="brand sm"><Logo /></div></AppLink><div className="who">{me && <HeaderActions user={me} />}</div></header>
-  {query.isLoading ? <div className="loading" role="status">{t('common.loadingLabel')}</div> : query.data ? <EnterpriseBody key={query.data.id} enterprise={query.data} /> : <SpaceNotFound title={t('enterprise.unavailable')} detail={slug} />}
+ return <div className="app ds"><AppBar home={me ? `/${encodeURIComponent(me.username)}` : '/'}>{me && <HeaderActions user={me} />}</AppBar>
+  {query.isLoading ? <div className="ds-wrap ds-page-main"><LoadingNote /></div> : query.data ? <EnterpriseBody key={query.data.id} enterprise={query.data} /> : <SpaceNotFound title={t('enterprise.unavailable')} detail={slug} />}
  </div>;
 }
 
@@ -43,13 +46,13 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
  const role = members.data?.find((member) => member.user_id === me?.id)?.role;
  const canAdmin = role === 'owner' || role === 'admin';
  const [tab, setTab] = useState<EnterpriseTab>(() => enterpriseTabFromSearch(location.search));
- const select = (next: EnterpriseTab) => {
-  setTab(next);
+ const address = (next: EnterpriseTab) => {
   const params = new URLSearchParams(location.search);
   if (next === 'organizations') params.delete('tab'); else params.set('tab', next);
   const query = params.toString();
-  replacePath(`${location.pathname}${query ? `?${query}` : ''}`);
+  return `${location.pathname}${query ? `?${query}` : ''}`;
  };
+ const select = (next: EnterpriseTab) => { setTab(next); replacePath(address(next)); };
  // An administrators' tab named in the address falls back to Organizations for anyone else.
  const leave = leaveEnterpriseTab(tab, { roleLoaded: !members.isPending, canAdmin });
  useEffect(() => {
@@ -69,7 +72,7 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
  ]); } });
  const busy = mutation.isPending;
  const error = members.error ?? organizations.error ?? mine.error ?? mutation.error;
- const logo = safeAvatarUrl(enterprise.logo);
+ const [ask, sheet] = useAsk();
  const memberLabel = (member: EnterpriseMembership) => member.user?.nickname || member.user?.name || member.user?.username || member.user_id;
  const names = useMemo(() => {
   const known = new Map<string, string>([[enterprise.id, enterprise.name]]);
@@ -78,30 +81,38 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
   return known;
  }, [enterprise.id, enterprise.name, members.data, organizations.data]);
  const tabs = ENTERPRISE_TABS.filter((item) => canAdmin || (item !== 'audit' && item !== 'settings'));
- return <div className="profile"><div className="profile-grid">
-  <aside className="profile-side">{logo ? <img className="avatar-lg avatar-img organization-logo" src={logo} alt={enterprise.name} /> : <div className="avatar-lg organization-logo" style={{ background: avatarColor(enterprise.slug) }} aria-hidden="true">{enterprise.name.charAt(0).toUpperCase()}</div>}<div className="profile-id"><h1 className="profile-name">{enterprise.name}</h1><div className="profile-handle">{enterprise.slug}</div></div><span className="organization-badge">{t('enterprise.label')}</span></aside>
-  <main className="profile-main"><p className="organization-access-note">{t('enterprise.note')}</p>
-   <nav className="tabs organization-tabs" aria-label={t('enterprise.tabsAria')}>{tabs.map((item) => <button key={item} type="button" className={`tab${tab === item ? ' on' : ''}`} aria-current={tab === item ? 'page' : undefined} onClick={() => select(item)}>{t(`enterprise.${item}`)}</button>)}</nav>
+ const named = (organization: { name: string; slug: string; id: string }) => <div>{memberOf.has(organization.id)
+  ? <AppLink className="ds-name" href={`/${encodeURIComponent(organization.slug)}`}>{organization.name}</AppLink>
+  : <p className="ds-name">{organization.name}</p>}<p className="ds-mono ds-soft ds-any">/{organization.slug}</p></div>;
+ return <SpaceShell space={enterprise} kind={t('enterprise.label')} facts={<p className="ds-meta">{t('enterprise.note')}</p>} tab={tab} onTab={select} tabsLabel={t('enterprise.tabsAria')}
+  tabs={tabs.map((item) => ({ id: item, label: t(`enterprise.${item}`), href: address(item) }))}>
    {canAdmin && tab !== 'settings' && <EnterpriseAuditSinkBanner id={enterprise.id} onOpen={() => select('settings')} />}
    {tab === 'identity' && <EnterpriseIdentity id={enterprise.id} owner={role === 'owner'} admin={canAdmin} />}
    <ErrorText error={error} />
-   {tab === 'organizations' && <section><EnterpriseGitHubConnections id={enterprise.id} />
+   {tab === 'organizations' && <>
+    <section className="ds-stack ds-wide" aria-labelledby="enterprise-organizations"><h2 id="enterprise-organizations">{t('enterprise.organizations')} {organizations.data && <span className="ds-count">{organizations.data.length}</span>}</h2>
+    {organizations.isPending && <LoadingNote />}
+    {Boolean(organizations.data?.length) && <ul className="ds-rows enterprise-organizations">{organizations.data!.map((organization) => <li key={organization.id}>{named(organization)}
+     <div className="ds-acts">{role === 'owner' && !memberOf.has(organization.id) && (['member', 'owner'] as const).map((as) => <button key={as} type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => ask({ text: t('enterprise.joinConfirm', { name: organization.name, role: spaceRoleLabel(t, as) }), action: t(as === 'owner' ? 'enterprise.joinAsOwner' : 'enterprise.joinAsMember'), run: () => mutation.mutate(() => api.joinEnterpriseOrganization(enterprise.id, organization.id, as)) })}>{t(as === 'owner' ? 'enterprise.joinAsOwner' : 'enterprise.joinAsMember')}<span className="ds-vh"> {organization.name}</span></button>)}
+     {canAdmin && <button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => ask({ text: t('enterprise.unlinkConfirm', { name: organization.name }), action: t('enterprise.unlink'), run: () => mutation.mutate(() => api.unlinkEnterpriseOrganization(enterprise.id, organization.id)) })}>{t('enterprise.unlink')}<span className="ds-vh"> {organization.name}</span></button>}</div></li>)}</ul>}
+    {role === 'owner' && <p className="ds-meta ds-read">{t('enterprise.joinOwnerHint')}</p>}
+    <EnterpriseGitHubConnections id={enterprise.id} />
+    </section>
     {role === 'owner' && <JoinRequestForm enterpriseId={enterprise.id} />}
     {role === 'owner' && <JoinRequests enterpriseId={enterprise.id} />}
-    <ul className="management-rows enterprise-organizations">{organizations.data?.map((organization) => <li key={organization.id}>{memberOf.has(organization.id)
-     ? <AppLink className="enterprise-organization-link" href={`/${encodeURIComponent(organization.slug)}`}><strong>{organization.name}</strong><small>/{organization.slug}</small></AppLink>
-     : <span className="enterprise-organization-link"><strong>{organization.name}</strong><small>/{organization.slug}</small></span>}
-     {role === 'owner' && !memberOf.has(organization.id) && (['member', 'owner'] as const).map((as) => <button key={as} className="ghost mini" disabled={busy} onClick={() => { if (confirm(t('enterprise.joinConfirm', { name: organization.name, role: spaceRoleLabel(t, as) }))) mutation.mutate(() => api.joinEnterpriseOrganization(enterprise.id, organization.id, as)); }}>{t(as === 'owner' ? 'enterprise.joinAsOwner' : 'enterprise.joinAsMember')}</button>)}
-     {canAdmin && <button className="ghost mini" disabled={busy} onClick={() => { if (confirm(t('enterprise.unlinkConfirm', { name: organization.name }))) mutation.mutate(() => api.unlinkEnterpriseOrganization(enterprise.id, organization.id)); }}>{t('enterprise.unlink')}</button>}</li>)}</ul>
-    {role === 'owner' && <p className="hint">{t('enterprise.joinOwnerHint')}</p>}
     {canAdmin && <EnterpriseUsage enterpriseId={enterprise.id} memberOf={memberOf} />}
-   </section>}
-   {tab === 'members' && <section>
-    {canAdmin && <p className="hint">{t('enterprise.assignHint')}</p>}
-    <ul className="management-rows">{members.data?.map((member) => <li key={member.user_id}><span>{memberLabel(member)}</span>{canAdmin && <MemberAssignment enterpriseId={enterprise.id} userId={member.user_id} organizations={organizations.data ?? []} assignment={assignments.data?.find((a) => a.user_id === member.user_id)} label={memberLabel(member)} assignable={member.role === 'member' && member.user_id !== me?.id} />}{role === 'owner' || role === 'admin' && member.role === 'member' ? <><select aria-label={`${memberLabel(member)} ${t('dashboard.roleChangeAria')}`} value={member.role} disabled={busy} onChange={(event) => { const value = event.target.value as EnterpriseMembership['role']; mutation.mutate(() => api.setEnterpriseMember(enterprise.id, member.user_id, value)); }}>{(role === 'owner' ? ORGANIZATION_ROLES : ['member'] as const).map((item) => <option key={item} value={item}>{spaceRoleLabel(t, item)}</option>)}</select><button className="ghost mini" disabled={busy} onClick={() => mutation.mutate(() => api.removeEnterpriseMember(enterprise.id, member.user_id))}>{t('common.remove')}</button></> : <span className="role">{spaceRoleLabel(t, member.role)}</span>}</li>)}</ul>
+   </>}
+   {tab === 'members' && <>
+    <section className="ds-stack ds-wide" aria-labelledby="enterprise-members"><h2 id="enterprise-members">{t('enterprise.members')} {members.data && <span className="ds-count">{members.data.length}</span>}</h2>
+    {canAdmin && <p className="ds-meta ds-read">{t('enterprise.assignHint')}</p>}
+    {members.isPending && <LoadingNote />}
+    <ul className="ds-rows">{members.data?.map((member) => <li key={member.user_id}><div className="ds-row"><AvatarSquare size="m" user={member.user ?? { username: member.user_id }} /><span className="ds-name ds-row-text">{memberLabel(member)}</span></div>
+     <div className="ds-acts">{role === 'owner' || role === 'admin' && member.role === 'member' ? <><Select small aria-label={`${memberLabel(member)} ${t('dashboard.roleChangeAria')}`} value={member.role} disabled={busy} onChange={(event) => { const value = event.target.value as EnterpriseMembership['role']; mutation.mutate(() => api.setEnterpriseMember(enterprise.id, member.user_id, value)); }}>{(role === 'owner' ? ORGANIZATION_ROLES : ['member'] as const).map((item) => <option key={item} value={item}>{spaceRoleLabel(t, item)}</option>)}</Select><button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => mutation.mutate(() => api.removeEnterpriseMember(enterprise.id, member.user_id))}>{t('common.remove')}<span className="ds-vh"> {memberLabel(member)}</span></button></> : <span className="ds-b">{spaceRoleLabel(t, member.role)}</span>}</div>
+     {canAdmin && <MemberAssignment enterpriseId={enterprise.id} userId={member.user_id} organizations={organizations.data ?? []} assignment={assignments.data?.find((a) => a.user_id === member.user_id)} label={memberLabel(member)} assignable={member.role === 'member' && member.user_id !== me?.id} />}</li>)}</ul>
+    </section>
     {canAdmin && <InvitationManager kind="enterprise" spaceId={enterprise.id} owner={role === 'owner'} />}
-   </section>}
-   {tab === 'policies' && <EnterprisePolicies key={JSON.stringify(enterprise.policy)} value={enterprise.policy} disabled={!canAdmin || busy} onSave={(policy) => mutation.mutate(countedRun('enterprise_setting_changed', { setting: 'policy', action: 'configured' }, () => api.updateEnterprise(enterprise.id, { policy })))} />}
+   </>}
+   {tab === 'policies' && <EnterprisePolicies key={JSON.stringify(enterprise.policy)} value={enterprise.policy} disabled={!canAdmin || busy} canEdit={canAdmin} saving={busy} onSave={(policy) => mutation.mutate(countedRun('enterprise_setting_changed', { setting: 'policy', action: 'configured' }, () => api.updateEnterprise(enterprise.id, { policy })))} />}
    {tab === 'audit' && canAdmin && <AuditList
     title={t('enterprise.audit')}
     loading={audit.isLoading}
@@ -115,34 +126,35 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
      createdAt: event.created_at,
     }))}
    />}
-   {tab === 'settings' && canAdmin && <><EnterpriseSettings enterprise={enterprise} disabled={busy} onSave={(patch) => mutation.mutate(countedRun('enterprise_setting_changed', { setting: 'profile', action: 'configured' }, () => api.updateEnterprise(enterprise.id, patch)))} /><EnterpriseDomains id={enterprise.id} owner={role === 'owner'} /><EnterpriseAuditSink id={enterprise.id} owner={role === 'owner'} /><EnterpriseRetention id={enterprise.id} owner={role === 'owner'} /><EnterpriseIPAllowlist id={enterprise.id} /><EnterpriseSCIM id={enterprise.id} owner={role === 'owner'} /></>}
-   {tab === 'settings' && role === 'owner' && <RenameSpace key={enterprise.slug} kind="enterprise" id={enterprise.id} slug={enterprise.slug} />}
-   {tab === 'settings' && canAdmin && <DeleteEnterprise enterprise={enterprise} />}
-  </main>
- </div></div>;
+   {tab === 'settings' && canAdmin && <div className="ds-wide">
+    <EnterpriseSettings enterprise={enterprise} disabled={busy} onSave={(patch) => mutation.mutate(countedRun('enterprise_setting_changed', { setting: 'profile', action: 'configured' }, () => api.updateEnterprise(enterprise.id, patch)))} />
+    <EnterpriseDomains id={enterprise.id} owner={role === 'owner'} /><EnterpriseAuditSink id={enterprise.id} owner={role === 'owner'} /><EnterpriseRetention id={enterprise.id} owner={role === 'owner'} /><EnterpriseIPAllowlist id={enterprise.id} /><EnterpriseSCIM id={enterprise.id} owner={role === 'owner'} />
+    {(role === 'owner' || enterprise.can_delete === true) && <DangerSection>
+     {role === 'owner' && <RenameSpace key={enterprise.slug} kind="enterprise" id={enterprise.id} slug={enterprise.slug} />}
+     <DeleteEnterprise enterprise={enterprise} />
+    </DangerSection>}
+   </div>}
+   {sheet}
+ </SpaceShell>;
 }
-function EnterprisePolicies({ value, disabled, onSave }: { value: EnterprisePolicy; disabled: boolean; onSave: (value: EnterprisePolicy) => void }) {
+function EnterprisePolicies({ value, disabled, canEdit, saving, onSave }: { value: EnterprisePolicy; disabled: boolean; canEdit: boolean; saving: boolean; onSave: (value: EnterprisePolicy) => void }) {
  const t = useT(); const [policy, setPolicy] = useState(value);
- return <form className="management-policy" onSubmit={(event) => { event.preventDefault(); onSave(policy); }}><p className="hint">{t('enterprise.policyHint')}</p>
-  <label>{t('enterprise.creation')}<select value={policy.repository_creation} disabled={disabled} onChange={(event) => setPolicy({ ...policy, repository_creation: event.target.value as EnterprisePolicy['repository_creation'] })}><option value="admins">{t('enterprise.adminsOnly')}</option><option value="members">{t('enterprise.membersAllowed')}</option></select></label>
-  <label><input type="checkbox" checked={policy.allow_public_repositories} disabled={disabled} onChange={(event) => setPolicy({ ...policy, allow_public_repositories: event.target.checked })} />{t('enterprise.public')}</label>
-  <label><input type="checkbox" checked={policy.allow_break_glass} disabled={disabled} onChange={(event) => setPolicy({ ...policy, allow_break_glass: event.target.checked })} />{t('enterprise.breakGlass')}</label>
-  {!disabled && <button>{t('common.save')}</button>}
- </form>;
+ const changed = policy.repository_creation !== value.repository_creation || policy.allow_public_repositories !== value.allow_public_repositories || policy.allow_break_glass !== value.allow_break_glass;
+ return <Section title={t('enterprise.policies')} lead={t('enterprise.policyHint')}><form className="ds-form" onSubmit={(event) => { event.preventDefault(); onSave(policy); }}>
+  <Field label={t('enterprise.creation')}>{control => <Select {...control} value={policy.repository_creation} disabled={disabled} onChange={(event) => setPolicy({ ...policy, repository_creation: event.target.value as EnterprisePolicy['repository_creation'] })}><option value="admins">{t('enterprise.adminsOnly')}</option><option value="members">{t('enterprise.membersAllowed')}</option></Select>}</Field>
+  <Check label={t('enterprise.public')} checked={policy.allow_public_repositories} disabled={disabled} onChange={(event) => setPolicy({ ...policy, allow_public_repositories: event.target.checked })} />
+  <Check label={t('enterprise.breakGlass')} checked={policy.allow_break_glass} disabled={disabled} onChange={(event) => setPolicy({ ...policy, allow_break_glass: event.target.checked })} />
+  {canEdit && <SaveBar dirty={changed} saving={saving} />}
+ </form></Section>;
 }
 function EnterpriseSettings({ enterprise, disabled, onSave }: { enterprise: Enterprise; disabled: boolean; onSave: (patch: { name: string; logo: string }) => void }) {
- const t = useT(); const [name, setName] = useState(enterprise.name); const [logo, setLogo] = useState(enterprise.logo ?? ''); const [error, setError] = useState('');
+ const t = useT(); const [name, setName] = useState(enterprise.name); const [logo, setLogo] = useState(enterprise.logo ?? '');
  const submit = (event: FormEvent) => { event.preventDefault(); onSave({ name, logo }); };
- const shown = safeAvatarUrl(logo);
- return <form className="management-policy enterprise-settings-form" onSubmit={submit}>
-  <div className="avatar-field">
-   <div className="avatar-preview organization-logo" style={shown ? undefined : { background: avatarColor(enterprise.slug) }}>{shown ? <img src={shown} alt={name} /> : <span className="avatar-preview-empty avatar-preview-initial">{(name || enterprise.slug).charAt(0).toUpperCase()}</span>}</div>
-   <div className="avatar-actions">
-    <label className="file-btn">{t('organization.uploadLogo')}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={disabled} hidden onChange={async (event) => { const file = event.target.files?.[0]; event.target.value = ''; if (!file) return; try { setLogo(await resizeToDataURL(file, t)); setError(''); } catch (error) { setError(error instanceof Error ? error.message : t('settings.imgProcessFail')); } }} /></label>
-    {shown && <button type="button" className="ghost mini" disabled={disabled} onClick={() => setLogo('')}>{t('common.remove')}</button>}
-   </div>
-  </div>
-  <label>{t('enterprise.name')}<input value={name} onChange={(event) => setName(event.target.value)} required maxLength={128} disabled={disabled} /></label>
-  <button disabled={disabled || !name.trim()}>{t('common.save')}</button>{error && <p className="err" role="alert">{error}</p>}
- </form>;
+ return <Section title={t('enterprise.settings')}><form className="ds-form enterprise-settings-form" onSubmit={submit}>
+  <PictureUpload label={t('organization.uploadLogo')} accept="image/png,image/jpeg,image/webp" chosen={Boolean(safeAvatarUrl(logo))} disabled={disabled} onPick={setLogo} onRemove={() => setLogo('')}>
+   <AvatarSpace size="l" name={name || enterprise.slug} logo={logo} />
+  </PictureUpload>
+  <Field label={t('enterprise.name')}>{control => <input {...control} className="ds-input" value={name} onChange={(event) => setName(event.target.value)} required maxLength={128} disabled={disabled} />}</Field>
+  <SaveBar dirty={name !== enterprise.name || logo !== (enterprise.logo ?? '')} saving={disabled} disabled={!name.trim()} />
+ </form></Section>;
 }

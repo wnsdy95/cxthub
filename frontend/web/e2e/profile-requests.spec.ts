@@ -120,16 +120,16 @@ for (const viewer of ['anonymous', 'other', 'owner'] as const) {
     fixture.state.meGate = gate();
     await page.goto('/bob');
     // Drawn while /me has not answered: the header waits for it, the page does not.
-    await expect(page.locator('.profile-name')).toHaveText('Bob');
+    await expect(page.locator('.acct-cols h1')).toHaveText('Bob');
     expect(fixture.sent).not.toContain('me answered');
-    await expect(page.locator('.topbar .who')).toBeEmpty();
+    await expect(page.locator('.app-bar-actions')).toBeEmpty();
     expect(fixture.sent).toContain('GET /api/v1/public/users/bob/token-activity');
     fixture.state.meGate.open();
 
-    if (viewer === 'anonymous') await expect(page.locator('.topbar .who').getByRole('button', { name: en.common.signIn, exact: true })).toBeVisible();
-    else await expect(page.getByRole('button', { name: 'Profile menu', exact: true })).toBeVisible();
+    if (viewer === 'anonymous') await expect(page.locator('.app-bar-actions').getByRole('button', { name: en.common.signIn, exact: true })).toBeVisible();
+    else await expect(page.getByRole('button', { name: /, Profile menu$/ })).toBeVisible();
     await expect(page.locator('.heatmap-section .heatmap-note')).toContainText(viewer === 'owner' ? en.profile.tokens.scopeSelf : en.profile.tokens.scopeOther);
-    await expect(page.locator('.repository-card-name')).toHaveText('bob/site');
+    await expect(page.locator('.ds-card .ds-mono')).toHaveText('bob/site');
 
     expect(fixture.sent.filter((entry) => entry === 'GET /api/v1/public/namespaces/bob').length).toBeGreaterThanOrEqual(1);
     expect(fixture.sent.filter((entry) => /\/public\/(organizations|users\/bob$)/.test(entry))).toEqual([]);
@@ -148,9 +148,9 @@ test('the owner\'s repositories and invitations are asked once /me says the page
   fixture.state.namespaceGate = gate();
   await page.goto('/bob');
   await expect.poll(() => fixture.sent.includes('GET /api/v1/repositories') && fixture.sent.includes('GET /api/v1/me/invitations')).toBe(true);
-  await expect(page.locator('.profile-name')).toHaveCount(0);
+  await expect(page.locator('.acct-cols h1')).toHaveCount(0);
   fixture.state.namespaceGate.open();
-  await expect(page.locator('.repository-card-name')).toHaveText('bob/site');
+  await expect(page.locator('.ds-card .ds-mono')).toHaveText('bob/site');
   expect(fixture.sent.filter((entry) => entry === 'GET /api/v1/repositories')).toHaveLength(1);
   expect(fixture.unexpected).toEqual([]);
 });
@@ -162,7 +162,7 @@ test('signing in and out never shows the heatmap answered to the other viewer', 
   const note = page.locator('.heatmap-section .heatmap-note');
   await expect(note).toContainText(en.profile.tokens.scopeOther);
 
-  await page.locator('.topbar .who').getByRole('button', { name: en.common.signIn, exact: true }).click();
+  await page.locator('.app-bar-actions').getByRole('button', { name: en.common.signIn, exact: true }).click();
   await page.getByLabel(en.auth.emailAria).fill(bob.email);
   await page.getByLabel(en.auth.nameDevAria).fill(bob.name);
   const signedInRead = page.waitForRequest((request) => request.url().includes('/public/users/bob/token-activity'));
@@ -170,7 +170,7 @@ test('signing in and out never shows the heatmap answered to the other viewer', 
   await signedInRead;
   await expect(note).toContainText(en.profile.tokens.scopeSelf);
 
-  await page.getByRole('button', { name: 'Profile menu', exact: true }).click();
+  await page.getByRole('button', { name: /, Profile menu$/ }).click();
   const signedOutRead = page.waitForRequest((request) => request.url().includes('/public/users/bob/token-activity'));
   await page.getByRole('button', { name: en.common.logout, exact: true }).click();
   await signedOutRead;
@@ -184,16 +184,16 @@ test('an organization\'s page still opens, asks nothing about people, and keeps 
   const fixture = await profileFixture(page, { viewer: 'other' });
   fixture.state.meGate = gate();
   await page.goto('/acme?tab=people');
-  await expect(page.locator('.profile-name')).toHaveText(organization.name);
+  await expect(page.locator('.acct-cols h1')).toHaveText(organization.name);
   await expect(page).toHaveURL(/\?tab=people$/);
   fixture.state.meGate.open();
-  await expect(page.locator('.tab', { hasText: en.organization.people })).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('.ds-page-tabs a', { hasText: en.organization.people })).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/\?tab=people$/);
   // No person's heatmap is asked for an organization's name: it would answer 404.
   expect(fixture.sent.filter((entry) => entry.startsWith('GET /api/v1/public/users/'))).toEqual([]);
   expect(fixture.sent).not.toContain('GET /api/v1/public/organizations/acme');
   // The name tells the member their role: the organizations they belong to are not listed.
-  await expect(page.locator('.profile-section', { hasText: en.organization.members })).toBeVisible();
+  await expect(page.locator('#organization-members', { hasText: en.organization.members })).toBeVisible();
   expect(fixture.sent).not.toContain('GET /api/v1/organizations');
   expect(fixture.consoleErrors).toEqual([]);
   expect(errors).toEqual([]);
@@ -213,9 +213,9 @@ for (const name of ['acme', 'nobody'] as const) {
       // A read, if the page sends one, leaves as soon as /me has answered.
       await page.waitForRequest((request) => request.url().includes('/token-activity'), { timeout: 1_000 }).catch(() => null);
       fixture.state.namespaceGate.open();
-      if (name === 'acme') await expect(page.locator('.profile-name')).toHaveText(organization.name);
-      else await expect(page.locator('.space-not-found')).toContainText(en.profile.namespaceNotFound);
-      await expect(page.locator('.topbar .who')).not.toBeEmpty();
+      if (name === 'acme') await expect(page.locator('.acct-cols h1')).toHaveText(organization.name);
+      else await expect(page.locator('.ds-empty')).toContainText(en.profile.namespaceNotFound);
+      await expect(page.locator('.app-bar-actions')).not.toBeEmpty();
 
       expect(fixture.sent.filter((entry) => entry.includes('token-activity'))).toEqual([]);
       // For a name nobody holds, only the name's own 404.
@@ -229,8 +229,8 @@ for (const name of ['acme', 'nobody'] as const) {
 test('a name nobody holds is not found, with one request', async ({ page }) => {
   const fixture = await profileFixture(page, { viewer: 'anonymous' });
   await page.goto('/nobody');
-  await expect(page.locator('.space-not-found')).toContainText(en.profile.namespaceNotFound);
-  await expect(page.locator('.topbar .who').getByRole('button', { name: en.common.signIn, exact: true })).toBeVisible();
+  await expect(page.locator('.ds-empty')).toContainText(en.profile.namespaceNotFound);
+  await expect(page.locator('.app-bar-actions').getByRole('button', { name: en.common.signIn, exact: true })).toBeVisible();
   expect(fixture.sent.filter((entry) => entry.includes('/public/') && !entry.includes('token-activity'))).toEqual(['GET /api/v1/public/namespaces/nobody']);
   // No heatmap of the person the name might have been.
   expect(fixture.sent.filter((entry) => entry.includes('token-activity'))).toEqual([]);
@@ -240,8 +240,8 @@ test('a name nobody holds is not found, with one request', async ({ page }) => {
 test('with a server from before the namespace read, the page asks the two older reads and still opens', async ({ page }) => {
   const fixture = await profileFixture(page, { viewer: 'anonymous', olderServer: true });
   await page.goto('/bob');
-  await expect(page.locator('.profile-name')).toHaveText('Bob');
-  await expect(page.locator('.repository-card-name')).toHaveText('bob/site');
+  await expect(page.locator('.acct-cols h1')).toHaveText('Bob');
+  await expect(page.locator('.ds-card .ds-mono')).toHaveText('bob/site');
   expect(fixture.sent).toEqual(expect.arrayContaining(['GET /api/v1/public/organizations/bob', 'GET /api/v1/public/users/bob']));
   expect(fixture.unexpected).toEqual([]);
 });
@@ -252,16 +252,16 @@ test('signing in on an organization\'s page shows the member\'s tabs', async ({ 
   const errors = capturePageErrors(page);
   const fixture = await profileFixture(page, { viewer: 'anonymous' });
   await page.goto('/acme');
-  await expect(page.locator('.profile-name')).toHaveText(organization.name);
-  await expect(page.locator('.tab', { hasText: en.organization.people })).toHaveCount(0);
+  await expect(page.locator('.acct-cols h1')).toHaveText(organization.name);
+  await expect(page.locator('.ds-page-tabs a', { hasText: en.organization.people })).toHaveCount(0);
 
-  await page.locator('.topbar .who').getByRole('button', { name: en.common.signIn, exact: true }).click();
+  await page.locator('.app-bar-actions').getByRole('button', { name: en.common.signIn, exact: true }).click();
   await page.getByLabel(en.auth.emailAria).fill(bob.email);
   await page.getByLabel(en.auth.nameDevAria).fill(bob.name);
   await page.locator('form button[type="submit"]').click();
-  await page.locator('.tab', { hasText: en.organization.people }).click();
+  await page.locator('.ds-page-tabs a', { hasText: en.organization.people }).click();
   await expect(page).toHaveURL(/\?tab=people$/);
-  await expect(page.locator('.profile-section', { hasText: en.organization.members })).toBeVisible();
+  await expect(page.locator('#organization-members', { hasText: en.organization.members })).toBeVisible();
   expect(errors).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
 });
@@ -271,11 +271,11 @@ test('an organization\'s owner gets the administration tabs from the name\'s ans
   const errors = capturePageErrors(page);
   const fixture = await profileFixture(page, { viewer: 'owner', organizationRole: 'owner' });
   await page.goto('/acme?tab=audit');
-  for (const name of [en.organization.audit, en.storage.title, en.organization.settings]) await expect(page.locator('.tab', { hasText: name })).toBeVisible();
-  await expect(page.locator('.tab', { hasText: en.organization.audit })).toHaveAttribute('aria-current', 'page');
-  await page.locator('.tab', { hasText: en.organization.settings }).click();
+  for (const name of [en.organization.audit, en.storage.title, en.organization.settings]) await expect(page.locator('.ds-page-tabs a', { hasText: name })).toBeVisible();
+  await expect(page.locator('.ds-page-tabs a', { hasText: en.organization.audit })).toHaveAttribute('aria-current', 'page');
+  await page.locator('.ds-page-tabs a', { hasText: en.organization.settings }).click();
   await expect(page).toHaveURL(/\?tab=settings$/);
-  await expect(page.locator('.organization-panel').first()).toBeVisible();
+  await expect(page.locator('main .ds-sec').first()).toBeVisible();
   // Told by the name: the viewer's organizations are not listed.
   expect(fixture.sent).not.toContain('GET /api/v1/organizations');
   expect(errors).toEqual([]);

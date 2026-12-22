@@ -5,13 +5,17 @@ import { api } from '../api';
 import { connectionsPollInterval, githubInstalled, githubResultKey, watchConnectionsPage, installationSettingsURL, repositoriesToAdd, suggestedPairings, type GitHubOwner, type GitHubEdit } from '../github';
 import { navigate } from '../route';
 import { useT } from '../i18n';
-import { Logo } from './Logo';
-import { HeaderActions } from './HeaderActions';
-import { useMe } from '../hooks';
+import { AppBar } from './AppBar';
 import { AppLink } from './AppLink';
+import { AccountShell } from './AccountShell';
+import { EntryCard } from './EntryCard';
+import { Check, Field, Note, Section, Select } from './Form';
+import { useAsk } from './Sheet';
+import { useMe } from '../hooks';
 import { copiedSetup, errorCategory, track, type ErrorCategory } from '../telemetry/events';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 import { CopyCommand } from './CopyCommand';
+import { OutMark } from './OutMark';
 import { useGitHubConnection } from '../hooks';
 import type { Repo, Repository } from '../types';
 import { sanitizeRemoteUrl } from '../urls';
@@ -20,6 +24,8 @@ function statusKey(status: string) {
  const keys = { connected: 'github.connected', pending: 'github.pending', retrying: 'github.retrying', access_removed: 'github.accessRemoved', disconnected: 'github.disconnected', team_access_required: 'github.teamAccessRequired', not_connected: 'github.notConnected' } as const;
  return keys[status as keyof typeof keys] ?? 'github.pending';
 }
+/** How a connection's state is colored: the word is always beside it. */
+const STATUS_LEVEL: Record<string, string> = { connected: ' ds-b-ok', pending: ' ds-b-info', retrying: ' ds-b-warn', team_access_required: ' ds-b-warn', access_removed: ' ds-b-bad' };
 /** The address of the connections page, for one creator or with the repository whose steps it shows. */
 export function githubConnectionsPath(options: { namespace?: string; repository?: string } = {}) {
  const params = new URLSearchParams();
@@ -35,20 +41,20 @@ export function githubConnectionsPath(options: { namespace?: string; repository?
 export function GitHubPairingSteps({ repository }: { repository?: string | null }) {
  const t = useT();
  const address = repository ? `${location.origin}/${repository}` : '<address>';
- return <div className="github-steps"><h3>{t('github.stepsTitle')}</h3>
-  {repository && <p className="hint">{t('github.stepsJustCreated', { name: repository })}</p>}
-  <ol>
-   <li>{t('github.stepClone')}</li>
-   <li>{t('github.stepSetup')} <CopyCommand text={`cxt setup ${address}`} onCopy={copiedSetup('github_setup')} /></li>
-   <li>{t('github.stepPair')}</li>
-   <li>{t('github.stepAgain')} <CopyCommand text="cxt setup" onCopy={copiedSetup('github_setup_again')} /></li>
-   <li>{t('github.stepPublic')}</li>
+ return <div className="ds-stack ds-stack-s ds-wide"><h3>{t('github.stepsTitle')}</h3>
+  {repository && <p className="ds-small">{t('github.stepsJustCreated', { name: repository })}</p>}
+  <ol className="ds-steps">
+   <li><p>{t('github.stepClone')}</p></li>
+   <li><div className="ds-stack ds-stack-s"><p>{t('github.stepSetup')}</p><CopyCommand text={`cxt setup ${address}`} onCopy={copiedSetup('github_setup')} /></div></li>
+   <li><p>{t('github.stepPair')}</p></li>
+   <li><div className="ds-stack ds-stack-s"><p>{t('github.stepAgain')}</p><CopyCommand text="cxt setup" onCopy={copiedSetup('github_setup_again')} /></div></li>
+   <li><p>{t('github.stepPublic')}</p></li>
   </ol>
  </div>;
 }
 export function GitHubConnectionsLink({ namespace }: { namespace?: string }) {
  const t = useT();
- return <button type="button" className="ghost" onClick={() => navigate(githubConnectionsPath({ namespace }))}>{t('github.title')}</button>;
+ return <button type="button" className="ds-btn ds-btn-s" onClick={() => navigate(githubConnectionsPath({ namespace }))}>{t('github.title')}</button>;
 }
 /** The category of a failed GitHub callback, by the reason the server gave (github.ts names them). */
 export function githubFailureCategory(result: string, reason: string | null): ErrorCategory {
@@ -97,20 +103,25 @@ export function GitHubConnectionsPage() {
  // Right after the GitHub account is verified there may be no installation yet, and nothing to choose: whether the
  // next step is to install the App is told once the connections are read.
  const shownResult = result === 'connected' && !query.error ? (query.data ? githubResultKey(result, null, githubInstalled(query.data)) : null) : resultKey;
- return <div className="page github-connections"><header className="topbar"><AppLink className="linkish-logo" aria-label={t('common.home')} href={me ? `/${encodeURIComponent(me.username)}` : '/'}><span className="brand sm"><Logo /></span></AppLink><div className="who">{me && <HeaderActions user={me} />}</div></header>
-  <main className="github-connections-body"><h1>{t('github.title')}</h1><p className="hint">{t('github.intro')}</p>
-   {shownResult && <p role="status" className={result === 'failed' ? 'err' : 'hint'}>{t(shownResult)}</p>}
-   {query.isPending && <LoadingNote />}
-   <ErrorText error={query.error} />
-   {query.data && !query.data.enabled && <p role="status">{t('github.notConfigured')}</p>}
-   {query.data?.enabled && <section className="github-identity"><h2>{t('github.identity')}</h2><p className="hint">{t('github.identityHint')}</p>
-    {query.data.identity ? <strong>@{query.data.identity.login}</strong> : <button type="button" disabled={identity.isPending} onClick={() => identity.mutate()}>{t('github.verifyIdentity')}</button>}
-    <ErrorText error={identity.error} />
-   </section>}
+ const page = <main><header className="acct-head"><h1>{t('github.title')}</h1><p className="ds-soft ds-read">{t('github.intro')}</p></header>
+   <div className="ds-stack ds-wide">
+    {shownResult && (result === 'failed' || result === 'cancelled'
+     ? <Note level="bad" word={t('common.errorWord')} role="status"><p>{t(shownResult)}</p></Note>
+     : <Note level={result === 'approval-required' ? 'warn' : 'info'} word={t('common.noteWord')} role="status"><p>{t(shownResult)}</p></Note>)}
+    {query.isPending && <LoadingNote />}
+    <ErrorText error={query.error} />
+    {query.data && !query.data.enabled && <Note word={t('common.noteWord')} role="status"><p>{t('github.notConfigured')}</p></Note>}
+   </div>
+   {query.data?.enabled && <Section title={t('github.identity')} lead={t('github.identityHint')}>
+    <div className="ds-stack">
+     {query.data.identity ? <p className="ds-name">@{query.data.identity.login}</p> : <button type="button" className="ds-btn" disabled={identity.isPending} onClick={() => identity.mutate()}>{t('github.verifyIdentity')}</button>}
+     <ErrorText error={identity.error} />
+    </div>
+   </Section>}
    {query.data?.owners.filter(o => !selected || o.namespace.id === selected).map(owner => <OwnerConnection key={owner.namespace.id} owner={owner} personal={personal} repository={repository} me={me?.username} paired={paired} onOpenGitHub={onOpenGitHub} />)}
-   {selected && <button className="ghost" onClick={() => navigate('/connect/github')}>{t('github.allOwners')}</button>}
-  </main>
- </div>;
+   {selected && <p><button type="button" className="ds-btn" onClick={() => navigate('/connect/github')}>{t('github.allOwners')}</button></p>}
+  </main>;
+ return me ? <AccountShell user={me} page="github">{page}</AccountShell> : <div className="app ds acct"><AppBar home="/" /><div className="ds-wrap">{page}</div></div>;
 }
 /**
  * The page GitHub sends a tab to after the App's installation settings were saved there ("Redirect on update"). That
@@ -120,13 +131,11 @@ export function GitHubConnectionsPage() {
  */
 export function GitHubSettingsSaved() {
  const t = useT();
- return <div className="page github-connections"><header className="topbar"><span className="brand sm"><Logo /></span></header>
-  <main className="github-connections-body github-saved"><h1>{t('github.savedTitle')}</h1>
-   <p role="status">{t('github.savedClose')}</p>
-   <p className="hint">{t('github.savedElsewhere')}</p>
-   <button type="button" className="ghost" onClick={() => navigate('/connect/github')}>{t('github.openConnections')}</button>
-  </main>
- </div>;
+ return <EntryCard title={t('github.savedTitle')}>
+  <p role="status">{t('github.savedClose')}</p>
+  <p className="ds-small ds-soft">{t('github.savedElsewhere')}</p>
+  <button type="button" className="ds-btn" onClick={() => navigate('/connect/github')}>{t('github.openConnections')}</button>
+ </EntryCard>;
 }
 // A repository is offered by where it is: it can lie in another owner space
 // than the installation it is connected through.
@@ -163,58 +172,70 @@ function OwnerConnection({ owner, personal, repository, me, paired, onOpenGitHub
  // something to fix, so its row points to the person's connection instead of asking to install the App again.
  const organizationWithout = owner.namespace.kind === 'organization' && !c?.enabled;
  const personalConnected = Boolean(personal?.connection?.enabled);
- return <section className="github-owner" aria-label={owner.namespace.slug}>
-  <div className="github-owner-heading"><h2>/{owner.namespace.slug}</h2><span className="ref-badge">{organizationWithout ? t('github.orgNotInstalled') : t(statusKey(c?.status ?? 'not_connected'))}</span></div>
-  {organizationWithout && <p className="hint">{t('github.orgPersonalHint', { org: owner.namespace.slug })}</p>}
-  {c && <p className="hint">GitHub: {c.installation.login}{c.checked_at && !c.checked_at.startsWith('0001') && <> · {t('github.checked')} {dateTime(c.checked_at)}</>}</p>}
-  <div className="github-actions">
-   {organizationWithout && personal && personalConnected && <button type="button" onClick={() => navigate(githubConnectionsPath({ namespace: personal.namespace.id, repository: repository ?? undefined }))}>{t('github.orgPersonalLink', { me: me ?? personal.namespace.slug })}</button>}
-   {(!c?.enabled || c.status === 'access_removed') && <button type="button" className={organizationWithout && personalConnected ? 'ghost' : undefined} disabled={busy} onClick={() => connect.mutate()}>{organizationWithout ? t('github.connectOrganization') : t('github.connect')}</button>}
-   {c?.enabled && <><button type="button" className="ghost" disabled={busy} onClick={() => edit.mutate({ action: 'refresh' })}>{t('github.refresh')}</button><button type="button" className="ghost" disabled={busy} onClick={() => { if (confirm(t('github.disconnectConfirm'))) edit.mutate({ action: 'disconnect' }); }}>{t('github.disconnect')}</button></>}
+ const [ask, sheet] = useAsk();
+ const pairedText = (github: string, own: string) => <span className="ds-mono ds-any">{github} <span aria-hidden="true">→</span><span className="ds-vh">{t('github.pairedWith')}</span> {own}</span>;
+ const status = c?.status ?? 'not_connected';
+ const missing = !c?.enabled || c.status === 'access_removed';
+ return <section className="ds-sec ds-sec-2" aria-label={owner.namespace.slug}>
+  <header><h2 className="ds-any">/{owner.namespace.slug}</h2>
+   <p><span className={`ds-b${organizationWithout ? '' : STATUS_LEVEL[status] ?? ''}`}>{organizationWithout ? t('github.orgNotInstalled') : t(statusKey(status))}</span></p>
+   {c && <p className="ds-meta ds-any">GitHub: {c.installation.login}{c.checked_at && !c.checked_at.startsWith('0001') && <> · {t('github.checked')} {dateTime(c.checked_at)}</>}</p>}
+  </header>
+  <div className="ds-stack ds-stack-l ds-wide">
+  <div className="ds-stack">
+  {organizationWithout && <p className="ds-read">{t('github.orgPersonalHint', { org: owner.namespace.slug })}</p>}
+  <div className="ds-row">
+   {organizationWithout && personal && personalConnected && <button type="button" className="ds-btn ds-btn-1" onClick={() => navigate(githubConnectionsPath({ namespace: personal.namespace.id, repository: repository ?? undefined }))}>{t('github.orgPersonalLink', { me: me ?? personal.namespace.slug })}</button>}
+   {missing && <button type="button" className={`ds-btn${organizationWithout && personalConnected ? '' : ' ds-btn-1'}`} disabled={busy} onClick={() => connect.mutate()}>{organizationWithout ? t('github.connectOrganization') : t('github.connect')}</button>}
+   {c?.enabled && <><button type="button" className="ds-btn" disabled={busy} onClick={() => edit.mutate({ action: 'refresh' })}>{t('github.refresh')}</button><button type="button" className="ds-btn" disabled={busy} onClick={() => ask({ text: t('github.disconnectConfirm'), action: t('github.disconnect'), run: () => edit.mutate({ action: 'disconnect' }) })}>{t('github.disconnect')}</button></>}
   </div>
-  {(!c?.enabled || c.status === 'access_removed') && <p className="hint github-install-choice">{t('github.installChoiceHint')}</p>}
+  {missing && <p className="ds-meta ds-read">{t('github.installChoiceHint')}</p>}
+  </div>
   <ErrorText error={connect.error || edit.error} />
+  {c?.enabled && c.status === 'pending' && <p className="ds-soft ds-read" role="status">{t('github.pendingLists')}</p>}
   {c?.enabled && <>
-   <h3>{t('github.repositories')}</h3><p className="hint">{t('github.repositoriesHint')}</p>
-   <ul className="github-binding-list">{c.bindings.map(b => <li key={b.context_repo_id}><span>{c.repositories.find(r => r.id === b.external_id)?.full_name ?? `GitHub #${b.external_id}`} → {repositoryPath(owner.repositories.find(r => r.id === b.repository_id)) ?? b.repository_id}</span><button type="button" className="ghost mini" disabled={busy} onClick={() => { if (confirm(t('github.unbindConfirm'))) edit.mutate({ action: 'unbind', binding: b }, { onSuccess: () => track('github_repository_paired', { result: 'success', action: 'unpaired' }), onError: (error) => track('github_repository_paired', { result: 'failure', action: 'unpaired', error_category: errorCategory(error) }) }); }}>{t('github.unlink')}</button></li>)}</ul>
-   {available && <div className="github-controls">
+   <div className="ds-stack ds-wide">
+   <h3>{t('github.repositories')}</h3><p className="ds-meta ds-read">{t('github.repositoriesHint')}</p>
+   {c.bindings.length > 0 && <ul className="ds-rows">{c.bindings.map(b => { const github = c.repositories.find(r => r.id === b.external_id)?.full_name ?? `GitHub #${b.external_id}`; return <li key={b.context_repo_id}><p>{pairedText(github, repositoryPath(owner.repositories.find(r => r.id === b.repository_id)) ?? b.repository_id)}</p><div className="ds-acts"><button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => ask({ text: t('github.unbindConfirm'), action: t('github.unlink'), run: () => edit.mutate({ action: 'unbind', binding: b }, { onSuccess: () => track('github_repository_paired', { result: 'success', action: 'unpaired' }), onError: (error) => track('github_repository_paired', { result: 'failure', action: 'unpaired', error_category: errorCategory(error) }) }) })}>{t('github.unlink')}<span className="ds-vh"> {github}</span></button></div></li>; })}</ul>}
+   {available && <div className="ds-form">
     <GitHubRepositoryPicker label={t('github.remoteRepository')} value={external} placeholder={t('github.choose')} empty={t('github.pickerEmpty')}
      options={remaining.map(r => ({ value: String(r.id), label: r.full_name }))} onChange={chooseRemote}
      add={installationSettings ? { label: t('github.addRepository'), href: installationSettings, onOpen: onOpenGitHub } : null} />
-    <label>{t('github.localRepository')}<select value={local} onChange={e => setLocal(e.target.value)}><option value="">{t('github.choose')}</option>{owner.context_repos.filter(r => !c.bindings.some(b => b.context_repo_id === r.id)).map(r => <option key={r.id} value={r.id}>{repositoryPath(owner.repositories.find(local => local.id === r.repository_id))} · {r.git_remote_url}</option>)}</select></label>
-    <button type="button" disabled={busy || !external || !repo?.repository_id} onClick={() => repo?.repository_id && pair({ repository_id: repo.repository_id, context_repo_id: repo.id, external_id: Number(external) })}>{t('github.bind')}</button>
+    <Field label={t('github.localRepository')}>{control => <Select {...control} value={local} onChange={e => setLocal(e.target.value)}><option value="">{t('github.choose')}</option>{owner.context_repos.filter(r => !c.bindings.some(b => b.context_repo_id === r.id)).map(r => <option key={r.id} value={r.id}>{repositoryPath(owner.repositories.find(local => local.id === r.repository_id))} · {r.git_remote_url}</option>)}</Select>}</Field>
+    <button type="button" className="ds-btn ds-btn-1" disabled={busy || !external || !repo?.repository_id} onClick={() => repo?.repository_id && pair({ repository_id: repo.repository_id, context_repo_id: repo.id, external_id: Number(external) })}>{t('github.bind')}</button>
    </div>}
-   {available && suggestions.length > 0 && <div className="github-suggestions"><h4>{t('github.suggestedTitle')}</h4><p className="hint">{t('github.suggestedHint')}</p>
-    <ul className="github-binding-list">{suggestions.map(({ remote, repo: local }) => <li key={remote.id}><span>{remote.full_name} → {repositoryPath(owner.repositories.find(r => r.id === local.repository_id)) ?? sanitizeRemoteUrl(local.git_remote_url)}</span><button type="button" className="mini" aria-label={t('github.pairOne', { github: remote.full_name })} disabled={busy || !local.repository_id} onClick={() => pair({ repository_id: local.repository_id, context_repo_id: local.id, external_id: remote.id })}>{t('github.pair')}</button></li>)}</ul>
+   {available && installationSettings && remaining.length > 0 && <p className="ds-small"><a href={installationSettings} target="_blank" rel="noreferrer" onClick={onOpenGitHub}>{t('github.missingRepository')} <OutMark /></a></p>}
+   {available && remaining.length === 0 && <p className="ds-small ds-read">{t('github.noRemoteRepositories')} {installationSettings && <a href={installationSettings} target="_blank" rel="noreferrer" onClick={onOpenGitHub}>{t('github.installationSettings')} <OutMark /></a>}</p>}
+   </div>
+   {available && suggestions.length > 0 && <div className="ds-stack ds-stack-s ds-wide"><h3>{t('github.suggestedTitle')}</h3><p className="ds-meta ds-read">{t('github.suggestedHint')}</p>
+    <ul className="ds-rows">{suggestions.map(({ remote, repo: local }) => <li key={remote.id}><p>{pairedText(remote.full_name, repositoryPath(owner.repositories.find(r => r.id === local.repository_id)) ?? sanitizeRemoteUrl(local.git_remote_url))}</p><div className="ds-acts"><button type="button" className="ds-btn ds-btn-s" aria-label={t('github.pairOne', { github: remote.full_name })} disabled={busy || !local.repository_id} onClick={() => pair({ repository_id: local.repository_id, context_repo_id: local.id, external_id: remote.id })}>{t('github.pair')}</button></div></li>)}</ul>
    </div>}
-   {available && toAdd.length > 0 && installationSettings && <div className="github-to-add"><h4>{t('github.toAddTitle')}</h4><p className="hint">{t('github.toAddHint', { account: c.installation.login })}</p>
-    <ul className="github-binding-list">{toAdd.map(r => <li key={r.id}><span>{repositoryPath(owner.repositories.find(local => local.id === r.repository_id)) ?? r.id} · {sanitizeRemoteUrl(r.git_remote_url) || r.git_remote_url}</span></li>)}</ul>
-    <a className="button-link" href={installationSettings} target="_blank" rel="noreferrer" onClick={onOpenGitHub}>{t('github.addOnGitHub')}</a>
+   {available && toAdd.length > 0 && installationSettings && <div className="ds-box ds-box-dash"><h3>{t('github.toAddTitle')}</h3><p className="ds-small ds-read">{t('github.toAddHint', { account: c.installation.login })}</p>
+    <ul className="ds-stack ds-stack-s">{toAdd.map(r => <li key={r.id} className="ds-mono ds-any">{repositoryPath(owner.repositories.find(local => local.id === r.repository_id)) ?? r.id} · {sanitizeRemoteUrl(r.git_remote_url) || r.git_remote_url}</li>)}</ul>
+    <a className="ds-btn" href={installationSettings} target="_blank" rel="noreferrer" onClick={onOpenGitHub}>{t('github.addOnGitHub')} <OutMark /></a>
    </div>}
-   {available && installationSettings && <p className="github-missing"><a href={installationSettings} target="_blank" rel="noreferrer" onClick={onOpenGitHub}>{t('github.missingRepository')}</a></p>}
-   {c.enabled && c.status === 'pending' && <p className="hint" role="status">{t('github.pendingLists')}</p>}
-   {available && remaining.length === 0 && <p className="hint github-no-remote">{t('github.noRemoteRepositories')} {installationSettings && <a href={installationSettings} target="_blank" rel="noreferrer" onClick={onOpenGitHub}>{t('github.installationSettings')}</a>}</p>}
-   {available && !owner.context_repos.some(r => !c.bindings.some(b => b.context_repo_id === r.id)) && <><p className="hint">{t('github.noLocalRepositories')}</p><GitHubPairingSteps repository={repository} /></>}
-   {owner.namespace.kind === 'organization' && <>
-    <h3>{t('github.teams')}</h3><p className="hint">{t('github.teamsHint')}</p>
-    {c.unresolved_members > 0 && <p className="hint">{t('github.unresolved', { count: c.unresolved_members })}</p>}
-    <ul className="github-binding-list">{c.mappings.map(m => <li key={m.team_id}><span>{c.teams.find(team => team.id === m.external_id)?.name ?? `GitHub #${m.external_id}`} → {owner.teams.find(team => team.id === m.team_id)?.name} · {t(m.sync_members ? 'github.syncOn' : 'github.syncOff')}</span><button type="button" className="ghost mini" disabled={busy} onClick={() => edit.mutate({ action: 'unmap-team', mapping: m })}>{t('github.unlink')}</button></li>)}</ul>
-    {available && <div className="github-controls">
-     <label>{t('github.remoteTeam')}<select value={remoteTeam} onChange={e => setRemoteTeam(e.target.value)}><option value="">{t('github.choose')}</option>{c.teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}</select></label>
-     <label>{t('github.localTeam')}<select value={team} onChange={e => setTeam(e.target.value)}><option value="">{t('github.choose')}</option>{owner.teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}</select></label>
-     <label className="github-sync-choice"><input type="checkbox" checked={sync} onChange={e => setSync(e.target.checked)} />{t('github.syncMembers')}</label>
-     <button type="button" disabled={busy || !team || !remoteTeam} onClick={() => edit.mutate({ action: 'map-team', mapping: { team_id: team, external_id: Number(remoteTeam), sync_members: sync } })}>{t('github.bind')}</button>
+   {available && !owner.context_repos.some(r => !c.bindings.some(b => b.context_repo_id === r.id)) && <div className="ds-stack ds-wide"><p className="ds-small ds-read">{t('github.noLocalRepositories')}</p><GitHubPairingSteps repository={repository} /></div>}
+   {owner.namespace.kind === 'organization' && <div className="ds-stack ds-wide">
+    <h3>{t('github.teams')}</h3><p className="ds-meta ds-read">{t('github.teamsHint')}</p>
+    {c.unresolved_members > 0 && <p className="ds-small ds-read">{t('github.unresolved', { count: c.unresolved_members })}</p>}
+    {c.mappings.length > 0 && <ul className="ds-rows">{c.mappings.map(m => { const remote = c.teams.find(team => team.id === m.external_id)?.name ?? `GitHub #${m.external_id}`; return <li key={m.team_id}><div><p>{pairedText(remote, owner.teams.find(team => team.id === m.team_id)?.name ?? '')}</p><p className="ds-meta">{t(m.sync_members ? 'github.syncOn' : 'github.syncOff')}</p></div><div className="ds-acts"><button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => edit.mutate({ action: 'unmap-team', mapping: m })}>{t('github.unlink')}<span className="ds-vh"> {remote}</span></button></div></li>; })}</ul>}
+    {available && <div className="ds-form">
+     <Field label={t('github.remoteTeam')}>{control => <Select {...control} value={remoteTeam} onChange={e => setRemoteTeam(e.target.value)}><option value="">{t('github.choose')}</option>{c.teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}</Select>}</Field>
+     <Field label={t('github.localTeam')}>{control => <Select {...control} value={team} onChange={e => setTeam(e.target.value)}><option value="">{t('github.choose')}</option>{owner.teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}</Select>}</Field>
+     <Check label={t('github.syncMembers')} checked={sync} onChange={e => setSync(e.target.checked)} />
+     <button type="button" className="ds-btn" disabled={busy || !team || !remoteTeam} onClick={() => edit.mutate({ action: 'map-team', mapping: { team_id: team, external_id: Number(remoteTeam), sync_members: sync } })}>{t('github.bind')}</button>
     </div>}
-   </>}
+   </div>}
   </>}
+  </div>{sheet}
  </section>;
 }
 export function EnterpriseGitHubConnections({ id }: { id: string }) {
  const t = useT();
  const q = useQuery({ queryKey: ['enterprise-github', id], queryFn: () => api.githubEnterprise(id), retry: false });
- return <details className="github-enterprise"><summary>{t('github.title')}</summary><p className="hint">{t('github.enterpriseHint')}</p>
+ return <details className="ds-stack-details"><summary>{t('github.title')}</summary><p className="ds-meta ds-read">{t('github.enterpriseHint')}</p>
   <ErrorText error={q.error} />
-  {q.data?.map(o => <div className="github-owner-heading" key={o.organization_id}><span>/{o.slug} · {t(statusKey(o.status))}</span>{o.can_manage && <GitHubConnectionsLink namespace={o.namespace_id} />}</div>)}
+  {Boolean(q.data?.length) && <ul className="ds-rows">{q.data!.map(o => <li key={o.organization_id}><p className="ds-row"><span className="ds-mono ds-any">/{o.slug}</span><span className={`ds-b${STATUS_LEVEL[o.status] ?? ''}`}>{t(statusKey(o.status))}</span></p>{o.can_manage && <div className="ds-acts"><GitHubConnectionsLink namespace={o.namespace_id} /></div>}</li>)}</ul>}
  </details>;
 }
 
@@ -225,30 +246,29 @@ export function EnterpriseGitHubConnections({ id }: { id: string }) {
 export function RepositoryGitHub({ repository, repos }: { repository: Repository; repos: Repo[] }) {
  const t = useT();
  const address = repository.owner_username && repository.slug ? `${repository.owner_username}/${repository.slug}` : null;
- return <div className="settings-upload repository-github">
-  <span className="label">{t('github.settingsTitle')}</span>
-  <p className="hint">{t('github.settingsHint')}</p>
+ return <div className="ds-stack ds-wide">
+  <p className="ds-soft ds-read">{t('github.settingsHint')}</p>
   {repos.length === 0
-   ? <><p className="hint">{t('github.settingsNoClone')}</p><GitHubPairingSteps repository={address} /><GitHubPageLink repository={address} /></>
+   ? <><p>{t('github.settingsNoClone')}</p><GitHubPairingSteps repository={address} /><GitHubPageLink repository={address} /></>
    : repos.map(r => <RepositoryGitHubRow key={r.id} repo={r} label={repos.length > 1 ? sanitizeRemoteUrl(r.git_remote_url) || sanitizeRemoteUrl(r.remote_url) || r.id : null} address={address} />)}
  </div>;
 }
 function GitHubPageLink({ repository }: { repository: string | null }) {
  const t = useT();
- return <p><button type="button" className="ghost mini" onClick={() => navigate(githubConnectionsPath({ repository: repository ?? undefined }))}>{t('github.openConnections')}</button></p>;
+ return <p><AppLink className="ds-btn" href={githubConnectionsPath({ repository: repository ?? undefined })}>{t('github.openConnections')}</AppLink></p>;
 }
 function RepositoryGitHubRow({ repo, label, address }: { repo: Repo; label: string | null; address: string | null }) {
  const t = useT();
  const q = useGitHubConnection(repo.id);
- return <div className="repository-github-row">
-  {label && <code>{label}</code>}
+ return <div className="ds-stack ds-wide">
+  {label && <p className="ds-mono ds-any">{label}</p>}
   {q.isPending && <LoadingNote />}
   <ErrorText error={q.error} />
-  {q.data?.state === 'not_configured' && <p className="hint">{t('github.settingsNotConfigured')}</p>}
-  {q.data?.state === 'connected' && <p className="ok-msg">
+  {q.data?.state === 'not_configured' && <p>{t('github.settingsNotConfigured')}</p>}
+  {q.data?.state === 'connected' && <p>
    {q.data.github_repository ? t('github.settingsPaired', { github: q.data.github_repository }) : t('github.settingsPairedUnnamed')}
    {q.data.connected_through && <> · {t('github.settingsPairedThrough', { who: q.data.connected_through })}</>}
   </p>}
-  {q.data?.state === 'not_connected' && <><p className="hint">{t('github.settingsNotPaired')}</p><GitHubPairingSteps repository={address} /><GitHubPageLink repository={address} /></>}
+  {q.data?.state === 'not_connected' && <><p>{t('github.settingsNotPaired')}</p><GitHubPairingSteps repository={address} /><GitHubPageLink repository={address} /></>}
  </div>;
 }

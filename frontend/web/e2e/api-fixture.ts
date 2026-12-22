@@ -167,3 +167,20 @@ export async function joinOrganization(inviter: APIRequestContext, invitee: APIR
   const accepted = await invitee.post(`/api/v1/invitations/${encodeURIComponent(id)}/accept`, { headers, data: {} });
   expect(accepted.ok(), await accepted.text()).toBeTruthy();
 }
+
+/** Opens the repository's details from the side menu, which is a drawer below 1200 pixels. */
+export async function openDetails(page: Page) {
+  const menu = page.getByRole('navigation', { name: 'Sessions, branches and pull requests' });
+  const button = page.getByRole('button', { name: 'Menu', exact: true });
+  if (await button.getAttribute('aria-expanded') !== 'true') await button.click();
+  await menu.getByRole('link', { name: 'Repository details', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Repository details' })).toBeVisible();
+}
+
+/** Changes the browser's preferred language while the page is open, as its settings do. */
+export async function changeLanguage(page: Page, language: string): Promise<void> {
+  await page.evaluate((value) => {
+    Object.defineProperty(navigator, 'languages', { configurable: true, get: () => [value] });
+    window.dispatchEvent(new Event('languagechange'));
+  }, language);
+}

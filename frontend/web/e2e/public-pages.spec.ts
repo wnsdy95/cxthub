@@ -1,0 +1,112 @@
+import { expect, test } from '@playwright/test';
+import { installApiFixture } from './api-fixture';
+import { expectNoAxeViolations } from './axe';
+import { en } from '../src/i18n/locales/en';
+import { ko } from '../src/i18n/locales/ko';
+
+const signedOut = ({ pathname }: { pathname: string }) =>
+  pathname === '/api/v1/me' ? { status: 401, body: { error: { message: 'anonymous fixture' } } }
+    : pathname === '/api/v1/billing/plans' ? { status: 503, body: { error: { code: 'billing_unavailable', message: 'off' } } } : undefined;
+
+for (const locale of ['en', 'ko'] as const) {
+  test.describe(`the browser is in ${locale}`, () => {
+    test.use({ locale });
+    test(`the public pages fit every width in ${locale}, and the legal pages pass axe in both colour schemes`, async ({ page }) => {
+      const words = locale === 'en' ? en : ko;
+      const unexpected = await installApiFixture(page, signedOut);
+      for (const [width, height] of [[1440, 900], [768, 1024], [375, 812]] as const) {
+        await page.setViewportSize({ width, height });
+        for (const [path, title] of [['/', words.landing.heroTitle1], ['/pricing', words.pricing.title], ['/legal/terms', words.legal.terms.title], ['/legal/refund', words.legal.refund.title]] as const) {
+          await page.goto(path);
+          await expect(page.locator('h1')).toContainText(title);
+          expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} at ${width}`).toBeLessThanOrEqual(width);
+          if (!path.startsWith('/legal')) continue;
+          for (const colorScheme of ['light', 'dark'] as const) {
+            await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+            await expectNoAxeViolations(page, `${path}, ${colorScheme}, ${width}`);
+          }
+        }
+      }
+      expect(unexpected).toEqual([]);
+    });
+  });
+}
+
+test('the contents of a legal page lead to its sections, from the keyboard and from an address', async ({ page }) => {
+  await installApiFixture(page, signedOut);
+  await page.goto('/legal/terms');
+  const third = page.locator('.doc-toc a[href="#s3"]');
+  await third.focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/#s3$/);
+  await expect(page.locator('#s3')).toBeInViewport();
+  await page.goto('/legal/refund#operator');
+  await expect(page.locator('#operator')).toBeInViewport();
+});
+
+// The Korean version of a legal document governs, so whoever reads the site in English must be able to open it, and back.
+for (const [language, first] of [['en-US', 'en'], ['ko-KR', 'ko']] as const) {
+  test.describe(`a browser set to ${language}`, () => {
+    test.use({ locale: language });
+    for (const doc of ['terms', 'refund'] as const) {
+      test(`the ${doc} open in the other language and back, and only that page changes`, async ({ page }) => {
+        const words = { en, ko };
+        const second = first === 'en' ? 'ko' : 'en';
+        const unexpected = await installApiFixture(page, signedOut);
+        const main = page.getByRole('main');
+        const shows = async (shown: 'en' | 'ko') => {
+          await expect(main.getByRole('heading', { level: 1 })).toHaveText(words[shown].legal[doc].title);
+          await expect(page.locator('html')).toHaveAttribute('lang', shown);
+          // The bar names the document in the document's language. The rest of it and the footer stay in the browser's, and say so where the document is in another one.
+          await expect(page.getByRole('banner').getByRole('button', { name: words[first].common.signIn })).toBeVisible();
+          await expect(page.locator('.app-crumb-name')).toHaveText(words[shown].legal[doc].title);
+          await expect(page.locator('.app-crumb-name')).toHaveAttribute('lang', shown);
+          await expect(page.getByRole('contentinfo')).toContainText(words[first].landing.footerTagline);
+          await expect(page.locator('.doc-page')).toHaveAttribute('lang', first);
+          await expect(page.locator('.doc-body')).toHaveAttribute('lang', shown);
+          await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `https://cxthub.io/legal/${doc}`);
+        };
+        const link = (from: 'en' | 'ko') => main.getByRole('note').getByRole('link', { name: from === 'en' ? 'Read the Korean original' : 'Read the English translation' });
+        await page.goto(`/legal/${doc}`);
+        await shows(first);
+        await expect(link(first)).toHaveAttribute('hreflang', second);
+        await link(first).click();
+        await expect(page).toHaveURL(new RegExp(`/legal/${doc}\\?lang=${second}$`));
+        await shows(second);
+        await expectNoAxeViolations(page, `${doc} in ${second}`);
+        await page.reload();
+        await shows(second);
+        await link(second).click();
+        await expect(page).toHaveURL(new RegExp(`/legal/${doc}\\?lang=${first}$`));
+        await shows(first);
+        await page.goBack();
+        await shows(second);
+        expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => /lang|locale/i.test(key)))).toEqual([]);
+        // Any other page is in the browser's language again, without a reload in between.
+        await page.getByRole('contentinfo').getByRole('link', { name: words[first].landing.navPricing }).click();
+        await expect(page.locator('h1')).toContainText(words[first].pricing.title);
+        await expect(page.locator('html')).toHaveAttribute('lang', first);
+        await page.goto(`/legal/${doc}?lang=ja`);
+        await shows(first);
+        expect(unexpected).toEqual([]);
+      });
+    }
+  });
+}
+
+for (const locale of ['en', 'ko'] as const) {
+  test.describe(`the landing page in ${locale}`, () => {
+    test.use({ locale });
+    test('its headline stays inside the window between a tablet and a desktop', async ({ page }) => {
+      await installApiFixture(page, signedOut);
+      await page.goto('/');
+      await expect(page.locator('h1')).toBeVisible();
+      for (const width of [1333, 1199, 1100, 1000, 960, 801]) {
+        await page.setViewportSize({ width, height: 800 });
+        const right = await page.locator('h1').evaluate((el) => { const range = document.createRange(); range.selectNodeContents(el); return Math.max(...[...range.getClientRects()].map((rect) => rect.right)); });
+        expect(right, `${width}`).toBeLessThanOrEqual(width);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), `${width}`).toBeLessThanOrEqual(width);
+      }
+    });
+  });
+}

@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
 import { useMe } from '../hooks';
-import { navigate } from '../route';
 import { useT } from '../i18n';
-import { Logo } from './Logo';
-import { LocaleSwitcher } from './LocaleSwitcher';
 import { HeaderActions } from './HeaderActions';
+import { AppBar } from './AppBar';
 import { AppLink } from './AppLink';
+import { OutMark } from './OutMark';
+import { ThemeToggle } from './ThemeToggle';
 import type { SignInMode } from '../signIn';
 import type { AuthSource } from '../telemetry/events';
 import { LEGAL_LINKS, legalLinksReady } from '../billing';
@@ -13,6 +13,8 @@ import { OPERATOR, ownTermsPage } from '../legal';
 import { ConsentLink } from './ConsentBanner';
 
 export type { SignInMode };
+
+export const SOURCE_URL = 'https://github.com/wnsdy95/cxthub';
 
 /** Opens the sign-in card in a form, saying which button opened it (product analytics, telemetry/events.ts). */
 export type OpenSignIn = (mode: SignInMode, source?: AuthSource) => void;
@@ -29,61 +31,82 @@ const SECTIONS = [
 ] as const;
 
 /**
- * The header of the marketing pages. Every page shows the same links: on the
- * landing page they jump to its sections, elsewhere they open the landing page
- * at that section.
+ * The header of the landing and pricing pages, on the slab. Both show the same links: on the landing page they jump to its
+ * sections, on the pricing page they open the landing page at that section.
  */
-export function MarketingHeader({ onSignIn, page }: { onSignIn?: OpenSignIn; page?: 'landing' | 'pricing' }) {
+export function MarketingHeader({ onSignIn, page }: { onSignIn?: OpenSignIn; page: 'landing' | 'pricing' }) {
   const t = useT();
   const me = useMe().data;
   return (
-    <header className="landing-header">
-      <button className="linkish-logo" onClick={() => navigate('/')} aria-label={t('common.home')}>
-        <div className="brand sm"><Logo /></div>
-      </button>
-      <nav className="landing-nav" aria-label={t('landing.navLabel')}>
-        {SECTIONS.map(({ hash, label }) =>
-          page === 'landing'
-            ? <a key={hash} href={hash}>{t(label)}</a>
-            : <MarketingLink key={hash} to={`/${hash}`}>{t(label)}</MarketingLink>,
-        )}
-        <MarketingLink to="/pricing" current={page === 'pricing'}>{t('landing.navPricing')}</MarketingLink>
-      </nav>
-      <div className="who">
-        <LocaleSwitcher />
-        {me ? (
-          <HeaderActions user={me} />
-        ) : (
-          <>
-            <button className="ghost" onClick={() => onSignIn?.('login', 'header')}>{t('common.signIn')}</button>
-            <button className="btn-primary" onClick={() => onSignIn?.('signup', 'header')}>{t('common.signUp')}</button>
-          </>
-        )}
+    <header className="pub-bar">
+      <div className="pub-in pub-bar-row">
+        <AppLink className="pub-wordmark" href="/" aria-label={`CXTHub, ${t('common.home')}`}>CXTHub</AppLink>
+        <nav className="pub-nav" aria-label={t('landing.navLabel')}>
+          {SECTIONS.map(({ hash, label }) =>
+            page === 'landing'
+              ? <a key={hash} href={hash}><span>{t(label)}</span></a>
+              : <MarketingLink key={hash} to={`/${hash}`}><span>{t(label)}</span></MarketingLink>,
+          )}
+          <MarketingLink to="/pricing" current={page === 'pricing'}><span>{t('landing.navPricing')}</span></MarketingLink>
+        </nav>
+        <div className="pub-bar-do">
+          {me ? <HeaderActions user={me} /> : (
+            <>
+              <button type="button" className="pub-signin" onClick={() => onSignIn?.('login', 'header')}><span>{t('common.signIn')}</span></button>
+              <button type="button" className="pub-btn pub-btn-slab" onClick={() => onSignIn?.('signup', 'header')}>{t('common.signUp')}</button>
+            </>
+          )}
+        </div>
+        <ThemeToggle />
       </div>
     </header>
   );
 }
 
+/** The app's own bar on a public page that is not selling anything: a legal document, an address nobody knows. */
+export function PublicBar({ onSignIn, crumb }: { onSignIn?: OpenSignIn; crumb?: ReactNode }) {
+  const t = useT();
+  const me = useMe().data;
+  return (
+    <AppBar word home="/" crumb={crumb}>
+      {me ? <HeaderActions user={me} /> : (
+        <>
+          <button type="button" className="app-bar-btn" onClick={() => onSignIn?.('login', 'header')}>{t('common.signIn')}</button>
+          <button type="button" className="app-bar-btn is-main" onClick={() => onSignIn?.('signup', 'header')}>{t('common.signUp')}</button>
+        </>
+      )}
+    </AppBar>
+  );
+}
+
 /**
- * The footer of the marketing pages. With the terms and the refund policy
+ * The footer of the public pages. With the terms and the refund policy
  * published, it links to both; when they are this build's own pages, it also
  * shows who operates the service, as the law asks a seller online to.
  */
-export function MarketingFooter() {
+export function MarketingFooter({ current }: { current?: 'terms' | 'refund' | 'pricing' }) {
   const t = useT();
   const legal = legalLinksReady();
+  const here = (page: string) => (current === page ? 'page' as const : undefined);
   return (
-    <footer className="landing-footer">
-      <span className="brand sm"><Logo /></span>
-      <span>{t('landing.footerTagline')}</span>
-      <MarketingLink to="/pricing">{t('landing.navPricing')}</MarketingLink>
-      {legal && <a href={LEGAL_LINKS.terms}>{t('pricing.legalTerms')}</a>}
-      {legal && <a href={LEGAL_LINKS.refund}>{t('pricing.legalRefund')}</a>}
-      <a href="https://github.com/wnsdy95/cxthub" target="_blank" rel="noreferrer">GitHub ↗</a>
-      <ConsentLink />
-      {legal && ownTermsPage(LEGAL_LINKS.terms) && <p className="landing-footer-operator">
-        {t('legal.footerOperator', { name: OPERATOR.name, registration: OPERATOR.registration, address: t('legal.address'), contact: OPERATOR.contact })}
-      </p>}
+    <footer className="pub-foot ds">
+      <div className="pub-in pub-foot-row">
+        <span className="pub-mark" aria-hidden="true" />
+        <div>
+          <p className="pub-foot-name">CXTHub</p>
+          <p>{t('landing.footerTagline')}</p>
+          {legal && ownTermsPage(LEGAL_LINKS.terms) && <p className="pub-operator">
+            {t('legal.footerOperator', { name: OPERATOR.name, registration: OPERATOR.registration, address: t('legal.address'), contact: OPERATOR.contact })}
+          </p>}
+        </div>
+        <ul>
+          <li><MarketingLink to="/pricing" current={current === 'pricing'}>{t('landing.navPricing')}</MarketingLink></li>
+          {legal && <li><a href={LEGAL_LINKS.terms} aria-current={here('terms')}>{t('pricing.legalTerms')}</a></li>}
+          {legal && <li><a href={LEGAL_LINKS.refund} aria-current={here('refund')}>{t('pricing.legalRefund')}</a></li>}
+          <li><a href={SOURCE_URL} target="_blank" rel="noreferrer">GitHub <OutMark /></a></li>
+          <li><ConsentLink /></li>
+        </ul>
+      </div>
     </footer>
   );
 }

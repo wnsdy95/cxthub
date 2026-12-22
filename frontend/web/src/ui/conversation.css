@@ -1,0 +1,78 @@
+/* A conversation: who said what, the work between the answers folded away, and where a segment ends. */
+.anchor-conversation { min-width: 0; }
+.anchor-conversation-bar { position: sticky; top: 0; z-index: var(--z-sticky); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-6); border-bottom: var(--border-width-hairline) solid var(--color-ink); background: var(--color-paper); }
+.anchor-stream { padding: var(--space-3) var(--space-6) var(--space-9); }
+.anchor-conversation-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-3); padding-bottom: var(--space-2); border-bottom: var(--border-width-hairline) solid var(--color-ink); }
+.anchor-from-start { margin-bottom: var(--space-3); }
+
+/* The way to what stands before the segment and after it, and the commit that ends it. */
+.anchor-edge { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-3); margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); border: var(--border-width-hairline) var(--border-style-pending) var(--color-ink); font-size: var(--font-size-13); line-height: var(--line-height-13); }
+.anchor-edge > code { font-size: var(--font-size-11); color: var(--color-ink-soft); }
+.anchor-cut { margin: var(--space-4) 0; padding: var(--space-3) 0; border: solid var(--color-ink); border-width: var(--border-width-strong) 0; overflow-wrap: anywhere; }
+
+/* ---- One row: who, then what. Nothing in it reaches past the column ---- */
+.msg { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding: var(--space-3) 0; border-bottom: var(--border-width-hairline) solid var(--color-hairline); }
+.msg-role { justify-self: start; font-family: var(--font-mono); font-size: var(--font-size-12); line-height: var(--line-height-12); font-weight: var(--font-weight-bold); letter-spacing: 0; }
+:lang(ko) .msg-role { font-family: var(--font-sans); }
+.msg-role:empty { display: none; }
+.msg.user > .msg-role { padding: var(--space-hair) var(--space-2); background: var(--color-ink); color: var(--color-paper); }
+.msg-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.msg-block { max-width: var(--layout-measure); }
+/* The work: tool calls and their results, close together in the monospace face. The role is said, not drawn. */
+.msg:is(.tool, .meta) { gap: 0; padding: var(--space-1) 0; border-bottom: 0; }
+.msg.tool > .msg-role { position: absolute; width: var(--border-width-hairline); height: var(--border-width-hairline); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.msg.tool { position: relative; }
+.msg.meta { color: var(--color-ink-soft); font-size: var(--font-size-12); line-height: var(--line-height-12); }
+.msg.notice { gap: var(--space-1); }
+.msg.failed { box-shadow: inset var(--border-width-strong) 0 0 var(--status-bad-edge); padding-left: var(--space-3); }
+.msg.agent > .msg-role { padding: var(--space-hair) var(--space-2); border: var(--border-width-hairline) solid var(--color-ink); }
+.target > .msg { margin: 0 calc(var(--space-3) * -1); padding: var(--space-3); background: var(--color-mark-tint); box-shadow: inset var(--border-width-edge) 0 0 var(--color-ink); }
+
+/* The button that opens a turn, or the work before an answer. */
+.turn-lead { display: inline-flex; align-items: center; min-height: var(--layout-target-min); margin-top: var(--space-2); color: var(--color-ink-soft); font-family: var(--font-mono); font-size: var(--font-size-11); line-height: var(--line-height-11); letter-spacing: 0; text-align: left; text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
+:lang(ko) .turn-lead { font-family: var(--font-sans); font-size: var(--font-size-12); }
+.turn-lead:hover { color: var(--color-ink); }
+.turn-lead > span { margin-right: var(--space-1); }
+.asst-work { margin: var(--space-1) 0 var(--space-2); padding-left: var(--space-3); border-left: var(--border-width-strong) solid var(--color-ink); }
+.turn.open > .turn-lead ~ * { margin-left: 0; }
+
+/* ---- Tools ---- */
+.tool-head, .tool-more > summary { font-family: var(--font-mono); font-size: var(--font-size-12); line-height: var(--line-height-12-read); letter-spacing: 0; overflow-wrap: anywhere; }
+.tool-head code, .tool-more > summary code { color: var(--color-ink-soft); font-size: inherit; }
+.tool-more > summary { min-height: var(--layout-target-min); padding: var(--space-half) 0; cursor: pointer; }
+.tool-more > summary:hover { text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
+.tool-more > :not(summary) { margin-top: var(--space-2); }
+.tool-cmd, .tool-more pre, .notice-text, .event-fragment pre { max-height: 60vh; padding: var(--space-2) var(--space-3); border: var(--border-width-hairline) solid var(--color-hairline); font-family: var(--font-mono); font-size: var(--font-size-12); line-height: var(--line-height-12-read); letter-spacing: 0; white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; }
+.tool-diff { border: var(--border-width-hairline) solid var(--color-hairline); font-family: var(--font-mono); font-size: var(--font-size-12); line-height: var(--line-height-12-read); letter-spacing: 0; }
+.diff-line { padding: 0 var(--space-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-line.add { background: var(--status-ok-bg); }
+.diff-line.del { background: var(--status-bad-bg); }
+.diff-line.more { color: var(--color-ink-soft); }
+.event-fragment { display: grid; gap: var(--space-2); }
+
+/* ---- What is nobody's message: where a part begins, where the context was compacted ---- */
+.session-divider, .compaction-divider { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: var(--space-4) 0; font-family: var(--font-mono); font-size: var(--font-size-12); line-height: var(--line-height-12); font-weight: var(--font-weight-bold); letter-spacing: 0; }
+:lang(ko) :is(.session-divider, .compaction-divider) { font-family: var(--font-sans); }
+.session-divider { padding: var(--space-3) 0; border: solid var(--color-ink); border-width: var(--border-width-strong) 0; }
+.session-divider.hidden { border-style: var(--border-style-pending); font-weight: var(--font-weight-regular); }
+.compaction-divider { padding: var(--space-2) 0; border: var(--border-style-pending) var(--color-ink); border-width: var(--border-width-hairline) 0; font-weight: var(--font-weight-regular); }
+
+/* ---- Between agents ---- */
+.agent-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); font-size: var(--font-size-13); line-height: var(--line-height-13); }
+.agent-label { font-weight: var(--font-weight-bold); }
+.agent-kind, .agent-missing, .agent-note { color: var(--color-ink-soft); font-size: var(--font-size-12); line-height: var(--line-height-12); }
+.agent-children { display: inline-flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
+.agent-report { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: var(--border-width-hairline) solid var(--color-ink); }
+.agent-text.clamped { max-height: var(--layout-width-1); overflow: hidden; border-bottom: var(--border-width-hairline) var(--border-style-pending) var(--color-ink); }
+.agent-more { justify-self: start; min-height: var(--layout-target-min); font-size: var(--font-size-13); text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
+
+@media (max-width: 960px) {
+  .anchor-conversation-bar { position: static; padding: var(--space-2) var(--space-4); }
+  .anchor-stream { padding: var(--space-3) var(--space-4) var(--space-8); }
+}
+
+/* A message keeps the spaces and line breaks it was written with. */
+.md p { white-space: pre-wrap; }
+/* Its table heads too keep the letters they were written with. */
+.md .ds-tbl thead th { text-transform: none; }
+.md :is(p, li, th, td) { word-break: keep-all; overflow-wrap: anywhere; }

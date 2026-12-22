@@ -4,36 +4,30 @@
 // Session tokens exist only as HttpOnly cookies (JS inaccessible), and "logged in" status is determined by the success of the React Query `me` query (cookie as the single source of truth). → The store only holds the screen selection state.
 import { create } from 'zustand';
 import type { EnterpriseAccessRefusal } from './api';
+import { splitFromStored } from './panes';
 
 interface UiState {
   selectedRepositoryId: string | null;
   selectRepository: (id: string | null) => void;
-  repositoryDetailsOpen: boolean;
-  setRepositoryDetailsOpen: (open: boolean) => void;
+  /** The side menu of the sessions tab beside the content, as the person left it; open until they close it. */
+  menuOpen: boolean;
+  setMenuOpen: (open: boolean) => void;
+  /** The same menu over the page on a narrow screen. It is closed at first, and that is not kept. */
+  drawerOpen: boolean;
+  setDrawerOpen: (open: boolean) => void;
+  /** Where the divider between the commits and what is open stands, in percent of the width. */
+  split: number;
+  setSplit: (split: number) => void;
   /** The last repository request an Enterprise's Require SSO policy refused, until the person dismisses it. */
   enterpriseAccess: EnterpriseAccessRefusal | null;
   setEnterpriseAccess: (refusal: EnterpriseAccessRefusal | null) => void;
 }
 
-/** The width under which the details panel would stand in the way of the repository's content. */
-export const NARROW_REPOSITORY = '(max-width: 1000px)';
-
-/**
- * Whether the repository details panel is open: as the person last left it, otherwise open on a wide screen and
- * closed on a narrow one, where it would come before the sessions.
- */
-export function repositoryDetailsOpenByDefault(stored: string | null, narrow: boolean): boolean {
-  if (stored === 'hidden') return false;
-  if (stored === 'visible') return true;
-  return !narrow;
+function read(key: string): string | null {
+  try { return localStorage.getItem(key); } catch { return null; }
 }
-
-function readRepositoryDetailsOpen(): boolean {
-  let stored: string | null = null;
-  try { stored = localStorage.getItem('cxt:repository-details'); } catch {}
-  let narrow = false;
-  try { narrow = window.matchMedia(NARROW_REPOSITORY).matches; } catch {}
-  return repositoryDetailsOpenByDefault(stored, narrow);
+function write(key: string, value: string): void {
+  try { localStorage.setItem(key, value); } catch {}
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -41,9 +35,10 @@ export const useUiStore = create<UiState>((set) => ({
   enterpriseAccess: null,
   setEnterpriseAccess: (refusal) => set({ enterpriseAccess: refusal }),
   selectRepository: (id) => set({ selectedRepositoryId: id }),
-  repositoryDetailsOpen: readRepositoryDetailsOpen(),
-  setRepositoryDetailsOpen: (open) => {
-    try { localStorage.setItem('cxt:repository-details', open ? 'visible' : 'hidden'); } catch {}
-    set({ repositoryDetailsOpen: open });
-  },
+  menuOpen: read('cxt:menu') !== 'closed',
+  setMenuOpen: (open) => { write('cxt:menu', open ? 'open' : 'closed'); set({ menuOpen: open }); },
+  drawerOpen: false,
+  setDrawerOpen: (open) => set({ drawerOpen: open }),
+  split: splitFromStored(read('cxt:split')),
+  setSplit: (split) => { write('cxt:split', String(split)); set({ split }); },
 }));

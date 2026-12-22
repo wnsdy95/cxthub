@@ -14,7 +14,6 @@ import { parseRoute } from '../src/route.ts';
 import { Login } from '../src/components/Login.tsx';
 import { DeviceApprove } from '../src/components/DeviceApprove.tsx';
 import { MCPConsent } from '../src/components/MCPConsent.tsx';
-import { LocaleSwitcher } from '../src/components/LocaleSwitcher.tsx';
 
 const alice = { id: 'alice-id', username: 'alice', name: 'Alice', email: 'alice@example.com' };
 
@@ -63,19 +62,20 @@ assert.deepEqual(loginReason(parseRoute('/alice/secret-repo', ''), true), { key:
 assert.equal(loginReason(parseRoute('/alice/secret-repo', ''), false), null, 'pressing Sign in on a public repository needs no reason');
 assert.equal(loginReason(parseRoute('/settings/account', ''), false), null);
 
-// --- Sign-in card: says why it appeared, offers a way back and a language choice.
+// --- Sign-in card: says why it appeared and offers a way back.
 {
   const html = render(createElement(Login, { reason: t('auth.reasonRepository', { owner: 'alice', repository: 'secret-repo' }), onBack: () => {} }));
   const page = text(html);
   assert.match(page, /alice\/secret-repo is private or does not exist/);
   assert.match(page, new RegExp(en.auth.back));
-  assert.match(html, /class="locale-switch in-form"/);
+  assert.match(html, /<div class="ds-entry">/);
+  assert.doesNotMatch(html, /<select/, 'the browser chooses the language');
   assert.match(page, new RegExp(en.auth.tagline));
-  assert.match(html, /<span class="mode-chip">DEV<\/span>/, 'the mode chip shows only in dev mode');
+  assert.match(html, /<span class="ds-b">DEV<\/span>/, 'the mode chip shows only in dev mode');
   assert.doesNotMatch(html, />FIREBASE</);
   const plain = render(createElement(Login));
-  assert.doesNotMatch(plain, /auth-reason/);
-  assert.doesNotMatch(plain, /auth-back/);
+  assert.doesNotMatch(plain, /entry-reason/);
+  assert.ok(!plain.includes(`>${en.auth.back}</button>`));
 }
 
 // --- Device approval: no code gives a next step, and the account is named.
@@ -84,26 +84,18 @@ assert.equal(loginReason(parseRoute('/settings/account', ''), false), null);
   const none = text(noneHtml);
   assert.ok(none.includes(en.device.noCodeHelp));
   assert.ok(!noneHtml.includes(`>${en.device.approve}</button>`), 'nothing to approve without a code');
-  assert.ok(!noneHtml.includes('device-code'), 'no empty code box');
+  assert.ok(!noneHtml.includes('ds-code'), 'no empty code box');
   assert.match(none, /Signed in as alice@example\.com/);
   const withCode = render(createElement(DeviceApprove, { code: 'WDJB-MJHT' }), alice);
-  assert.match(withCode, /class="device-code">WDJB-MJHT</);
+  assert.match(withCode, /class="ds-code">WDJB-MJHT</);
   assert.ok(withCode.includes(`>${en.device.approve}</button>`));
 }
 
 // --- MCP consent: the chip is translated.
 assert.match(text(render(createElement(MCPConsent, { requestId: 'req_1' }), alice)), new RegExp(en.oauth.chip));
 
-// --- The language picker names each language in itself and is labelled in the UI's language.
-{
-  const html = render(createElement(LocaleSwitcher));
-  assert.match(html, new RegExp(`<option value="ko" lang="ko">${ko.common.languageName}</option>`));
-  assert.match(html, /<option value="en" lang="en"[^>]*>English<\/option>/);
-  assert.match(html, new RegExp(`aria-label="${en.common.language}"`));
-}
-
 // --- Korean marketing words are Korean.
-for (const key of ['navPricing', 'eyebrow', 'storyKicker', 'ctaKicker', 'ctaSignUp'] as const) {
+for (const key of ['navPricing', 'eyebrow', 'storyTitle', 'stepsLabel', 'ctaSignUp'] as const) {
   assert.notEqual(ko.landing[key], en.landing[key], `ko landing.${key} is translated`);
   assert.doesNotMatch(ko.landing[key], /^[A-Za-z]/, `ko landing.${key} does not start in English`);
 }

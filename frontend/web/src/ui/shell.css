@@ -1,0 +1,158 @@
+/* The app's frame: the bar on the black slab, the tabs on it, the side menu, the two panes and the divider. */
+
+/* ---- App bar ---- */
+.app-bar { position: relative; z-index: var(--z-menu); flex: none; padding: 0 var(--space-6); background: var(--color-slab); color: var(--color-on-slab); }
+.app-bar :focus-visible { outline-color: var(--color-focus-on-slab); }
+.app-bar-row { display: flex; align-items: center; gap: var(--space-5); min-height: var(--layout-top-bar-height); }
+.app-bar-menu { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); height: var(--size-control); padding: 0 var(--space-3); box-shadow: inset 0 0 0 var(--border-width-hairline) var(--color-on-slab-muted); color: var(--color-on-slab); font-size: var(--font-size-13); line-height: var(--line-height-13); }
+.app-bar-menu:hover { background: var(--color-on-slab); color: var(--color-slab); }
+.app-bar-menu[aria-expanded="true"] { box-shadow: inset 0 0 0 var(--border-width-hairline) var(--color-on-slab); }
+.app-bar-logo { display: inline-flex; flex: none; align-items: center; gap: var(--space-3); min-height: var(--layout-target-min); font-size: var(--font-size-18); line-height: var(--line-height-18); letter-spacing: var(--letter-spacing-text); text-decoration: none; }
+.app-bar-logo img { display: block; width: var(--size-icon-large); height: var(--size-icon-large); }
+.app-bar-gap { flex: 1 1 0; min-width: 0; }
+.app-bar-search { flex: 1 1 var(--layout-width-1); min-width: var(--layout-width-1); max-width: var(--layout-width-3); margin-left: auto; }
+.app-bar-search input { width: 100%; height: var(--size-control); padding: 0 var(--space-3); border: var(--border-width-hairline) solid var(--color-on-slab); background: var(--color-on-slab); color: var(--color-slab); font-size: var(--font-size-13); line-height: var(--line-height-13); letter-spacing: var(--letter-spacing-ui); appearance: none; }
+.app-bar-search input::placeholder { color: var(--color-slab-rule); opacity: 1; }
+.app-bar-search input:focus-visible { outline: var(--focus-width) solid var(--color-mark); outline-offset: 0; }
+.app-bar-actions { display: flex; flex: none; align-items: center; gap: var(--space-4); font-size: var(--font-size-13); line-height: var(--line-height-13); }
+.app-bar-actions:empty { display: none; }
+.app-bar-btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--size-control); padding: 0 var(--space-3); box-shadow: inset 0 0 0 var(--border-width-hairline) var(--color-on-slab-muted); color: var(--color-on-slab); font-size: var(--font-size-13); line-height: var(--line-height-13); text-decoration: none; }
+.app-bar-btn:hover { background: var(--color-on-slab); color: var(--color-slab); }
+.app-bar-btn.is-main { background: var(--color-on-slab); color: var(--color-slab); }
+.app-bar-btn.is-main:hover { background: var(--color-slab); color: var(--color-on-slab); }
+
+/* Where the page is: owner / repository, and the button that switches it. */
+.app-crumb { position: relative; display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--font-size-14); line-height: var(--line-height-14-tight); }
+.app-crumb-owner { flex: 0 1 auto; min-width: 0; overflow: hidden; min-height: var(--layout-target-min); font-size: inherit; line-height: var(--layout-target-min); text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
+.app-crumb-owner:hover { text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
+.app-crumb-sep { flex: none; color: var(--color-on-slab-muted); }
+.app-crumb-name { min-width: 0; overflow: hidden; font-weight: var(--font-weight-bold); text-overflow: ellipsis; white-space: nowrap; }
+.app-crumb-btn { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; min-height: var(--button-height); padding: 0 var(--space-2); box-shadow: inset 0 0 0 var(--border-width-hairline) var(--color-on-slab-muted); }
+.app-crumb-btn:hover, .app-crumb-btn[aria-expanded="true"] { background: var(--color-on-slab); color: var(--color-slab); }
+.app-crumb-vis { flex: none; padding: var(--space-half) var(--space-2); border: var(--border-width-hairline) solid var(--color-on-slab-muted); font-family: var(--font-mono); font-size: var(--font-size-11); line-height: var(--line-height-label); color: var(--color-on-slab-soft); }
+:lang(ko) .app-crumb-vis { font-family: var(--font-sans); }
+
+/* Menus that open from the bar: a list of links on paper. */
+.app-menu { position: relative; flex: none; }
+.app-menu-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-width: var(--size-control); min-height: var(--size-control); color: var(--color-on-slab); font-size: var(--font-size-13); line-height: var(--line-height-13); }
+.app-menu-btn.is-icon { box-shadow: inset 0 0 0 var(--border-width-hairline) var(--color-on-slab-muted); }
+.app-menu-btn.is-icon:hover, .app-menu-btn.is-icon[aria-expanded="true"] { background: var(--color-on-slab); color: var(--color-slab); }
+.app-menu-btn:not(.is-icon):hover { text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
+.app-menu-name { max-width: var(--layout-name-max-width); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(.app-bar, .pub-bar) .ds-av { background: var(--color-on-slab); color: var(--color-slab); }
+.ds-av img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.app-menu-panel { position: absolute; z-index: var(--z-menu); top: calc(100% + var(--space-2)); right: 0; min-width: var(--menu-min-width); max-width: calc(100vw - var(--space-6)); padding: var(--space-1) 0; border: var(--border-width-hairline) solid var(--color-ink); background: var(--color-paper); color: var(--color-ink); font-size: var(--font-size-13); line-height: var(--line-height-13); }
+.app-menu-panel :is(a, button) { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--button-height-large); padding: var(--space-2) var(--space-4); text-align: left; text-decoration: none; }
+.app-menu-panel :is(a, button):hover { background: var(--color-ink); color: var(--color-paper); }
+.app-menu-panel :is(a, button):focus-visible { outline-color: var(--color-ink); outline-offset: var(--focus-offset-inset); }
+.app-menu-panel :is(a, button):hover:focus-visible { outline-color: var(--color-paper); }
+.app-menu-who { display: block; padding: var(--space-2) var(--space-4); border-bottom: var(--border-width-hairline) solid var(--color-hairline); font-family: var(--font-mono); font-size: var(--font-size-12); line-height: var(--line-height-12); color: var(--color-ink-soft); overflow-wrap: anywhere; }
+.app-menu-panel li:last-child > button { border-top: var(--border-width-hairline) solid var(--color-hairline); }
+
+/* The repository switcher: a search field over a list of options. */
+.app-switch { position: absolute; z-index: var(--z-menu); top: calc(100% + var(--space-2)); left: 0; width: var(--layout-width-2); max-width: calc(100vw - var(--space-7)); border: var(--border-width-hairline) solid var(--color-ink); background: var(--color-paper); color: var(--color-ink); font-size: var(--font-size-13); line-height: var(--line-height-13); }
+.app-switch-find { padding: var(--space-2); border-bottom: var(--border-width-hairline) solid var(--color-ink); }
+.app-bar .app-switch :focus-visible { outline-color: var(--color-focus); }
+.app-switch-list { max-height: 50vh; overflow-y: auto; }
+.app-switch-list [role="option"] { display: grid; grid-template-columns: var(--size-icon) minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--button-height-large); padding: var(--space-1) var(--space-3); text-align: left; cursor: pointer; }
+.app-switch-list [role="option"].is-active { background: var(--color-ink); color: var(--color-paper); }
+.app-switch-list [role="option"] > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-switch-list [aria-selected="true"] .app-switch-name { font-weight: var(--font-weight-bold); }
+.app-switch-list .is-active .ds-meta { color: var(--color-on-ink-soft); }
+.app-switch-none { padding: var(--space-3); }
+
+/* ---- Tabs of a repository, on the slab ---- */
+.app-tabs { display: flex; gap: var(--space-6); min-height: var(--size-control-large); margin: 0 calc(var(--space-6) * -1); padding: 0 var(--space-6); border-top: var(--border-width-hairline) solid var(--color-slab-rule); overflow-x: auto; scrollbar-width: none; }
+.app-tabs a { position: relative; flex: none; padding: var(--space-2) 0; color: var(--color-on-slab-muted); font-size: var(--font-size-13); line-height: var(--line-height-13); text-decoration: none; white-space: nowrap; }
+.app-tabs a:hover { color: var(--color-on-slab); }
+.app-tabs a[aria-current] { color: var(--color-on-slab); font-weight: var(--font-weight-bold); }
+.app-tabs a[aria-current]::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; height: var(--border-width-strong); background: var(--color-on-slab); }
+.app-tabs a:focus-visible { outline-offset: var(--focus-offset-inset); }
+
+/* ---- Frame of the sessions tab: the page is as tall as the window and each pane scrolls inside itself ---- */
+.app-shell { display: flex; flex-direction: column; height: calc(100dvh - var(--consent-height, 0px) - var(--band-height, 0px) - var(--notice-height, 0px)); }
+.app-strip { flex: none; display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-6); border-bottom: var(--border-width-hairline) solid var(--color-ink); }
+.app-strip:empty { display: none; }
+.app-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: var(--layout-menu-width) minmax(0, 1fr); }
+.app-body[data-menu="closed"] { grid-template-columns: minmax(0, 1fr); }
+.app-body[data-menu="closed"] .app-side { display: none; }
+.app-stage { min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; container: stage / inline-size; }
+.app-panes { flex: 1 1 auto; width: 100%; max-width: var(--layout-max-width); min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: clamp(var(--graph-column-min-width), calc(var(--split) * 1%), calc(100% - var(--layout-pane-min-width))) var(--border-width-hairline) minmax(var(--layout-pane-min-width), 1fr); }
+/* A line at each side where the window is wider than the work area; at any other width it falls outside of what shows. */
+.app-panes, .app-page { box-shadow: calc(var(--border-width-hairline) * -1) 0 0 var(--color-ink), var(--border-width-hairline) 0 0 var(--color-ink); }
+/* Positioned, so that the visually hidden text inside is clipped by the pane and never makes the page scroll. */
+.app-pane { position: relative; isolation: isolate; min-width: 0; min-height: 0; overflow-y: auto; background: var(--color-paper); }
+/* One view in the place of both panes. */
+.app-page { position: relative; flex: 1 1 auto; width: 100%; max-width: var(--layout-max-width); min-width: 0; min-height: 0; padding: var(--space-6) var(--space-6) var(--space-9); overflow-y: auto; }
+
+/* The divider: the rule between the panes, with a wider area to grab and a grip. */
+.app-split { position: relative; z-index: var(--z-sticky); background: var(--color-ink); cursor: col-resize; touch-action: none; user-select: none; }
+.app-split::after { content: ""; position: absolute; top: 0; bottom: 0; left: calc(var(--divider-grab-width) / -2); width: var(--divider-grab-width); }
+.app-split::before { content: ""; position: absolute; top: 50%; left: calc(var(--space-half) * -1); width: var(--size-mark-small); height: var(--size-control); margin-top: calc(var(--space-4) * -1); background: var(--color-ink); }
+.app-split:is(:hover, .is-dragging, :focus-visible)::before { left: calc(var(--space-1) * -1); height: var(--space-9); margin-top: calc(var(--space-6) * -1); box-shadow: 0 0 0 var(--border-width-strong) var(--color-paper); }
+
+/* ---- Side menu ---- */
+.app-side { position: relative; min-height: 0; overflow-y: auto; border-right: var(--border-width-hairline) solid var(--color-ink); background: var(--color-paper); }
+.app-side:focus { outline: none; }
+.app-side-close, .app-scrim { display: none; }
+.app-side section { padding: var(--space-4) var(--space-5); border-bottom: var(--border-width-hairline) solid var(--color-hairline); }
+.app-side section:last-child { border-bottom: 0; }
+.app-side h2 { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); font-family: var(--font-mono); font-size: var(--font-size-11); line-height: var(--line-height-label); font-weight: var(--font-weight-bold); letter-spacing: var(--letter-spacing-label); text-transform: uppercase; }
+/* Hangul has no capitals, and the monospace face has no Hangul: the spaced label only opens gaps inside words. */
+:lang(ko) .app-side h2, :lang(ko) .ds-lbl, :lang(ko) .ds-segsw-title { font-family: var(--font-sans); font-size: var(--font-size-12); letter-spacing: 0; }
+.app-side-item { display: flex; align-items: baseline; gap: var(--space-2); min-height: var(--size-control); margin: 0 calc(var(--space-2) * -1); padding: var(--space-1) var(--space-2); font-size: var(--font-size-13); line-height: var(--line-height-13); text-decoration: none; }
+.app-side-item > .ds-count { margin-left: auto; }
+.app-side-item:hover { text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
+.app-side-item[aria-current] { background: var(--color-mark); color: var(--color-on-mark); box-shadow: inset var(--border-width-edge) 0 0 var(--color-on-mark); font-weight: var(--font-weight-bold); }
+.app-side-item[aria-current] :is(.ds-meta, .ds-count) { color: inherit; }
+.app-side-item[aria-current]:focus-visible { outline-color: var(--color-on-mark); outline-offset: var(--focus-offset-inset); }
+.app-side-name { min-width: 0; overflow-wrap: anywhere; }
+.app-side-swatch { flex: none; align-self: center; width: var(--size-mark); height: var(--size-mark); background: var(--c, var(--color-ink-muted)); }
+.app-side-item[aria-current] .app-side-swatch { box-shadow: 0 0 0 var(--border-width-hairline) var(--color-on-mark); }
+.app-side-hint { margin-bottom: var(--space-2); font-size: var(--font-size-12); line-height: var(--line-height-12); color: var(--color-ink-soft); }
+.app-side ul + h2 { margin-top: var(--space-4); }
+.app-side-setup { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.app-side-setup code { min-width: 0; font-size: var(--font-size-11); line-height: var(--line-height-11); overflow-wrap: anywhere; }
+
+/* ---- 1199 and narrower: the side menu is a drawer over a scrim ---- */
+@media (max-width: 1199px) {
+  .app-body, .app-body[data-menu] { grid-template-columns: minmax(0, 1fr); }
+  .app-body .app-side, .app-body[data-menu] .app-side { display: block; position: fixed; z-index: var(--z-drawer); top: 0; bottom: 0; left: 0; width: var(--layout-drawer-width); visibility: hidden; transform: translateX(-100%); transition: transform var(--duration-slow) var(--easing-out), visibility 0s var(--easing-in-out) var(--duration-slow); }
+  .app-body[data-menu="open"] .app-side { visibility: visible; transform: none; transition: transform var(--duration-slow) var(--easing-out); }
+  .app-body[data-menu="open"] .app-scrim { display: block; position: fixed; inset: 0; z-index: calc(var(--z-drawer) - 1); background: var(--color-scrim); }
+  .app-side-close { display: flex; margin: var(--space-3) var(--space-5) 0 auto; }
+  .app-bar-row { gap: var(--space-4); }
+}
+
+/* ---- 960 and narrower: no split. The commits, or what is open, with a way back. The bar takes two rows ---- */
+@media (max-width: 960px) {
+  .app-shell { height: auto; min-height: calc(100dvh - var(--consent-height, 0px) - var(--band-height, 0px) - var(--notice-height, 0px)); }
+  .app-bar { padding: 0 var(--space-4); }
+  .app-bar-row { flex-wrap: wrap; gap: var(--space-2) var(--space-3); padding: var(--space-2) 0; }
+  .app-bar-menu { width: var(--size-control); padding: 0; justify-content: center; }
+  .app-bar-menu > span, .app-bar-logo > span, .app-menu-name, .app-bar.has-crumb .app-crumb > :is(.app-crumb-owner, .app-crumb-sep) { position: absolute; width: var(--border-width-hairline); height: var(--border-width-hairline); min-height: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .app-bar.has-word:not(.has-crumb) .app-bar-logo > span { position: static; width: auto; height: auto; clip-path: none; }
+  .app-crumb { flex: 1 1 0; }
+  .app-bar.has-crumb .app-bar-gap { display: none; }
+  .app-bar-actions { gap: var(--space-2); margin-left: auto; }
+  .app-bar.has-search :is(.app-bar-search, .ds-theme) { order: 1; }
+  .app-bar.has-search .app-bar-search { flex: 1 1 0; min-width: 0; max-width: none; margin: 0; }
+  .app-bar.has-search .app-bar-row::after { content: ""; order: 0; flex: 0 0 100%; height: 0; margin-top: calc(var(--space-2) * -1); }
+  .ds-theme label { min-height: calc(var(--size-control) - var(--border-width-hairline) * 2); }
+  .app-menu-btn { position: relative; min-width: var(--size-control); box-shadow: inset 0 0 0 var(--border-width-hairline) var(--color-on-slab-muted); }
+  .app-tabs { gap: var(--space-5); margin: 0 calc(var(--space-4) * -1); padding: 0 var(--space-4); }
+  .app-strip { padding: var(--space-3) var(--space-4); }
+  .app-body, .app-stage, .app-panes { display: block; }
+  .app-stage { container-type: normal; }
+  .app-split { display: none; }
+  .app-pane { overflow: visible; }
+  .app-page { padding: var(--space-5) var(--space-4) var(--space-8); overflow: visible; }
+}
+@media (max-width: 600px) {
+  /* Without a search the theme still takes the second row, so that the name of the page keeps its room. */
+  .app-bar.has-crumb:not(.has-search) .ds-theme { order: 1; margin-left: auto; }
+  .app-bar.has-crumb:not(.has-search) .app-bar-row::after { content: ""; order: 0; flex: 0 0 100%; height: 0; margin-top: calc(var(--space-2) * -1); }
+  .app-bar.has-crumb .app-crumb-vis { position: absolute; width: var(--border-width-hairline); height: var(--border-width-hairline); padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .app-switch { position: fixed; top: var(--layout-top-bar-height); right: var(--space-4); left: var(--space-4); width: auto; }
+}

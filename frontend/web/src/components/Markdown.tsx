@@ -44,8 +44,8 @@ function renderBlock(block: MarkdownBlock, index: number): React.ReactNode {
     }
     case 'table':
       return (
-        <div key={index} className="md-table">
-          <table>
+        <div key={index} className="md-table ds-tbl-box">
+          <table className="ds-tbl">
             <thead><tr>{block.head.map((cell, column) => <th key={column} style={{ textAlign: block.align[column] ?? undefined }}>{renderInline(cell)}</th>)}</tr></thead>
             <tbody>
               {block.rows.map((row, rowIndex) => (
@@ -63,5 +63,5 @@ function renderBlock(block: MarkdownBlock, index: number): React.ReactNode {
 }
 
 export function Markdown({ text }: { text: string }) {
-  return <div className="md">{parseMarkdownPresentation(text).map(renderBlock)}</div>;
+  return <div className="md ds-md">{parseMarkdownPresentation(text).map(renderBlock)}</div>;
 }

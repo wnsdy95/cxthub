@@ -1,8 +1,9 @@
-// GitHub style location breadcrumb: {owner} / [lock]{repository} [▾].
-// Lock icon is on the left (private). repositories/onSelect opens a repository switch dropdown — search input, current display (✓), private (lock)/public (repo) icon, keyboard navigation (↑↓/Enter/Esc).
+// Where the page is, on the app bar: {owner} / {repository} and whether the repository is private or public. With
+// repositories and onSelect the name is a button that opens the repository switcher: a search field over a list, moved
+// through with the arrow keys, Enter and Escape.
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Repository } from '../types';
-import { navigate } from '../route';
+import { AppLink } from './AppLink';
 import { useT } from '../i18n';
 
 export function LockIcon({ className }: { className?: string }) {
@@ -14,15 +15,6 @@ export function LockIcon({ className }: { className?: string }) {
   );
 }
 
-function RepoIcon({ className }: { className?: string }) {
-  // octicon repo — public repository display (lock counterpart).
-  return (
-    <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true" className={className}>
-      <path d="M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-2.5a.75.75 0 0 1 0-1.5h1.75v-2h-8a1 1 0 0 0-.714 1.7.75.75 0 1 1-1.072 1.05A2.495 2.495 0 0 1 2 11.5Zm10.5-1h-8a1 1 0 0 0-1 1v6.708A2.486 2.486 0 0 1 4.5 9h8ZM5 12.25v3.25a.25.25 0 0 0 .4.2l1.45-1.087a.25.25 0 0 1 .3 0L8.6 15.7a.25.25 0 0 0 .4-.2v-3.25a.25.25 0 0 0-.25-.25h-3.5a.25.25 0 0 0-.25.25Z" />
-    </svg>
-  );
-}
-
 function priv(w: Repository): boolean {
   return w.visibility !== 'public';
 }
@@ -30,16 +22,17 @@ function priv(w: Repository): boolean {
 export function Breadcrumb({
   owner,
   name,
-  repository,
   isPrivate,
+  badge,
   repositories,
   currentId,
   onSelect,
 }: {
   owner: string;
-  name: string;
-  repository?: string;
-  isPrivate?: boolean;
+  /** Without a name the crumb is the owner's own page. */
+  name?: string;
+  /** Said as a badge beside the name; nothing is said when it is not given. */
+  isPrivate?: boolean; /** Said in place of Private or Public. */ badge?: string;
   repositories?: Repository[]; // If provided, opens a repository switch dropdown (omits login public read).
   currentId?: string;
   onSelect?: (repositoryMetadata: Repository) => void;
@@ -99,8 +92,9 @@ export function Breadcrumb({
     }
   }
 
+  const visibility = isPrivate === undefined ? null : <span className="app-crumb-vis">{badge ?? t(isPrivate ? 'common.private' : 'common.public')}</span>;
   return (
-    <nav ref={container} className="topbar-crumb" aria-label={t('common.currentLocation')} onKeyDown={(event) => {
+    <nav ref={container} className="app-crumb" aria-label={t('common.currentLocation')} onKeyDown={(event) => {
       if (open && event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
@@ -109,88 +103,75 @@ export function Breadcrumb({
     }} onBlur={(event) => {
       if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setOpen(false);
     }}>
-      <button type="button" className="crumb-owner" onClick={() => navigate(`/${owner}`)} title={t('common.profileOf', { name: owner })}>
-        {owner}
-      </button>
-      <span className="crumb-sep">/</span>
-      {!hasSwitch && <span className="crumb-repositoryMetadata" title={`${owner}/${name}`}>
-        {isPrivate && <LockIcon className="crumb-lock" />}
-        <span className="crumb-name">{name}</span>
-      </span>}
-      {hasSwitch && (
-        <div className="crumb-switch">
-          <button
-            type="button"
-            ref={trigger}
-            className="crumb-trigger"
-            title={`${owner}/${name}`}
-            onClick={() => {
-              if (!open) {
-                setQuery('');
-                setActive(Math.max(0, repositories!.findIndex((entry) => entry.id === currentId)));
-              }
-              setOpen(!open);
-            }}
-            aria-label={`${name}, ${t('common.switchRepository')}`}
-            aria-expanded={open}
-            aria-haspopup="dialog"
-            aria-controls={open ? menuId : undefined}
-          >
-            {isPrivate && <LockIcon className="crumb-lock" />}
-            <span className="crumb-name">{name}</span>
-            <span className="crumb-chevron" aria-hidden="true">▾</span>
-          </button>
-          {open && (
-              <div id={menuId} className="crumb-menu" role="dialog" aria-label={t('common.switchRepository')}>
-                <div className="crumb-menu-head">{t('common.switchRepository')}</div>
-                <input
-                  className="crumb-search"
-                  placeholder={t('common.searchRepository')}
-                  value={query}
-                  onChange={(event) => { setQuery(event.target.value); setActive(0); }}
-                  onKeyDown={onSearchKey}
-                  autoFocus
-                  spellCheck={false}
-                  aria-label={t('common.searchRepository')}
-                  role="combobox"
-                  aria-expanded="true"
-                  aria-controls={`${menuId}-list`}
-                  aria-autocomplete="list"
-                  aria-activedescendant={filtered.length ? `${menuId}-option-${activeIndex}` : undefined}
-                />
-                <ul ref={list} id={`${menuId}-list`} className="crumb-menu-list" role="listbox" aria-label={t('common.repositories')}>
-                  {filtered.map((entry, index) => (
-                    <li key={entry.id} role="none">
-                      <button
-                        type="button"
-                        id={`${menuId}-option-${index}`}
-                        role="option"
-                        aria-selected={entry.id === currentId}
-                        tabIndex={-1}
-                        title={`${entry.owner_username}/${entry.name} · ${t(priv(entry) ? 'common.private' : 'common.public')}`}
-                        className={`crumb-menu-item${index === activeIndex ? ' active' : ''}${entry.id === currentId ? ' on' : ''}`}
-                        onMouseEnter={() => setActive(index)}
-                        onClick={() => choose(entry)}
-                      >
-                        <span className="crumb-check" aria-hidden="true">{entry.id === currentId ? '✓' : ''}</span>
-                        {priv(entry) ? <LockIcon className="crumb-type" /> : <RepoIcon className="crumb-type" />}
-                        <span className="crumb-menu-name">{entry.name}</span>
-                        <span className="crumb-menu-owner">{entry.owner_username}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-                {filtered.length === 0 && <div className="crumb-menu-empty" role="status">{t('common.noRepositoryMatch')}</div>}
-              </div>
-          )}
+      <AppLink className="app-crumb-owner" href={`/${owner}`} title={t('common.profileOf', { name: owner })}>{owner}</AppLink>
+      {name !== undefined && <span className="app-crumb-sep" aria-hidden="true">/</span>}
+      {name !== undefined && !hasSwitch && <span className="app-crumb-name" title={`${owner}/${name}`}>{name}</span>}
+      {name !== undefined && hasSwitch && (
+        <button
+          type="button"
+          ref={trigger}
+          className="app-crumb-btn"
+          title={`${owner}/${name}`}
+          onClick={() => {
+            if (!open) {
+              setQuery('');
+              setActive(Math.max(0, repositories!.findIndex((entry) => entry.id === currentId)));
+            }
+            setOpen(!open);
+          }}
+          aria-label={`${name}, ${t('common.switchRepository')}`}
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          aria-controls={open ? menuId : undefined}
+        >
+          <span className="app-crumb-name">{name}</span>
+          <svg className="ds-icon ds-icon-s" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6l5 5 5-5" /></svg>
+        </button>
+      )}
+      {open && (
+        <div id={menuId} className="app-switch" role="dialog" aria-label={t('common.switchRepository')}>
+          <div className="app-switch-find">
+            <input
+              className="ds-input"
+              placeholder={t('common.searchRepository')}
+              value={query}
+              onChange={(event) => { setQuery(event.target.value); setActive(0); }}
+              onKeyDown={onSearchKey}
+              autoFocus
+              spellCheck={false}
+              aria-label={t('common.searchRepository')}
+              role="combobox"
+              aria-expanded="true"
+              aria-controls={`${menuId}-list`}
+              aria-autocomplete="list"
+              aria-activedescendant={filtered.length ? `${menuId}-option-${activeIndex}` : undefined}
+            />
+          </div>
+          <ul ref={list} id={`${menuId}-list`} className="app-switch-list" role="listbox" aria-label={t('common.repositories')}>
+            {filtered.map((entry, index) => (
+              <li key={entry.id} role="none">
+                <button
+                  type="button"
+                  id={`${menuId}-option-${index}`}
+                  role="option"
+                  aria-selected={entry.id === currentId}
+                  tabIndex={-1}
+                  title={`${entry.owner_username}/${entry.name} · ${t(priv(entry) ? 'common.private' : 'common.public')}`}
+                  className={index === activeIndex ? 'is-active' : undefined}
+                  onMouseEnter={() => setActive(index)}
+                  onClick={() => choose(entry)}
+                >
+                  <span aria-hidden="true">{entry.id === currentId ? '✓' : ''}</span>
+                  <span className="app-switch-name">{entry.name}</span>
+                  <span className="ds-meta">{entry.owner_username} · {t(priv(entry) ? 'common.private' : 'common.public')}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {filtered.length === 0 && <p className="app-switch-none" role="status">{t('common.noRepositoryMatch')}</p>}
         </div>
       )}
-      {repository && (
-        <>
-          <span className="crumb-sep">/</span>
-          <span className="crumb-repo" title={repository}>{repository}</span>
-        </>
-      )}
+      {visibility}
     </nav>
   );
 }

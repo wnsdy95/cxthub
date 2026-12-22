@@ -1,0 +1,229 @@
+// What the views of the sessions tab are made of: a session in a list, commits with what explains them, a note, and why
+// a commit has no session.
+import { createContext, useContext, useState, type ReactNode } from 'react';
+import type { AnchoredSelection } from '../route';
+import type { AnchoredNote, AnchoredNoteTarget, AnchoredSessionSummary, PushCollector, RemotePull, Repo } from '../types';
+import { useDeleteAnchoredNote, useMe, useSaveAnchoredNote } from '../hooks';
+import { ANCHORED_PROVIDERS, anchoredKey, anchoredNotesFor, anchoredParent, anchoredSessionName, anchoredShortId, anchoredShortSha, anchoredSpawnedWithin, type AnchoredIndex } from '../anchoredSessions';
+import { computerText } from '../computerName';
+import { mayRename, originNoteState, type CommitOrigin } from '../pushOrigins';
+import { when } from '../timeFormat';
+import { useT } from '../i18n';
+import { AppLink } from './AppLink';
+import { ProviderMark } from './ProviderMark';
+import { CollectorName, CollectorNaming, useCollectorText } from './CollectorWaiting';
+import { Failure } from './Failure';
+
+export type AnchoredHref = (selection?: AnchoredSelection) => string;
+/** Whether the reader is a member: one who has sessions and worktrees of their own and may write notes. */
+export const Member = createContext(true);
+/** Whether the sessions were read. Until then no commit, branch or worktree is said to have none. */
+export const SessionsKnown = createContext(true);
+
+/** A session's name in a list: what it is about, as its report says, when it says anything. */
+export function sessionTitle(index: AnchoredIndex, summary: AnchoredSessionSummary | undefined, t: ReturnType<typeof useT>): string | undefined {
+  return anchoredSessionName(index, summary, {
+    within: (no, subject) => t('anchored.withinSegment', { no, subject }), notCommitted: place => t('anchored.notCommittedYet', { place }),
+  });
+}
+
+/** What the part after a session's last commit is called; a session that made none has only that part. */
+export function restTitle(index: AnchoredIndex, summary: AnchoredSessionSummary | undefined, committed: boolean, t: ReturnType<typeof useT>): string {
+  if (committed) return t('anchored.afterLastCommit');
+  return summary && anchoredSpawnedWithin(summary, anchoredParent(index, summary)) ? t('anchored.wholeSubSession') : t('anchored.noCommitYet');
+}
+
+/** A link to a session named by what it is about, with its short identifier beside it; the identifier alone when nothing names it. */
+export function SessionName({ index, summary, href }: { index: AnchoredIndex; summary: AnchoredSessionSummary; href: string }) {
+  const t = useT();
+  const title = sessionTitle(index, summary, t);
+  const id = anchoredShortId(summary.session_id);
+  return title ? (
+    <>
+      <AppLink className="anchor-session-link" href={href} title={title}>{title}</AppLink>{' '}
+      <code className="anchor-session-id" title={summary.session_id}>{id}</code>
+    </>
+  ) : (
+    <AppLink href={href} title={summary.session_id}><code>{id}</code></AppLink>
+  );
+}
+
+/** One session in a list: who it is, how large, and where to open it. */
+export function SessionCard({ summary, selection, index, href, children }: {
+  summary: AnchoredSessionSummary; selection: AnchoredSelection; index: AnchoredIndex; href: AnchoredHref; children?: ReactNode;
+}) {
+  const t = useT();
+  const spawned = index.children.get(anchoredKey(summary.provider, summary.session_id))?.length ?? 0;
+  return (
+    <>
+      <div className="anchor-card-head">
+        <ProviderMark provider={summary.provider} />
+        <SessionName index={index} summary={summary} href={href(selection)} />
+        {summary.shared && <span className="ds-b">{summary.uploader_name || t('anchored.aMember')}</span>}
+        {summary.sub && <span className="ds-b">{t('anchored.subSession')}</span>}
+        {summary.uncommitted?.unplaced && <span className="ds-b ds-b-info">{t('anchored.unplaced')}</span>}
+        {!summary.content && <span className="ds-b ds-b-dash">{t('anchored.noContentBadge')}</span>}
+        {summary.machine && <em>{computerText(summary.machine, summary.uploader_display_name || summary.uploader_name, t('anchored.aMember'), t)}</em>}
+        {summary.started_at && <time dateTime={summary.started_at}>{when(summary.started_at, true)}</time>}
+      </div>
+      {/* What a record and a command are is said on hover, as on the session's own page. */}
+      <p className="anchor-card-meta" title={t('anchored.sessionCountsHint', { records: summary.records })}>
+        {[t('anchored.recordCount', { count: summary.records }), t('anchored.commandCount', { count: summary.commands }), t('anchored.segmentCount', { count: summary.segments })].join(' · ')}
+        {spawned > 0 && <> · {t('anchored.spawnedCount', { count: spawned })}</>}
+      </p>
+      {children}
+    </>
+  );
+}
+
+/** How many sub-sessions a list shows before the rest are asked for. */
+const SUB_SESSIONS_SHOWN = 10;
+
+export function SessionLinks({ sessions, index, href }: { sessions: AnchoredSessionSummary[]; index: AnchoredIndex; href: AnchoredHref }) {
+  const t = useT();
+  const [all, setAll] = useState(false);
+  // A long list shows first the sub-sessions that made commits, then the largest.
+  const ordered = sessions.length <= SUB_SESSIONS_SHOWN ? sessions
+    : [...sessions].sort((a, b) => b.commits.length - a.commits.length || b.records - a.records);
+  const shown = all ? ordered : ordered.slice(0, SUB_SESSIONS_SHOWN);
+  return (
+    <ul className="anchor-sub">
+      {shown.length < ordered.length && (
+        <li className="anchor-sub-more">
+          {t('anchored.subSessionsShown', { shown: shown.length, count: ordered.length })}{' '}
+          <button type="button" className="ds-btn ds-btn-s" onClick={() => setAll(true)}>{t('anchored.showAllCount', { count: ordered.length })}</button>
+        </li>
+      )}
+      {shown.map(child => (
+        <li key={anchoredKey(child.provider, child.session_id)}>
+          <SessionCard summary={child} index={index} href={href} selection={{ kind: 'session', provider: child.provider, id: child.session_id }} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The notes written about one target, and the form to write one where no session explains it. */
+export function Notes({ repo, notes, target, canAdd: nothingExplains }: { repo: Repo; notes: AnchoredNote[]; target: AnchoredNoteTarget; canAdd: boolean }) {
+  const t = useT();
+  const me = useMe().data;
+  // A note is written by a member, where no session explains the target.
+  const known = useContext(SessionsKnown);
+  const canAdd = useContext(Member) && known && nothingExplains;
+  const save = useSaveAnchoredNote();
+  const remove = useDeleteAnchoredNote();
+  const [editing, setEditing] = useState<string | null>(null);
+  const [text, setText] = useState('');
+  const own = anchoredNotesFor(notes, target);
+  if (own.length === 0 && !canAdd) return null;
+  const open = (id: string, body: string) => { save.reset(); remove.reset(); setEditing(id); setText(body); };
+  const form = (noteId?: string) => (
+    <form className="anchor-note-form" onSubmit={event => {
+      event.preventDefault();
+      save.mutate({ repoId: repo.id, noteId, target, body: text }, { onSuccess: () => setEditing(null) });
+    }}>
+      <label className="anchor-note-label">
+        {t('anchored.noteText')}
+        <textarea className="ds-input" value={text} onChange={event => setText(event.target.value)} rows={4} maxLength={16000} required />
+      </label>
+      <p className="anchor-card-meta">{t('anchored.noteMasked')}</p>
+      <div className="anchor-note-actions">
+        <button type="submit" className="ds-btn ds-btn-1" disabled={save.isPending || !text.trim()}>{save.isPending ? t('common.saving') : t('common.save')}</button>
+        <button type="button" className="ds-btn" disabled={save.isPending} onClick={() => setEditing(null)}>{t('common.cancel')}</button>
+      </div>
+      {save.error && <Failure message={t('anchored.noteSaveFailed')} error={save.error} />}
+    </form>
+  );
+  return (
+    <section className="anchor-notes" aria-label={t('anchored.notes')}>
+      {own.map(note => (
+        <article key={note.id} className="anchor-note" data-note={note.id}>
+          <header className="anchor-card-head">
+            <span className="ds-b">{t('anchored.manualNote')}</span>
+            <em>{note.author === me?.id ? t('anchored.you') : note.author_name || t('anchored.aMember')}</em>
+            <time dateTime={note.updated_at}>{when(note.updated_at)}</time>
+          </header>
+          {editing === note.id ? form(note.id) : (
+            <>
+              <p className="anchor-note-body">{note.body}</p>
+              {/* Only its author changes or removes a note. */}
+              {note.author === me?.id && (
+                <div className="anchor-note-actions">
+                  <button className="ds-btn ds-btn-s" onClick={() => open(note.id, note.body)}>{t('common.edit')}</button>
+                  <button className="ds-btn ds-btn-s" disabled={remove.isPending} onClick={() => remove.mutate({ repoId: repo.id, noteId: note.id })}>{t('common.delete')}</button>
+                </div>
+              )}
+            </>
+          )}
+        </article>
+      ))}
+      {remove.error && <Failure message={t('anchored.noteDeleteFailed')} error={remove.error} />}
+      {canAdd && editing !== 'new' && (
+        <p className="anchor-note-hint">
+          {t('anchored.noteHint')} <button className="ds-btn ds-btn-s" onClick={() => open('new', '')}>{t('anchored.writeNote')}</button>
+        </p>
+      )}
+      {editing === 'new' && form()}
+    </section>
+  );
+}
+
+/** Commits in a detail pane: each with the segments that end at it, or that it has none. */
+export function CommitRefs({ shas, index, href }: { shas: string[]; index: AnchoredIndex; href: AnchoredHref }) {
+  const t = useT();
+  const known = useContext(SessionsKnown);
+  return (
+    <ul className="anchor-refs">
+      {shas.map(sha => {
+        const commit = index.commitBySha.get(sha);
+        return (
+          <li key={sha}>
+            <AppLink href={href({ kind: 'commit', sha })}><code>{anchoredShortSha(sha)}</code></AppLink>{' '}
+            <span>{commit?.subject}</span>{' '}
+            {commit?.links.length
+              ? commit.links.map(link => (
+                <AppLink key={`${link.provider}:${link.session_id}#${link.segment_no}`} className="ds-b"
+                  title={[sessionTitle(index, index.sessions.get(anchoredKey(link.provider, link.session_id)), t), link.session_id].filter(Boolean).join(' · ')}
+                  href={href({ kind: 'session', provider: link.provider, id: link.session_id, segment: link.segment_no })}>
+                  {ANCHORED_PROVIDERS[link.provider]?.name ?? link.provider} {anchoredShortId(link.session_id)} · {t('anchored.segmentNo', { no: link.segment_no })}
+                </AppLink>
+              ))
+              : known && <span className="anchor-none">{t('anchored.noContext')}</span>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export function PullLink({ pull, href }: { pull: RemotePull; href: AnchoredHref }) {
+  return <AppLink className="ds-b" href={href({ kind: 'pull', number: pull.number })} title={pull.title}>#{pull.number}</AppLink>;
+}
+
+/** Why a commit has no session: where it was pushed from, in a sentence. The reader's own computers it names can be renamed. */
+export function OriginNote({ origin }: { origin: CommitOrigin }) {
+  const t = useT();
+  const text = useCollectorText();
+  const state = originNoteState(origin);
+  const named = state === 'unknown' ? origin.waiting : state === 'no_cxt_silent' ? origin.silent : origin.collector ? [origin.collector] : [];
+  const who = (collector: PushCollector | undefined) => [collector?.by, text(collector)].filter(Boolean).join(' · ');
+  const { write } = useContext(CollectorNaming);
+  const own = named.filter(collector => mayRename(collector, write));
+  return (
+    <div className="anchor-origin-note">
+      <p className="anchor-card-meta" data-origin-note={state}>
+        {t(`anchored.originDetail_${state}`, {
+          who: state === 'unknown' || state === 'no_cxt_silent' ? named.map(who).join(', ') : who(origin.collector),
+          until: when(origin.push.wait_until, true),
+        })}
+        {origin.push.claimed_at && <> {t('anchored.originTimes')} <time dateTime={origin.push.at}>{when(origin.push.at, true)}</time> → <time dateTime={origin.push.claimed_at}>{when(origin.push.claimed_at, true)}</time></>}
+        {state === 'cxt_error' && origin.collector?.run_error ? <> {origin.collector.run_error}</> : null}
+      </p>
+      {own.length > 0 && (
+        <ul className="anchor-origin-own">
+          {own.map(collector => <li key={collector.id}><CollectorName collector={collector} /></li>)}
+        </ul>
+      )}
+    </div>
+  );
+}

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { capturePageErrors, installApiFixture } from './api-fixture';
+import { capturePageErrors, installApiFixture, openDetails } from './api-fixture';
 
 const INSTALL = 'curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh';
 const INSTALL_WINDOWS = 'irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex';
@@ -109,20 +109,25 @@ for (const width of [360, 375, 390]) {
     }
     expect((await drawnLines(page, '.anchor-setup .copy-command code')).join('')).toBe(INSTALL);
     expect((await drawnLines(page, '.anchor-setup .copy-command code', 1)).join('')).toBe(INSTALL_WINDOWS);
-    await expectInside(page, '.setup-address', 15);
-    // The setup address keeps its label, the address (cut short) and Copy on one line.
-    const tops = await page.locator('.setup-address').first().evaluate((chip) =>
-      [...chip.children].filter((child) => getComputedStyle(child).position !== 'absolute').map((child) => Math.round(child.getBoundingClientRect().top + child.getBoundingClientRect().height / 2)));
-    expect(tops).toHaveLength(3);
-    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(3);
+    // The setup address stands in the side menu, which is a drawer here.
+    const openMenu = () => page.getByRole('button', { name: 'Menu', exact: true }).click();
+    await openMenu();
+    // It slides in from the left edge.
+    await expect.poll(async () => (await page.locator('.app-side').boundingBox())!.x).toBe(0);
+    await expectInside(page, '.app-side-setup', 15);
+    // The whole address is shown, its Copy button inside the box.
+    const setup = page.locator('.app-side-setup');
+    await expect(setup.locator('code')).toHaveText(/\/alice\/cxthub$/);
+    const chip = (await setup.boundingBox())!, copy = (await setup.getByRole('button').boundingBox())!;
+    expect(copy.x + copy.width).toBeLessThanOrEqual(chip.x + chip.width);
+    await page.keyboard.press('Escape');
+    await openDetails(page);
     for (const opener of ['Edit repository details', 'Upload team defaults', '.cxtsecrets settings']) {
-      const show = page.getByRole('button', { name: 'Show repository details' });
-      if (await show.isVisible()) await show.click();
       await page.getByRole('button', { name: opener, exact: true }).click();
       const dialog = page.getByRole('dialog');
       await expect(dialog).toBeVisible();
       // Full width with a 16px margin on each side, nothing cut off at the right.
-      const box = await expectInside(page, '[role="dialog"]', 16);
+      const box = await expectInside(page, 'dialog', 16);
       expect(box.width).toBeGreaterThanOrEqual(width - 2 * 16 - 1);
       expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       for (const button of await dialog.getByRole('button').all()) {
@@ -151,14 +156,15 @@ test('the visibility block names both choices, warns only when going public, and
   await expect(visibility.getByRole('radio', { name: /^Public/ })).toBeChecked();
   await expect(page.getByText('Going public lets anyone', { exact: false })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Default non-member role' })).toBeVisible();
-  await expect(page.getByText('● Unsaved changes')).toBeVisible();
+  await expect(page.getByText('Unsaved changes')).toBeVisible();
   await visibility.getByText('Private', { exact: true }).click();
   await expect(page.getByText('Going public lets anyone', { exact: false })).toHaveCount(0);
-  await expect(page.getByText('● Unsaved changes')).toHaveCount(0);
+  await expect(page.getByText('Unsaved changes')).toHaveCount(0);
   const danger = page.getByRole('region', { name: 'Danger zone' });
   for (const title of ['Archive (read-only)', 'Change URL (slug)', 'Request a repository transfer', 'Change the primary owner']) {
     await expect(danger.getByText(title, { exact: true }).first()).toBeVisible();
   }
+  await danger.getByRole('button', { name: 'Change primary owner', exact: true }).click();
   // What to type to confirm the transfer is a label read whole above the field, not a placeholder a phone cuts.
   const confirm = danger.getByLabel('Type the repository name ("notes") to confirm');
   await expect(confirm).toBeVisible();
@@ -195,13 +201,13 @@ for (const after of ['revoked', 'accepted'] as const) {
     await expect(page.getByRole('button', { name: 'Decline', exact: true })).toHaveCount(0);
     expect(reads).toBe(2);
     if (after === 'revoked') {
-      await expect(page.getByRole('alert')).toHaveText('This invitation is no longer open: it was already answered, cancelled, or it has expired. Ask the person who invited you for a new link.');
-      await expect(page.locator('main.invitation-page strong')).toHaveText('Invitation to join the organization Acme as Member');
-      await expect(page.locator('main.invitation-page small')).toHaveText('Cancelled');
+      await expect(page.getByRole('alert')).toContainText('This invitation is no longer open: it was already answered, cancelled, or it has expired. Ask the person who invited you for a new link.');
+      await expect(page.locator('main .ds-name')).toHaveText('Invitation to join the organization Acme as Member');
+      await expect(page.locator('main .ds-b')).toHaveText('Cancelled');
     } else {
       await expect(page.getByRole('alert')).toHaveCount(0);
       await expect(page.getByRole('status')).toContainText('Membership confirmed');
-      await expect(page.locator('main.invitation-page strong')).toHaveText('You joined the organization Acme as Member');
+      await expect(page.locator('main .ds-name')).toHaveText('You joined the organization Acme as Member');
     }
     await expect(page.getByText('You’re invited to join', { exact: false })).toHaveCount(0);
     expect(errors).toEqual([]);

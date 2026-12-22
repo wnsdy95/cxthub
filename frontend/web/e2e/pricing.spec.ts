@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expectNoAxeViolations } from './axe';
 import { capturePageErrors, installApiFixture, type ApiRequest, type ApiResponse } from './api-fixture';
 import { DEFAULT_CATALOG, type BillingCatalog, type BillingOverview, type BillingSpace } from '../src/billing';
 import { ko } from '../src/i18n/locales/ko';
@@ -20,15 +21,15 @@ function signedOutApi(plans: ApiResponse) {
   };
 }
 
-const button = (page: Page, tier: string) => page.locator(`.pricing-tier-${tier}`).getByRole('button');
+const button = (page: Page, tier: string) => page.locator(`.pub-plan[data-tier="${tier}"]`).getByRole('button');
 
 test('a server without billing shows the prices and offers nothing to buy', async ({ page }) => {
   const pageErrors = capturePageErrors(page);
   const unexpected = await installApiFixture(page, signedOutApi(billingOff));
   await page.goto('/pricing');
-  await expect(page.locator('.pricing-tier-basic .pricing-price')).toHaveText('$6/seat/mo');
-  await expect(page.locator('.pricing-tier-pro .pricing-price')).toHaveText('$8/seat/mo');
-  await expect(page.locator('.pricing-tier-enterprise .pricing-price')).toContainText('$190');
+  await expect(page.locator('.pub-plan[data-tier="basic"] [data-part="price"]')).toHaveText('$6/seat/mo');
+  await expect(page.locator('.pub-plan[data-tier="pro"] [data-part="price"]')).toHaveText('$8/seat/mo');
+  await expect(page.locator('.pub-plan[data-tier="enterprise"] [data-part="price"]')).toContainText('$190');
   await expect(button(page, 'free')).toBeEnabled();
   await expect(button(page, 'free')).toHaveText('Start for free');
   for (const tier of ['basic', 'pro', 'enterprise']) {
@@ -36,9 +37,9 @@ test('a server without billing shows the prices and offers nothing to buy', asyn
     await expect(button(page, tier)).toHaveText('Not available yet');
   }
   // No launch offer is promised where nothing can be bought.
-  await expect(page.locator('.pricing-badge')).toHaveCount(0);
-  await expect(page.locator('.pricing-notice')).toHaveCount(0);
-  await expect(page.locator('.pricing-tier-pro .pricing-first')).toHaveText('');
+  await expect(page.locator('[data-part="offer"]')).toHaveCount(0);
+  await expect(page.locator('[data-part="launch-offer"]')).toHaveCount(0);
+  await expect(page.locator('.pub-plan[data-tier="pro"] [data-part="first"]')).toHaveText('');
   expect(pageErrors).toEqual([]);
   expect(unexpected).toEqual([]);
 });
@@ -49,16 +50,16 @@ test('Basic stays "not available yet" until the server lists it, and the other p
   await page.goto('/pricing');
   await expect(button(page, 'basic')).toBeDisabled();
   await expect(button(page, 'basic')).toHaveText('Not available yet');
-  await expect(page.locator('.pricing-tier-basic .pricing-price')).toHaveText('$6/seat/mo');
-  await expect(page.locator('.pricing-tier-basic .pricing-badge')).toHaveCount(0);
-  await expect(page.locator('.pricing-tier-basic .pricing-first')).toHaveText('');
+  await expect(page.locator('.pub-plan[data-tier="basic"] [data-part="price"]')).toHaveText('$6/seat/mo');
+  await expect(page.locator('.pub-plan[data-tier="basic"] [data-part="offer"]')).toHaveCount(0);
+  await expect(page.locator('.pub-plan[data-tier="basic"] [data-part="first"]')).toHaveText('');
   for (const tier of ['free', 'pro', 'enterprise']) await expect(button(page, tier)).toBeEnabled();
   await expect(button(page, 'pro')).toHaveText('Sign up for Pro');
-  await expect(page.locator('.pricing-tier-pro .pricing-badge')).toHaveText('First month free');
-  await expect(page.locator('.pricing-notice')).toContainText('launch offer');
+  await expect(page.locator('.pub-plan[data-tier="pro"] [data-part="offer"]')).toHaveText('First month free');
+  await expect(page.locator('[data-part="launch-offer"]')).toContainText('launch offer');
   // Annual does not open Basic either.
-  await page.getByRole('button', { name: 'Annual', exact: true }).click();
-  await expect(page.locator('.pricing-tier-basic .pricing-price')).toHaveText('$60/seat/yr');
+  await page.getByRole('radio', { name: /^Annual/ }).check();
+  await expect(page.locator('.pub-plan[data-tier="basic"] [data-part="price"]')).toHaveText('$60/seat/yr');
   await expect(button(page, 'basic')).toBeDisabled();
   expect(pageErrors).toEqual([]);
   expect(unexpected).toEqual([]);
@@ -77,23 +78,23 @@ test('the price list works from the keyboard, and a disabled plan is skipped', a
   const pageErrors = capturePageErrors(page);
   const unexpected = await installApiFixture(page, signedOutApi({ body: basicWaiting }));
   await page.goto('/pricing');
-  await expect(page.locator('.pricing-card').first()).toBeVisible();
+  await expect(page.locator('.pub-plan').first()).toBeVisible();
 
-  const annual = page.getByRole('button', { name: 'Annual', exact: true });
-  const monthly = page.getByRole('button', { name: 'Monthly', exact: true });
-  await tabTo(page, annual);
-  await page.keyboard.press('Enter');
-  await expect(annual).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('.pricing-tier-pro .pricing-price')).toHaveText('$80/seat/yr');
-  await page.keyboard.press('Shift+Tab');
-  await expect(monthly).toBeFocused();
-  await page.keyboard.press('Space');
-  await expect(monthly).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('.pricing-tier-pro .pricing-price')).toHaveText('$8/seat/mo');
-
-  // From the interval buttons: Free, then Pro (Basic is disabled, so Tab does not stop on it), then Enterprise.
-  await page.keyboard.press('Tab');
+  const annual = page.getByRole('radio', { name: /^Annual/ });
+  const monthly = page.getByRole('radio', { name: 'Monthly', exact: true });
+  expect(await page.locator('.ds-seg label').filter({ has: annual }).innerText()).toBe('Annual \u00b7 Two months free');
+  // One stop for the interval, and the arrow keys choose in it.
+  await tabTo(page, monthly);
+  await page.keyboard.press('ArrowRight');
   await expect(annual).toBeFocused();
+  await expect(annual).toBeChecked();
+  await expect(page.locator('.pub-plan[data-tier="pro"] [data-part="price"]')).toHaveText('$80/seat/yr');
+  await page.keyboard.press('ArrowLeft');
+  await expect(monthly).toBeFocused();
+  await expect(monthly).toBeChecked();
+  await expect(page.locator('.pub-plan[data-tier="pro"] [data-part="price"]')).toHaveText('$8/seat/mo');
+
+  // From the interval: Free, then Pro (Basic is disabled, so Tab does not stop on it), then Enterprise.
   await page.keyboard.press('Tab');
   await expect(button(page, 'free')).toBeFocused();
   await page.keyboard.press('Tab');
@@ -108,8 +109,8 @@ test('the price list works from the keyboard, and a disabled plan is skipped', a
   await page.keyboard.press('Shift+Tab');
   await expect(button(page, 'pro')).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(page.locator('.auth-card')).toBeVisible();
-  await expect(page.locator('.auth-card input[type="email"]')).toBeFocused();
+  await expect(page.locator('.ds-entry')).toBeVisible();
+  await expect(page.locator('.ds-entry input[type="email"]')).toBeFocused();
   expect(pageErrors).toEqual([]);
   expect(unexpected).toEqual([]);
 });
@@ -137,23 +138,22 @@ async function signInFixture(page: Page): Promise<{ signedIn: () => boolean; une
 }
 
 async function signInWithCard(page: Page): Promise<void> {
-  await page.locator('.auth-card input[type="email"]').fill('alice@example.test');
-  await page.locator('.auth-card button[type="submit"]').click();
+  await page.locator('.ds-entry input[type="email"]').fill('alice@example.test');
+  await page.locator('.ds-entry button[type="submit"]').click();
 }
 
 test('a visitor who signs in after choosing a plan comes back to that plan\'s checkout', async ({ page }) => {
   const pageErrors = capturePageErrors(page);
   const fixture = await signInFixture(page);
   await page.goto('/pricing');
-  await page.getByRole('button', { name: 'Annual', exact: true }).click();
+  await page.getByRole('radio', { name: /^Annual/ }).check();
   await button(page, 'pro').click();
-  await expect(page.locator('.auth-card')).toBeVisible();
+  await expect(page.locator('.ds-entry')).toBeVisible();
   await signInWithCard(page);
   // Billing settings opens the checkout of Pro for the personal space, on the annual price.
   await expect(page).toHaveURL(/\/settings\/billing$/);
-  const checkout = page.locator('form.billing-checkout');
-  await expect(checkout.locator('h3')).toHaveText('Subscribe to Pro');
-  await expect(checkout.getByRole('button', { name: 'Annual' })).toHaveAttribute('aria-pressed', 'true');
+  const checkout = page.getByRole('dialog', { name: 'Subscribe to Pro' });
+  await expect(checkout.getByRole('radio', { name: 'Annual' })).toBeChecked();
   expect(fixture.signedIn()).toBe(true);
   expect(pageErrors).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
@@ -163,7 +163,7 @@ test('Free, signed out, goes to sign-up and then stays on the price list', async
   const fixture = await signInFixture(page);
   await page.goto('/pricing');
   await button(page, 'free').click();
-  await expect(page.locator('.auth-card')).toBeVisible();
+  await expect(page.locator('.ds-entry')).toBeVisible();
   await signInWithCard(page);
   await expect(page).toHaveURL(/\/pricing$/);
   await expect(button(page, 'free')).toHaveText('Go to my repositories');
@@ -174,10 +174,10 @@ test('a plan chosen and then abandoned is not followed by a later sign-in', asyn
   const fixture = await signInFixture(page);
   await page.goto('/pricing');
   await button(page, 'pro').click();
-  await expect(page.locator('.auth-card')).toBeVisible();
-  await page.locator('.auth-card').getByRole('button', { name: /Back/ }).click();
-  await expect(page.locator('.pricing-card').first()).toBeVisible();
-  await page.locator('.landing-header').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.locator('.ds-entry')).toBeVisible();
+  await page.locator('.ds-entry').getByRole('button', { name: /Back/ }).click();
+  await expect(page.locator('.pub-plan').first()).toBeVisible();
+  await page.locator('.pub-bar').getByRole('button', { name: 'Sign in', exact: true }).click();
   await signInWithCard(page);
   await expect(page).toHaveURL(/\/pricing$/);
   await expect(button(page, 'pro')).toHaveText('Choose Pro');
@@ -192,8 +192,7 @@ test('signed in, a plan goes straight to its checkout', async ({ page }) => {
   await expect(button(page, 'pro')).toHaveText('Choose Pro');
   await button(page, 'pro').click();
   await expect(page).toHaveURL(/\/settings\/billing$/);
-  await expect(page.locator('form.billing-checkout h3')).toHaveText('Subscribe to Pro');
-  await expect(page.locator('form.billing-checkout').getByRole('button', { name: 'Monthly' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('dialog', { name: 'Subscribe to Pro' }).getByRole('radio', { name: 'Monthly' })).toBeChecked();
   expect(fixture.unexpected).toEqual([]);
 });
 
@@ -203,10 +202,10 @@ for (const width of [390, 320]) {
     const unexpected = await installApiFixture(page, signedOutApi({ body: basicWaiting }));
     await page.setViewportSize({ width, height: 800 });
     await page.goto('/pricing');
-    await expect(page.locator('.pricing-card').first()).toBeVisible();
+    await expect(page.locator('.pub-plan').first()).toBeVisible();
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(await overflow()).toBeLessThanOrEqual(0);
-    const cards = await page.locator('.pricing-card').evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, width: r.width, right: r.right }; }));
+    const cards = await page.locator('.pub-plan').evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, width: r.width, right: r.right }; }));
     expect(cards).toHaveLength(4);
     for (const card of cards) {
       expect(card.x).toBeCloseTo(cards[0]!.x, 0);
@@ -219,80 +218,46 @@ for (const width of [390, 320]) {
       expect(box!.x + box!.width).toBeLessThanOrEqual(width);
     }
     // Annual prices and the longest Enterprise line still fit.
-    await page.getByRole('button', { name: 'Annual', exact: true }).click();
+    await page.getByRole('radio', { name: /^Annual/ }).check();
     expect(await overflow()).toBeLessThanOrEqual(0);
     expect(pageErrors).toEqual([]);
     expect(unexpected).toEqual([]);
   });
 }
 
-test('the price list is in Korean, with seats and the not-yet label', async ({ page }) => {
-  const pageErrors = capturePageErrors(page);
-  const unexpected = await installApiFixture(page, signedOutApi({ body: basicWaiting }));
-  await page.addInitScript(() => localStorage.setItem('cxt.locale', 'ko'));
-  await page.goto('/pricing');
-  await expect(page.locator('.pricing-tier-pro .pricing-price')).toHaveText(`$8${ko.pricing.perSeatMonth}`);
-  await expect(page.locator('.pricing-tier-basic .pricing-price')).toHaveText(`$6${ko.pricing.perSeatMonth}`);
-  await expect(button(page, 'basic')).toHaveText(ko.pricing.unavailable);
-  await expect(button(page, 'basic')).toBeDisabled();
-  await expect(page.locator('.pricing-tier-pro .pricing-includes')).toContainText(ko.pricing.seatMeans);
-  await expect(button(page, 'free')).toHaveText(ko.pricing.ctaGuest);
-  await page.setViewportSize({ width: 390, height: 844 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  expect(pageErrors).toEqual([]);
-  expect(unexpected).toEqual([]);
+test.describe('the browser is in Korean', () => {
+  test.use({ locale: 'ko-KR' });
+  test('the price list is in Korean, with seats and the not-yet label', async ({ page }) => {
+    const pageErrors = capturePageErrors(page);
+    const unexpected = await installApiFixture(page, signedOutApi({ body: basicWaiting }));
+    await page.goto('/pricing');
+    await expect(page.locator('.pub-plan[data-tier="pro"] [data-part="price"]')).toHaveText(`$8${ko.pricing.perSeatMonth}`);
+    await expect(page.locator('.pub-plan[data-tier="basic"] [data-part="price"]')).toHaveText(`$6${ko.pricing.perSeatMonth}`);
+    await expect(button(page, 'basic')).toHaveText(ko.pricing.unavailable);
+    await expect(button(page, 'basic')).toBeDisabled();
+    await expect(page.locator('.pub-plan[data-tier="pro"] [data-part="includes"]')).toContainText(ko.pricing.seatMeans);
+    await expect(button(page, 'free')).toHaveText(ko.pricing.ctaGuest);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(pageErrors).toEqual([]);
+    expect(unexpected).toEqual([]);
+  });
 });
 
-/** WCAG contrast of the text of each selector against the first opaque background behind it. */
-async function contrasts(page: Page, selectors: string[]): Promise<{ selector: string; ratio: number }[]> {
-  return page.evaluate((list) => {
-    const parse = (value: string): [number, number, number, number] => {
-      const m = /^rgba?\(([^)]+)\)$/.exec(value);
-      if (!m) throw new Error(`cannot read colour ${value}`);
-      const parts = m[1]!.split(/[ ,/]+/).filter(Boolean).map(Number);
-      return [parts[0]!, parts[1]!, parts[2]!, parts[3] ?? 1];
-    };
-    const luminance = ([r, g, b]: number[]) => {
-      const f = (c: number) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
-      return 0.2126 * f(r!) + 0.7152 * f(g!) + 0.0722 * f(b!);
-    };
-    const backdrop = (el: Element): [number, number, number, number] => {
-      for (let node: Element | null = el; node; node = node.parentElement) {
-        const c = parse(getComputedStyle(node).backgroundColor);
-        if (c[3] === 1) return c;
-      }
-      return [255, 255, 255, 1];
-    };
-    return list.map((selector) => {
-      const el = document.querySelector(selector);
-      if (!el) throw new Error(`no ${selector}`);
-      const fg = parse(getComputedStyle(el).color);
-      const bg = backdrop(el);
-      const [hi, lo] = [luminance(fg), luminance(bg)].sort((a, b) => b - a);
-      return { selector, ratio: (hi! + 0.05) / (lo! + 0.05) };
-    });
-  }, selectors);
-}
-
 for (const scheme of ['light', 'dark'] as const) {
-  test(`pricing text stays readable in the ${scheme} colour scheme`, async ({ page }) => {
-    // The app has one theme so far, so both schemes look the same; the check holds once a dark theme exists.
+  test(`the price list and the landing page pass axe in the ${scheme} colour scheme`, async ({ page }) => {
     const unexpected = await installApiFixture(page, signedOutApi({ body: live }));
-    await page.emulateMedia({ colorScheme: scheme });
-    await page.goto('/pricing');
-    await expect(page.locator('.pricing-card').first()).toBeVisible();
-    // The cards draw before the price list arrives; the launch notice needs the list.
-    await expect(page.locator('.pricing-notice')).toBeVisible();
-    const results = await contrasts(page, [
-      '.pricing-hero h1', '.pricing-hero > p', '.pricing-public', '.pricing-notice', '.pricing-tier-pro h2', '.pricing-tier-pro .pricing-summary',
-      '.pricing-tier-pro .pricing-price strong', '.pricing-tier-pro .pricing-price span', '.pricing-tier-pro .pricing-first',
-      '.pricing-tier-pro .pricing-includes li', '.pricing-tier-pro .pricing-badge', '.pricing-tier-pro button', '.pricing-tier-free button',
-      '.pricing-tier-enterprise .pricing-features li.soon', '.pricing-tier-enterprise .pricing-contact', '.pricing-legal',
-      '.pricing-matrix thead th:nth-child(3)', '.pricing-matrix tbody th[scope="row"]', '.pricing-matrix td', '.pricing-matrix td.pricing-matrix-price',
-      '.pricing-matrix th.pricing-matrix-group', '.pricing-yes', '.pricing-no', '.pricing-matrix .pricing-soon', '.pricing-faq h2',
-      '.pricing-question summary', '.pricing-question p',
-    ]);
-    for (const { selector, ratio } of results) expect(ratio, `${selector} in the ${scheme} scheme`).toBeGreaterThanOrEqual(4.5);
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    for (const [width, height] of [[1440, 900], [375, 812]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto('/pricing');
+      // The cards draw before the price list arrives; the launch notice needs the list.
+      await expect(page.locator('[data-part="launch-offer"]')).toBeVisible();
+      await expectNoAxeViolations(page, `the price list, ${scheme}, ${width}`);
+      await page.goto('/');
+      await expect(page.locator('.pub-hero')).toBeVisible();
+      await expectNoAxeViolations(page, `the landing page, ${scheme}, ${width}`);
+    }
     expect(unexpected).toEqual([]);
   });
 }
@@ -300,15 +265,15 @@ for (const scheme of ['light', 'dark'] as const) {
 test('the landing page links to the price list, and so do its header and footer', async ({ page }) => {
   const unexpected = await installApiFixture(page, signedOutApi(billingOff));
   await page.goto('/');
-  await expect(page.locator('.landing-nav').getByRole('link', { name: 'Pricing', exact: true })).toBeVisible();
-  await expect(page.locator('.landing-footer').getByRole('link', { name: 'Pricing', exact: true })).toBeVisible();
-  const link = page.locator('.landing-cta').getByRole('link', { name: 'See plans and prices' });
+  await expect(page.locator('.pub-nav').getByRole('link', { name: 'Pricing', exact: true })).toBeVisible();
+  await expect(page.locator('.pub-foot').getByRole('link', { name: 'Pricing', exact: true })).toBeVisible();
+  const link = page.locator('.pub-band').getByRole('link', { name: 'See plans and prices' });
   await link.focus();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/\/pricing$/);
-  await expect(page.locator('.pricing-hero h1')).toBeVisible();
+  await expect(page.locator('.pub-hero h1')).toBeVisible();
   await page.goBack();
-  await page.locator('.landing-footer').getByRole('link', { name: 'Pricing', exact: true }).click();
+  await page.locator('.pub-foot').getByRole('link', { name: 'Pricing', exact: true }).click();
   await expect(page).toHaveURL(/\/pricing$/);
   expect(unexpected).toEqual([]);
 });
@@ -317,7 +282,7 @@ test('the plans side by side: prices follow the interval, and only Enterprise ha
   const pageErrors = capturePageErrors(page);
   const unexpected = await installApiFixture(page, signedOutApi({ body: basicWaiting }));
   await page.goto('/pricing');
-  const table = page.locator('table.pricing-matrix');
+  const table = page.locator('.pub-compare table');
   await expect(page.getByRole('heading', { name: 'Compare plans' })).toBeVisible();
   await expect(table.locator('thead th[scope="col"]')).toHaveText(['Plan feature', 'Free', 'Basic', 'Pro', 'Enterprise']);
   const row = (name: string) => table.locator('tbody tr', { has: page.getByRole('rowheader', { name, exact: true }) }).locator('td');
@@ -325,19 +290,19 @@ test('the plans side by side: prices follow the interval, and only Enterprise ha
   await expect(row('Storage')).toHaveText(['1 GiB for each private repository; public ones have no limit', '10 GiB for the repository', '10 GiB per seat, shared by the space', 'No limit']);
   await expect(row('Bought for')).toHaveText(['Each repository', 'One repository', 'A personal space or an organization', 'An enterprise account']);
   await expect(row('Teammates')).toHaveText(['Unlimited', 'Unlimited', 'Unlimited', 'Unlimited']);
-  await page.getByRole('button', { name: 'Annual', exact: true }).click();
+  await page.getByRole('radio', { name: /^Annual/ }).check();
   await expect(row('Price')).toHaveText(['$0', '$60/seat/yr', '$80/seat/yr', '$1,900/10 people/yr']);
   // The same eight features the card says exist, and the two it says are coming.
-  await expect(row('Domain verification').nth(3).getByRole('img', { name: 'Included', exact: true })).toBeVisible();
-  await expect(row('Owner recovery').nth(0).getByRole('img', { name: 'Not included' })).toBeVisible();
-  await expect(row('Owner recovery').nth(2).getByRole('img', { name: 'Not included' })).toBeVisible();
-  await expect(table.getByRole('img', { name: 'Included', exact: true })).toHaveCount(9);
-  await expect(table.locator('.pricing-soon')).toHaveCount(1);
-  await expect(row('Retention policies').nth(3).getByRole('img', { name: 'Included', exact: true })).toBeVisible();
-  await expect(row('Audit log export and SIEM delivery').nth(3).getByRole('img', { name: 'Included', exact: true })).toBeVisible();
-  await expect(row('Required SSO').nth(3).getByRole('img', { name: 'Included', exact: true })).toBeVisible();
-  await expect(row('SCIM provisioning').nth(3).getByRole('img', { name: 'Included', exact: true })).toBeVisible();
-  await expect(row('SCIM provisioning').nth(1).getByRole('img', { name: 'Not included' })).toBeVisible();
+  await expect(row('Domain verification').nth(3)).toHaveText('Included');
+  await expect(row('Owner recovery').nth(0)).toHaveText('Not included');
+  await expect(row('Owner recovery').nth(2)).toHaveText('Not included');
+  await expect(table.getByRole('cell', { name: 'Included', exact: true })).toHaveCount(9);
+  await expect(table.getByRole('cell', { name: 'Coming', exact: true })).toHaveCount(1);
+  await expect(row('Retention policies').nth(3)).toHaveText('Included');
+  await expect(row('Audit log export and SIEM delivery').nth(3)).toHaveText('Included');
+  await expect(row('Required SSO').nth(3)).toHaveText('Included');
+  await expect(row('SCIM provisioning').nth(3)).toHaveText('Included');
+  await expect(row('SCIM provisioning').nth(1)).toHaveText('Not included');
   expect(pageErrors).toEqual([]);
   expect(unexpected).toEqual([]);
 });
@@ -364,46 +329,37 @@ test('on a phone the table scrolls inside its own box, which the keyboard reache
   expect(unexpected).toEqual([]);
 });
 
-test('the questions open and close from the keyboard and answer what the terms and the refund policy answer', async ({ page }) => {
+test('the questions stand with their answers, as the terms and the refund policy answer them', async ({ page }) => {
   const pageErrors = capturePageErrors(page);
   const unexpected = await installApiFixture(page, signedOutApi({ body: live }));
   await page.goto('/pricing');
-  const questions = page.locator('.pricing-question');
-  await expect(questions).toHaveCount(7);
-  await expect(page.locator('.pricing-question summary')).toHaveText([
-    'Are public repositories free?', 'How do I add seats?', 'Does my plan renew automatically?', 'How do I cancel?', 'Can I get a refund?', 'What happens when I go over the storage limit?', 'How do I pay?',
+  const questions = page.getByRole('region', { name: 'Questions and answers' });
+  await expect(questions.locator('h3')).toHaveText([
+    'Are public repositories free?', 'How do I add seats?', 'Does my plan renew automatically?', 'How do I cancel?', 'Can I get a refund?', 'What happens when I go over the storage limit?', 'How do I pay?', 'Need invoices or a contract?',
   ]);
-  for (let i = 0; i < 7; i++) await expect(questions.nth(i)).not.toHaveAttribute('open', '');
-  const refund = questions.filter({ hasText: 'Can I get a refund?' });
-  await expect(refund.getByText('Payments are not refunded')).toBeHidden();
-  await tabTo(page, refund.locator('summary'));
-  await page.keyboard.press('Enter');
-  await expect(refund).toHaveAttribute('open', '');
-  await expect(refund.getByText('Payments are not refunded, and cancelling only stops the next renewal.')).toBeVisible();
-  await page.keyboard.press('Space');
-  await expect(refund).not.toHaveAttribute('open', '');
-  const storage = questions.filter({ hasText: 'storage limit' });
-  await storage.locator('summary').click();
-  await expect(storage.getByText('Nothing stored is deleted and everything stays readable.')).toBeVisible();
-  await expect(storage.getByText('Pro\'s limit is shared by all the space\'s repositories')).toBeVisible();
+  const answer = (name: string) => questions.locator('section', { has: page.getByRole('heading', { name }) });
+  await expect(answer('Can I get a refund?')).toContainText('Payments are not refunded, and cancelling only stops the next renewal.');
+  await expect(answer('What happens when I go over the storage limit?')).toContainText('Nothing stored is deleted and everything stays readable.');
+  await expect(answer('What happens when I go over the storage limit?')).toContainText('Pro\'s limit is shared by all the space\'s repositories');
   expect(pageErrors).toEqual([]);
   expect(unexpected).toEqual([]);
 });
 
-test('the table and the questions are in Korean', async ({ page }) => {
-  const unexpected = await installApiFixture(page, signedOutApi({ body: basicWaiting }));
-  await page.addInitScript(() => localStorage.setItem('cxt.locale', 'ko'));
-  await page.goto('/pricing');
-  const table = page.locator('table.pricing-matrix');
-  await expect(page.getByRole('heading', { name: ko.pricing.compareTitle })).toBeVisible();
-  await expect(table.locator('thead th[scope="col"]')).toHaveText([ko.pricing.compareFeature, 'Free', 'Basic', 'Pro', 'Enterprise']);
-  await expect(table.locator('tbody tr', { has: page.getByRole('rowheader', { name: ko.pricing.table_price, exact: true }) }).locator('td'))
-    .toHaveText(['$0', `$6${ko.pricing.perSeatMonth}`, `$8${ko.pricing.perSeatMonth}`, `$190${ko.pricing.perBundleMonth}`]);
-  await expect(table.getByRole('img', { name: ko.pricing.tableYes, exact: true })).toHaveCount(9);
-  await expect(page.getByRole('heading', { name: ko.pricing.faqTitle })).toBeVisible();
-  await expect(page.locator('.pricing-question summary').first()).toHaveText(ko.pricing.faq_public_q);
-  await page.locator('.pricing-question summary', { hasText: ko.pricing.faq_refund_q }).click();
-  await expect(page.getByText(ko.pricing.faq_refund_a.split('. ')[0]!)).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  expect(unexpected).toEqual([]);
+test.describe('the browser is in Korean', () => {
+  test.use({ locale: 'ko-KR' });
+  test('the table and the questions are in Korean', async ({ page }) => {
+    const unexpected = await installApiFixture(page, signedOutApi({ body: basicWaiting }));
+    await page.goto('/pricing');
+    const table = page.locator('.pub-compare table');
+    await expect(page.getByRole('heading', { name: ko.pricing.compareTitle })).toBeVisible();
+    await expect(table.locator('thead th[scope="col"]')).toHaveText([ko.pricing.compareFeature, 'Free', 'Basic', 'Pro', 'Enterprise']);
+    await expect(table.locator('tbody tr', { has: page.getByRole('rowheader', { name: ko.pricing.table_price, exact: true }) }).locator('td'))
+      .toHaveText(['$0', `$6${ko.pricing.perSeatMonth}`, `$8${ko.pricing.perSeatMonth}`, `$190${ko.pricing.perBundleMonth}`]);
+    await expect(table.getByRole('cell', { name: ko.pricing.tableYes, exact: true })).toHaveCount(9);
+    await expect(page.getByRole('heading', { name: ko.pricing.faqTitle })).toBeVisible();
+    await expect(page.getByRole('heading', { name: ko.pricing.faq_public_q })).toBeVisible();
+    await expect(page.getByText(ko.pricing.faq_refund_a.split('. ')[0]!)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(unexpected).toEqual([]);
+  });
 });

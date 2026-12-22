@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider, translate, type Locale } from '../src/i18n/index.tsx';
 import { DELETION_EFFECTIVE_DATE, LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, OPERATOR, legalBlocks, legalDateVars, legalDayStart, legalVars, ownTermsPage, type LegalDocument } from '../src/legal.ts';
+import { pageMeta, SITE_ORIGIN } from '../src/pageMeta.ts';
 import { parseRoute } from '../src/route.ts';
 import { LegalPage } from '../src/components/Legal.tsx';
 import { MarketingFooter } from '../src/components/MarketingChrome.tsx';
@@ -32,6 +33,12 @@ test('each document has its own address, and nothing else under /legal is a page
     assert.deepEqual(parseRoute(LEGAL_PATHS[doc], ''), { kind: 'legal', doc });
     assert.deepEqual(parseRoute(`${LEGAL_PATHS[doc]}/`, ''), { kind: 'legal', doc });
   }
+  // The version asked for is part of the address; any other value is ignored, and so is it on any other page.
+  assert.deepEqual(parseRoute('/legal/terms', '?lang=ko'), { kind: 'legal', doc: 'terms', lang: 'ko' });
+  assert.deepEqual(parseRoute('/legal/refund', '?lang=en'), { kind: 'legal', doc: 'refund', lang: 'en' });
+  for (const value of ['', 'KO', 'ja', 'ko-KR', '<b>']) assert.deepEqual(parseRoute('/legal/terms', `?lang=${encodeURIComponent(value)}`), { kind: 'legal', doc: 'terms' });
+  assert.deepEqual(parseRoute('/pricing', '?lang=ko'), { kind: 'pricing' });
+  assert.equal(pageMeta(parseRoute('/legal/terms', '?lang=ko')).canonical, `${SITE_ORIGIN}/legal/terms`);
   for (const path of ['/legal', '/legal/privacy', '/legal/terms/extra', '/legal/%2e%2e']) {
     assert.deepEqual(parseRoute(path, ''), { kind: 'notFound' }, path);
   }
@@ -57,7 +64,7 @@ test('both documents are complete in both languages, with every name filled in',
       assert.deepEqual(shape('en'), shape('ko'), body);
     }
   }
-  assert.equal(translate('ko', 'legal.translationNote'), '', 'the Korean version is the original');
+  assert.ok(translate('ko', 'legal.terms.s16Body').endsWith(translate('ko', 'legal.translationNote').split('. ').slice(1).join('. ')), 'the Korean note says what article 16 says');
   assert.ok(translate('en', 'legal.translationNote').length > 0, 'the English version says it is a translation');
   for (const locale of LOCALES) {
     const contact = filled(locale, 'legal.terms.s17Body');
@@ -99,11 +106,14 @@ test('each page shows its sections, the operator, and the other document', () =>
   for (const doc of DOCUMENTS) {
     const page = render(createElement(LegalPage, { doc }));
     const { title, sections } = LEGAL_DOCUMENTS[doc];
-    const locale = LOCALES.find((l) => page.includes(`<h1 id="legal-title">${html(translate(l, title))}</h1>`));
+    const locale = LOCALES.find((l) => page.includes(`id="legal-title" class="doc-title">${html(translate(l, title))}</h1>`));
     assert.ok(locale, `${doc} has its title`);
     // The sections and the operator's details.
-    assert.equal((page.match(/<h2[ >]/g) ?? []).length, sections.length + 1, `${doc} shows every section`);
-    for (const [heading] of sections) assert.ok(page.includes(`<h2>${html(translate(locale, heading))}</h2>`), heading);
+    assert.equal((page.match(/<h2[ >]/g) ?? []).length, sections.length + 2, `${doc} shows every section, the operator and the contents`);
+    for (const [heading] of sections) {
+      const id = new RegExp(`<h2 id="([^"]+)">${html(translate(locale, heading)).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</h2>`).exec(page)?.[1];
+      assert.ok(id && page.includes(`href="#${id}"`), `${heading} is there, and in the contents`);
+    }
     for (const value of [OPERATOR.name, OPERATOR.registration, `mailto:${OPERATOR.contact}`, `mailto:${OPERATOR.privacy}`, translate(locale, 'legal.address')]) {
       assert.ok(page.includes(html(value)), `${doc} shows ${value}`);
     }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   anchoredBranchCommits, anchoredCompare, anchoredKey, anchoredNotesFor, anchoredOpenStarts, anchoredPartIndex, anchoredPartners, anchoredParts, anchoredSegmentCommits, anchoredStart,
-  anchoredHeldClock, anchoredSessionTitle, anchoredSnippet, anchoredStream, buildAnchoredIndex, HELD_STALE_MS,
+  anchoredHeldClock, anchoredSessionName, anchoredSessionTitle, anchoredSnippet, anchoredStream, buildAnchoredIndex, HELD_STALE_MS,
   type AnchoredHeld, type AnchoredIndex, type AnchoredRemote,
 } from '../src/anchoredSessions';
 import type { AnchoredNote, AnchoredSessionBody, AnchoredSessionSummary, BranchLifetime, RemoteCommit } from '../src/types';
@@ -690,6 +690,26 @@ test('a session is named by the newest commit it made, else by where its uncommi
     places: [{ worktree: '', rule: 'recorded-by-tool' }, { worktree: 'app', branch: 'feature', rule: 'recorded-by-tool' }] } })), { place: 'feature' });
   assert.deepEqual(anchoredSessionTitle(summary('s', { commits: [], uncommitted: { commands: 1, unplaced: false, places: [{ worktree: 'scratch', rule: 'recorded-by-tool' }] } })), { place: 'scratch' });
   assert.equal(anchoredSessionTitle(summary('s', { commits: [], uncommitted: { commands: 0, unplaced: true, places: [] } })), undefined, 'nothing is guessed');
+});
+
+test('a sub-session without a commit of its own is named by the segment of its parent it worked in, never by a parent that is not listed', () => {
+  const words = { within: (segment: number, subject: string) => `in ${segment}: ${subject}`, notCommitted: (place: string) => `not committed on ${place}` };
+  const uncommitted = { commands: 1, unplaced: false, places: [{ worktree: 'app', branch: 'feature', rule: 'recorded-by-tool' as const }] };
+  const parent = summary('parent', { commits: [
+    { sha: sha('a'), segment_no: 1, rule: 'printed-number', subject: 'Add the parser', created_at: at(10) },
+    { sha: sha('b'), segment_no: 2, rule: 'printed-number', created_at: at(20) },
+  ] });
+  const child = (id: string, over: Partial<Summary>) => summary(id, { sub: true, parent: 'parent', commits: [], uncommitted, ...over });
+  const inFirst = child('first', { spawned_in: { segment_no: 1, rule: 'tool-call' } });
+  const name = (sessions: Summary[], entry: Summary) => anchoredSessionName(buildAnchoredIndex(sessions, []), entry, words);
+  assert.equal(name([parent, inFirst], inFirst), 'in 1: Add the parser');
+  const inSecond = child('second', { spawned_in: { segment_no: 2, rule: 'tool-call' } });
+  assert.equal(name([parent, inSecond], inSecond), `in 2: ${sha('b').slice(0, 10)}`, 'a commit without a subject goes by its number');
+  const after = child('after', { spawned_in: { uncommitted: true, rule: 'start-time' } });
+  assert.equal(name([parent, after], after), 'not committed on feature', 'spawned after the last commit');
+  assert.equal(name([inFirst], inFirst), 'not committed on feature', 'the reader has no summary of the parent');
+  const committed = child('own', { spawned_in: { segment_no: 1, rule: 'tool-call' }, commits: [{ sha: sha('c'), segment_no: 1, rule: 'printed-number', subject: 'Fix tabs' }] });
+  assert.equal(name([parent, committed], committed), 'Fix tabs', 'a commit of its own comes first');
 });
 
 test('a search snippet is read as text, with each place the query was found set apart', () => {

@@ -1,6 +1,7 @@
 // Canonical product routes are /{owner}/{repository}?tab=.... Exact legacy
 // connection paths are resolved by the server, never guessed from tab names.
 import type { Repo, Repository } from './types';
+import type { Locale } from './i18n';
 import type { LegalDocument } from './legal';
 
 type RepositoryAddress = Pick<Repository, 'id' | 'owner_username' | 'slug'>;
@@ -16,14 +17,21 @@ export type AnchoredSelection =
  /** The pushes without a session that still wait for a computer with cxt to report them, and how long they wait. */
  | { kind: 'waiting' }
  | { kind: 'archived' }
+ /** What the repository is about, and the settings and secrets its members share. */
+ | { kind: 'details' }
  | { kind: 'search'; query: string }
- | { kind: 'commit'; sha: string; /** The commit this one is compared with: what lies between the two is shown. */ base?: string }
+ | { kind: 'commit'; sha: string; /** The commit this one is compared with: what lies between the two is shown. */ base?: string;
+   /** Which of the segments that end at the commit is read, and how its conversation is shown when not as a conversation only. */
+   segment?: AnchoredSegmentRef; view?: 'prompts' | 'all' }
  | { kind: 'branch'; name: string }
  | { kind: 'worktree'; name: string; machine?: string }
  | { kind: 'pull'; number: number }
  | { kind: 'session'; provider: 'claude' | 'codex'; id: string; segment?: number; rest?: true;
    /** The event a link points to, as a search hit, and how the conversation is shown when not as a conversation only. */
    event?: number; view?: 'prompts' | 'all' };
+/** One segment of a session, as an address names it. */
+export interface AnchoredSegmentRef { provider: 'claude' | 'codex'; id: string; no: number }
+const SEGMENT_REF = /^(claude|codex):([A-Za-z0-9._-]{1,128}):([1-9][0-9]{0,6})$/;
 const SESSION_ID = /^[A-Za-z0-9._-]{1,128}$/;
 const COMMIT_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const PLACE_NAME = /^[^\u0000-\u001f\u007f]{1,256}$/;
@@ -42,7 +50,8 @@ export type Route =
  | { kind: 'device'; code: string }
  | { kind: 'mcpConsent'; request: string }
  | { kind: 'pricing' }
- | { kind: 'legal'; doc: LegalDocument }
+ /** `lang` shows the document in that language, whatever the browser's is; no other page reads it. */
+ | { kind: 'legal'; doc: LegalDocument; lang?: Locale }
  | { kind: 'notFound' }
  | null;
 
@@ -59,10 +68,13 @@ export function anchoredPath(repository: RepositoryAddress, selection?: Anchored
  if (selection?.kind === 'held') params.set('show', 'held');
  if (selection?.kind === 'waiting') params.set('show', 'waiting');
  if (selection?.kind === 'archived') params.set('show', 'archived');
+ if (selection?.kind === 'details') params.set('show', 'details');
  if (selection?.kind === 'search') params.set('q', selection.query);
  if (selection?.kind === 'commit') {
   params.set('commit', selection.sha);
   if (selection.base) params.set('base', selection.base);
+  if (selection.segment) params.set('segment', `${selection.segment.provider}:${selection.segment.id}:${selection.segment.no}`);
+  if (selection.view) params.set('view', selection.view);
  }
  if (selection?.kind === 'branch') params.set('branch', selection.name);
  if (selection?.kind === 'worktree') {
@@ -98,7 +110,11 @@ function parseAnchoredSelection(query: URLSearchParams): AnchoredSelection | und
  if (commit !== null) {
   if (!COMMIT_SHA.test(commit)) return undefined;
   const base = query.get('base');
-  return { kind: 'commit', sha: commit, ...(base !== null && COMMIT_SHA.test(base) ? { base } : {}) };
+  const segment = SEGMENT_REF.exec(query.get('segment') ?? '');
+  const view = query.get('view');
+  return { kind: 'commit', sha: commit, ...(base !== null && COMMIT_SHA.test(base) ? { base } : {}),
+   ...(segment ? { segment: { provider: segment[1] as 'claude' | 'codex', id: segment[2], no: Number(segment[3]) } } : {}),
+   ...(view === 'prompts' || view === 'all' ? { view } : {}) };
  }
  const pull = query.get('pull');
  if (pull !== null) return /^[1-9][0-9]{0,8}$/.test(pull) ? { kind: 'pull', number: Number(pull) } : undefined;
@@ -113,7 +129,7 @@ function parseAnchoredSelection(query: URLSearchParams): AnchoredSelection | und
  const search = query.get('q');
  if (search !== null) return search.trim() !== '' && search.length <= 256 ? { kind: 'search', query: search } : undefined;
  const show = query.get('show');
- return show === 'all' || show === 'held' || show === 'waiting' || show === 'archived' ? { kind: show } : undefined;
+ return show === 'all' || show === 'held' || show === 'waiting' || show === 'archived' || show === 'details' ? { kind: show } : undefined;
 }
 export function enterprisePath(slug: string): string { return `/enterprises/${encodeURIComponent(slug)}`; }
 export function enterpriseJoinPath(slug: string): string { return `${enterprisePath(slug)}/join`; }
@@ -137,7 +153,10 @@ export function parseRoute(pathname: string = location.pathname, search: string 
   return { kind: 'notFound' };
  }
  if (segments[0] === 'pricing' && segments.length === 1) return { kind: 'pricing' };
- if (segments[0] === 'legal' && segments.length === 2 && (segments[1] === 'terms' || segments[1] === 'refund')) return { kind: 'legal', doc: segments[1] };
+ if (segments[0] === 'legal' && segments.length === 2 && (segments[1] === 'terms' || segments[1] === 'refund')) {
+  const lang = query.get('lang');
+  return { kind: 'legal', doc: segments[1], ...(lang === 'ko' || lang === 'en' ? { lang } : {}) };
+ }
  if (segments[0] === 'enterprises' && segments.length === 2) return { kind: 'enterprise', slug: segments[1] };
  if (segments[0] === 'enterprises' && segments.length === 3 && segments[2] === 'join') return { kind: 'enterpriseJoin', slug: segments[1] };
  if (segments[0] === 'invite' && segments.length === 2) return { kind: 'invite', token: segments[1] };

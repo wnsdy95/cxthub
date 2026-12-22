@@ -85,7 +85,7 @@ test('a large record of a session conversation is read whole or in parts, always
   const whole = conversation.locator('[data-deferred-event="1"]');
   await expect(whole.locator('summary')).toContainText(`${wholeBytes.toLocaleString('en-US')} B`);
   await whole.locator('summary').click();
-  await expect(whole.getByRole('alert')).toContainText('The record could not be read.');
+  await expect(whole.getByRole('alert')).toContainText('This part could not be read. Try again.');
   const failedReads = reads.filter(read => read === 'events?view=raw&offset=1&limit=1').length;
   expect(failedReads).toBeGreaterThan(0);
   state.failWhole = false;

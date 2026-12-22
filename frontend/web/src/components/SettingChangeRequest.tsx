@@ -8,6 +8,9 @@ import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import type { SettingChangeKind } from '../types';
 import { AppLink } from './AppLink';
+import { EntryCard } from './EntryCard';
+import { Failure } from './Failure';
+import { Field, Select } from './Form';
 import { LoadingNote, useDateFormat } from './SpaceParts';
 
 /** The most characters a note may hold; the server refuses more. */
@@ -81,20 +84,19 @@ export function SettingChangeRequestPage({ id }: { id: string }) {
   const request = query.data;
   const labels = request ? settingChangeLabels(t, request.kind, request.setting, request.value) : null;
   return (
-    <main className="invitation-page setting-change-page">
-      <h1>{t('settingRequest.pageTitle')}</h1>
+    <EntryCard title={t('settingRequest.pageTitle')}>
       {query.isLoading && <LoadingNote />}
-      {query.error && <p className="err" role="alert">{query.error instanceof ApiError && query.error.status === 404 ? t('settingRequest.pageMissing') : t('settingRequest.failed')}</p>}
+      {query.error && <Failure message={query.error instanceof ApiError && query.error.status === 404 ? t('settingRequest.pageMissing') : t('settingRequest.failed')} error={query.error} />}
       {request && labels && (
         <>
           <p>{t('settingRequest.pageAsked', { who: request.requester_username, setting: labels.setting, target: request.target_name, value: labels.value })}</p>
-          <p className="hint">{t('settingRequest.pageAt', { when: dateTime(request.created_at) })}</p>
-          <h2 className="profile-section">{t('settingRequest.pageNote')}</h2>
-          {request.message ? <blockquote className="setting-change-note">{request.message}</blockquote> : <p className="hint">{t('settingRequest.pageNoNote')}</p>}
-          <p><AppLink className="account-secondary-button" href={request.target_path}>{t('settingRequest.pageOpen')}</AppLink></p>
+          <p className="ds-meta">{t('settingRequest.pageAt', { when: dateTime(request.created_at) })}</p>
+          <h2 className="ds-h3">{t('settingRequest.pageNote')}</h2>
+          {request.message ? <blockquote className="ds-quote ds-any setting-change-note">{request.message}</blockquote> : <p className="ds-soft">{t('settingRequest.pageNoNote')}</p>}
+          <AppLink className="ds-btn ds-btn-1" href={request.target_path}>{t('settingRequest.pageOpen')}</AppLink>
         </>
       )}
-    </main>
+    </EntryCard>
   );
 }
 
@@ -125,31 +127,21 @@ export function SettingChangeRequest({ kind, targetId, choices }: { kind: Settin
   }
 
   return (
-    <form className="form setting-change-request" onSubmit={submit} aria-labelledby={`${id}-title`}>
-      <h3 id={`${id}-title`} className="profile-section">{t('settingRequest.title')}</h3>
-      <p className="hint">{t('settingRequest.hint')}</p>
-      <label className="policy-row">
-        <span>{t('settingRequest.setting')}</span>
-        <select value={choice.setting} onChange={(event) => pick(event.target.value)}>
-          {choices.map((entry) => <option key={entry.setting} value={entry.setting}>{entry.label}</option>)}
-        </select>
-      </label>
-      <label className="policy-row">
-        <span>{t('settingRequest.value')}</span>
-        <select value={value} onChange={(event) => { setValue(event.target.value); send.reset(); }}>
-          {choice.values.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
-        </select>
-      </label>
-      <label className="setting-change-message">
-        <span>{t('settingRequest.message')}</span>
-        <textarea value={message} rows={3} placeholder={t('settingRequest.messagePlaceholder')} onChange={(event) => setMessage(event.target.value)} aria-describedby={`${id}-remaining`} />
-        <small id={`${id}-remaining`} className={remaining < 0 ? 'err' : 'hint'}>{t('settingRequest.remaining', { count: remaining })}</small>
-      </label>
-      <div className="modal-actions">
-        {send.isSuccess && <span className="ok-msg" role="status">{t('settingRequest.sent')}</span>}
-        {send.isError && <span className="err" role="alert">{settingChangeErrorText(t, send.error)}</span>}
-        <button type="submit" disabled={send.isPending || remaining < 0}>{send.isPending ? t('settingRequest.sending') : t('settingRequest.send')}</button>
-      </div>
+    <form className="ds-form setting-change-request" onSubmit={submit} aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`}>{t('settingRequest.title')}</h2>
+      <p className="ds-soft ds-read">{t('settingRequest.hint')}</p>
+      <Field label={t('settingRequest.setting')}>{(control) => <Select {...control} value={choice.setting} onChange={(event) => pick(event.target.value)}>
+        {choices.map((entry) => <option key={entry.setting} value={entry.setting}>{entry.label}</option>)}
+      </Select>}</Field>
+      <Field label={t('settingRequest.value')}>{(control) => <Select {...control} value={value} onChange={(event) => { setValue(event.target.value); send.reset(); }}>
+        {choice.values.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+      </Select>}</Field>
+      <Field label={t('settingRequest.message')} hint={remaining >= 0 && t('settingRequest.remaining', { count: remaining })} error={remaining < 0 && t('settingRequest.remaining', { count: remaining })}>{(control) => (
+        <textarea {...control} className="ds-input" value={message} rows={3} placeholder={t('settingRequest.messagePlaceholder')} onChange={(event) => setMessage(event.target.value)} />
+      )}</Field>
+      <button type="submit" className="ds-btn ds-btn-1" disabled={send.isPending || remaining < 0} aria-busy={send.isPending || undefined}>{send.isPending ? t('settingRequest.sending') : t('settingRequest.send')}</button>
+      {send.isSuccess && <p role="status">{t('settingRequest.sent')}</p>}
+      {send.isError && <Failure message={settingChangeErrorText(t, send.error)} error={send.error} />}
     </form>
   );
 }

@@ -1,15 +1,14 @@
+import { Toast } from './components/Toast';
+import { Booting } from './components/Booting';
 import { SettingChangeRequestPage } from './components/SettingChangeRequest';
 import { GitHubConnectionsPage, GitHubSettingsSaved } from './components/GitHubConnections';
-import './account.css';
-import './activity-heatmap.css';
-import './repository.css';
 import { useEffect, useRef, useState } from 'react';
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider, QueryObserver, useIsFetching, type Query } from '@tanstack/react-query';
 import { enterpriseAccessRefusal } from './api';
 import { useUiStore } from './store';
 import { repositoryPath, parseRoute, replacePath, findByRoute, navigate } from './route';
 import { useMe, useAcceptInvite, useRepositories } from './hooks';
-import { useLocale, useT } from './i18n';
+import { useT } from './i18n';
 import { Login } from './components/Login';
 import { EnterpriseProfile } from './components/EnterpriseProfile';
 import { EnterpriseJoinPage } from './components/EnterpriseJoin';
@@ -27,6 +26,10 @@ import { MCPConsent } from './components/MCPConsent';
 import { NotFound } from './components/NotFound';
 import { MaintenanceBand, MaintenancePage, useServerStatus } from './components/Maintenance';
 import { TermsNotice } from './components/TermsNotice';
+import { AppLink } from './components/AppLink';
+import { EntryCard } from './components/EntryCard';
+import { Failure } from './components/Failure';
+import { isGone } from './entryErrors';
 import { loginReason, markSignIn, signInEntry, type SignInMode } from './signIn';
 import { repositoryRoleLabel } from './accountText';
 import { applyPageMeta, pageMeta } from './pageMeta';
@@ -88,16 +91,8 @@ function Root() {
   const authed = Boolean(me.data);
   const accept = useAcceptInvite();
 
-  // On login, apply the UI language stored in the account to the user once (device consistency). Subsequent switch changes are not overridden.
-  const [uiLocale, setUiLocale] = useLocale();
-  const localeAppliedFor = useRef<string | null>(null);
-  useEffect(() => {
-    const u = me.data;
-    if (!u || localeAppliedFor.current === u.id) return;
-    localeAppliedFor.current = u.id;
-    if ((u.locale === 'ko' || u.locale === 'en') && u.locale !== uiLocale) setUiLocale(u.locale);
-  }, [me.data, uiLocale, setUiLocale]);
-  const [notice, setNotice] = useState<string | null>(null);
+  // News about something that just happened, and the page it is shown on: it leaves with the page.
+  const [notice, setNotice] = useState<{ text: string; path: string } | null>(null);
   // The sign-in card drawn over a public page: the form it opens in, and whether
   // it appeared because the repository at this address cannot be shown.
   const [forceLogin, setForceLogin] = useState<false | SignInMode>(false);
@@ -114,6 +109,7 @@ function Root() {
       // entry, even one onto an older sign-in entry that a reload left behind.
       setForceLogin(false);
       setRepositoryUnavailable(false);
+      setNotice((shown) => (shown?.path === location.pathname ? shown : null));
       routeTick((n) => n + 1);
     };
     window.addEventListener('popstate', onNav);
@@ -155,12 +151,11 @@ function Root() {
     if (r?.kind !== 'invite' || r.token.startsWith('ci_')) return;
     accept.mutate(r.token, {
       onSuccess: (w) => {
-        setNotice(w.effective_role
-          ? t('app.joinedRepositoryAs', { name: w.name, role: repositoryRoleLabel(t, w.effective_role) })
-          : t('app.joinedRepository', { name: w.name }));
         replacePath(repositoryPath(w)); // Redirect to the joined repository path (/<owner>/<slug>)
+        setNotice({ path: location.pathname, text: w.effective_role
+          ? t('app.joinedRepositoryAs', { name: w.name, role: repositoryRoleLabel(t, w.effective_role) })
+          : t('app.joinedRepository', { name: w.name }) });
       },
-      onError: (x) => setNotice(t('app.acceptFailed', { msg: x.message })),
     });
     // accept is not a stable reference, so it only reacts to intentional authed changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -180,18 +175,14 @@ function Root() {
   const { phase, open } = useMaintenance(`${location.pathname}?${tab}${forceLogin ? '#sign-in' : ''}`, me.isFetched);
   const down = phase === 'down';
   if (down && !own && !open) return <MaintenancePage />;
-  if (me.isLoading && !me.isFetched && route?.kind !== 'user' && !(own && phase !== 'up')) return <div className="loading">…</div>;
+  if (me.isLoading && !me.isFetched && route?.kind !== 'user' && !(own && phase !== 'up')) return <Booting />;
   const content = routedContent();
   return (
     <>
       {down && <MaintenanceBand own={own} />}
       {authed && !down && <TermsNotice />}
       {content}
-      {notice && (
-        <div className="toast" role="status" onClick={() => setNotice(null)} title={t('app.dismissToast')}>
-          {notice}
-        </div>
-      )}
+      {notice && <Toast status message={notice.text} onClose={() => setNotice(null)} />}
     </>
   );
 
@@ -226,7 +217,7 @@ function Root() {
         return <Pricing onSignIn={openSignIn} />;
       }
       if (!forceLogin && r?.kind === 'legal') {
-        return <LegalPage key={r.doc} doc={r.doc} onSignIn={openSignIn} />;
+        return <LegalPage key={r.doc} doc={r.doc} lang={r.lang} onSignIn={openSignIn} />;
       }
       if (!forceLogin && r === null) {
         // Home (/) — non-logged in: landing (CLI installation + Sign in/up + feature description). Click Login.
@@ -237,12 +228,21 @@ function Root() {
     if (r?.kind === 'account') return <AccountPage user={me.data!} section={r.section} create={r.create} />;
     if (r?.kind === 'repositoryCreate') return <CreateRepositoryPage user={me.data!} />;
     if (r?.kind === 'invite' && r.token.startsWith('ci_')) return <InvitationPage key={r.token} id={r.token} />;
+    // A repository's link joins at once; this card stands until it has, or says why it could not.
+    if (r?.kind === 'invite') {
+      return (
+        <EntryCard title={t('app.joinTitle')}>
+          {accept.error ? <Failure message={isGone(accept.error) ? t('app.joinGone') : undefined} error={accept.error} /> : <p role="status">{t('app.joining')}</p>}
+          {accept.error && <AppLink className="ds-btn ds-btn-1 ds-btn-l" href={`/${encodeURIComponent(me.data!.username)}`}>{t('landing.goRepositories')}</AppLink>}
+        </EntryCard>
+      );
+    }
     if (r?.kind === 'settingRequest') return <SettingChangeRequestPage key={r.id} id={r.id} />;
     if (r?.kind === 'githubConnections') return <GitHubConnectionsPage />;
     if (r?.kind === 'device') return <DeviceApprove code={r.code} />;
     if (r?.kind === 'mcpConsent') return <MCPConsent requestId={r.request} />;
     if (r?.kind === 'pricing') return <Pricing />;
-    if (r?.kind === 'legal') return <LegalPage key={r.doc} doc={r.doc} />;
+    if (r?.kind === 'legal') return <LegalPage key={r.doc} doc={r.doc} lang={r.lang} />;
     if (r?.kind === 'enterprise') return <EnterpriseProfile slug={r.slug} />;
     if (r?.kind === 'enterpriseJoin') return <EnterpriseJoinPage key={r.slug} slug={r.slug} />;
     if (r?.kind === 'repository') return <AuthenticatedRepository route={r} />;
@@ -254,7 +254,7 @@ function Root() {
 
 function AuthenticatedRepository({ route }: { route: Extract<NonNullable<ReturnType<typeof parseRoute>>, { kind: 'repository' }> }) {
   const repositories = useRepositories();
-  if (repositories.isLoading) return <div className="loading">…</div>;
+  if (repositories.isLoading) return <Booting />;
   if (repositories.isError) return <Dashboard />;
 
   if (findByRoute(route, repositories.data ?? [])) return <Dashboard />;

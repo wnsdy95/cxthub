@@ -1,0 +1,6 @@
+/* On a phone or tablet the text of a field is 16px: iOS zooms the page into a field with smaller text, and leaves it
+   so. A checkbox, a switch and a slider hold no text, and the number of seats is larger already. This sheet is the last
+   one, so that no part's own size undoes it. */
+@media (pointer: coarse) {
+  .ds :is(textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], .ds-stepper > *)) { font-size: var(--font-size-16); line-height: var(--line-height-16); }
+}

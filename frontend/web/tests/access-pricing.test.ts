@@ -27,10 +27,10 @@ for (const [capabilityIndex, capability] of ROLE_CAPABILITIES.entries()) {
 const matrix = renderToStaticMarkup(
   createElement(I18nProvider, null, createElement(RoleCapabilities)),
 );
-assert.match(matrix, /class="role-capabilities"/);
-assert.equal((matrix.match(/class="allowed"/g) ?? []).length, 15, 'cumulative five-role matrix has 15 grants');
-assert.equal((matrix.match(/class="denied"/g) ?? []).length, 10, 'cumulative five-role matrix has 10 denials');
-for (const role of ROLES) assert.match(matrix, new RegExp(`<code>${role}</code>`));
+assert.match(matrix, /<h2[^>]*>Role capabilities<\/h2>/);
+assert.equal((matrix.match(/(?<! not) allowed<\/span>/g) ?? []).length, 15, 'cumulative five-role matrix has 15 grants');
+assert.equal((matrix.match(/ not allowed<\/span>/g) ?? []).length, 10, 'cumulative five-role matrix has 10 denials');
+for (const role of ROLES) assert.match(matrix, new RegExp(`<th scope="col"[^>]*>${role}</th>`));
 
 assert.deepEqual(parseRoute('/pricing'), { kind: 'pricing' });
 assert.deepEqual(parseRoute('/oauth/client'), { kind: 'notFound' }, 'server-owned OAuth path is not interpreted as a Repository');

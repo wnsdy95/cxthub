@@ -4,7 +4,8 @@ import { api } from '../api';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import type { AssurancePolicy, CredentialApprovalInput } from '../federation';
-import { useDateFormat } from './SpaceParts';
+import { Field, Note, Section } from './Form';
+import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 
 export function EnterpriseCredentialAssurances({ id, owner }: { id: string; owner: boolean }) {
  const t = useT(); const qc = useQueryClient(); const key = ['credentialAssurances', id]; const { dateTime } = useDateFormat();
@@ -25,39 +26,37 @@ export function EnterpriseCredentialAssurances({ id, owner }: { id: string; owne
   const timer = window.setTimeout(() => { void qc.invalidateQueries({ queryKey: ['credentialAssurances', id] }); }, Math.min(2_147_483_647, Math.max(1, Math.min(...deadlines) - Date.now() + 100)));
   return () => window.clearTimeout(timer);
  }, [data, qc, id]);
- return <section className="management-policy enterprise-identity" aria-label={t('credentialAssurance.title')}>
-  <h2>{t('credentialAssurance.title')}</h2><p className="hint">{t('credentialAssurance.note')}</p>
-  {error && <p className="err" role="alert">{error.message}</p>}
-  {query.isPending && <p>{t('common.loading')}</p>}
-  {data && !data.available && <p className="hint">{t('enterpriseIdentity.unavailable')}</p>}
+ return <Section title={t('credentialAssurance.title')} lead={t('credentialAssurance.note')}><div className="ds-stack ds-wide">
+  <ErrorText error={error} />
+  {query.isPending && <LoadingNote />}
+  {data && !data.available && <p className="ds-soft">{t('enterpriseIdentity.unavailable')}</p>}
   {data?.available && <>
-   <p className="hint">{data.browser_proof ? t('credentialAssurance.ready') : t('credentialAssurance.verifyFirst')}</p>
-   <button className="ghost" disabled={query.isFetching} onClick={() => { void refresh(); }}>{t('credentialAssurance.refresh')}</button>
-   {data.credentials.length === 0 && <p className="hint">{t('credentialAssurance.empty')}</p>}
-   <ul className="credential-assurances">{data.credentials.map(c => <li key={c.id} title={c.id} data-credential={c.id}>
-    <div><strong>{c.kind.toUpperCase()} · {c.label || t('credentialAssurance.unnamed')}{c.hint && <> · …{c.hint}</>}</strong>
-     <p>{t(`credentialAssurance.${c.state}`)}{c.verified_until && <> · {t('credentialAssurance.until')} <time>{dateTime(c.verified_until)}</time></>}</p>
-     <p className="hint">{t('credentialAssurance.created')} <time>{dateTime(c.created_at)}</time> · {t('credentialAssurance.expires')} <time>{dateTime(c.expires_at)}</time></p>
+   {data.browser_proof ? <p className="ds-soft">{t('credentialAssurance.ready')}</p> : <Note level="warn" word={t('common.noteWord')}><p>{t('credentialAssurance.verifyFirst')}</p></Note>}
+   <p><button type="button" className="ds-btn ds-btn-s" disabled={query.isFetching} onClick={() => { void refresh(); }}>{t('credentialAssurance.refresh')}</button></p>
+   {data.credentials.length === 0 && <p className="ds-soft">{t('credentialAssurance.empty')}</p>}
+   {data.credentials.length > 0 && <ul className="ds-rows">{data.credentials.map(c => { const name = `${c.kind.toUpperCase()} · ${c.label || t('credentialAssurance.unnamed')}${c.hint ? ` · …${c.hint}` : ''}`; return <li key={c.id} title={c.id} data-credential={c.id}>
+    <div><p className="ds-row"><span className="ds-name">{name}</span><span className={`ds-b${c.state === 'approved' ? ' ds-b-ok' : c.state === 'revoked' ? ' ds-b-bad' : ''}`}>{t(`credentialAssurance.${c.state}`)}</span></p>
+     {c.verified_until && <p className="ds-meta">{t('credentialAssurance.until')} <time dateTime={c.verified_until}>{dateTime(c.verified_until)}</time></p>}
+     <p className="ds-meta">{t('credentialAssurance.created')} <time dateTime={c.created_at}>{dateTime(c.created_at)}</time> · {t('credentialAssurance.expires')} <time dateTime={c.expires_at}>{dateTime(c.expires_at)}</time></p>
     </div>
-    <div className="credential-actions">
-     <button disabled={!data.browser_proof || approve.isPending || revoke.isPending} onClick={() => { if (data.browser_proof) approve.mutate({ target: c.id, proof: data.browser_proof }); }}>{t(c.state === 'approved' ? 'credentialAssurance.renew' : 'credentialAssurance.approve')}</button>
-     {c.state !== 'unapproved' && c.state !== 'revoked' && <button className="ghost" disabled={approve.isPending || revoke.isPending} onClick={() => revoke.mutate(c.id)}>{t('credentialAssurance.revoke')}</button>}
+    <div className="ds-acts">
+     <button type="button" className="ds-btn ds-btn-s" disabled={!data.browser_proof || approve.isPending || revoke.isPending} onClick={() => { if (data.browser_proof) approve.mutate({ target: c.id, proof: data.browser_proof }); }}>{t(c.state === 'approved' ? 'credentialAssurance.renew' : 'credentialAssurance.approve')}<span className="ds-vh"> {name}</span></button>
+     {c.state !== 'unapproved' && c.state !== 'revoked' && <button type="button" className="ds-btn ds-btn-s" disabled={approve.isPending || revoke.isPending} onClick={() => revoke.mutate(c.id)}>{t('credentialAssurance.revoke')}<span className="ds-vh"> {name}</span></button>}
     </div>
-   </li>)}</ul>
-   {data.policy && (owner ? <AssurancePolicyEditor key={data.policy.revision} id={id} policy={data.policy} onSaved={refresh} /> : <p>{t('credentialAssurance.duration')}: {data.policy.max_age_hours}h</p>)}
+   </li>; })}</ul>}
+   {data.policy && (owner ? <AssurancePolicyEditor key={data.policy.revision} id={id} policy={data.policy} onSaved={refresh} /> : <p className="ds-soft">{t('credentialAssurance.duration')}: {data.policy.max_age_hours}h</p>)}
   </>}
- </section>;
+ </div></Section>;
 }
 
 function AssurancePolicyEditor({ id, policy, onSaved }: { id: string; policy: AssurancePolicy; onSaved: () => Promise<unknown> }) {
  const t = useT(); const [hours, setHours] = useState(policy.max_age_hours);
  const save = useMutation({ mutationFn: () => api.assurancePolicy(id, { revision: policy.revision, max_age_hours: hours }), ...trackedOutcome('enterprise_setting_changed', { setting: 'credential_assurance', action: 'configured' }, onSaved) });
- return <details className="identity-editor"><summary>{t('credentialAssurance.duration')}</summary>
-  <form onSubmit={e => { e.preventDefault(); save.mutate(); }}>
-   <p className="hint">{t('credentialAssurance.policyNote')}</p>
-   <label>{t('credentialAssurance.hours')}<input type="number" min={1} max={24} step={1} value={hours} required onChange={e => setHours(Number(e.target.value))} disabled={save.isPending} /></label>
-   <button disabled={save.isPending || hours === policy.max_age_hours}>{t('credentialAssurance.save')}</button>
-   {save.error && <p className="err" role="alert">{save.error.message}</p>}
+ return <details className="ds-stack-details"><summary>{t('credentialAssurance.duration')}</summary>
+  <form className="ds-form" onSubmit={e => { e.preventDefault(); save.mutate(); }}>
+   <Field label={t('credentialAssurance.hours')} hint={t('credentialAssurance.policyNote')}>{control => <input {...control} className="ds-input" type="number" min={1} max={24} step={1} value={hours} required onChange={e => setHours(Number(e.target.value))} disabled={save.isPending} />}</Field>
+   <button className="ds-btn ds-btn-1" disabled={save.isPending || hours === policy.max_age_hours}>{t('credentialAssurance.save')}</button>
+   <ErrorText error={save.error} />
   </form>
  </details>;
 }

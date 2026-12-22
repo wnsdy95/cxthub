@@ -70,7 +70,7 @@ export function devIdpToken(email: string, name: string): string {
  * (telemetry/events.ts): never the code or the message itself.
  */
 export class AuthFailure extends Error {
-  constructor(message: string, readonly category: ErrorCategory) { super(message); }
+  constructor(message: string, readonly category: ErrorCategory, /** Whether `message` was written for people; false when it is the provider's own. */ readonly known = true) { super(message); }
 }
 
 /** The category of a Firebase error code: the visitor stopped it, the provider refused it, the request was wrong. */
@@ -100,11 +100,12 @@ export function firebaseErrorCategory(e: unknown): ErrorCategory {
 }
 
 function fbError(e: unknown, t: (k: MsgKey, v?: Vars) => string): AuthFailure {
-  return new AuthFailure(fbErrMessage(e, t), firebaseErrorCategory(e));
+  const message = fbErrMessage(e, t);
+  return new AuthFailure(message ?? (e instanceof Error ? e.message : String(e)), firebaseErrorCategory(e), message !== null);
 }
 
-// Map Firebase error codes (auth/…) to user messages. Otherwise, return the original message.
-function fbErrMessage(e: unknown, t: (k: MsgKey, v?: Vars) => string): string {
+// The sentence for a Firebase error code (auth/…), or null for a code that has none.
+function fbErrMessage(e: unknown, t: (k: MsgKey, v?: Vars) => string): string | null {
   const code = e && typeof e === 'object' && 'code' in e ? String((e as { code: unknown }).code) : '';
   switch (code) {
     case 'auth/email-already-in-use':
@@ -130,7 +131,7 @@ function fbErrMessage(e: unknown, t: (k: MsgKey, v?: Vars) => string): string {
     case 'auth/operation-not-allowed':
       return t('auth.providerUnavailable');
     default:
-      return e instanceof Error ? e.message : String(e);
+      return null;
   }
 }
 

@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider, translate } from '../src/i18n/index.tsx';
 import { ko } from '../src/i18n/locales/ko';
+import { SessionSearch } from '../src/components/SessionSearch';
 import { AnchoredView } from '../src/components/AnchoredView.tsx';
 import { EventStream } from '../src/components/EventStream.tsx';
 import { AgentExchangeContext } from '../src/components/AgentExchangeRow.tsx';
@@ -96,16 +97,18 @@ function render(selection?: AnchoredSelection, withRemote = false, sessions = su
 }
 const count = (html: string, pattern: RegExp) => html.match(pattern)?.length ?? 0;
 
-// Nothing selected: the lists on the left, every commit in the middle, all sessions on the right.
-const overview = render();
-assert.match(overview, /<nav id="[^"]+" class="anchor-nav" aria-label="Worktrees and branches">/);
-// On a narrow screen the lists fold into one button that names what is open.
-assert.match(overview, /<button type="button" class="ghost anchor-nav-toggle" aria-expanded="false" aria-controls="([^"]+)"><span>Browse<\/span><em>All sessions<\/em>/);
-assert.match(render({ kind: 'branch', name: 'feature' }), /anchor-nav-toggle"[^>]*><span>[^<]+<\/span><em>Branch feature<\/em>/);
+// Nothing selected: the lists on the left, every commit in the middle, and beside it the newest commit.
+const first = render();
+// Every session, asked for by name.
+const overview = render({ kind: 'all' });
+assert.match(overview, /<nav id="[^"]+" class="app-side" aria-label="Sessions, branches and pull requests"/);
+assert.match(first, /class="anchor-commit on"[^>]*data-commit="c{40}"/, 'the newest commit is open beside the list');
+assert.doesNotMatch(overview, /class="anchor-commits"/, 'the sessions stand in place of the commits');
+assert.match(render({ kind: 'branch', name: 'feature' }), /aria-current="page"[^>]*href="[^"]*branch=feature"|branch=feature"[^>]*aria-current="page"/, 'the list marks what is open');
 assert.match(overview, /href="\/alice\/app\?tab=sessions&amp;worktree=app&amp;machine=laptop"/);
 assert.match(overview, /href="\/alice\/app\?tab=sessions&amp;branch=feature"[^>]*>.*?1 earlier branch/s, 'a reused branch name shows its earlier use');
-assert.deepEqual([...overview.matchAll(/data-commit="([0-9a-f]{40})"/g)].map(match => match[1]), [sha('c'), sha('b'), sha('a')], 'commits are listed newest first');
-assert.match(overview, /Add the parser<\/span>.*?1 segment</s);
+assert.deepEqual([...first.matchAll(/data-commit="([0-9a-f]{40})"/g)].map(match => match[1]), [sha('c'), sha('b'), sha('a')], 'commits are listed newest first');
+assert.match(first, /Add the parser<\/span>.*?1 segment</s);
 assert.match(overview, /href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session"/);
 assert.match(overview, /<summary>1 sub-session<\/summary>/, 'a spawned session sits under its parent');
 assert.match(overview, /location unknown/, 'an uncommitted part with no place is marked, not guessed');
@@ -115,25 +118,25 @@ assert.match(overview, /Your sessions are shown in full; a teammate&#x27;s, as f
 const commit = render({ kind: 'commit', sha: sha('b') });
 assert.match(commit, /class="anchor-commit on"[^>]*aria-current="true" data-commit="b{40}"/);
 assert.match(commit, /data-segment="claude:parent-session#2"/);
-assert.match(commit, /<span title="linked by the same folder and time">Segment 2 of 2<\/span> · 1 command/, 'the rule that linked the segment is told on demand');
+assert.match(commit, /Segment 2 of 2.*?<dt>Why it ends here<\/dt><dd>linked by the same folder and time<\/dd>/s, 'the rule that linked the segment is told on demand');
 assert.match(overview, /6 records · 3 commands · 2 segments · 1 sub-session/);
 assert.match(overview, /<p class="anchor-card-meta" title="Commands are the shell commands the agent ran\. The coding tool&#x27;s log of this session has 6 lines\.">6 records/, 'a card says on hover what its counts are');
 assert.match(overview, /2 records · 0 commands · 0 segments/);
-assert.match(render(undefined, false, [{ ...summaries[0], records: 1, commands: 1, segments: 1 }]), /1 record · 1 command · 1 segment</, 'one of each is said in the singular');
-assert.match(overview, /All sessions <span class="count-badge">1<\/span>/, 'the count is of the sessions listed: a sub-session sits under its parent');
+assert.match(render({ kind: 'all' }, false, [{ ...summaries[0], records: 1, commands: 1, segments: 1 }]), /1 record · 1 command · 1 segment</, 'one of each is said in the singular');
+assert.match(overview, /All sessions<\/span><span class="ds-count">1<\/span>/, 'the count is of the sessions listed: a sub-session sits under its parent');
 assert.match(commit, /Commits sharing this segment:.*?href="\/alice\/app\?tab=sessions&amp;commit=c{40}"/s);
 assert.match(commit, /Sub-sessions spawned in this segment:.*?session=claude%3Achild-session/s);
-assert.match(commit, /href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session&amp;segment=2"/, 'the session opens at that segment');
-assert.match(commit, /data-summary="claude:parent-session"><summary class="label">◆ Summary at this commit<\/summary>.*?<strong>parser<\/strong>.*?Worth keeping.*?The parser reads TOML\..*?Left to do.*?Document the parser\./s,
+assert.match(commit, /href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session&amp;segment=2(&amp;[^"]*)?"/, 'the session opens at that segment');
+assert.match(commit, /data-summary="claude:parent-session"><summary>Summary at this commit<\/summary>.*?<strong>parser<\/strong>.*?Worth keeping.*?The parser reads TOML\..*?Left to do.*?Document the parser\./s,
   'the summary written at the commit sits with its segment');
 assert.doesNotMatch(render({ kind: 'commit', sha: sha('f') }), /Summary at this commit/, 'a commit without a summary shows none');
 assert.match(render({ kind: 'commit', sha: sha('f') }), /No session/, 'a commit no segment ends at has no context');
 
 // A branch: the name as it is now and its earlier use, each with the uncommitted parts that fall in it.
 const branch = render({ kind: 'branch', name: 'feature' });
-assert.match(branch, /<h6>Current .*?<\/h6><p class="anchor-card-meta">Uncommitted conversations worked on this branch\.<\/p><ul class="anchor-cards">.*?segment=rest/s,
+assert.match(branch, /<h3 class="ds-h3">Current .*?<\/h3><p class="anchor-card-meta">Uncommitted conversations worked on this branch\.<\/p><ul class="anchor-cards">.*?segment=rest/s,
   'the lead stands with the conversations it is about');
-assert.match(branch, /<h6>Earlier branch of this name .*?<\/h6><p class="empty-box">No session<\/p>/s);
+assert.match(branch, /<h3 class="ds-h3">Earlier branch of this name .*?<\/h3><p class="[^"]*anchor-empty">No session<\/p>/s);
 assert.match(render({ kind: 'worktree', name: 'app', machine: 'laptop' }), /Worktree <code>app<\/code> <em>laptop<\/em>.*?After the last commit · 1 command/s);
 
 // A session: its parts, the calls it exchanged, and the conversation with a divider where each part begins.
@@ -161,10 +164,10 @@ function renderSessionError(error: Error): string {
     createElement(AnchoredView, { repo, selection: { kind: 'session', provider: 'claude', id: 'parent-session' }, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
 }
 const missing = renderSessionError(new ApiError('Session not found', 'not_found', 404));
-assert.match(missing, /<p role="alert" class="err anchor-session-missing" title="Session not found">This session is not in this repository\. It may have been deleted, or not uploaded yet\. <a href="\/alice\/app\?tab=sessions&amp;show=all">All sessions<\/a><\/p>/);
+assert.match(missing, /<p role="alert" class="ds-err anchor-session-missing" title="Session not found">This session is not in this repository\. It may have been deleted, or not uploaded yet\. <a href="\/alice\/app\?tab=sessions&amp;show=all">All sessions<\/a><\/p>/);
 assert.doesNotMatch(missing, />Retry</, 'reading a session the server does not have again cannot help');
 const unreadable = renderSessionError(new ApiError('internal server error', 'internal', 500));
-assert.match(unreadable, /<p role="alert" class="err" title="internal server error">The session could not be loaded\. Try again\. <button>Retry<\/button><\/p>/);
+assert.match(unreadable, /<p role="alert" class="ds-err" title="internal server error">The session could not be loaded\. Try again\. <button type="button" class="ds-btn ds-btn-s">Retry<\/button><\/p>/);
 assert.doesNotMatch(unreadable, />internal server error</, 'the server\'s words are not the message');
 // A long list of segments shows the open one and those next to it, and all of them on request.
 {
@@ -179,7 +182,7 @@ assert.doesNotMatch(unreadable, />internal server error</, 'the server\'s words 
     createElement(AnchoredView, { repo, selection: { kind: 'session', provider: 'claude', id: 'long-session', segment: 4 }, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
   const listed = shown.match(/<section class="anchor-parts".*?<\/section>/s)?.[0] ?? '';
   assert.deepEqual([...listed.matchAll(/>Segment (\d)<\/a>/g)].map(match => match[1]), ['3', '4', '5']);
-  assert.match(listed, /<button type="button" class="ghost anchor-parts-more">Show all 7 segments<\/button>/);
+  assert.match(listed, /<button type="button" class="ds-btn anchor-parts-more">Show all 7 segments<\/button>/);
 }
 const second = render({ kind: 'session', provider: 'claude', id: 'parent-session', segment: 2 });
 assert.match(second, /Show from the beginning/);
@@ -196,8 +199,8 @@ assert.equal(count(graph, /<svg class="anchor-lanes"/g), 5);
 // end one segment of one session. It has none of its own, and opening it shows them under the pull request (below).
 const rowOf = (html: string, letter: string) => html.match(new RegExp(`data-commit="${letter}{40}".*?</li>`, 's'))?.[0] ?? '';
 const mergeRow = rowOf(graph, 'e');
-assert.match(mergeRow, /<span class="ref-badge branch">main<\/span><span class="ref-badge">#7<\/span>Merge pull request<\/span>/);
-assert.match(mergeRow, /<span class="count-badge anchor-through" data-through="7" title="The sessions of the commits of pull request #7, which was merged as this commit\. Open the commit to see them\."><span class="anchor-through-count">1 session<\/span> <span class="anchor-through-pull">via #7<\/span><\/span>/,
+assert.match(mergeRow, /Merge pull request<\/span>.*?<span class="ds-cg-branch"[^>]*><span class="ds-vh">Branch <\/span>main<.*?<span class="ds-cg-rel">#7</s);
+assert.match(mergeRow, /<span class="anchor-through" data-through="7" title="The sessions of the commits of pull request #7, which was merged as this commit\. Open the commit to see them\."><span class="anchor-through-count">1 session<\/span> <span class="anchor-through-pull">via #7<\/span><\/span>/,
   'the count and the pull request it came through are apart, so a narrow line cuts only the pull request');
 assert.doesNotMatch(mergeRow, /No session|segment/, 'a merged pull request\'s commit is not said to have no session');
 {
@@ -208,7 +211,7 @@ assert.doesNotMatch(mergeRow, /No session|segment/, 'a merged pull request\'s co
   const helper: AnchoredSessionSummary = { ...summaries[0], session_id: 'helper-session', segments: 1, uncommitted: undefined,
     commits: [{ sha: sha('c'), segment_no: 1, rule: 'printed-number', subject: 'Fix the parser tests', created_at: at(21) }] };
   const own = rowOf(render(undefined, true, [...summaries, merger, helper]), 'e');
-  assert.match(own, /<span class="count-badge">1 segment<\/span><span class="count-badge anchor-through" data-through="7"[^>]*><span class="anchor-through-count">2 sessions<\/span> <span class="anchor-through-pull">via #7<\/span><\/span>/);
+  assert.match(own, /<span>1 segment<\/span>.*?<span class="anchor-through" data-through="7"[^>]*><span class="anchor-through-count">2 sessions<\/span> <span class="anchor-through-pull">via #7<\/span><\/span>/);
   assert.doesNotMatch(own, /No session/);
   // A session that made a commit of the pull request and then the merge commit is named by its segment there, once:
   // nothing else came through the pull request.
@@ -216,11 +219,11 @@ assert.doesNotMatch(mergeRow, /No session|segment/, 'a merged pull request\'s co
     commits: [{ sha: sha('c'), segment_no: 1, rule: 'printed-number', subject: 'Fix the parser tests', created_at: at(21) },
       { sha: sha('e'), segment_no: 2, rule: 'printed-number', subject: 'Merge pull request', created_at: at(40) }] };
   const once = rowOf(render(undefined, true, [worker]), 'e');
-  assert.match(once, /<span class="count-badge">1 segment<\/span>/);
+  assert.match(once, /<span>1 segment<\/span>/);
   assert.doesNotMatch(once, /data-through|anchor-through|No session/, 'one session is not counted in both badges');
 }
-assert.equal(translate('ko', 'anchored.throughCount', { count: 2 }), '\uC138\uC158 2');
-assert.equal(translate('ko', 'anchored.throughPull', { number: 604 }), '#604 \uACBD\uC720');
+assert.equal(translate('ko', 'anchored.throughCount', { count: 2 }), '\uC138\uC158 2\uAC1C');
+assert.equal(translate('ko', 'anchored.throughPull', { number: 604 }), '#604 \uCEE4\uBC0B\uC758');
 assert.match(translate('ko', 'anchored.throughPullHint', { number: 604 }), /^\uC774 \uCEE4\uBC0B\uC73C\uB85C \uBCD1\uD569\uB41C PR #604\uC758 /);
 assert.match(graph, /data-commit="d{40}".*?Quiet change<\/span>.*?No session/s);
 assert.match(graph, /data-commit="b{40}".*?1 segment/s);
@@ -229,8 +232,11 @@ assert.doesNotMatch(overview, /not on the remote/, 'before the remote was read n
 // A commit of a report that the remote does not list is marked, once the remote was read.
 const unpushed = render(undefined, true, [{ ...summaries[0], segments: 3, commits: [...summaries[0].commits, { sha: sha('f'), segment_no: 3, rule: 'printed-number', subject: 'Local only', created_at: at(45) }] }]);
 assert.match(unpushed, /data-commit="f{40}".*?Local only<\/span>.*?1 segment.*?not on the remote/s);
-assert.equal(count(unpushed, /not on the remote/g), 1);
-assert.match(graph, /Pull requests<\/h5>.*?href="\/alice\/app\?tab=sessions&amp;pull=7".*?<code>#7<\/code>.*?Fix the parser.*?merged/s);
+assert.equal(count(unpushed, /<li class="anchor-commit-row[^>]*>(?:(?!<\/li>).)*not on the remote/gs), 1);
+assert.match(unpushed, /<li class="anchor-commit-row[^"]* pending last-pending"[^>]*>(?:(?!<\/li>).)*Local only/s, 'the commits not pushed yet stand together at the top');
+assert.match(unpushed, /class="anchor-unpushed"/);
+assert.doesNotMatch(graph, /class="anchor-unpushed"/);
+assert.match(graph, /Pull requests<\/h2>.*?href="\/alice\/app\?tab=sessions&amp;pull=7".*?<code>#7<\/code>.*?Fix the parser.*?merged/s);
 assert.match(graph, /worktree=scratch&amp;machine=laptop"[^>]*>.*?removed worktree/s, 'a worktree no session worked in is listed from the machine\'s own list');
 assert.match(graph, /GitHub read at/);
 
@@ -246,21 +252,21 @@ assert.doesNotMatch(render({ kind: 'commit', sha: sha('b') }, true), /Write a no
 const mergeCommit = render({ kind: 'commit', sha: sha('e') }, true);
 assert.match(mergeCommit, /Merged pull request .*?pull=7.*?commit=c{40}.*?title="Fix the parser tests · parent-session"[^>]*>Claude parent-s · Segment 2.*?commit=b{40}.*?Claude parent-s · Segment 2/s);
 const pull = render({ kind: 'pull', number: 7 }, true);
-assert.match(pull, /Pull request #7 <span class="ref-badge">merged<\/span>/);
+assert.match(pull, /Pull request #7 <span class="ds-b">merged<\/span>/);
 assert.match(pull, /branch=feature"[^>]*>feature<\/a> → .*?branch=main.*?merged as .*?commit=e{40}/s);
 assert.match(pull, /class="anchor-commit in"[^>]*data-commit="c{40}"/, 'the commits of the selected pull request are marked in the graph');
 assert.match(render({ kind: 'pull', number: 99 }, true), /Pull request #99 has not been read yet\./);
 // A branch: its pull request's commits when it has one, otherwise what its base does not have yet.
-assert.match(render({ kind: 'branch', name: 'feature' }, true), /Commits of pull request #7<\/h6>.*?commit=c{40}.*?commit=b{40}/s);
+assert.match(render({ kind: 'branch', name: 'feature' }, true), /Commits of pull request #7<\/h3>.*?commit=c{40}.*?commit=b{40}/s);
 const quietBranch = render({ kind: 'branch', name: 'quiet' }, true);
-assert.match(quietBranch, /Commits not on main yet<\/h6>.*?commit=d{40}.*?Quiet change.*?No session/s);
+assert.match(quietBranch, /Commits not on main yet<\/h3>.*?commit=d{40}.*?Quiet change.*?No session/s);
 assert.match(quietBranch, />Write a note<\/button>/);
 // The name as it is now is explained by sessions and takes no new note; its earlier use, which nothing explains, does.
 const featureBranch = render({ kind: 'branch', name: 'feature' }, true);
-assert.doesNotMatch(featureBranch.slice(featureBranch.indexOf('<h6>Current'), featureBranch.indexOf('<h6>Earlier branch of this name')), /Write a note|No session/);
-assert.match(featureBranch.slice(featureBranch.indexOf('<h6>Earlier branch of this name')), /No session.*?Write a note/s);
+assert.doesNotMatch(featureBranch.slice(featureBranch.indexOf('<h3 class="ds-h3">Current'), featureBranch.indexOf('<h3 class="ds-h3">Earlier branch of this name')), /Write a note|No session/);
+assert.match(featureBranch.slice(featureBranch.indexOf('<h3 class="ds-h3">Earlier branch of this name')), /No session.*?Write a note/s);
 // A worktree: the branch checked out in it; one no session worked in has no context and takes a note.
-assert.match(render({ kind: 'worktree', name: 'app', machine: 'laptop' }, true), /Checked out now: <a class="ref-badge branch"[^>]*>feature<\/a>/);
+assert.match(render({ kind: 'worktree', name: 'app', machine: 'laptop' }, true), /Checked out now: <a class="ds-tag"[^>]*>feature<\/a>/);
 assert.match(render({ kind: 'worktree', name: 'scratch', machine: 'laptop' }, true), /removed worktree.*?No session.*?Write a note/s);
 
 // A teammate's session: listed with its uploader, read as far as it is pushed. The second segment is not open; the part
@@ -293,13 +299,13 @@ function renderShared(selection?: AnchoredSelection, reader: { member?: boolean;
   return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
     createElement(AnchoredView, { repo, member: reader.member, manage: reader.manage, selection, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
 }
-const sharedList = renderShared();
-assert.match(sharedList, /title="Add the parser"[^>]*>Add the parser<\/a> <code class="anchor-session-id" title="their-session">their-se<\/code><span class="ref-badge joined">bob<\/span>/,
+const sharedList = renderShared({ kind: 'all' });
+assert.match(sharedList, /title="Add the parser"[^>]*>Add the parser<\/a> <code class="anchor-session-id" title="their-session">their-se<\/code><span class="ds-b">bob<\/span>/,
   'a teammate\'s session is named by the commit it made, with its uploader');
 assert.doesNotMatch(sharedList, /worktree=&amp;|<span class="anchor-nav-name"><\/span>/, 'a teammate\'s places make no worktree');
 const sharedOpened = renderShared({ kind: 'session', provider: 'claude', id: 'their-session' });
 assert.match(sharedOpened, /Session of bob\. You see the parts that are pushed\./);
-assert.match(sharedOpened, /<span>Segment 2<\/span><span class="ref-badge pending">not pushed yet<\/span>/);
+assert.match(sharedOpened, /<span>Segment 2<\/span><span class="ds-b ds-b-info">not pushed yet<\/span>/);
 assert.match(sharedOpened, /shown in part/);
 assert.match(sharedOpened, /Write the parser\..*?Committed the parser\..*?class="session-divider anchor-divider hidden"[^>]*data-part="2">Segment 2<span> · not pushed yet, so not shown<\/span>.*?data-part="rest">After the last commit<\/h4>.*?What is left\?/s,
   'reading goes on past the part that is not open');
@@ -307,23 +313,23 @@ assert.doesNotMatch(sharedOpened, /Fixed the parser\./);
 assert.doesNotMatch(sharedOpened, /Calls between agents/);
 const sharedNote = renderShared({ kind: 'commit', sha: sha('d') });
 assert.match(sharedNote, /data-note="note_a{32}".*?manual note<\/span><em>bob<\/em>.*?Applied by hand\./s);
-assert.doesNotMatch(sharedNote, /class="ghost mini"[^>]*>(Edit|Delete)<\/button>/, 'only its author changes or removes a note');
-assert.match(quiet, /class="ghost mini"[^>]*>Edit<\/button>/, 'the author does');
+assert.doesNotMatch(sharedNote, /class="ds-btn ds-btn-s"[^>]*>(Edit|Delete)<\/button>/, 'only its author changes or removes a note');
+assert.match(quiet, /class="ds-btn ds-btn-s"[^>]*>Edit<\/button>/, 'the author does');
 
 // Whoever may view the repository reads what is pushed: a viewer, or a visitor who is not signed in. Such a reader has
 // no work of their own to list and writes no note.
 for (const signedIn of [true, false]) {
-  const viewed = renderShared(undefined, { member: false, signedIn });
-  assert.match(viewed, /their-se<\/code><span class="ref-badge joined">bob<\/span>/);
+  const viewed = renderShared({ kind: 'all' }, { member: false, signedIn });
+  assert.match(viewed, /their-se<\/code><span class="ds-b">bob<\/span>/);
   assert.match(viewed, /Sessions are shown as far as they are pushed\./);
   assert.doesNotMatch(viewed, /On Hold|only you|>Worktrees<|Your sessions are shown in full/);
-  assert.match(viewed, /<h5 class="label">Branches<\/h5>/, 'branches and pull requests are everyone\'s');
+  assert.match(viewed, /<h2>Branches<\/h2>/, 'branches and pull requests are everyone\'s');
   const viewedNote = renderShared({ kind: 'commit', sha: sha('d') }, { member: false, signedIn });
   assert.match(viewedNote, /manual note<\/span><em>bob<\/em>.*?Applied by hand\./s);
   assert.doesNotMatch(viewedNote, /Write a note|>Edit<\/button>|>Delete<\/button>/, 'a note is written by a member');
   assert.doesNotMatch(renderShared({ kind: 'held' }, { member: false, signedIn }), /Only you see this list/, 'the list of work before a push is a member\'s own');
 }
-assert.match(renderShared(undefined, { member: false, signedIn: false, listed: { ...theirs, uploader_name: undefined } }), /<span class="ref-badge joined">a member<\/span>/,
+assert.match(renderShared({ kind: 'all' }, { member: false, signedIn: false, listed: { ...theirs, uploader_name: undefined } }), /<span class="ds-b">a member<\/span>/,
   'an uploader whose handle is not given is not shown by account');
 const nothingPushed = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
 nothingPushed.setQueryData(['me'], null);
@@ -339,12 +345,12 @@ const waiting: AnchoredSessionSummary[] = [
   { ...summaries[0], segments: 3, commits: [...summaries[0].commits, { sha: sha('9'), segment_no: 3, rule: 'printed-number', subject: 'Draft the lexer', created_at: at(45), on_remote: false }] },
   summaries[1],
 ];
-assert.match(overview, /href="\/alice\/app\?tab=sessions&amp;show=held"[^>]*>On Hold <span class="count-badge">2<\/span><span class="ref-badge pending">only you<\/span>/,
+assert.match(overview, /href="\/alice\/app\?tab=sessions&amp;show=held"[^>]*><span class="app-side-name">On Hold <span class="ds-meta">only you<\/span><\/span><span class="ds-count">2<\/span>/,
   'the list counts the uncommitted parts while no commit is known to be missing from the remote');
 const held = render({ kind: 'held' }, true, waiting);
 // The Waiting item sits right below On Hold, for every reader, counted once the push origins are read: here they are
 // not, so it has no count.
-assert.match(overview, /show=held"[^>]*>On Hold <span class="count-badge">2<\/span><span class="ref-badge pending">only you<\/span><\/a><a class="anchor-nav-item" data-nav="waiting" href="\/alice\/app\?tab=sessions&amp;show=waiting">Waiting <\/a>/);
+assert.match(overview, /show=held"(?:(?!<li>).)*<\/li><li><a class="app-side-item" data-nav="waiting" href="\/alice\/app\?tab=sessions&amp;show=waiting"><span class="app-side-name">Waiting<\/span><\/a>/s);
 {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   client.setQueryData(['anchored-sessions', repo.id], summaries);
@@ -356,23 +362,23 @@ assert.match(overview, /show=held"[^>]*>On Hold <span class="count-badge">2<\/sp
   const waitingTab = (selection?: AnchoredSelection, member = true) => renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
     createElement(AnchoredView, { repo, member, selection, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
   const listed = waitingTab({ kind: 'all' });
-  assert.match(listed, /data-nav="waiting" href="[^"]*">Waiting <span class="count-badge" aria-label="1 push waits">1<\/span><\/a>/, 'one push waits');
+  assert.match(listed, /data-nav="waiting" href="[^"]*"><span class="app-side-name">Waiting<\/span><span class="ds-count"><span aria-hidden="true">1<\/span><span class="ds-vh">1 push waits<\/span><\/span><\/a>/, 'one push waits');
   assert.doesNotMatch(listed, /class="anchor-waiting"/, 'the Waiting panel is the item\'s own, not above every view');
   const opened = waitingTab({ kind: 'waiting' });
-  assert.match(opened, /class="anchor-nav-item on" aria-current="page" data-nav="waiting" href="\/alice\/app\?tab=sessions&amp;show=waiting">Waiting/);
+  assert.match(opened, /class="app-side-item" aria-current="page" data-nav="waiting" href="\/alice\/app\?tab=sessions&amp;show=waiting"><span class="app-side-name">Waiting/);
   assert.match(opened, /class="anchor-waiting"[^>]*data-waiting="1"/);
   assert.match(opened, /data-waiting-commit="7{40}"/);
   assert.doesNotMatch(opened, /data-waiting-commit="8{40}"/, 'a push that waits no more is not listed');
   assert.doesNotMatch(opened, /class="anchor-commits"/, 'the panel stands in place of the commit graph');
   // A reader who only views sees it too, without actions.
   const viewed = waitingTab({ kind: 'waiting' }, false);
-  assert.match(viewed, /data-nav="waiting" href="[^"]*">Waiting/);
+  assert.match(viewed, /data-nav="waiting" href="[^"]*"><span class="app-side-name">Waiting/);
   assert.doesNotMatch(viewed, />Stop waiting<|>Rename</);
 }
-assert.match(held, /class="anchor-nav-item on" aria-current="page" href="\/alice\/app\?tab=sessions&amp;show=held">On Hold <span class="count-badge">3<\/span>/);
+assert.match(held, /class="app-side-item" aria-current="page" href="\/alice\/app\?tab=sessions&amp;show=held"><span class="app-side-name">On Hold <span class="ds-meta">only you<\/span><\/span><span class="ds-count">3<\/span>/);
 assert.match(held, /Only you see this list\./);
-assert.match(held, /Committed, not pushed yet <span class="count-badge">1<\/span>.*?commit=9{40}.*?Draft the lexer.*?session=claude%3Aparent-session&amp;segment=3/s);
-assert.match(held, /Not committed yet: commit and push to open <span class="count-badge">2<\/span>.*?session=claude%3Aparent-session&amp;segment=rest.*?Worktree <code>app<\/code>.*?branch=feature/s);
+assert.match(held, /Committed, not pushed yet <span class="ds-count">1<\/span>.*?commit=9{40}.*?Draft the lexer.*?session=claude%3Aparent-session&amp;segment=3/s);
+assert.match(held, /Not committed yet: commit and push to open <span class="ds-count">2<\/span>.*?session=claude%3Aparent-session&amp;segment=rest.*?Worktree <code>app<\/code>.*?branch=feature/s);
 assert.doesNotMatch(held, /class="anchor-commits"/, 'the list stands in place of the commit graph');
 assert.match(render({ kind: 'held' }, true, [{ ...summaries[0], uncommitted: undefined }]), /Nothing of yours is waiting to be committed or pushed\./);
 assert.match(render({ kind: 'held' }, false, waiting), /The commit list has not been read from GitHub yet\./, 'until the remote is read no commit is said to be missing there');
@@ -398,19 +404,19 @@ const markedList: AnchoredSessionSummary[] = [
     uncommitted: { commands: 2, unplaced: false, places: [], started_at: minutesAgo(30), ended_at: minutesAgo(5), open: 'none' } },
 ];
 const markedHeld = render({ kind: 'held' }, true, markedList);
-assert.match(markedHeld, /show=held">On Hold <span class="count-badge">2<\/span>/, 'the commit 9 and the part open in part; nothing else counts');
+assert.match(markedHeld, /show=held"><span class="app-side-name">On Hold <span class="ds-meta">only you<\/span><\/span><span class="ds-count">2<\/span>/, 'the commit 9 and the part open in part; nothing else counts');
 assert.match(markedHeld, /Your work the team cannot read yet\. Only you see this list\. A commit opens once it is pushed\. Work not committed yet opens once it is committed and that commit is pushed/);
 assert.match(held, /Your work that is not pushed yet\. Only you see this list\./, 'without the server\'s marks the list holds what is open too, and its lead says only that');
 assert.doesNotMatch(held, /cannot read/);
 assert.equal(count(markedHeld, /<li class="anchor-card" data-held-root=/g), 4, 'one card per root session: two listed, one folded away, one the server has not stored');
-assert.match(markedHeld, /data-held-root="claude:live-session".*?After the last commit<\/a> · 2 commands.*?<span class="ref-badge pending">still working<\/span>/s);
+assert.match(markedHeld, /data-held-root="claude:live-session".*?After the last commit<\/a> · 2 commands.*?<span class="ds-b ds-b-info">still working<\/span>/s);
 assert.match(markedHeld, /data-held-commit="9{40}" data-held-class="waiting">.*?Draft the lexer.*?segment=3.*?<summary>1 sub-session waits with this and opens with it<\/summary>.*?child-se/s);
 assert.match(markedHeld, /data-held-part="claude:parent-session" data-held-class="waiting">.*?segment=rest.*?branch=feature.*?Open in part; 2 turns after it open once committed and pushed/s);
 // Nothing on the list says that a push of a branch opens a part after the last commit.
 assert.doesNotMatch(markedHeld, /push of|push(es)? (a|the|its) branch/i);
 assert.doesNotMatch(markedHeld, /data-held-part="claude:(opened-child|child-session)"/, 'opened with its parent, or waiting with it, it is no item of its own');
-assert.match(markedHeld, /data-held="stuck">.*?has not stored them as open.*?<summary>Opens on the server&#x27;s next read <span class="count-badge">1<\/span><\/summary>.*?data-held-part="claude:stuck-child" data-held-class="stuck"/s);
-assert.match(markedHeld, /data-held="stale"><summary>Set aside for 14 days or more <span class="count-badge">1<\/span><\/summary>.*?data-held-commit="8{40}" data-held-class="stale">.*?Set the lexer aside/s);
+assert.match(markedHeld, /data-held="stuck">.*?has not stored them as open.*?<summary>Opens on the server&#x27;s next read <span class="ds-count">1<\/span><\/summary>.*?data-held-part="claude:stuck-child" data-held-class="stuck"/s);
+assert.match(markedHeld, /data-held="stale"><summary>Set aside for 14 days or more <span class="ds-count">1<\/span><\/summary>.*?data-held-commit="8{40}" data-held-class="stale">.*?Set the lexer aside/s);
 assert.ok(markedHeld.indexOf('data-held="stuck"') < markedHeld.indexOf('data-held-root="claude:live-session"') && markedHeld.indexOf('data-held="stale"') > markedHeld.indexOf('data-held-commit="9'),
   'the server\'s problem is said first, what was set aside is folded away last');
 // A part on no branch, in a worktree on a detached HEAD or in no worktree at all, waits to be committed and pushed as
@@ -427,9 +433,9 @@ const noBranch = render({ kind: 'held' }, true, [
     uncommitted: { commands: 0, unplaced: true, places: [], ended_at: minutesAgo(2 * 60), open: 'none' } },
 ]);
 const noBranchList = noBranch.slice(noBranch.indexOf('aria-label="On Hold"'));
-assert.match(noBranch, /show=held">On Hold <span class="count-badge">2<\/span>/, 'each root part counts once; its sub-session does not count apart');
+assert.match(noBranch, /show=held"><span class="app-side-name">On Hold <span class="ds-meta">only you<\/span><\/span><span class="ds-count">2<\/span>/, 'each root part counts once; its sub-session does not count apart');
 for (const root of ['unplaced-session', 'detached-session']) {
-  assert.match(noBranchList, new RegExp(`data-held-root="claude:${root}">.*?Not committed yet: commit and push to open <span class="count-badge">1</span>.*?`
+  assert.match(noBranchList, new RegExp(`data-held-root="claude:${root}">.*?Not committed yet: commit and push to open <span class="ds-count">1</span>.*?`
     + `data-held-part="claude:${root}" data-held-class="waiting">.*?<summary>1 sub-session waits with this and opens with it</summary>`, 's'));
 }
 assert.match(noBranchList, /data-held-root="claude:unplaced-session">.*?location unknown/s);
@@ -438,17 +444,19 @@ assert.doesNotMatch(noBranchList, /ref-badge branch|branch=/, 'neither part name
 assert.doesNotMatch(noBranchList, /push of|push(es)? (a|the|its) branch/i);
 // Nothing waits, though something is set aside: the list says so above the fold.
 const setAside = render({ kind: 'held' }, true, [{ ...markedList[0], commits: markedList[0].commits.filter(commit => commit.sha !== sha('9')), uncommitted: undefined }]);
-assert.match(setAside, /show=held">On Hold <span class="count-badge">0<\/span>.*?Nothing of yours is waiting to be committed or pushed\..*?data-held="stale"/s);
+assert.match(overview, /Commit and push to open these to the team\./);
+assert.doesNotMatch(setAside, /Commit and push to open these/, 'nothing waits, so nothing is said about how to open it');
+assert.match(setAside, /show=held"><span class="app-side-name">On Hold <span class="ds-meta">only you<\/span><\/span><span class="ds-count">0<\/span>.*?Nothing of yours is waiting to be committed or pushed\..*?data-held="stale"/s);
 // A root session's card shows ten parts, and the rest when asked; root sessions come twenty at a time.
 const manyParts = render({ kind: 'held' }, true, [summaries[0], ...Array.from({ length: 12 }, (_, at) => ({ ...child, session_id: `child-${at}` }))]);
 assert.equal(count(manyParts, /data-held-part=/g), 10);
-assert.match(manyParts, /<button type="button" class="ghost mini">Show 3 more<\/button>/, 'thirteen parts: the parent\'s and twelve sub-sessions\'');
+assert.match(manyParts, /<button type="button" class="ds-btn ds-btn-s">Show 3 more<\/button>/, 'thirteen parts: the parent\'s and twelve sub-sessions\'');
 const manyRoots = render({ kind: 'held' }, true, Array.from({ length: 23 }, (_, at) => ({ ...summaries[0], session_id: `root-${at}`, commits: [] })));
 assert.equal(count(manyRoots, /<li class="anchor-card" data-held-root=/g), 20);
-assert.match(manyRoots, /<button type="button" class="ghost">Show 3 more<\/button>/);
+assert.match(manyRoots, /<button type="button" class="ds-btn">Show 3 more<\/button>/);
 // The button names how many it shows, not how many are left.
 const moreRoots = render({ kind: 'held' }, true, Array.from({ length: 45 }, (_, at) => ({ ...summaries[0], session_id: `root-${at}`, commits: [] })));
-assert.match(moreRoots, /<button type="button" class="ghost">Show 20 more<\/button>/);
+assert.match(moreRoots, /<button type="button" class="ds-btn">Show 20 more<\/button>/);
 // A commit whose segment the team reads the beginning of says so; what the server opens without storing it is listed
 // under a heading that does not say it is not pushed; a part the rule opens the beginning of still waits.
 const inPart = render({ kind: 'held' }, true, [
@@ -458,12 +466,12 @@ const inPart = render({ kind: 'held' }, true, [
   ], uncommitted: { ...summaries[0].uncommitted!, started_at: minutesAgo(4 * 60), ended_at: minutesAgo(3 * 60), open: 'none', opens_unstored: 'partial',
     held_turns: 4, held_from: minutesAgo(3.5 * 60) } },
 ]);
-assert.match(inPart, /show=held">On Hold <span class="count-badge">2<\/span>/, 'the commit open in part and the part the rule opens the beginning of');
+assert.match(inPart, /show=held"><span class="app-side-name">On Hold <span class="ds-meta">only you<\/span><\/span><span class="ds-count">2<\/span>/, 'the commit open in part and the part the rule opens the beginning of');
 assert.match(inPart, /data-held-commit="9{40}" data-held-class="waiting">.*?Draft the lexer.*?data-held-partial="">Open in part; what came after is not/s);
 assert.match(inPart, /data-held-part="claude:parent-session" data-held-class="waiting">.*?data-held-partial="unstored">The server opens more of this on its next read; 4 turns after that open once committed and pushed/s);
-assert.match(inPart, /data-held="stuck">.*?<h6>Committed <span class="count-badge">1<\/span><\/h6>.*?data-held-commit="7{40}" data-held-class="stuck">.*?Pushed and on GitHub/s);
+assert.match(inPart, /data-held="stuck">.*?<h3 class="ds-h3">Committed <span class="ds-count">1<\/span><\/h3>.*?data-held-commit="7{40}" data-held-class="stuck">.*?Pushed and on GitHub/s);
 assert.doesNotMatch(/data-held="stuck">(.*?)<\/details><\/div>/s.exec(inPart)![1], /Committed, not pushed yet/);
-assert.match(inPart, /<\/details><\/div><ul class="anchor-cards anchor-held">.*?<h6>Committed, not pushed yet <span class="count-badge">1<\/span>/s);
+assert.match(inPart, /<\/details>(?:<\/div>)+<ul class="anchor-cards anchor-held">.*?<h3 class="ds-h3">Committed, not pushed yet <span class="ds-count">1<\/span>/s);
 assert.match(translate('ko', 'anchored.heldLead'), /^\uD300\uC774 \uC544\uC9C1 \uC77D\uC744 \uC218 \uC5C6\uB294 \uB0B4 \uC791\uC5C5\uC785\uB2C8\uB2E4\./);
 assert.match(translate('ko', 'anchored.heldUncommitted'), /^\uC544\uC9C1 \uCEE4\uBC0B\uD558\uC9C0 \uC54A\uC740 \uAC83: \uCEE4\uBC0B\uD558\uACE0 \uD478\uC2DC\uD558\uBA74 \uC5F4\uB9BD\uB2C8\uB2E4$/);
 assert.match(translate('ko', 'anchored.heldLeadUnmarked'), /^\uC544\uC9C1 \uD478\uC2DC\uD558\uC9C0 \uC54A\uC740 \uB0B4 \uC791\uC5C5\uC785\uB2C8\uB2E4\./);
@@ -490,9 +498,10 @@ const searched = renderSearch('parser', { truncated: true, hits: [
   { kind: 'note', title: 'bob', snippet: 'The parser was applied by hand.', note_id: `note_${'a'.repeat(32)}`, target: { kind: 'commit', commit: sha('d') } },
   { kind: 'note', title: 'alice', snippet: 'parser scratch', note_id: `note_${'b'.repeat(32)}`, target: { kind: 'worktree', worktree: 'app', machine: 'laptop' } },
 ] });
-assert.match(searched, /<input[^>]*type="search"[^>]*name="q"[^>]*value="parser"/, 'the box keeps what was asked');
+const box = (query: string) => renderToStaticMarkup(createElement(I18nProvider, null, createElement(SessionSearch, { selection: { kind: 'search', query }, href: (target?: AnchoredSelection) => anchoredPath(repository, target) })));
+assert.match(box('parser'), /role="search".*?<input[^>]*type="search"[^>]*name="q"[^>]*value="parser"/, 'the box keeps what was asked');
 assert.match(searched, /Found for &quot;parser&quot;/);
-assert.deepEqual([...searched.matchAll(/data-hit="([a-z]+)"><span class="ref-badge hit-[a-z]+">([^<]+)</g)].map(match => `${match[1]}:${match[2]}`),
+assert.deepEqual([...searched.matchAll(/data-hit="([a-z]+)"><span class="ds-b hit-[a-z]+">([^<]+)</g)].map(match => `${match[1]}:${match[2]}`),
   ['pull:PR', 'branch:Branch', 'commit:Commit', 'segment:Segment', 'segment:Segment', 'note:Note', 'note:Note'], 'every hit begins with what it is');
 assert.match(searched, /href="\/alice\/app\?tab=sessions&amp;pull=7"><code>#7<\/code><\/a> <span>Fix the parser<\/span>/);
 assert.match(searched, /href="\/alice\/app\?tab=sessions&amp;branch=parser-notes"><code>parser-notes<\/code>/);
@@ -514,28 +523,28 @@ assert.match(translate('ko', 'anchored.heldOnlyYou'), /\uB098\uB9CC \uBD04/);
 
 // Two commits are compared: one is set as the base, and every commit opened from the list afterwards shows what lies
 // between the two, each commit with the segments that explain it.
-assert.match(commit, /<a class="ghost mini" href="\/alice\/app\?tab=sessions&amp;commit=b{40}&amp;base=b{40}">⇆ Set as compare base<\/a>/);
+assert.match(commit, /<a class="ds-btn" href="\/alice\/app\?tab=sessions&amp;commit=b{40}&amp;base=b{40}">⇆ Set as compare base<\/a>/);
 const picking = render({ kind: 'commit', sha: sha('a'), base: sha('a') }, true);
 assert.match(picking, /This commit is the compare base\. Open another commit from the list/);
 assert.match(picking, /data-commit="e{40}"[^>]*href="\/alice\/app\?tab=sessions&amp;commit=e{40}&amp;base=a{40}"/, 'the list keeps the base while another commit is opened');
-assert.match(picking, /data-commit="a{40}"[^>]*>.*?<span class="ref-badge pending">base<\/span>Add the parser/s);
-assert.match(picking, /<a class="ghost mini" href="\/alice\/app\?tab=sessions&amp;commit=a{40}">Clear compare base<\/a>/);
+assert.match(picking, /data-commit="a{40}"[^>]*>(?:(?!<\/li>).)*Add the parser(?:(?!<\/li>).)*<span class="ds-b ds-b-mark">base</s);
+assert.match(picking, /<a class="ds-btn ds-btn-s" href="\/alice\/app\?tab=sessions&amp;commit=a{40}">Clear compare base<\/a>/);
 const compared = render({ kind: 'commit', sha: sha('e'), base: sha('a') }, true);
-assert.match(compared, /<section class="anchor-use anchor-compare" aria-label="Compare"><h6>Compare: <a href="[^"]*commit=a{40}&amp;base=a{40}"><code>a{10}<\/code><\/a> → <code>e{10}<\/code><span class="anchor-card-meta"> · 3 commits<\/span>/);
-assert.deepEqual([...compared.match(/<section class="anchor-use anchor-compare".*?<\/section>/s)![0].matchAll(/commit=([0-9a-f]{40})"><code>/g)].map(match => match[1][0]), ['e', 'c', 'b'],
+assert.match(compared, /<section class="anchor-block anchor-compare" aria-label="Compare"><h3 class="ds-h3">Compare: <a href="[^"]*commit=a{40}&amp;base=a{40}"><code>a{10}<\/code><\/a> → <code>e{10}<\/code><span class="ds-small"> · 3 commits<\/span>/);
+assert.deepEqual([...(compared.match(/<section class="anchor-block anchor-compare".*?<\/section>/s)?.[0] ?? '').matchAll(/commit=([0-9a-f]{40})"><code>/g)].map(match => match[1][0]), ['e', 'c', 'b'],
   'the commits between the two, newest first');
-assert.match(compared, /<section class="anchor-use anchor-compare".*?commit=b{40}"><code>b{10}<\/code><\/a> <span>Fix the parser<\/span>.*?session=claude%3Aparent-session&amp;segment=2/s,
+assert.match(compared, /<section class="anchor-block anchor-compare".*?commit=b{40}"><code>b{10}<\/code><\/a> <span>Fix the parser<\/span>.*?session=claude%3Aparent-session&amp;segment=2/s,
   'each with the segment that explains it');
-assert.equal(count(compared, /class="anchor-commit[^"]* in"/g), 3, 'and they are marked in the graph');
+assert.equal(count(compared, /class="anchor-commit(?: [a-z]+)* in"/g), 3, 'and they are marked in the graph');
 assert.match(render({ kind: 'commit', sha: sha('a'), base: sha('e') }, true), /This commit has nothing the base does not have\./);
 assert.match(render({ kind: 'commit', sha: sha('b'), base: sha('a') }), /Only commits read from the remote can be compared\./);
 assert.match(translate('ko', 'anchored.compareSet'), /\uBE44\uAD50 \uAE30\uC900/);
 
 // A commit can be forked from: the page shows the command that makes a Git branch there, and, for each session a
 // segment of which ends at the commit, the command that continues that conversation up to it.
-assert.match(commit, /<details class="anchor-fork" data-fork="b{40}"><summary class="ghost mini">⑂ Fork from this commit<\/summary>/);
-assert.match(commit, /<pre class="anchor-fork-command"><code>cxt segments fork --at b{40} --branch &lt;name&gt;<\/code><\/pre>/);
-assert.match(commit, /<pre class="anchor-fork-command"><code>cxt segments fork claude parent-session --at b{40}<\/code><\/pre>/);
+assert.match(commit, /<details class="anchor-fork" data-fork="b{40}"><summary class="ds-btn ds-btn-1">⑂ Fork from this commit<\/summary>/);
+assert.match(commit, /<div class="anchor-fork-command"><span class="ds-cmd copy-command"><code>cxt segments fork --at b{40} --branch &lt;name&gt;<\/code><button[^>]*aria-label="Copy: cxt segments fork --at b{40} --branch &lt;name&gt;"/);
+assert.match(commit, /<div class="anchor-fork-command"><span class="ds-cmd copy-command"><code>cxt segments fork claude parent-session --at b{40}<\/code><button[^>]*aria-label="Copy: cxt segments fork claude parent-session --at b{40}"/);
 assert.equal(count(commit, /class="anchor-fork-command"/g), 1 + count(commit, /data-segment="/g), 'one command for the branch and one for each session at the commit');
 const bare = render({ kind: 'commit', sha: sha('e') }, true);
 assert.match(bare, /cxt segments fork --at e{40} --branch &lt;name&gt;/, 'a commit no session made can still be branched from');
@@ -546,26 +555,26 @@ assert.match(translate('ko', 'anchored.forkBranch'), /Git \uBE0C\uB79C\uCE58/);
 // restores it, and so does a reader who manages the repository.
 assert.doesNotMatch(overview, /Archived sessions/, 'the list is offered once a session is archived');
 const openedOwn = render({ kind: 'session', provider: 'claude', id: 'parent-session' });
-assert.match(openedOwn, /<button type="button" class="ghost">Archive session<\/button>/);
-assert.doesNotMatch(openedOwn, /class="ref-badge archived">archived</);
+assert.match(openedOwn, /<button type="button" class="ds-btn">Archive session<\/button>/);
+assert.doesNotMatch(openedOwn, /class="ds-b">archived</);
 const withArchived: AnchoredSessionSummary[] = [{ ...summaries[0], archived_at: at(56) }, summaries[1]];
-const afterArchive = render(undefined, false, withArchived);
-assert.match(afterArchive, /href="\/alice\/app\?tab=sessions&amp;show=archived"[^>]*>Archived sessions <span class="count-badge">1<\/span>/);
-assert.match(afterArchive, />All sessions <span class="count-badge">1<\/span>/, 'an archived session is not counted among the sessions');
+const afterArchive = render(undefined, false, withArchived) + render({ kind: 'all' }, false, withArchived);
+assert.match(afterArchive, /href="\/alice\/app\?tab=sessions&amp;show=archived"[^>]*><span class="app-side-name">Archived sessions<\/span><span class="ds-count">1<\/span>/);
+assert.match(afterArchive, /All sessions<\/span><span class="ds-count">1<\/span>/, 'an archived session is not counted among the sessions');
 assert.doesNotMatch(afterArchive, /data-commit="/, 'the commits only an archived session made are not listed');
 assert.doesNotMatch(afterArchive, /session=claude%3Aparent-session/);
 const archivedList = render({ kind: 'archived' }, false, withArchived);
-assert.match(archivedList, /class="anchor-nav-item on" aria-current="page" href="\/alice\/app\?tab=sessions&amp;show=archived">/);
+assert.match(archivedList, /class="app-side-item" aria-current="page" href="\/alice\/app\?tab=sessions&amp;show=archived">/);
 assert.match(archivedList, /It is opened from here; nothing of it is removed\./);
-assert.match(archivedList, /<ul class="anchor-archived"><li><span class="anchor-provider"[^>]*>Claude<\/span> <a class="anchor-session-link" title="Fix the parser tests" href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session">Fix the parser tests<\/a> <code class="anchor-session-id" title="parent-session">parent-s<\/code>.*?archived <time/s);
+assert.match(archivedList, /<ul class="anchor-archived"><li><span class="ds-ag ds-mono">Claude<\/span> <a class="anchor-session-link" title="Fix the parser tests" href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session">Fix the parser tests<\/a> <code class="anchor-session-id" title="parent-session">parent-s<\/code>.*?archived <time/s);
 assert.doesNotMatch(archivedList, /class="anchor-commits"/, 'the list stands in place of the commit graph');
 assert.match(render({ kind: 'archived' }), /No archived sessions\./);
 const openedArchived = render({ kind: 'session', provider: 'claude', id: 'parent-session' }, false, withArchived);
-assert.match(openedArchived, /<span class="ref-badge archived">archived<\/span> This session is listed only among the archived sessions\. Archived <time/);
-assert.match(openedArchived, /<button type="button" class="ghost">Restore session<\/button>/);
+assert.match(openedArchived, /<span class="ds-b ds-b-dash">archived<\/span> This session is listed only among the archived sessions\. Archived <time/);
+assert.match(openedArchived, /<button type="button" class="ds-btn">Restore session<\/button>/);
 assert.match(openedArchived, /Write the parser\./, 'its conversation is still read');
 assert.doesNotMatch(renderShared({ kind: 'session', provider: 'claude', id: 'their-session' }), /Archive session/, 'another member\'s session is not theirs to archive');
-assert.match(renderShared({ kind: 'session', provider: 'claude', id: 'their-session' }, { manage: true }), /<button type="button" class="ghost">Archive session<\/button>/,
+assert.match(renderShared({ kind: 'session', provider: 'claude', id: 'their-session' }, { manage: true }), /<button type="button" class="ds-btn">Archive session<\/button>/,
   'a reader who manages the repository archives any session');
 assert.match(renderShared({ kind: 'archived' }, { member: false, signedIn: false, listed: { ...theirs, archived_at: at(56) } }),
   /session=claude%3Atheir-session"[^>]*>Add the parser<\/a> <code class="anchor-session-id" title="their-session">their-se<\/code>.*? · bob.*?archived <time/s, 'a visitor opens what is pushed of an archived session');
@@ -628,7 +637,7 @@ assert.doesNotMatch(parentPage, /data-agent-report/, 'a result not read yet show
 assert.match(parentPage, /data-agent-exchange="report" data-agent-label="reportIn"><span class="msg-role">agent<\/span><div class="msg-body"><p class="agent-head"><span class="agent-label">Report from a sub-agent<\/span><strong>Check the lexer<\/strong><a class="agent-link"[^>]*href="[^"]*session=claude%3Achild-session"/,
   'the report is titled by what its sub-agent was asked');
 assert.match(parentPage, /<p>The lexer misses tabs\.<\/p>/, 'without the frame the hand-back came in');
-assert.match(parentPage, /<strong>Check the lexer<\/strong><span class="ref-badge">completed<\/span><a class="agent-link"[^>]*session=claude%3Achild-session/,
+assert.match(parentPage, /<strong>Check the lexer<\/strong><span class="ds-b">completed<\/span><a class="agent-link"[^>]*session=claude%3Achild-session/,
   'the task notification about the call is its report, linked to its sub-session');
 assert.doesNotMatch(parentPage, /Background command/, 'notices are folded with the work');
 assert.match(parentPage, /<div class="msg notice interrupt" data-interrupt=""><span class="msg-role"><\/span><div class="msg-body"><details class="tool-more"><summary>The person stopped the agent here<\/summary>/,
@@ -643,7 +652,7 @@ const foreground = { parent: parentEvents.map(event => (event.event_index === 4 
 const heldReport = { kind: 'tool_result', call_id: 'toolu_1', output: [{ type: 'text', text: 'Tabs are not tokens.' }, { type: 'text', text: 'agentId: child-session (to resume it)\n<usage>tool_uses: 2</usage>' }], event_index: 2 };
 const withReport = renderAgents('parent-session', heldReport, foreground);
 assert.match(withReport,
-  /data-agent-exchange="delegate".*?<div class="agent-report" data-agent-report=""><p class="agent-head"><span class="agent-label">Report from a sub-agent<\/span><\/p><div class="agent-text"><div class="md"><p>Tabs are not tokens\.<\/p><\/div><\/div><\/div>/s,
+  /data-agent-exchange="delegate".*?<div class="agent-report" data-agent-report=""><p class="agent-head"><span class="agent-label">Report from a sub-agent<\/span><\/p><div class="agent-text"><div class="md ds-md"><p>Tabs are not tokens\.<\/p><\/div><\/div><\/div>/s,
   'a result that holds the report is shown under the call, without what the tool added after it');
 assert.doesNotMatch(withReport, /usage|agentId/);
 assert.doesNotMatch(renderAgents('parent-session', { kind: 'tool_result', call_id: 'toolu_1', output: 'Async agent launched successfully.\nagentId: child-session', event_index: 2 }, foreground), /data-agent-report/,
@@ -652,13 +661,13 @@ assert.doesNotMatch(renderAgents('parent-session', heldReport), /data-agent-repo
   'a call a task notification is about ran in the background: once it links its sub-session, its result is not read');
 const refused = renderAgents('parent-session', { kind: 'tool_result', call_id: 'toolu_1', is_error: true, event_index: 2,
   output: [{ type: 'text', text: '<tool_use_error>Agent type \'reviewr\' not found.</tool_use_error>' }] }, foreground);
-assert.match(refused, /data-agent-exchange="delegate".*?<div class="agent-report" data-agent-error=""><p class="agent-head"><span class="ref-badge failed">The call failed<\/span><\/p><div class="agent-text"><pre>Agent type &#x27;reviewr&#x27; not found\.<\/pre>/s,
+assert.match(refused, /data-agent-exchange="delegate".*?<div class="agent-report" data-agent-error=""><p class="agent-head"><span class="ds-b ds-b-bad">The call failed<\/span><\/p><div class="agent-text"><pre>Agent type &#x27;reviewr&#x27; not found\.<\/pre>/s,
   'a call the tool refused shows its error, not a report');
 assert.doesNotMatch(refused, /data-agent-report/);
 // The calls read so far tell which notifications are reports, whatever their summary says.
 const quietSummary = renderAgents('parent-session', undefined, { parent: parentEvents.map(event => (event.event_index === 4
   ? message(4, 'user', '<task-notification>\n<tool-use-id>toolu_1</tool-use-id>\n<status>completed</status>\n<summary>The lexer check finished</summary>\n</task-notification>') : event)) });
-assert.match(quietSummary, /<strong>The lexer check finished<\/strong><span class="ref-badge">completed<\/span><a class="agent-link"[^>]*session=claude%3Achild-session/,
+assert.match(quietSummary, /<strong>The lexer check finished<\/strong><span class="ds-b">completed<\/span><a class="agent-link"[^>]*session=claude%3Achild-session/,
   'a notification about a loaded Agent call is its report');
 const childPage = renderAgents('child-session');
 assert.match(childPage, /data-event-index="0"><div class="msg agent in" data-agent-exchange="received" data-agent-label="requestFromParent">.*?Request from the parent agent<\/span><a class="agent-link" href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session&amp;segment=1">Open the parent session<\/a>/s,
@@ -666,14 +675,18 @@ assert.match(childPage, /data-event-index="0"><div class="msg agent in" data-age
 assert.doesNotMatch(childPage, /class="msg user"/, 'nobody typed in a sub-session');
 assert.match(childPage, /Report to the parent agent.*?The lexer misses tabs\./s);
 assert.doesNotMatch(childPage, /class="asst-work"/, 'its report is shown, not folded as work');
-// A session that made no commit has no part after a last commit: its only part says no commit was made yet. Where it was
+// A sub-session that worked in a committed segment of its parent is named by that segment, and its only part is all of it:
+// nothing says that its work was not committed. Where it was
 // started says whose segment that is; how the link was found is told on demand.
-assert.match(childPage, /<a href="[^"]*session=claude%3Achild-session&amp;segment=rest">No commit yet<\/a>/);
-assert.match(childPage, /data-part="rest">No commit yet<\/h4>/);
+assert.match(childPage, /<a href="[^"]*session=claude%3Achild-session&amp;segment=rest">Whole sub-session<\/a>/);
+assert.match(childPage, /data-part="rest">Whole sub-session<\/h4>/);
+assert.match(childPage, /<h2 class="ds-h1">Sub-session in segment 1: Add the parser<\/h2>/);
+assert.doesNotMatch(childPage, /No commit yet|Not committed yet/);
 assert.doesNotMatch(childPage, /After the last commit/);
 assert.match(childPage, /<p class="anchor-card-meta anchor-spawned-by">Started by session <a [^>]*><code>parent-s<\/code><\/a> <span title="Found by the call that started it">in its segment 1<\/span><\/p>/);
 // A parent that is not uploaded is named without a link, still a word apart from where it started the session.
 const orphan = renderAgents('child-session', undefined, {}, agentSummaries.slice(1));
+assert.match(orphan, /data-part="rest">No commit yet<\/h4>/, 'a parent the reader has no summary of is not named');
 assert.match(orphan, /Started by session <code title="The parent session has not been uploaded\.">parent-s<\/code> <span title="Found by the call that started it">in its segment 1<\/span>/);
 // A sub-session a workflow ran: the person's request it relays, the task it computed, and the result its script reads.
 const workflowChild = renderAgents('child-session', undefined, { child: [
@@ -702,11 +715,11 @@ assert.equal(count(rows, /class="msg notice"/g), 2, 'Codex\'s role system messag
 // A task notification folded as a notice is labelled by its summary and its status, not by its opening tag.
 const notified = renderRows([message(0, 'user', '<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_B1</tool-use-id>\n<status>failed</status>\n'
   + '<summary>Background command "go test ./..." failed (exit code 1)</summary>\n</task-notification>')], { provider: 'claude' });
-assert.match(notified, /<div class="msg notice"><span class="msg-role">notice<\/span><div class="msg-body"><details class="tool-more"><summary><span class="notice-summary">Background command &quot;go test \.\/\.\.\.&quot; failed \(exit code 1\)<\/span> <span class="ref-badge failed">failed<\/span><\/summary><pre>&lt;task-notification&gt;/);
+assert.match(notified, /<div class="msg notice"><span class="msg-role">notice<\/span><div class="msg-body"><details class="tool-more"><summary><span class="notice-summary">Background command &quot;go test \.\/\.\.\.&quot; failed \(exit code 1\)<\/span> <span class="ds-b ds-b-bad">failed<\/span><\/summary><pre>&lt;task-notification&gt;/);
 assert.doesNotMatch(notified, /<code>&lt;task-notification&gt;<\/code>/);
 // A notification still waiting says so in every language; a status with no label of its own shows no badge.
 const notification = (status: string) => message(0, 'user', `<task-notification>\n<status>${status}</status>\n<summary>2 queued messages</summary>\n</task-notification>`);
-assert.match(renderRows([notification('pending')], { provider: 'claude' }), /<span class="notice-summary">2 queued messages<\/span> <span class="ref-badge">pending<\/span><\/summary>/);
+assert.match(renderRows([notification('pending')], { provider: 'claude' }), /<span class="notice-summary">2 queued messages<\/span> <span class="ds-b">pending<\/span><\/summary>/);
 assert.equal(translate('ko', 'anchored.agentStatus_pending'), '\uB300\uAE30 \uC911');
 for (const status of ['queued', 'constructor']) {
   assert.match(renderRows([notification(status)], { provider: 'claude' }), /<span class="notice-summary">2 queued messages<\/span><\/summary>/, status);
@@ -745,7 +758,7 @@ const described = renderRows([
   { kind: 'tool_call', tool_name: 'read_file', seq: 3, event_index: 3, deferred: true, event_bytes: 255 },
 ], { provider: 'claude' });
 assert.match(described, /<div data-event-index="1"><div class="msg tool"><span class="msg-role">tool<\/span><div class="msg-body"><details class="tool-more" data-deferred-event="1"><summary title="Expand \(330 B\)"><strong>Bash<\/strong> <code>\(go test \.\/\.\.\.\)<\/code><\/summary>/);
-assert.match(described, /<div data-event-index="2"><div class="msg tool failed"><span class="msg-role"><\/span><div class="msg-body"><details class="tool-more" data-deferred-event="2"><summary title="Expand \(2,738 B\)">↳ <code>FAIL: TestParser<\/code> <span class="ref-badge failed">failed<\/span><\/summary>/);
+assert.match(described, /<div data-event-index="2"><div class="msg tool failed"><span class="msg-role"><\/span><div class="msg-body"><details class="tool-more" data-deferred-event="2"><summary title="Expand \(2,738 B\)">↳ <code>FAIL: TestParser<\/code> <span class="ds-b ds-b-bad">failed<\/span><\/summary>/);
 assert.match(described, /<div data-event-index="3"><div class="msg tool"><span class="msg-role">tool<\/span><div class="msg-body"><details class="tool-more" data-deferred-event="3"><summary>Expand — read_file \(255 B\)<\/summary>/);
 assert.doesNotMatch(described, /TOOL_|tool_call|tool_result/, 'no row is named by the protocol\'s kinds');
 // Work at the end of what was read, which no answer follows yet, is not said to come before an answer.
@@ -792,14 +805,13 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
     .setState({ status: 'error', error: new Error('internal server error'), fetchStatus: 'idle', data: undefined, dataUpdatedAt: 0, errorUpdatedAt: 1 });
   const failed = renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
     createElement(AnchoredView, { repo, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
-  assert.match(failed, /<div role="alert" class="anchor-failure"><p>The sessions could not be loaded\. Nothing is lost; try again in a moment\. <button type="button" class="ghost mini">Retry<\/button><\/p><details><summary>What the server said<\/summary><code>internal server error<\/code><\/details><\/div>/);
-  assert.match(failed, /class="anchor-nav"/, 'the lists stay');
-  assert.match(failed, /role="search"/, 'the search stays');
-  assert.doesNotMatch(failed, /class="empty-box anchor-setup"/, 'a list that failed is not called empty');
+  assert.match(failed, /<div role="alert" class="ds-note ds-note-bad failure"><b>Error<\/b><div><p>The sessions could not be loaded\. Nothing is lost; try again in a moment\.<\/p><button type="button" class="ds-btn ds-btn-s">Retry<\/button><details><summary>What the server said<\/summary><code>internal server error<\/code><\/details><\/div>/);
+  assert.match(failed, /class="app-side"/, 'the lists stay');
+  assert.doesNotMatch(failed, /class="[^"]*anchor-setup"/, 'a list that failed is not called empty');
   assert.match(failed, /data-commit="e{40}"/, 'the commits read from GitHub stay');
   assert.doesNotMatch(failed, /No session/, 'while the sessions are not known, no commit is said to have none');
-  assert.doesNotMatch(failed, /(All sessions|On Hold) <span class="count-badge">/, 'nor is any list said to hold none');
-  assert.doesNotMatch(failed, /<h5 class="anchor-detail-title">All sessions<\/h5>|Sessions that no other session spawned/,
+  assert.doesNotMatch(failed, /(All sessions|On Hold) <span class="ds-count">/, 'nor is any list said to hold none');
+  assert.doesNotMatch(failed, /<h2[^>]*>All sessions<\/h2>|Sub-sessions sit under their parent/,
     'no list heading stands over a list that could not be read');
 }
 
@@ -816,11 +828,22 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   // too long for a phone's line.
   assert.match(shown, /<code>curl -fsSL https:\/\/raw\.<wbr\/>githubusercontent\.<wbr\/>com\/<wbr\/>wnsdy95\/<wbr\/>/);
   const empty = shown.replace(/<wbr\/>/g, '');
-  assert.match(empty, /If cxt is not on your computer yet, install it: <span class="copy-command"><code>curl -fsSL https:\/\/raw\.githubusercontent\.com\/[^<]+\/distrib\/install \| sh<\/code>/);
-  assert.match(empty, /<code>cxt setup https:\/\/hub\.example\.test\/alice\/app<\/code><button type="button" class="copy mini"/);
+  assert.match(empty, /If cxt is not on your computer yet, install it:<\/p> <span class="ds-cmd copy-command"><code>curl -fsSL https:\/\/raw\.githubusercontent\.com\/[^<]+\/distrib\/install \| sh<\/code>/);
+  assert.match(empty, /<code>cxt setup https:\/\/hub\.example\.test\/alice\/app<\/code><button type="button" class="ds-btn ds-btn-s copy-btn"/);
   assert.match(empty, /<code>cxt push<\/code><span> uploads the ones recorded before setup\.<\/span>/);
   assert.doesNotMatch(empty, /segments push/, 'the first step is setup, not an upload that needs it');
   assert.match(view(false), /Nothing of this repository&#x27;s sessions is pushed yet\./);
+}
+
+// Commits read from GitHub do not hide how to begin: until a session is uploaded, the guide stands beside them.
+{
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  client.setQueryData(['anchored-sessions', repo.id], []);
+  client.setQueryData(['branch-lifetimes', repo.id], []);
+  client.setQueryData(['remote-git', repo.id], { pageParams: [''], pages: [remotePage] });
+  const page = renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
+    createElement(AnchoredView, { repo, setupAddress: 'https://hub.example.test/alice/app', href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
+  assert.match(page, /class="anchor-commits".*?class="[^"]*anchor-setup"/s);
 }
 
 // Notices: the GitHub connection offers the way to connect only to one who manages the repository; cxt's own failure
@@ -836,9 +859,9 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
       createElement(AnchoredView, { repo, manage, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
   };
   const asMember = notices(false);
-  assert.match(asMember, /<div role="alert" class="anchor-notice" data-github-connection="not_connected"><p>CXTHub is not connected to this repository on GitHub, so it cannot see pushes[^<]*<\/p><p>Ask a maintainer of the repository to connect it\.<\/p><\/div>/);
-  assert.match(notices(true), /data-github-connection="not_connected">.*?<a class="button-link mini" href="https:\/\/hub\.example\.test\/connect\/github">Connect GitHub<\/a>/s);
-  assert.match(asMember, /data-own-collector="laptop"><p>cxt on your computer laptop reported that its last run failed\.<\/p><pre aria-label="What cxt reported"><code>upload refused: 413<\/code><\/pre><p><span>Run <\/span><code>cxt segments doctor<\/code>/);
+  assert.match(asMember, /<div role="alert" class="ds-note ds-note-warn" data-github-connection="not_connected"><div><p>CXTHub is not connected to this repository on GitHub, so it cannot see pushes[^<]*<\/p><p>Ask a maintainer of the repository to connect it\.<\/p><\/div><\/div>/);
+  assert.match(notices(true), /data-github-connection="not_connected">.*?<a class="ds-btn ds-btn-s" href="https:\/\/hub\.example\.test\/connect\/github">Connect GitHub<\/a>/s);
+  assert.match(asMember, /data-own-collector="laptop"><div><p>cxt on your computer laptop reported that its last run failed\.<\/p><pre aria-label="What cxt reported"><code>upload refused: 413<\/code><\/pre><p><span>Run <\/span><code>cxt segments doctor<\/code>/);
 }
 
 // The commit list says why it is empty: still being read, not read from GitHub yet, or read and empty.
@@ -851,15 +874,15 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
     return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
       createElement(AnchoredView, { repo, member: false, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
   };
-  assert.match(commits({ ...remotePage, synced_at: undefined, commits: [], branches: [], pulls: [] }), /<p class="empty-box">Commits appear once CXTHub has read this repository on GitHub\.<\/p>/);
-  assert.match(commits({ ...remotePage, commits: [], branches: [], pulls: [] }), /<p class="empty-box">No commits yet\.<\/p>/);
+  assert.match(commits({ ...remotePage, synced_at: undefined, commits: [], branches: [], pulls: [] }), /<p class="[^"]*anchor-empty-commits">Commits appear once CXTHub has read this repository on GitHub\.<\/p>/);
+  assert.match(commits({ ...remotePage, commits: [], branches: [], pulls: [] }), /<p class="[^"]*anchor-empty-commits">No commits yet\.<\/p>/);
   assert.doesNotMatch(commits({ ...remotePage, commits: [], branches: [], pulls: [] }), /No session has made a commit/);
 }
 
 // A merge commit is explained by the commits it merged: it points to them and takes no note of its own.
 {
   const merge = render({ kind: 'commit', sha: sha('e') }, true);
-  assert.match(merge, /<p class="empty-box">This merge commit has no session of its own\. The sessions are on the merged commits below\.<\/p>/);
+  assert.match(merge, /<p class="[^"]*anchor-empty">This merge commit has no session of its own\. The sessions are on the merged commits below\.<\/p>/);
   assert.doesNotMatch(merge, /Write a note/);
 }
 
@@ -873,7 +896,7 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
     { number: 8, title: 'Quiet change', state: 'open', head_ref: 'quiet', head_sha: sha('d'), base_ref: 'main', commits: [sha('d')], updated_at: at(58) }] }] });
   const pullView = (number: number) => renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
     createElement(AnchoredView, { repo: linked, selection: { kind: 'pull', number }, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
-  assert.match(pullView(8), /<a class="anchor-external" href="https:\/\/github\.com\/alice\/app\/pull\/8" target="_blank" rel="noreferrer">Open on GitHub ↗<\/a>/);
+  assert.match(pullView(8), /<a class="anchor-external" href="https:\/\/github\.com\/alice\/app\/pull\/8" target="_blank" rel="noreferrer">Open on GitHub ↗\ufe0e<\/a>/);
   assert.match(pullView(8), /No agent session made a commit of this pull request\./);
   assert.doesNotMatch(pullView(7), /No agent session made a commit/, 'pull request 7 has sessions');
 }
@@ -881,8 +904,8 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
 // The details: the badges of a commit are set apart from its time; a note says what it is for and its box has a label.
 {
   const quietCommit = render({ kind: 'commit', sha: sha('d') }, true);
-  assert.match(quietCommit, /<\/time> · <a class="ref-badge branch"[^>]*>quiet<\/a>/);
-  assert.match(quietCommit, /No agent session explains this\. A note says why, for everyone who can read the repository\. <button class="ghost mini">Write a note<\/button>/);
+  assert.match(quietCommit, /<a class="ds-cg-branch"[^>]*><span class="ds-vh">Branch <\/span>quiet<\/a>/);
+  assert.match(quietCommit, /No agent session explains this\. A note says why, for everyone who can read the repository\. <button class="ds-btn ds-btn-s">Write a note<\/button>/);
 }
 
 // A branch merged and deleted, no longer on GitHub and holding nothing now, shows only its earlier use.
@@ -893,16 +916,16 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   client.setQueryData(['branch-lifetimes', repo.id], gone);
   const page = renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
     createElement(AnchoredView, { repo, selection: { kind: 'branch', name: 'gone' }, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
-  assert.doesNotMatch(page, /<h6>Current|never seen|not on GitHub now/);
-  assert.match(page, /<h6>Earlier branch of this name /);
+  assert.doesNotMatch(page, /<h3 class="ds-h3">Current|never seen|not on GitHub now/);
+  assert.match(page, /<h3 class="ds-h3">Earlier branch of this name /);
 }
 
 // A long list of sub-sessions shows ten, those that made commits first, and the rest on request.
 {
   const children: AnchoredSessionSummary[] = Array.from({ length: 12 }, (_, at) => ({ ...summaries[1], session_id: `child-${String(at).padStart(2, '0')}-session`,
     records: at, commits: at === 3 ? [{ sha: sha('a'), segment_no: 1, rule: 'printed-number', subject: 'Child commit' }] : [] }));
-  const page = render(undefined, false, [summaries[0], ...children]);
-  assert.match(page, /<summary>12 sub-sessions<\/summary><ul class="anchor-sub"><li class="anchor-sub-more">Showing 10 of 12: [^<]*<button type="button" class="ghost mini">Show all 12<\/button><\/li><li>.*?Child commit/s);
+  const page = render({ kind: 'all' }, false, [summaries[0], ...children]);
+  assert.match(page, /<summary>12 sub-sessions<\/summary><ul class="anchor-sub"><li class="anchor-sub-more">Showing 10 of 12: [^<]*<button type="button" class="ds-btn ds-btn-s">Show all 12<\/button><\/li><li>.*?Child commit/s);
   assert.equal(count(page, /child-\d\d-se/g), 20, 'ten are listed, each linked by its address and named in its tooltip');
   assert.doesNotMatch(page, /child-00-session/, 'the smallest without a commit waits');
 }
@@ -933,26 +956,25 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
       createElement(AnchoredView, { repo, selection, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
   };
   const html = show();
-  const row = (letter: string) => html.match(new RegExp(`<li class="anchor-commit-row"><a [^>]*data-commit="${letter}{40}".*?</li>`, 's'))?.[0] ?? '';
+  const row = (letter: string) => html.match(new RegExp(`<li class="anchor-commit-row[^>]*>(?:(?!</li>).)*data-commit="${letter}{40}".*?</li>`, 's'))?.[0] ?? '';
   const squash = row('f');
-  assert.match(squash, /<span class="anchor-commit-subject"><span class="ref-badge" data-merge="squash">Squash-merged #8 · 2 commits<\/span>Parser \(#8\)<\/span>/);
-  assert.match(squash, /<g data-node="squash"><circle [^>]*fill="var\(--bg\)"[^>]*><\/circle><circle [^>]*><\/circle><path d="M [^"]+ Z" [^>]*><\/path><\/g>/, 'a merge node with the squash mark');
-  assert.match(squash, /<path d="M [^"]+" stroke="[^"]+" fill="none" data-merged="true"><\/path>/, 'the branch leaves the squash commit on a solid line');
+  assert.match(squash, /<span class="anchor-commit-subject">Parser \(#8\)<\/span>.*?<span class="ds-cg-rel" data-merge="squash">Squash-merged #8 · 2 commits</s);
+  assert.match(squash, /<g data-node="squash"><circle class="ds-cg-merge"[^>]*><\/circle><circle class="ds-cg-dot"[^>]*><\/circle><path class="ds-cg-squash" d="M [^"]+ Z"><\/path>/, 'a merge node with the squash mark');
+  assert.match(squash, /<path class="ds-cg-line"[^>]* d="M [^"]+" data-merged="true"><\/path>/, 'the branch leaves the squash commit on a solid line');
   assert.doesNotMatch(squash, /data-joined/);
-  assert.doesNotMatch(row('c'), /stroke-dasharray/, 'the branch\'s lane is solid down from where it was merged');
+  assert.doesNotMatch(row('c'), /ds-cg-link/, 'the branch\'s lane is solid down from where it was merged');
   const earlier = row('1');
-  assert.match(earlier, /<\/a><span class="anchor-commit-rel" style="left:\d+px;top:44px;height:18px;line-height:18px"><span class="anchor-relation" data-relation="rebased">Rebased as <a [^>]*commit=3{40}"[^>]*><code>3{10}<\/code><\/a><\/span><\/span><\/li>/,
+  assert.match(earlier, /<\/a><p class="anchor-commit-rel"><span class="[^"]*anchor-relation" data-relation="rebased"><span>Rebased as<\/span> <a [^>]*commit=3{40}"[^>]*><code>3{10}<\/code><\/a><\/span><\/p><\/li>/,
     'the earlier version says what it was rebased as, with a link beside the row\'s own link');
-  assert.match(row('3'), /data-joined="true"[^>]*stroke-dasharray="4 3"|stroke-dasharray="4 3"[^>]*data-joined="true"/, 'the copy is joined to the earlier version by a dotted line');
-  assert.match(row('9'), /data-relation="picked-as"><span class="anchor-relation-long">Cherry-picked as<\/span><span class="anchor-relation-short">Picked as<\/span> <a [^>]*><code>4{10}<\/code><\/a>/);
-  assert.match(row('4'), /data-relation="picked-from"><span class="anchor-relation-long">Cherry-picked from<\/span><span class="anchor-relation-short">Picked from<\/span> <a [^>]*><code>9{10}<\/code><\/a>/);
-  assert.match(row('a'), /<circle cx="[^"]+" cy="23" r="4" fill="[^"]+"><\/circle>/, 'a commit with one parent keeps the plain dot');
+  assert.match(row('3'), /<path class="ds-cg-line ds-cg-link"[^>]*data-joined="true"/, 'the copy is joined to the earlier version by a dotted line');
+  assert.match(row('9'), /data-relation="picked-as"><span>Cherry-picked as<\/span> <a [^>]*><code>4{10}<\/code><\/a>/);
+  assert.match(row('4'), /data-relation="picked-from"><span>Cherry-picked from<\/span> <a [^>]*><code>9{10}<\/code><\/a>/);
+  assert.match(row('a'), /<circle class="ds-cg-node" cx="[^"]+" cy="25" r="[^"]+"><\/circle>/, 'a commit with one parent keeps the plain dot');
   // Opened, the copy names its earlier version.
-  assert.match(show({ kind: 'commit', sha: sha('3') }), /<p class="anchor-card-meta anchor-relations"><span class="anchor-relation" data-relation="earlier">Earlier version: <a [^>]*><code>1{10}<\/code><\/a><\/span><\/p>/);
-  assert.match(show({ kind: 'commit', sha: sha('f') }), /<p class="anchor-card-meta" data-merge="squash">Squash-merged #8 · 2 commits<\/p>/);
-  assert.match(earlier, /<a [^>]*style="height:64px"/, 'a row with a relation is taller by its line, so the relation cuts no meta text');
-  assert.match(earlier, /<svg class="anchor-lanes" width="\d+" height="64"/, 'and its lanes go on down that line');
-  assert.doesNotMatch(row('a'), /style="height/, 'a row without a relation keeps its height');
+  assert.match(show({ kind: 'commit', sha: sha('3') }), /data-relation="earlier"><span>Earlier version:?<\/span> <a [^>]*><code>1{10}<\/code><\/a><\/span><\/p>/);
+  assert.match(show({ kind: 'commit', sha: sha('f') }), /<p class="anchor-meta-row">(?:(?!<\/p>).)*<span class="ds-cg-rel" data-merge="squash">Squash-merged #8 · 2 commits<\/span>/s);
+  assert.match(earlier, /<line [^>]*y2="100%"/, 'the lanes go on down the whole row, however tall its text makes it');
+  assert.doesNotMatch(html, /anchor-lanes"[^>]* height=/, 'no height is fixed: a row takes what its text needs');
   // In Korean too.
   assert.equal(translate('ko', 'anchored.mergedRebase', { number: 40, count: 5 }), ko.anchored.mergedRebase.replace('{number}', '40').replace('{count}', '5'));
 }

@@ -126,7 +126,7 @@ function storeView(view: HeatmapView) {
 
 export function TokenActivity({ username, isSelf }: { username: string; isSelf: boolean }) {
   const t = useT();
-  const [locale] = useLocale();
+  const locale = useLocale();
   const formats = useMemo(() => heatmapFormats(locale), [locale]);
   const me = useMe().data;
   const headingId = useId();
@@ -134,15 +134,16 @@ export function TokenActivity({ username, isSelf }: { username: string; isSelf: 
   const query = useTokenActivity(username);
   const values = useMemo(() => (query.data?.days ?? []).map((day) => ({ date: day.date, value: day.tokens, estimated: day.estimated })), [query.data]);
 
-  const heading = <h2 id={headingId} className="profile-section">{t('profile.tokens.heading')}</h2>;
+  const heading = <h2 id={headingId}>{t('profile.tokens.heading')}</h2>;
 
   if (query.isPending) {
     // Only the person's own page holds the place: a visitor may have nothing to see.
     if (!isSelf) return null;
     return (
-      <section className="profile-section-block heatmap-section" aria-labelledby={headingId} aria-busy="true">
-        <div className="heatmap-head">{heading}</div>
-        <div className="skel heatmap-skel" />
+      <section className="ds-stack ds-wide heatmap-section" aria-labelledby={headingId} aria-busy="true">
+        {heading}
+        <p className="ds-soft">{t('profile.tokens.loading')}</p>
+        <div className="ds-sk" aria-hidden="true"><i /><i /><i /><i /></div>
       </section>
     );
   }
@@ -150,10 +151,10 @@ export function TokenActivity({ username, isSelf }: { username: string; isSelf: 
     // A server without the endpoint answers 404: there is nothing to show yet.
     if (query.error instanceof ApiError && query.error.status === 404) return null;
     return (
-      <section className="profile-section-block heatmap-section" aria-labelledby={headingId}>
-        <div className="heatmap-head">{heading}</div>
+      <section className="ds-stack heatmap-section" aria-labelledby={headingId}>
+        {heading}
         <p className="heatmap-error">{t('profile.tokens.loadError')}</p>
-        <button type="button" className="ghost heatmap-retry" disabled={query.isFetching} onClick={() => void query.refetch()}>
+        <button type="button" className="ds-btn" disabled={query.isFetching} onClick={() => void query.refetch()}>
           {t('profile.tokens.retry')}
         </button>
       </section>
@@ -176,16 +177,16 @@ export function TokenActivity({ username, isSelf }: { username: string; isSelf: 
     to: formats.mediumDate(to),
   });
   const note = self ? (
-    <p className="heatmap-note">
+    <p className="ds-meta heatmap-note">
       {t(me?.show_token_activity === false ? 'profile.tokens.scopeHidden' : 'profile.tokens.scopeSelf')}{' '}
       <AppLink href={accountPath('account')}>{t('profile.tokens.settings')}</AppLink>
     </p>
   ) : (
-    <p className="heatmap-note">{t('profile.tokens.scopeOther')}</p>
+    <p className="ds-meta heatmap-note">{t('profile.tokens.scopeOther')}</p>
   );
 
   return (
-    <section className="profile-section-block heatmap-section" aria-labelledby={headingId}>
+    <section className="ds-stack ds-wide heatmap-section" aria-labelledby={headingId}>
       <ActivityHeatmap
         days={values}
         from={data.from}
@@ -202,7 +203,7 @@ export function TokenActivity({ username, isSelf }: { username: string; isSelf: 
         note={note}
       />
       {self && data.total <= 0 && (
-        <p className="heatmap-hint">
+        <p className="ds-small ds-read heatmap-hint">
           <Rich>{t('profile.tokens.emptySelf')}</Rich>
         </p>
       )}

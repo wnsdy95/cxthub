@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { capturePageErrors, installApiFixture } from './api-fixture';
+import { changeLanguage, capturePageErrors, installApiFixture } from './api-fixture';
 import { ko } from '../src/i18n/locales/ko';
 
 const origin = 'http://127.0.0.1:4174';
@@ -137,35 +137,45 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   const url = (search: string) => new URL(`/alice/app${search}`, origin).href;
 
   await page.goto('/alice/app?tab=members');
-  await page.getByRole('button', { name: 'Sessions', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Repository' }).getByRole('link', { name: 'Sessions', exact: true }).click();
   await expect(page).toHaveURL(url('?tab=sessions'));
-  await expect(page.locator('.tab.on')).toHaveText('Sessions');
+  await expect(page.locator('.app-tabs [aria-current="page"]')).toHaveText('Sessions');
   await expect(page.locator('.anchor-commit .anchor-commit-subject')).toHaveText(['Fix the parser tests', 'Fix the parser', 'Add the parser']);
-  const nav = page.getByRole('navigation', { name: 'Worktrees and branches' });
+  const nav = page.getByRole('navigation', { name: 'Sessions, branches and pull requests' });
   await expect(nav.getByRole('link', { name: /^app/ })).toBeVisible();
   await expect(nav.getByRole('link', { name: /^feature/ })).toContainText('1 earlier branch');
   // A spawned session sits under its parent; one with no place says so instead of guessing one.
+  await nav.getByRole('link', { name: /^All sessions/ }).click();
   await page.getByText('1 sub-session', { exact: true }).click();
   await expect(page.getByText('location unknown')).toBeVisible();
+  await page.goBack();
 
   // A commit shows the segment that ends at it; pointing at the segment marks every commit that shares it.
   await page.locator(`[data-commit="${sha('b')}"]`).click();
   await expect(page).toHaveURL(url(`?tab=sessions&commit=${sha('b')}`));
+  const pane = page.getByRole('region', { name: 'Selected item' });
   const card = page.locator('[data-segment="claude:parent-session#2"]');
-  await expect(card).toContainText('Segment 2 of 2 · 1 command');
-  await expect(card.getByText('Segment 2 of 2', { exact: true })).toHaveAttribute('title', 'linked by the same folder and time');
-  await expect(card).toContainText('Sub-sessions spawned in this segment:');
+  await expect(card).toContainText('Segment 2 of 2');
+  await expect(card).toContainText('1 command');
+  await pane.getByText('About this segment', { exact: true }).click();
+  await expect(pane).toContainText('linked by the same folder and time');
+  await expect(pane).toContainText('Sub-sessions spawned in this segment:');
   await expect(page.locator('.anchor-commit.hl')).toHaveCount(0);
   await card.hover();
   await expect(page.locator('.anchor-commit.hl .anchor-commit-subject')).toHaveText(['Fix the parser tests', 'Fix the parser']);
   // The summary written at the commit sits with its segment, closed until asked for.
-  await expect(card.getByText('The parser reads TOML.')).toBeHidden();
-  await card.getByText('Summary at this commit').click();
-  await expect(card.getByText('Fixed the parser edge case.')).toBeVisible();
-  await expect(card.getByText('The parser reads TOML.')).toBeVisible();
+  await expect(pane.getByText('The parser reads TOML.')).toBeHidden();
+  await pane.getByText('Summary at this commit').click();
+  await expect(pane.getByText('Fixed the parser edge case.')).toBeVisible();
+  await expect(pane.getByText('The parser reads TOML.')).toBeVisible();
 
   // The session opens at that segment; the earlier part is one click away.
-  await card.getByRole('link', { name: 'Fix the parser tests', exact: true }).click();
+  // What the conversation shows here is what the whole session opens with.
+  const here = pane.getByRole('group', { name: 'What the conversation shows' });
+  await here.getByRole('radio', { name: 'Prompts only' }).check();
+  await expect(pane.getByRole('link', { name: /^Open the whole session/ })).toHaveAttribute('href', '/alice/app?tab=sessions&session=claude%3Aparent-session&segment=2&view=prompts');
+  await here.getByRole('radio', { name: 'Conversation only' }).check();
+  await pane.getByRole('link', { name: /^Open the whole session/ }).click();
   await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session&segment=2'));
   const conversation = page.getByRole('region', { name: 'Conversation' });
   // Each part begins with a heading a screen reader moves between.
@@ -174,8 +184,8 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(conversation.getByText('conversation 19', { exact: true })).toHaveCount(0);
   // Only what was said shows; the work before an answer opens from the button above it. What the agent asked a
   // sub-agent is said too: it shows without a click, with its own look.
-  const shows = conversation.getByRole('combobox', { name: 'What the conversation shows' });
-  await expect(shows).toHaveValue('chat');
+  const shows = conversation.getByRole('group', { name: 'What the conversation shows' });
+  await expect(shows.getByRole('radio', { name: 'Conversation only' })).toBeChecked();
   await expect(conversation.getByText('conversation 23', { exact: true })).toBeVisible();
   const delegate = conversation.locator('.msg.agent[data-agent-exchange="delegate"]');
   await expect(delegate).toContainText('Asked a sub-agent');
@@ -197,7 +207,7 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(conversation.getByText('(parser.go)')).toHaveCount(0);
   // Only the prompts: the button under a prompt opens its turn. The part after
   // the last commit begins with the answer that followed the Agent call.
-  await shows.selectOption('prompts');
+  await shows.getByRole('radio', { name: 'Prompts only' }).check();
   await expect(conversation.getByText('conversation 21', { exact: true })).toHaveCount(0);
   await expect(delegate).toHaveCount(0);
   await expect(conversation.getByRole('button', { name: '1 event of the turn above', exact: true })).toBeVisible();
@@ -207,13 +217,13 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(readRow).toBeVisible();
   await expect(delegate).toBeVisible();
   // Everything: every event as it was recorded, with no button in between, the exchange in its place.
-  await shows.selectOption('all');
+  await shows.getByRole('radio', { name: 'Everything' }).check();
   await expect(readRow).toBeVisible();
   await expect(conversation.getByRole('button', { name: /detail/ })).toHaveCount(0);
   const order = await conversation.locator('[data-event-index]').evaluateAll(rows => rows.map(row => row.getAttribute('data-event-index')));
   expect(order.slice(0, 6)).toEqual(['20', '21', '22', '23', '24', '25']);
   await expect(conversation.locator('[data-event-index="24"] > .msg.agent')).toContainText('Check the lexer');
-  await shows.selectOption('chat');
+  await shows.getByRole('radio', { name: 'Conversation only' }).check();
   // The Agent call leads to the sub-session it spawned. Nobody typed there: it opens with the parent's request, and
   // its report to the parent is said, not folded.
   await delegate.getByRole('link', { name: 'Open the sub-session' }).click();
@@ -249,7 +259,7 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   // A reused branch name is split into the name as it is now and its earlier use.
   await nav.getByRole('link', { name: /^feature/ }).click();
   await expect(page).toHaveURL(url('?tab=sessions&branch=feature'));
-  await expect(page.locator('.anchor-use h6')).toHaveText([/^Current/, /^Earlier branch of this name/]);
+  await expect(page.locator('.anchor-use h3')).toHaveText([/^Current/, /^Earlier branch of this name/]);
   await expect(page.locator('.anchor-use').first()).toContainText('After the last commit · 1 command');
   await expect(page.locator('.anchor-use').nth(1)).toContainText('No session');
   await nav.getByRole('link', { name: /^app/ }).click();
@@ -264,7 +274,7 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   // A server that does not say what is open: both parts wait, on the one card of the session they descend from, and
   // the list says only that they are not pushed yet.
   await expect(held).toContainText('Your work that is not pushed yet.');
-  await expect(held.locator('.anchor-held-items h6')).toHaveText([/^Not committed yet/]);
+  await expect(held.locator('.anchor-held-items h3')).toHaveText([/^Not committed yet/]);
   await expect(held.locator('.anchor-card')).toHaveCount(1);
   await expect(held.locator('[data-held-part]')).toHaveCount(2);
   await expect(held.locator('[data-held-part]').first()).toContainText('After the last commit · 1 command');
@@ -278,7 +288,7 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await box.press('Enter');
   await expect(page).toHaveURL(url('?tab=sessions&q=parser'));
   const results = page.getByRole('region', { name: 'Found for "parser"' });
-  await expect(results.locator('[data-hit] > .ref-badge')).toHaveText(['PR', 'Commit', 'Segment']);
+  await expect(results.locator('[data-hit] > .ds-b')).toHaveText(['PR', 'Commit', 'Segment']);
   await expect(results).toContainText('Fixed the parser.');
   await page.reload();
   await expect(box).toHaveValue('parser');
@@ -306,6 +316,17 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
 // What whoever may view the repository is given: another account's session as far as it is pushed, with its uploader's handle.
 const pushedOnly = [{ ...summaries[0], session_id: 'their-session', uploader: 'other-account', uploader_name: 'bob', shared: true, machine: undefined, segments: 1,
   commits: [{ ...summaries[0].commits[0], on_remote: true }], uncommitted: undefined }];
+
+// Opening a commit reads the session behind it: its conversation is on the commit's page.
+const theirSession = ({ method, pathname }: { method: string; pathname: string }) => {
+  if (method !== 'GET') return undefined;
+  if (pathname === '/api/v1/repos/repo/anchored-sessions/claude/their-session') return { body: { ...session, session_id: 'their-session', uploader: 'other-account' } };
+  if (pathname === '/api/v1/repos/repo/anchored-sessions/claude/their-session/events') return { body: { offset: 0, next: -1, events: [said(0, 'user', 'Write the parser, please.')] } };
+  if (pathname === `/api/v1/repos/repo/anchored-commits/${sha('a')}`) {
+    return { body: [{ provider: 'claude', session_id: 'their-session', segment_no: 1, rule: 'printed-number', segment: segments[0] }] };
+  }
+  return undefined;
+};
 
 // A session as an older server sends it and an older CLI uploaded it: agent calls deferred, reports and notices as
 // plain user text, no spawn call named. Each exchange is still told apart from the person's words, read once each.
@@ -357,7 +378,7 @@ test('on a phone, a link to a message lands on it, the tab bar shows every tab, 
   await page.goto('/alice/app?tab=sessions&session=claude%3Aparent-session&segment=2&event=21');
   await expect(page.locator('[data-event-index="21"].target')).toBeInViewport();
   // The page is headed by the session's name in the lists: its newest commit.
-  await expect(page.locator('.anchor-session-head .anchor-title')).toHaveText('Fix the parser tests');
+  await expect(page.locator('.anchor-session-head h2')).toHaveText('Fix the parser tests');
   // The next hit in the part already open is brought into view, not the top of the content.
   await expect(page.locator('[data-event-index="39"]')).not.toBeInViewport();
   await page.evaluate(() => {
@@ -366,7 +387,7 @@ test('on a phone, a link to a message lands on it, the tab bar shows every tab, 
   });
   await expect(page.locator('[data-event-index="39"].target')).toBeInViewport();
   // Tabs wrap instead of scrolling out of sight.
-  const tabs = page.locator('nav.tabs .tab');
+  const tabs = page.locator('nav.app-tabs a');
   for (let i = 0; i < await tabs.count(); i++) {
     const box = await tabs.nth(i).boundingBox();
     expect(box && box.x + box.width <= 390).toBe(true);
@@ -415,7 +436,7 @@ test('an older document still tells each exchange between agents from the person
   await expect(reports.nth(0)).toContainText('Tabs are dropped by the lexer.');
   // It is titled by the name, since its status says how it ended.
   await expect(reports.nth(1).locator('strong')).toHaveText('Check the lexer');
-  await expect(reports.nth(1).locator('.ref-badge')).toHaveText('completed');
+  await expect(reports.nth(1).locator('.ds-b')).toHaveText('completed');
   // A workflow's report is its result, as JSON.
   await expect(conversation.locator('.msg.agent[data-agent-exchange="workflow"]')).toContainText('Started a workflow');
   await expect(reports.nth(2)).toContainText('Report from the workflow');
@@ -429,16 +450,16 @@ test('an older document still tells each exchange between agents from the person
   // Notices are folded with the work, as a background command's notification; where the person stopped the agent shows.
   await expect(conversation.getByText('Background command "go test ./..." completed (exit code 0)')).toHaveCount(0);
   await expect(conversation.locator('[data-interrupt] summary')).toHaveText('The person stopped the agent here');
-  const shows = conversation.getByRole('combobox', { name: 'What the conversation shows' });
-  await shows.selectOption('all');
+  const shows = conversation.getByRole('group', { name: 'What the conversation shows' });
+  await shows.getByRole('radio', { name: 'Everything' }).check();
   await expect(conversation.locator('.msg.notice')).toHaveCount(2);
   await expect(conversation.locator('.msg.notice').first().locator('summary')).toHaveText('The person stopped the agent here');
   // A task notification is labelled by its summary and its status, not by its opening tag.
   await expect(conversation.locator('.msg.notice').nth(1).locator('summary .notice-summary')).toHaveText('Background command "go test ./..." completed (exit code 0)');
-  await expect(conversation.locator('.msg.notice').nth(1).locator('summary .ref-badge')).toHaveText('completed');
-  await shows.selectOption('prompts');
+  await expect(conversation.locator('.msg.notice').nth(1).locator('summary .ds-b')).toHaveText('completed');
+  await shows.getByRole('radio', { name: 'Prompts only' }).check();
   await expect(conversation.locator('.turn')).toHaveCount(1);
-  await shows.selectOption('chat');
+  await shows.getByRole('radio', { name: 'Conversation only' }).check();
   await expect(delegate.locator('[data-agent-report]')).toBeVisible();
   // Each read once, whatever the conversation shows.
   expect(raw.sort()).toEqual(['event 1', 'event 2', 'fragment 5']);
@@ -489,6 +510,7 @@ test('the next page is read at once, however many rows of the page before read t
   const conversation = page.getByRole('region', { name: 'Conversation' });
   await expect(conversation.getByText('Three sub-agents are reading.', { exact: true })).toBeVisible();
   await expect.poll(() => raw.length).toBeGreaterThan(0);
+  await conversation.hover();
   await page.mouse.wheel(0, 20000);
   // The page is asked for while a row's read is still out; the other rows wait their turn behind that one.
   await expect.poll(() => pages, { timeout: 5000 }).toEqual([0, 5]);
@@ -507,18 +529,20 @@ test('a viewer is offered the sessions tab and reads what is pushed', async ({ p
   const member = fixture('viewer', reads, true);
   const unexpected = await installApiFixture(page, request => {
     if (request.method === 'GET' && request.pathname === '/api/v1/repos/repo/anchored-sessions') return { body: pushedOnly };
-    return member(request);
+    return theirSession(request) ?? member(request);
   });
   await page.goto('/alice/app');
-  await page.getByRole('button', { name: 'Sessions', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Repository' }).getByRole('link', { name: 'Sessions', exact: true }).click();
   await expect(page).toHaveURL(new URL('/alice/app?tab=sessions', origin).href);
+  await page.getByRole('link', { name: /^All sessions/ }).click();
   await expect(page.getByText('Sessions are shown as far as they are pushed.')).toBeVisible();
-  const nav = page.getByRole('navigation', { name: 'Worktrees and branches' });
+  const nav = page.getByRole('navigation', { name: 'Sessions, branches and pull requests' });
   // Work before a push and worktrees are a member's own.
   await expect(nav.getByRole('link', { name: /^On Hold/ })).toHaveCount(0);
   await expect(nav.getByText('Worktrees', { exact: true })).toHaveCount(0);
   await expect(nav.getByRole('link', { name: /^feature/ })).toBeVisible();
   await expect(page.locator('.anchor-card')).toContainText('bob');
+  await page.goBack();
   await expect(page.locator('.anchor-commit')).toHaveCount(5);
   // A commit nothing explains offers no note to one who is not a member.
   await page.locator(`[data-commit="${sha('d')}"]`).click();
@@ -544,16 +568,15 @@ test('a visitor who is not signed in reads the pushed sessions of a public repos
     if (pathname === '/api/v1/repos' && searchParams.get('repository') === 'repository') return { body: [{ id: 'repo', default_branch: 'main', remote_url: 'https://example.test/alice/app' }] };
     if (pathname === '/api/v1/repositories' || pathname.startsWith('/api/v1/repositories/')) return { status: 401, body: { error: { message: 'not signed in' } } };
     if (pathname === '/api/v1/repos/repo/anchored-sessions') return { body: pushedOnly };
-    if (pathname === `/api/v1/repos/repo/anchored-commits/${sha('a')}`) {
-      return { body: [{ provider: 'claude', session_id: 'their-session', segment_no: 1, rule: 'printed-number', segment: segments[0] }] };
-    }
-    return member(request);
+    return theirSession(request) ?? member(request);
   });
   await page.goto('/alice/app');
-  await page.getByRole('button', { name: 'Sessions', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Repository' }).getByRole('link', { name: 'Sessions', exact: true }).click();
   await expect(page).toHaveURL(new URL('/alice/app?tab=sessions', origin).href);
+  await page.getByRole('link', { name: /^All sessions/ }).click();
   await expect(page.getByText('Sessions are shown as far as they are pushed.')).toBeVisible();
   await expect(page.locator('.anchor-card')).toContainText('bob');
+  await page.goBack();
   await expect(page.locator('.anchor-commit')).toHaveCount(5);
   await expect(page.getByRole('link', { name: /^On Hold/ })).toHaveCount(0);
   // A selection is part of the address here too, and a reload keeps it.
@@ -562,6 +585,23 @@ test('a visitor who is not signed in reads the pushed sessions of a public repos
   await page.reload();
   await expect(page.locator('.anchor-commit.on .anchor-commit-subject')).toContainText('Add the parser');
   await expect(page.locator('[data-segment="claude:their-session#1"]')).toContainText('Segment 1 of 1');
+  await expect(page.getByText('Write the parser, please.')).toBeVisible();
+  // The bar of someone who is not signed in: the theme, then Sign in, in the order they are tabbed through.
+  const bar = page.locator('.app-bar');
+  await expect(bar.locator('.app-crumb-vis')).toHaveText('Public');
+  await expect(page.getByRole('heading', { name: 'Setup address' })).toHaveCount(0);
+  await bar.getByRole('radio', { name: 'Auto' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(bar.getByRole('button', { name: 'Sign in' })).toBeFocused();
+  await expect(bar.locator('select')).toHaveCount(0);
+  // Short of room, the theme takes the second row, and the badge is only read.
+  await page.setViewportSize({ width: 375, height: 812 });
+  const [signIn, theme] = await Promise.all([bar.getByRole('button', { name: 'Sign in' }).boundingBox(), bar.locator('.ds-theme').boundingBox()]);
+  expect(theme!.y).toBeGreaterThan(signIn!.y + signIn!.height);
+  expect((await bar.locator('.app-crumb-vis').boundingBox())!.width).toBeLessThanOrEqual(2);
+  await changeLanguage(page, 'ko');
+  await expect(bar.getByRole('button', { name: ko.common.signIn })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);
 });
@@ -609,7 +649,7 @@ test('the graph holds commits no session made, and a note can be written where n
   await expect(page.locator(`[data-commit="${sha('e')}"]`)).not.toContainText('No session');
   await expect(page.locator(`[data-commit="${sha('d')}"]`)).toContainText('No session');
   await expect(page.locator(`[data-commit="${sha('b')}"]`)).toContainText('1 segment');
-  await expect(page.locator('.anchor-commit svg.anchor-lanes')).toHaveCount(5);
+  await expect(page.locator('.anchor-commit-row svg.anchor-lanes')).toHaveCount(5);
   // Older commits are read on request.
   await page.getByRole('button', { name: 'Show older commits' }).click();
   await expect(subjects).toHaveCount(6);
@@ -650,7 +690,7 @@ test('the graph holds commits no session made, and a note can be written where n
   expect(notes.writes.map(write => write.split(' ')[0])).toEqual(['POST', 'POST', 'PUT', 'DELETE']);
   // A commit a segment ends at takes no new note.
   await page.locator(`[data-commit="${sha('b')}"]`).click();
-  await expect(detail.locator('.anchor-card')).toHaveCount(1);
+  await expect(detail.locator('[data-segment]')).toHaveCount(1);
   await expect(detail.getByRole('button', { name: 'Write a note' })).toHaveCount(0);
 
   // The merge commit leads through its pull request to the segments of the commits it merged.
@@ -666,7 +706,7 @@ test('the graph holds commits no session made, and a note can be written where n
   await page.goBack();
 
   // A branch nothing explains, and a worktree no session worked in.
-  const nav = page.getByRole('navigation', { name: 'Worktrees and branches' });
+  const nav = page.getByRole('navigation', { name: 'Sessions, branches and pull requests' });
   await nav.getByRole('link', { name: /^quiet/ }).click();
   await expect(detail).toContainText('Commits not on main yet');
   await expect(detail.locator('.anchor-refs')).toContainText('Quiet change');
@@ -695,19 +735,20 @@ test('a pull request merged by squash is drawn merged into the commit it became;
     !request.searchParams.has('before') && decodeURIComponent(request.pathname) === '/api/v1/repos/repo/remote-git' ? { body: squashed } : base(request)));
 
   await page.goto('/alice/app?tab=sessions');
-  const squash = page.locator(`[data-commit="${sha('f')}"]`);
+  const row = (letter: string) => page.locator('.anchor-commit-row', { has: page.locator(`[data-commit="${sha(letter)}"]`) });
+  const squash = row('f');
   await expect(squash.locator('[data-merge="squash"]')).toHaveText('Squash-merged #8 · 1 commit');
   await expect(squash.locator('g[data-node="squash"]')).toHaveCount(1);
   // The branch meets f on a solid line, as a merged branch does, and ends there.
   await expect(squash.locator('path[data-merged]')).toHaveCount(1);
-  await expect(squash.locator('path[data-merged]')).not.toHaveAttribute('stroke-dasharray', /./);
-  await expect(page.locator('.anchor-commit [stroke-dasharray="4 3"]')).toHaveCount(0);
+  await expect(squash.locator('path[data-merged]')).toHaveCSS('stroke-dasharray', 'none');
+  await expect(page.locator('.anchor-commit-row .ds-cg-link')).toHaveCount(0);
   // Pull request 7 was merged by a merge commit: its line is a Git parent, drawn solid, and it says nothing more.
-  await expect(page.locator(`[data-commit="${sha('e')}"] path[data-merged]`)).toHaveCount(0);
-  await expect(page.locator(`[data-commit="${sha('e')}"] path`)).toHaveCount(1);
-  await expect(page.locator(`[data-commit="${sha('e')}"] path:not([stroke-dasharray])`)).toHaveCount(1);
-  await expect(page.locator(`[data-commit="${sha('e')}"] [data-merge]`)).toHaveCount(0);
-  await expect(page.locator(`[data-commit="${sha('e')}"] .ref-badge`).last()).toHaveText('#7');
+  await expect(row('e').locator('path[data-merged]')).toHaveCount(0);
+  await expect(row('e').locator('path')).toHaveCount(1);
+  await expect(row('e').locator('path')).toHaveCSS('stroke-dasharray', 'none');
+  await expect(row('e').locator('[data-merge]')).toHaveCount(0);
+  await expect(row('e').locator('.ds-cg-rel')).toHaveText('#7');
 
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);
@@ -726,11 +767,11 @@ function squashedRemote() {
 const squashedPushes = { collectors: [], pushes: [
   { branch: 'main', sha: sha('f'), at: at(46), state: 'no_cxt' }, { branch: 'quiet', sha: sha('d'), at: at(31), state: 'no_cxt' },
 ] };
-function squashFixture(locale: string, sessions: unknown[] = summaries) {
+function squashFixture(sessions: unknown[] = summaries) {
   const base = fixture('member', [], true);
   return (request: { method: string; pathname: string; searchParams: URLSearchParams }) => {
     const path = decodeURIComponent(request.pathname);
-    if (request.method === 'GET' && path === '/api/v1/me') return { body: { id: 'member', username: 'alice', locale } };
+    if (request.method === 'GET' && path === '/api/v1/me') return { body: { id: 'member', username: 'alice', locale: 'en' } };
     if (request.method === 'GET' && path === '/api/v1/repos/repo/anchored-sessions') return { body: sessions };
     if (request.method === 'GET' && path === '/api/v1/repos/repo/remote-git' && !request.searchParams.has('before')) return { body: squashedRemote() };
     if (request.method === 'GET' && path === '/api/v1/repos/repo/push-origins') return { body: squashedPushes };
@@ -751,12 +792,13 @@ function throughShown(row: Locator) {
 
 test('a squash commit is listed with the sessions of its pull request\'s commits, and opening it shows them as before', async ({ page }) => {
   const errors = capturePageErrors(page);
-  const unexpected = await installApiFixture(page, squashFixture('en'));
+  const unexpected = await installApiFixture(page, squashFixture());
   const detail = page.getByRole('region', { name: 'Selected item' });
 
   await page.goto('/alice/app?tab=sessions');
   const squash = page.locator(`[data-commit="${sha('f')}"]`);
-  await expect(squash.locator('.anchor-commit-subject')).toHaveText(/Squash-merged #7 · 2 commitsFix the parser \(#7\)$/);
+  await expect(squash.locator('.anchor-commit-subject')).toHaveText('Fix the parser (#7)');
+  await expect(squash.locator('[data-merge="squash"]')).toHaveText('Squash-merged #7 · 2 commits');
   await expect(squash.locator('[data-through="7"]')).toHaveText('1 session via #7');
   await expect(squash.locator('[data-through="7"]')).toHaveAttribute('title', 'The sessions of the commits of pull request #7, which was merged as this commit. Open the commit to see them.');
   expect(await throughShown(squash)).toEqual({ count: true, pull: 'whole' });
@@ -778,8 +820,8 @@ test('a squash commit is listed with the sessions of its pull request\'s commits
   await squash.click();
   await expect(page).toHaveURL(new URL(`/alice/app?tab=sessions&commit=${sha('f')}`, origin).href);
   await expect(detail).toContainText('This merge commit has no session of its own. The sessions are on the merged commits below.');
-  await expect(detail.locator('.anchor-card')).toHaveCount(0);
-  await expect(detail.locator('.anchor-use h6')).toContainText('Merged pull request #7');
+  await expect(detail.locator('[data-segment]')).toHaveCount(0);
+  await expect(detail.locator('.anchor-use h3')).toContainText('Merged pull request #7');
   await expect(detail.locator('.anchor-refs li')).toHaveCount(2);
   await expect(detail.locator('.anchor-refs li').first()).toContainText('Claude parent-s · Segment 2');
   await detail.locator('.anchor-refs').getByRole('link', { name: /Segment 2/ }).first().click();
@@ -789,18 +831,21 @@ test('a squash commit is listed with the sessions of its pull request\'s commits
   expect(unexpected).toEqual([]);
 });
 
-test('in Korean the squash commit says which pull request its sessions came through', async ({ page }) => {
-  const errors = capturePageErrors(page);
-  const unexpected = await installApiFixture(page, squashFixture('ko'));
-  await page.goto('/alice/app?tab=sessions');
-  const through = page.locator(`[data-commit="${sha('f')}"] [data-through="7"]`);
-  await expect(through).toHaveText(`${ko.anchored.throughCount.replace('{count}', '1')} ${ko.anchored.throughPull.replace('{number}', '7')}`);
-  await expect(through).toHaveAttribute('title', ko.anchored.throughPullHint.replace('{number}', '7'));
-  await expect(page.locator(`[data-commit="${sha('d')}"]`)).toContainText(ko.anchored.noContext);
-  await expect(page.locator(`[data-commit="${sha('f')}"]`)).not.toContainText(ko.anchored.noContext);
+test.describe('the browser is in Korean', () => {
+  test.use({ locale: 'ko-KR' });
+  test('in Korean the squash commit says which pull request its sessions came through', async ({ page }) => {
+    const errors = capturePageErrors(page);
+    const unexpected = await installApiFixture(page, squashFixture());
+    await page.goto('/alice/app?tab=sessions');
+    const through = page.locator(`[data-commit="${sha('f')}"] [data-through="7"]`);
+    await expect(through).toHaveText(`${ko.anchored.throughPull.replace('{number}', '7')} ${ko.anchored.throughCount.replace('{count}', '1')}`);
+    await expect(through).toHaveAttribute('title', ko.anchored.throughPullHint.replace('{number}', '7'));
+    await expect(page.locator(`[data-commit="${sha('d')}"]`)).toContainText(ko.anchored.noContext);
+    await expect(page.locator(`[data-commit="${sha('f')}"]`)).not.toContainText(ko.anchored.noContext);
 
-  expect(errors).toEqual([]);
-  expect(unexpected).toEqual([]);
+    expect(errors).toEqual([]);
+    expect(unexpected).toEqual([]);
+  });
 });
 
 // The session that squashed pull request 7 has a segment at f; parent-session and helper-session made its commits.
@@ -814,23 +859,26 @@ const squashSessions = [...summaries,
 ];
 for (const [locale, segment, through] of [
   ['en', '1 segment', '2 sessions via #7'],
-  ['ko', ko.anchored.segmentCount.replace('{count}', '1'), `${ko.anchored.throughCount.replace('{count}', '2')} ${ko.anchored.throughPull.replace('{number}', '7')}`],
+  ['ko', ko.anchored.segmentCount.replace('{count}', '1'), `${ko.anchored.throughPull.replace('{number}', '7')} ${ko.anchored.throughCount.replace('{count}', '2')}`],
 ] as const) {
-  test(`on a phone, in ${locale}, a squash commit with a session of its own keeps whole the number of sessions that came through its pull request`, async ({ page }) => {
-    const errors = capturePageErrors(page);
-    const unexpected = await installApiFixture(page, squashFixture(locale, squashSessions));
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/alice/app?tab=sessions');
-    const squash = page.locator(`[data-commit="${sha('f')}"]`);
-    await expect(squash.locator('.count-badge').first()).toHaveText(segment);
-    await expect(squash.locator('[data-through="7"]')).toHaveText(through);
-    // The line is too narrow for all of it: the pull request it came through, which the subject names, and then the
-    // commit's short name give way, but the number of sessions stays whole and inside the line.
-    expect((await throughShown(squash)).count).toBe(true);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  test.describe(`the browser is in ${locale}`, () => {
+    test.use({ locale });
+    test(`on a phone, in ${locale}, a squash commit with a session of its own keeps whole the number of sessions that came through its pull request`, async ({ page }) => {
+      const errors = capturePageErrors(page);
+      const unexpected = await installApiFixture(page, squashFixture(squashSessions));
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('/alice/app?tab=sessions');
+      const squash = page.locator(`[data-commit="${sha('f')}"]`);
+      await expect(squash.locator('.anchor-commit-held > span').first()).toHaveText(segment);
+      await expect(squash.locator('[data-through="7"]')).toHaveText(through);
+      // The line is too narrow for all of it: the pull request it came through, which the subject names, and then the
+      // commit's short name give way, but the number of sessions stays whole and inside the line.
+      expect((await throughShown(squash)).count).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
-    expect(errors).toEqual([]);
-    expect(unexpected).toEqual([]);
+      expect(errors).toEqual([]);
+      expect(unexpected).toEqual([]);
+    });
   });
 }
 
@@ -856,7 +904,7 @@ test('a member archives a session, finds it only among the archived sessions, an
   const url = (search: string) => new URL(`/alice/app${search}`, origin).href;
 
   await page.goto('/alice/app?tab=sessions&session=claude%3Aparent-session');
-  const nav = page.getByRole('navigation', { name: 'Worktrees and branches' });
+  const nav = page.getByRole('navigation', { name: 'Sessions, branches and pull requests' });
   // Read from its beginning, the session is titled by its first prompt; its id stays in the address and on hover.
   await expect(page.locator('.anchor-session-head .anchor-crumb code')).toHaveAttribute('title', 'parent-session');
   await expect(nav.getByRole('link', { name: /Archived sessions/ })).toHaveCount(0);
@@ -878,6 +926,7 @@ test('a member archives a session, finds it only among the archived sessions, an
   await nav.getByRole('link', { name: /All sessions/ }).click();
   await expect(page).toHaveURL(url('?tab=sessions&show=all'));
   await expect(nav.getByRole('link', { name: /All sessions/ })).toContainText('1');
+  await page.goto('/alice/app?tab=sessions');
   await expect(page.locator('.anchor-commit')).toHaveCount(0);
 
   // It is opened from the archived sessions, with its conversation, and restored there.
@@ -954,7 +1003,7 @@ test('an open sessions tab reads its lists again when the mark of the repository
     return member(request);
   });
   await page.goto('/alice/app?tab=sessions&show=all');
-  const all = page.getByRole('navigation', { name: 'Worktrees and branches' }).getByRole('link', { name: /All sessions/ });
+  const all = page.getByRole('navigation', { name: 'Sessions, branches and pull requests' }).getByRole('link', { name: /All sessions/ });
   await expect(all).toContainText('1');
   // Opening the tab reads the lists; what it read by the time it is at rest is where this test starts.
   await page.waitForLoadState('networkidle');
@@ -1008,7 +1057,7 @@ test('a commit without a session says where it was pushed from, and the owner of
     }
     return member(request);
   });
-  await page.goto('/alice/app?tab=sessions&show=all');
+  await page.goto('/alice/app?tab=sessions');
   const row = (letter: string) => page.locator(`[data-commit="${sha(letter)}"]`);
   await expect(row('1')).toContainText('No session');
   await expect(row('1').locator('[data-origin]')).toHaveText('cxt failed');
@@ -1101,17 +1150,17 @@ test('the Waiting section lists what waits, stops the wait for a computer, names
   const errors = capturePageErrors(page);
   const { state, responder, laptop, cloud } = waitingFixture('owner');
   const unexpected = await installApiFixture(page, responder);
-  await page.goto('/alice/app?tab=sessions&show=all');
+  await page.goto('/alice/app?tab=sessions');
   // The commit rows say what waits, and the Waiting item below On Hold counts the pushes.
   await expect(page.locator(`[data-commit="${sha('1')}"] [data-origin]`)).toHaveText('origin not known yet');
   await expect(page.locator(`[data-commit="${sha('3')}"] [data-origin="no_cxt"]`)).toHaveText('pushed without cxt');
-  const nav = page.getByRole('navigation', { name: 'Worktrees and branches' });
+  const nav = page.getByRole('navigation', { name: 'Sessions, branches and pull requests' });
   const item = page.locator('[data-nav="waiting"]');
-  const items = page.locator('.anchor-nav > .anchor-nav-item');
+  const items = nav.locator('.app-side-item');
   await expect(items.nth(1)).toContainText('On Hold');
   await expect(items.nth(2)).toHaveAttribute('data-nav', 'waiting');
-  await expect(item.locator('.count-badge')).toHaveText('2');
-  await expect(item.locator('.count-badge')).toHaveAttribute('aria-label', '2 pushes wait');
+  await expect(item.locator('.ds-count [aria-hidden]')).toHaveText('2');
+  await expect(item.locator('.ds-count')).toContainText('2 pushes wait');
   await expect(item).not.toHaveAttribute('aria-current', 'page');
   // The Waiting panel is no longer above every view: it is the Waiting item's own.
   await expect(page.getByRole('region', { name: /Waiting/ })).toHaveCount(0);
@@ -1119,7 +1168,6 @@ test('the Waiting section lists what waits, stops the wait for a computer, names
   await item.click();
   await expect(page).toHaveURL(new URL('/alice/app?tab=sessions&show=waiting', origin).href);
   await expect(item).toHaveAttribute('aria-current', 'page');
-  await expect(item).toHaveClass(/\bon\b/);
   const section = page.getByRole('region', { name: /Waiting/ });
   await expect(section).toBeVisible();
   await expect(section.locator('[data-waiting-commit]')).toHaveCount(2);
@@ -1161,9 +1209,9 @@ test('the Waiting section lists what waits, stops the wait for a computer, names
   await expect(section.locator(`li[data-collector="${cloud}"]`)).toHaveCount(0);
   await section.locator(`li[data-collector="${laptop}"]`).getByRole('button', { name: 'Stop waiting' }).click();
   await expect(page.getByRole('region', { name: /Waiting/ })).toHaveCount(0);
-  await expect(item.locator('.count-badge')).toHaveText('0');
+  await expect(item.locator('.ds-count')).toContainText('0');
   expect(state.stopped).toEqual([cloud, laptop]);
-  await page.getByRole('link', { name: /All sessions/ }).click();
+  await page.locator('.app-tabs').getByRole('link', { name: 'Sessions', exact: true }).click();
   await expect(page.locator(`[data-commit="${sha('1')}"] [data-origin]`)).toHaveText('no cxt reported it');
   await page.locator(`[data-commit="${sha('1')}"]`).click();
   const note = page.locator('[data-origin-note="no_cxt_silent"]');
@@ -1301,7 +1349,6 @@ test('a member is told that the repository is not connected to GitHub and where 
   const asked = state.asked;
   await page.reload();
   await expect(page.getByText('Sessions are shown as far as they are pushed.')).toBeVisible();
-  await expect(page.locator('.anchor-commit')).toHaveCount(5);
   await page.waitForLoadState('networkidle');
   expect(state.asked).toBe(asked);
   await expect(notice).toHaveCount(0);
@@ -1344,8 +1391,8 @@ test('On Hold counts only what the caller can open, also beside hundreds of sub-
     ? { body: listed } : answer(request)));
 
   await page.goto('/alice/app?tab=sessions&show=held');
-  const nav = page.getByRole('navigation', { name: 'Worktrees and branches' });
-  await expect(nav.getByRole('link', { name: /^On Hold/ }).locator('.count-badge')).toHaveText('1');
+  const nav = page.getByRole('navigation', { name: 'Sessions, branches and pull requests' });
+  await expect(nav.getByRole('link', { name: /^On Hold/ }).locator('.ds-count')).toHaveText('1');
   const held = page.getByRole('region', { name: 'On Hold' });
   await expect(held).toContainText('Your work the team cannot read yet.');
   await expect(held).toContainText('Work not committed yet opens once it is committed and that commit is pushed');
@@ -1402,7 +1449,7 @@ test('On Hold counts a part once its last record is an hour old, while the page 
   });
 
   await page.goto('/alice/app?tab=sessions&show=held');
-  const badge = page.getByRole('navigation', { name: 'Worktrees and branches' }).getByRole('link', { name: /^On Hold/ }).locator('.count-badge');
+  const badge = page.getByRole('navigation', { name: 'Sessions, branches and pull requests' }).getByRole('link', { name: /^On Hold/ }).locator('.ds-count');
   const part = page.getByRole('region', { name: 'On Hold' }).locator('[data-held-part="claude:root-session"]');
   await expect(badge).toHaveText('0');
   await expect(part).toHaveAttribute('data-held-class', 'in-progress');
@@ -1419,4 +1466,63 @@ test('On Hold counts a part once its last record is an hour old, while the page 
 
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);
+});
+
+const CLOUD = 'https://claude.ai/code/session_01Synthetic';
+const LONG_NAME = 'Read every table of the settings file, also the nested ones that a much older version wrote in another order';
+/** The parent session was worked in the cloud and is named by a long subject; its last part was worked on a computer. */
+function cloudFixture(others: unknown[] = []) {
+  const cloud = { kind: 'cloud', session: CLOUD };
+  const [parent] = summaries;
+  const named = { ...parent, commits: parent.commits.map((commit) => ({ ...commit, origin: cloud, ...(commit.sha === sha('c') ? { subject: LONG_NAME } : {}) })) };
+  const whole = { ...session, body: { ...session.body, segments: session.body.segments.map((segment) => ({ ...segment, origin: cloud })), uncommitted: { ...session.body.uncommitted, origin: { kind: 'local' } } } };
+  const base = fixture('member', [], true);
+  return (request: { method: string; pathname: string; searchParams: URLSearchParams }) => {
+    if (request.method === 'GET' && request.pathname === '/api/v1/repos/repo/anchored-sessions') return { body: [named, ...others] };
+    if (request.method === 'GET' && request.pathname === '/api/v1/repos/repo/anchored-sessions/claude/parent-session') return { body: whole };
+    return base(request);
+  };
+}
+
+test('a cloud session goes by its name: in the graph, at a commit, and once above the segments of the session', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const unexpected = await installApiFixture(page, cloudFixture());
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/alice/app?tab=sessions');
+    const place = page.locator(`[data-commit="${sha('b')}"] [data-origin="cloud"]`);
+    await expect(place).toHaveText(LONG_NAME);
+    // One line, cut at its end; the row is a link, so the name is none.
+    const cut = await place.evaluate((el) => ({ over: el.scrollWidth > el.clientWidth, lines: el.getClientRects().length, high: el.clientHeight, line: parseFloat(getComputedStyle(el).lineHeight) }));
+    expect(cut.over).toBe(true);
+    expect(cut.high).toBeLessThan(cut.line * 1.5);
+    await expect(place.locator('a')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.goto(`/alice/app?tab=sessions&commit=${sha('b')}`);
+    await expect(page.locator('.ds-segsw-row .ds-segsw-name')).toHaveText(LONG_NAME);
+    await expect(page.locator('.ds-segsw-row [data-origin]')).toHaveCount(0);
+    await page.getByText('About this segment').click();
+    await expect(page.locator('.anchor-facts').getByRole('link', { name: LONG_NAME })).toHaveAttribute('href', CLOUD);
+    await page.goto('/alice/app?tab=sessions&session=claude%3Aparent-session');
+    const parts = page.getByRole('region', { name: 'Segments', exact: true });
+    await expect(parts.locator('.anchor-parts-place')).toHaveText(`Worked in: ${LONG_NAME}`);
+    await expect(parts.getByRole('link', { name: LONG_NAME })).toHaveCount(1);
+    await expect(parts.getByRole('link', { name: LONG_NAME })).toHaveAttribute('title', /opens only for the session's owner/);
+    // Only the part that was worked elsewhere says so again.
+    await expect(parts.locator('li [data-origin]')).toHaveText(['Claude Code on a computer']);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('at a commit of several sessions, and at the commit that names the session, the graph keeps the kind of place', async ({ page }) => {
+  const other = { ...summaries[0], session_id: 'other-session', commits: [{ sha: sha('b'), segment_no: 1, rule: 'printed-number', subject: 'Fix the parser', created_at: at(20), origin: { kind: 'cloud' } }], uncommitted: undefined, segments: 1 };
+  await installApiFixture(page, cloudFixture([other]));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/alice/app?tab=sessions');
+  await expect(page.locator(`[data-commit="${sha('b')}"] [data-origin]`)).toHaveText(['Cloud session']);
+  await expect(page.locator(`[data-commit="${sha('a')}"] [data-origin]`)).toHaveText([LONG_NAME]);
+  // The remote calls this commit by another subject than the report does, so the name is still news here.
+  await expect(page.locator(`[data-commit="${sha('c')}"] [data-origin]`)).toHaveCount(1);
 });

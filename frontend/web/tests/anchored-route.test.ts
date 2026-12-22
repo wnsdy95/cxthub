@@ -63,4 +63,18 @@ assert.deepEqual(parseRoute('/alice/cxthub', `?tab=onhold&commit=${sha}`), { kin
 assert.deepEqual(parseRoute('/alice/cxthub', '?tab=context'), { kind: 'repository', username: 'alice', slug: 'cxthub' });
 assert.deepEqual(parseRoute('/alice/cxthub', `?tab=context&commit=${sha}`), { kind: 'repository', username: 'alice', slug: 'cxthub', anchored: { kind: 'commit', sha } });
 assert.deepEqual(parseRoute('/alice/cxthub', '?tab=unknown'), { kind: 'repository', username: 'alice', slug: 'cxthub' });
+// The repository's details are a view of the sessions tab, and an open commit names the segment that is read.
+for (const selection of [
+  { kind: 'details' },
+  { kind: 'commit', sha, segment: { provider: 'claude', id: 'abc', no: 2 }, view: 'prompts' },
+  { kind: 'commit', sha, segment: { provider: 'codex', id: 'abc', no: 1 } },
+] as AnchoredSelection[]) {
+  const [path, search] = anchoredPath({ username: 'alice', slug: 'cxthub' }, selection).split('?');
+  const route = parseRoute(path, `?${search}`);
+  assert.deepEqual(route && 'anchored' in route ? route.anchored : undefined, selection);
+}
+for (const malformed of ['claude:abc', 'claude:abc:0', 'other:abc:1', '2']) {
+  assert.deepEqual(parseRoute('/alice/cxthub', `?tab=sessions&commit=${sha}&segment=${malformed}&view=chat`),
+    { kind: 'repository', username: 'alice', slug: 'cxthub', tab: 'sessions', anchored: { kind: 'commit', sha } }, malformed);
+}
 console.log('sessions tab routes: one selection in the address, read back exactly, malformed values dropped, earlier tab addresses still lead somewhere');

@@ -33,7 +33,8 @@ test('the settings tab says how much of its own Free limit the repository uses',
   await expect(storage.getByRole('meter')).toHaveAttribute('aria-valuemax', String(GiB));
   await expect(storage.getByRole('link', { name: 'Billing' })).toHaveAttribute('href', '/settings/billing');
   // The settings tab names every control: the slug, the webhook and each policy have a visible label.
-  await expect(page.getByLabel('Change URL (slug)', { exact: true })).toHaveValue('cxthub');
+  await page.getByRole('listitem').filter({ hasText: 'Change URL (slug)' }).getByRole('button', { name: 'Change', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Change URL (slug)', exact: true })).toHaveValue('cxthub');
   await expect(page.getByLabel('Notification webhook', { exact: true })).toBeVisible();
   await expectAccessible(page, 'the repository settings tab');
   expect(reads.length).toBeGreaterThan(0);

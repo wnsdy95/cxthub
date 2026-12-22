@@ -198,7 +198,7 @@ function DeferredEventDetails({ event, repoId, hash, index }: DeferredEventProps
       {head === undefined ? <summary>{summary ? '◈ ' : ''}{translate('common.expand')} — {label}{size}</summary>
         : <summary title={`${translate('common.expand')}${size}`}>
           {event.kind === 'tool_call' ? <><strong>{label}</strong> <code>({head})</code></> : <>↳ <code>{head}</code></>}
-          {event.is_error && <> <span className="ref-badge failed">{translate('anchored.resultFailed')}</span></>}
+          {event.is_error && <> <span className="ds-b ds-b-bad">{translate('anchored.resultFailed')}</span></>}
         </summary>}
       {expanded && <RequestedReads><DeferredEventContent event={event} repoId={repoId} hash={hash} index={index} /></RequestedReads>}
     </details>
@@ -251,7 +251,7 @@ function LargeMessageView({ head, failed, ...props }: DeferredEventProps & { hea
       <div className="msg-body">
         <p className="agent-head">
           {item?.exchange && <span className="agent-label">{t(agentExchangeLabelKey(item.exchange.label))}</span>}
-          <span className="ref-badge">{t('anchored.largeMessage', { bytes: (event.event_bytes ?? 0).toLocaleString() })}</span>
+          <span className="ds-b">{t('anchored.largeMessage', { bytes: (event.event_bytes ?? 0).toLocaleString() })}</span>
           {!begun && !failed && <span role="status">{t('context.loadingEvents')}</span>}
         </p>
         {preview && (notice ? <pre className="notice-text">{preview}</pre> : <AgentText text={preview} />)}
@@ -273,7 +273,7 @@ function RawEventContent(props: DeferredEventProps) {
   if (query.data?.deferred || query.error instanceof DocumentReadLimitError || (query.error instanceof ApiError && query.error.status === 413)) {
     return <FragmentEventContent {...props} />;
   }
-  if (query.isError) return <div role="alert" className="err">{query.error.message} <button onClick={() => void query.refetch()}>{translate('context.retryRead')}</button></div>;
+  if (query.isError) return <div role="alert" className="ds-err" title={query.error.message}>{translate('anchored.eventReadFailed')} <button type="button" className="ds-btn ds-btn-s" onClick={() => void query.refetch()}>{translate('context.retryRead')}</button></div>;
   return query.data ? <EventRow ev={{ ...query.data, seed_summary: props.event.seed_summary, empty_reasoning: props.event.empty_reasoning }} />
     : <span role="status">{translate('context.loadingEvents')}</span>;
 }
@@ -291,9 +291,9 @@ function FragmentEventContent({ repoId, hash, index }: DeferredEventProps) {
       <pre key={offset} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '60vh', overflow: 'auto' }}>{fragment.json_fragment}</pre>
     </>}
     {query.isFetching && <span role="status">{translate('context.loadingEvents')}</span>}
-    {query.isError && <div role="alert" className="err">{query.error.message} <button onClick={() => void query.refetch()}>{translate('context.retryRead')}</button></div>}
-    <button disabled={navigation.position === 0 || query.isFetching} onClick={() => setNavigation(previous => ({ ...previous, position: previous.position - 1 }))}>{translate('context.previousFragment')}</button>
-    <button disabled={!fragment || fragment.next < 0 || query.isFetching || query.isError} onClick={() => {
+    {query.isError && <div role="alert" className="ds-err" title={query.error.message}>{translate('anchored.eventReadFailed')} <button type="button" className="ds-btn ds-btn-s" onClick={() => void query.refetch()}>{translate('context.retryRead')}</button></div>}
+    <button type="button" className="ds-btn ds-btn-s" disabled={navigation.position === 0 || query.isFetching} onClick={() => setNavigation(previous => ({ ...previous, position: previous.position - 1 }))}>{translate('context.previousFragment')}</button>
+    <button type="button" className="ds-btn ds-btn-s" disabled={!fragment || fragment.next < 0 || query.isFetching || query.isError} onClick={() => {
       if (fragment && fragment.next >= 0) setNavigation(previous => ({ offsets: [...previous.offsets.slice(0, previous.position + 1), fragment.next], position: previous.position + 1 }));
     }}>{translate('context.nextFragment')}</button>
   </div>;
@@ -444,7 +444,7 @@ function ToolResultRow({ ev }: { ev: CIREvent }) {
           <summary>
             ↳ <code>{firstLine}</code>
             {out.trim().length > firstLine.length && ' …'}
-            {ev.is_error && <> <span className="ref-badge failed">{t('anchored.resultFailed')}</span></>}
+            {ev.is_error && <> <span className="ds-b ds-b-bad">{t('anchored.resultFailed')}</span></>}
           </summary>
           <pre>{out.slice(0, 8000)}</pre>
         </details>
