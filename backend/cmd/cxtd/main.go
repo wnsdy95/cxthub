@@ -283,6 +283,10 @@ func serve(ctx context.Context, args []string) error {
 	if groups, ok := idSvc.IdentityGroupWorker(); ok {
 		lifecycle.start(groups.Run)
 	}
+	// What waits after a deletion is short database work and a few e-mails.
+	if deletions, ok := idSvc.DeletionWorker(); ok {
+		lifecycle.start(deletions.Run)
+	}
 	return serverruntime.Serve(ctx, addr, runtime.HealthHandler(handler))
 }
 

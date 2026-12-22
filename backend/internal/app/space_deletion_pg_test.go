@@ -82,7 +82,7 @@ func (f *spaceDeletionFixture) exec(query string, args ...any) {
 // way.
 func (f *spaceDeletionFixture) purge(repository string) int {
 	f.t.Helper()
-	f.exec(`UPDATE repositories SET deleted_at=deleted_at - interval '4 months' WHERE id=$1 AND deleted_at IS NOT NULL`, repository)
+	f.exec(`UPDATE deletions SET state='finalizing' WHERE state='waiting' AND id IN (SELECT deletion_id FROM deletion_subjects WHERE kind='repository' AND subject_id=$1)`, repository)
 	batches := 0
 	for after := ""; batches < 500; batches++ {
 		if f.text(`SELECT (purged_at IS NOT NULL)::text FROM repositories WHERE id=$1`, repository) == "true" {

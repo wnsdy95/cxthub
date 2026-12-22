@@ -29,7 +29,7 @@ var restoredTables = []string{
 
 // untouchedTables are the tables a deletion leaves as they are.
 var untouchedTables = []string{
-	"enterprise_access_policies", "enterprise_audit_sinks", "enterprise_ip_policies", "enterprise_retention_policies", "enterprise_scim_tokens",
+	"enterprise_access_policies", "enterprise_audit_sinks", "enterprise_ip_policies", "enterprise_retention_policies",
 	"enterprise_scim_users", "identity_group_changes", "identity_group_ended", "identity_group_mappings", "identity_group_members",
 	"identity_groups", "repos", "repository_legal_holds",
 }
@@ -52,6 +52,8 @@ var otherTables = map[string]string{
 	"enterprise_owner_repair_sessions": "gone with the deletion",
 	"enterprise_saml_attempts":         "gone with the deletion",
 	"enterprise_saml_replays":          "gone with the deletion",
+	"deletion_emails":                  "the deletion itself",
+	"enterprise_scim_tokens":           "revoked for good",
 	"github_team_members":              "synchronized again",
 	"identity_group_pending":           "work the group worker does",
 	"invites":                          "gone with the deletion",
@@ -143,7 +145,7 @@ func newRestoreFixture(t *testing.T) *restoreFixture {
 	}{
 		{`INSERT INTO memberships(repository_id,user_id,role,created_at) VALUES($1,$2,'member',now()) ON CONFLICT DO NOTHING`, []any{repo.ID, f.member.ID}},
 		{`INSERT INTO team_repository_grants(team_id,organization_id,repository_id,role,created_at) VALUES($1,$2,$3,'member',now()) ON CONFLICT DO NOTHING`, []any{f.team.team.ID, org.ID, repo.ID}},
-		{`INSERT INTO repos(id,remote_url,default_branch,team,repository_id,created_at) VALUES($1,$2,'main','{}',$3,now())`, []any{domain.NewID("") + domain.NewID(""), "https://example.test/" + repo.ID, repo.ID}},
+		{`INSERT INTO repos(id,remote_url,default_branch,team,repository_id,created_at) VALUES($1,$2,'main','{}',$3,now())`, []any{"sha256:" + domain.NewID("") + domain.NewID(""), "https://example.test/" + repo.ID, repo.ID}},
 		{`UPDATE repositories SET webhook_url='https://example.test/hook?key=1' WHERE id=$1`, []any{repo.ID}},
 		{`UPDATE repositories SET slug=slug||'-new' WHERE id=$1`, []any{repo.ID}},
 		{`INSERT INTO namespace_aliases(slug,namespace_id,created_at) VALUES($1,$2,now())`, []any{"old-" + suffix(), org.NamespaceID}},

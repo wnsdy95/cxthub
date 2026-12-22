@@ -10,11 +10,18 @@ import (
 )
 
 // DeletedStore deletes the content of deleted repositories (migration
-// 0196) whose grace has ended (domain.DeletionGraceEnds), one bounded batch
-// per call (outbound.DeletedRepositoryPurgeStore): a result without a
+// 0196) that somebody, or the end of the year, deleted for good, one bounded
+// batch per call (outbound.DeletedRepositoryPurgeStore): a result without a
 // repository means none is left to purge.
 type DeletedStore interface {
 	PurgeNextDeletedRepository(ctx context.Context, after string) (domain.DeletedRepositoryPurge, error)
+}
+
+// DeletionFinisher is a DeletedStore that ends a deletion once its
+// repositories hold nothing any more (outbound.DeletedRepositoryPurgeStore):
+// "" means none is ready.
+type DeletionFinisher interface {
+	FinishDeletion(ctx context.Context) (string, error)
 }
 
 // DeletedAuditSinkDropper is a DeletedStore that also deletes the audit
@@ -96,12 +103,34 @@ func (worker *Deleted) Process(ctx context.Context) (int, error) {
 		case <-time.After(worker.pause):
 		}
 	}
+	if err := worker.finish(ctx); err != nil && ctx.Err() == nil {
+		failures = append(failures, err)
+	}
 	if ctx.Err() == nil {
 		if err := worker.dropAuditSinks(ctx); err != nil {
 			failures = append(failures, err)
 		}
 	}
 	return batches, errors.Join(failures...)
+}
+
+// deletionsPerTick is how many deletions one tick ends at most.
+const deletionsPerTick = 100
+
+// finish ends the deletions whose content is gone, when the store can.
+func (worker *Deleted) finish(ctx context.Context) error {
+	finisher, ok := worker.store.(DeletionFinisher)
+	if !ok {
+		return nil
+	}
+	for range deletionsPerTick {
+		id, err := finisher.FinishDeletion(ctx)
+		if err != nil || id == "" {
+			return err
+		}
+		log.Printf("deletions: %s is deleted for good", id)
+	}
+	return nil
 }
 
 // dropAuditSinks deletes the audit sinks of deleted enterprises that have
