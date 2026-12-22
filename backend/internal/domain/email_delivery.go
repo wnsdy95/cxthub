@@ -1,6 +1,13 @@
 package domain
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// ErrEmailEventUnverified refuses a webhook delivery whose signature is not the
+// mail provider's.
+var ErrEmailEventUnverified = errors.New("the e-mail event could not be verified")
 
 // EmailDelivery is where one queued e-mail stands with the mail provider. The
 // queues store it inside their own records, so its JSON names stay.
@@ -53,4 +60,60 @@ func validateEmailDelivery(d EmailDelivery, message EmailMessage) error {
 		return ErrValidation
 	}
 	return nil
+}
+
+// EmailOutcomeKind is what the mail provider says became of an e-mail it
+// accepted.
+type EmailOutcomeKind string
+
+const (
+	EmailDelivered  EmailOutcomeKind = "delivered"
+	EmailBounced    EmailOutcomeKind = "bounced"
+	EmailSuppressed EmailOutcomeKind = "suppressed"
+	// EmailComplained arrived, and its reader called it spam.
+	EmailComplained EmailOutcomeKind = "complained"
+	// EmailFailed was accepted and then not sent, for a reason that is not the
+	// address.
+	EmailFailed EmailOutcomeKind = "failed"
+)
+
+// AddressRefused says that the address takes no e-mail from us.
+func (k EmailOutcomeKind) AddressRefused() bool { return k == EmailBounced || k == EmailSuppressed }
+
+// NotArrived says that nobody can have read the e-mail.
+func (k EmailOutcomeKind) NotArrived() bool { return k.AddressRefused() || k == EmailFailed }
+
+// EmailOutcome is the newest event of one e-mail, by the ID the provider gave
+// when it accepted it.
+type EmailOutcome struct {
+	ProviderID string
+	Outcome    EmailOutcomeKind
+	At         time.Time
+}
+
+func ValidateEmailOutcome(o EmailOutcome) error {
+	switch o.Outcome {
+	case EmailDelivered, EmailBounced, EmailSuppressed, EmailComplained, EmailFailed:
+	default:
+		return ErrValidation
+	}
+	if ValidateExternalID(o.ProviderID) != nil || o.At.IsZero() {
+		return ErrValidation
+	}
+	return nil
+}
+
+// NoticeEmail is an e-mail about something that happened, to one person. Its
+// ID is its idempotency key, and its message is frozen when it is queued.
+type NoticeEmail struct {
+	ID      string       `json:"id"`
+	Message EmailMessage `json:"message"`
+	EmailDelivery
+}
+
+func ValidateNoticeEmail(e NoticeEmail) error {
+	if e.ID == "" || len(e.ID) > 256 {
+		return ErrValidation
+	}
+	return validateEmailDelivery(e.EmailDelivery, e.Message)
 }

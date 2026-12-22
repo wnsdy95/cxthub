@@ -96,6 +96,21 @@ func TestAPIRefusesToStartWithoutTheSCIMRights(t *testing.T) {
 	}
 }
 
+type emailRights struct{ missing []string }
+
+func (r emailRights) EmailRightsMissing(context.Context) ([]string, error) { return r.missing, nil }
+
+// Nor while it lacks a right of 0209's script.
+func TestAPIRefusesToStartWithoutTheEmailRights(t *testing.T) {
+	err := requireEmailRights(context.Background(), emailRights{missing: []string{"SELECT on email_outcomes"}})
+	if err == nil || !strings.Contains(err.Error(), "SELECT on email_outcomes") || !strings.Contains(err.Error(), "runtime_rights/0209.sql") {
+		t.Fatalf("missing rights: %v", err)
+	}
+	if err := requireEmailRights(context.Background(), emailRights{}); err != nil {
+		t.Fatalf("every right: %v", err)
+	}
+}
+
 type deletionRights struct {
 	missing []string
 	err     error

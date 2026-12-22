@@ -72,9 +72,10 @@ func TestPGPublicRepositoryLeavesItsSpaceAt0204(test *testing.T) {
 	}
 
 	// 0204 and every later migration (0205 adds the computer-name setting, 0206
-	// the identity provider groups, 0207 what they give access to, 0208 the archive of deletions).
-	if n, err := storage.ApplyMigrations(ctx, bundle); err != nil || n != 5 {
-		test.Fatal("apply 0204 to 0208", n, err)
+	// the identity provider groups, 0207 what they give access to, 0208 the archive
+	// of deletions, 0209 what became of e-mails).
+	if n, err := storage.ApplyMigrations(ctx, bundle); err != nil || n != 6 {
+		test.Fatal("apply 0204 to 0209", n, err)
 	}
 	if err := storage.VerifyMigrations(ctx, bundle); err != nil {
 		test.Fatal(err)

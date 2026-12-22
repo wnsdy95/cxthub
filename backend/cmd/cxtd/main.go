@@ -128,6 +128,9 @@ func serve(ctx context.Context, args []string) error {
 	if err := requireDeletionRights(ctx, st); err != nil {
 		return err
 	}
+	if err := requireEmailRights(ctx, st); err != nil {
+		return err
+	}
 	idSvc.WithSCIM(publicURL)
 	vault, err := federation.ConfiguredVault(os.Getenv("CXT_IDENTITY_ENCRYPTION_KEY"), os.Getenv("CXT_IDENTITY_ENCRYPTION_KEYRING"))
 	if err != nil {
@@ -404,6 +407,26 @@ func requireDeletionRights(ctx context.Context, st any) error {
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0208.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0208)", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// requireEmailRights refuses to start the API while its database account
+// lacks the rights of the script of migration 0209: the notices are queued
+// there, and what became of an e-mail is read with every invitation.
+func requireEmailRights(ctx context.Context, st any) error {
+	emails, ok := st.(interface {
+		EmailRightsMissing(context.Context) ([]string, error)
+	})
+	if !ok {
+		return nil
+	}
+	missing, err := emails.EmailRightsMissing(ctx)
+	if err != nil {
+		return fmt.Errorf("check the e-mail rights: %w", err)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0209.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0209)", strings.Join(missing, ", "))
 	}
 	return nil
 }

@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 207-file SQL bundle, from
-`0001_init.sql` through `0208_deletion_restore.sql` (0186 is not used).
+This source release requires the complete 208-file SQL bundle, from
+`0001_init.sql` through `0209_email_outcomes.sql` (0186 is not used).
 Its catalog digest is
-`dde983cfb3277841b8a942efc8641ebeca95f9981d2cf29d9aefbcfbe9505b8e`, matching
+`215840053bc4bf39e6717aa788dd5b192c3523f0f3939df5f8ef4c82cfcfd6c6`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -261,6 +261,12 @@ is restored or deleted for good. It lists what earlier releases deleted, as
 far as its content is still there. The API of this release does not start
 without `schemas/db/runtime_rights/0208.sql`. Follow [Upgrading to
 0208](#upgrading-to-0208).
+
+**`0209_email_outcomes.sql` only adds; it destroys nothing.** It creates two
+empty tables, `email_outcomes` and `notice_emails`, and adds five columns with
+defaults to `deletion_emails`. The API of this release does not start without
+`schemas/db/runtime_rights/0209.sql`. Follow [Upgrading to
+0209](#upgrading-to-0209).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -730,6 +736,15 @@ the key of those secrets stay with the migration principal, which runs
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0208.sql
 ```
 
+Migration 0209 creates two tables: what became of the e-mails the provider
+accepted, and a queue of notices. Its script gives a principal that writes
+`repos` read, insert, update and delete rights on both, and a principal that
+only reads `repos` nothing. The API checks these rights at start.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0209.sql
+```
+
 ## Operator image and invocation
 
 `deploy/Dockerfile.migrate` builds only the PostgreSQL-tagged `cxt-admin` executable
@@ -939,6 +954,50 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0209
+
+A database that holds 0208 needs only 0209; one that holds 0207 applies both in
+the same window. It creates two empty tables:
+
+- `email_outcomes`: what the provider says became of an e-mail it accepted
+  (delivered, bounced, complained, suppressed or failed), by the provider's ID.
+  No address.
+- `notice_emails`: the queue of the e-mails that an audit sink was suspended
+  and that a change of a group ended many people's access. Until now each was
+  sent once, and lost when the provider refused it.
+
+It also adds five columns with constant defaults to `deletion_emails`, which
+takes its `ACCESS EXCLUSIVE` lock without rewriting it. It reads no table that
+grows with the content and takes milliseconds at any size; `lock_timeout` is
+5 s, after which it stops and changes nothing.
+
+The last notice of a deletion now counts only if the provider did not tell that
+it failed to arrive. An address that refused it gets no other; a corrected one
+does at once. A notice that never went out is sent again after 30 days (7
+before).
+
+The window is the one for [0208](#upgrading-to-0208): apply
+(`{"mode":"apply","applied":1,"verified":true}` from 0208, `"applied":2` from
+0207), run `schemas/db/runtime_rights/0209.sql` as the migration principal
+(after 0208's), check without `--apply`, and start this release's API, MCP and
+workers. **Without the rights step the API does not start** and names the
+script. MCP needs no new right. Nothing has to be configured:
+`RESEND_WEBHOOK_SECRET` is optional and can come later, see [What became of an
+e-mail](INSTALLATION.md#what-became-of-an-e-mail).
+
+A server of the previous release refuses to start once 0209 is applied
+(`schema mismatch`), so going back means restoring the backup taken before
+`--apply`; prefer to fix forward. To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0209_email_outcomes.sql';
+SELECT (SELECT count(*) FROM email_outcomes), (SELECT count(*) FROM notice_emails);  -- 0, 0
+SELECT r.rolname, has_table_privilege(r.oid, 'public.email_outcomes', 'INSERT'),
+       has_table_privilege(r.oid, 'public.notice_emails', 'DELETE')  -- true twice for the API's account, false for MCP's
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
 
 ### Upgrading to 0208
 
