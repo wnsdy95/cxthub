@@ -13,10 +13,14 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "check:i18n": "node scripts/check-i18n.mjs",
+    "check:design": "node --test scripts/design-system.test.mjs && node scripts/design-system.mjs check",
+    "design:update": "node scripts/design-system.mjs update",
     "check:vercel": "node scripts/check-vercel-config.mjs",
     "check:architecture": "node --test scripts/check-dependencies.test.mjs && node scripts/check-dependencies.mjs"
   },
   "dependencies": {
+    "@fontsource/arimo": "^5.3.1",
+    "@fontsource/roboto-mono": "^5.3.1",
     "@sentry/react": "^11.28.0",
     "@tanstack/react-query": "^5.108.8",
     "firebase": "^11.1.0",

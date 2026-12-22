@@ -46,6 +46,14 @@ The web application directly uses these packages:
 | PostHog JavaScript SDK (`posthog-js`) | Apache-2.0 and MIT |
 | TypeScript | Apache-2.0 |
 | esbuild | MIT |
+| Arimo (`@fontsource/arimo`), a typeface the site serves | OFL-1.1 |
+| Roboto Mono (`@fontsource/roboto-mono`), a typeface the site serves | OFL-1.1 |
+| [CXTHub design system](https://github.com/wnsdy95/cxthub-design-system), copied into `frontend/web/design-system/` | MIT |
+
+The site serves the fonts' copyright notices and license at
+`/font-licenses.txt` (`frontend/web/public/font-licenses.txt`). The design
+system's license sits beside its files in `frontend/web/design-system/LICENSE`;
+`pin.json` there names the commit they were copied from.
 
 Transitive web dependencies use MIT, Apache-2.0, BSD-3-Clause, ISC, 0BSD, or
 MPL-2.0 licenses as recorded in `frontend/web/package-lock.json`. In

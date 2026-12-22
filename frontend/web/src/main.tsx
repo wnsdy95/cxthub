@@ -7,6 +7,8 @@ import { I18nProvider } from './i18n';
 import { upgradeLegacyHash } from './route';
 import { startAnalytics } from './telemetry/analytics';
 import { startErrorTracking } from './telemetry/errorTracking';
+import '../design-system/tokens.css';
+import './fonts.css';
 import './styles.css';
 
 // Does nothing unless this build was given VITE_SENTRY_DSN.
