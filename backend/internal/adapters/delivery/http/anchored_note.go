@@ -1,9 +1,6 @@
 package http
 
 import (
-	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -31,32 +28,6 @@ func (s *Server) reportedWorktrees(w http.ResponseWriter) (inbound.ReportedWorkt
 		s.writeError(w, http.StatusServiceUnavailable, "worktrees_unavailable", "worktree service unavailable")
 	}
 	return service, ok
-}
-
-// decodeSingleJSON reads one JSON object of at most limit bytes into out and
-// refuses unknown fields. It answers false after writing the error.
-func (s *Server) decodeSingleJSON(w http.ResponseWriter, r *http.Request, limit int64, out any) bool {
-	if !isJSONBody(r) {
-		s.writeError(w, http.StatusUnsupportedMediaType, "bad_request", "Content-Type must be application/json")
-		return false
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, limit)
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(out); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			s.writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds transport limit")
-			return false
-		}
-		s.writeDecodeError(w, err)
-		return false
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		s.writeError(w, http.StatusBadRequest, "bad_request", "expected a single JSON object")
-		return false
-	}
-	return true
 }
 
 func (s *Server) listAnchoredNotes(w http.ResponseWriter, r *http.Request) {

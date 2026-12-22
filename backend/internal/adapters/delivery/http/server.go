@@ -787,6 +787,43 @@ func (s *Server) decodeLimited(w http.ResponseWriter, r *http.Request, v any, ma
 	return true
 }
 
+// decodeKnownFields reads the first JSON value of a body of at most limit
+// bytes into v and refuses unknown fields. It answers false after writing the
+// error. The decoder tells a caller whether anything follows the value.
+func (s *Server) decodeKnownFields(w http.ResponseWriter, r *http.Request, limit int64, v any) (*json.Decoder, bool) {
+	if !isJSONBody(r) {
+		s.writeError(w, http.StatusUnsupportedMediaType, "bad_request", "Content-Type must be application/json")
+		return nil, false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(v); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			s.writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds transport limit")
+			return nil, false
+		}
+		s.writeDecodeError(w, err)
+		return nil, false
+	}
+	return decoder, true
+}
+
+// decodeSingleJSON is decodeKnownFields for a body that holds one JSON object
+// and nothing after it.
+func (s *Server) decodeSingleJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
+	decoder, ok := s.decodeKnownFields(w, r, limit, v)
+	if !ok {
+		return false
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		s.writeError(w, http.StatusBadRequest, "bad_request", "expected a single JSON object")
+		return false
+	}
+	return true
+}
+
 func (s *Server) writeDecodeError(w http.ResponseWriter, err error) {
 	if errors.Is(err, domain.ErrUnsupportedDocumentIdentity) {
 		code, status := mapError(err)
