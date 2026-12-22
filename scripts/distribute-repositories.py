@@ -211,6 +211,15 @@ def check_source_eligibility(commit):
         raise DistributionError("source main has no successful latest CI run")
 
 
+def superseded(run_commit):
+    """Whether main has moved past the commit whose CI run started this one.
+
+    The CI run of the newer commit starts a distribution of its own. A run
+    started by hand names no commit and is never superseded.
+    """
+    return bool(run_commit) and github(f"repos/{SOURCE}/git/ref/heads/main", source=True)["object"]["sha"] != run_commit
+
+
 def check_destination(component, source=False):
     info = github("repos/" + component["repository"], source=source)
     if info["full_name"] != component["repository"] or info["visibility"] != component["visibility"] or info["archived"] or info["fork"] or info["default_branch"] != "main":
