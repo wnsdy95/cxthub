@@ -501,8 +501,7 @@ func (s *PostgresStore) ListRepositoriesForNamespace(ctx context.Context, namesp
 		return nil, err
 	}
 	rows, err := s.db(ctx).Query(ctx,
-		`SELECT id,name,owner_id,COALESCE(slug,''),COALESCE(owner_username,''),COALESCE(owner_namespace_id,''),COALESCE(visibility,''),COALESCE(secrets_policy,''),COALESCE(settings_policy,''),COALESCE(gh_visibility_sync,false),gh_synced_at,COALESCE(archived,false),COALESCE(webhook_url,''),COALESCE(public_role,''),COALESCE(replaced_report_retention_days,0),created_at
-		 FROM repositories WHERE owner_namespace_id=$1 AND deleted_at IS NULL ORDER BY created_at`, namespaceID)
+		`SELECT `+pgRepositoryColumns+` FROM repositories WHERE owner_namespace_id=$1 AND deleted_at IS NULL ORDER BY created_at`, namespaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -510,10 +509,7 @@ func (s *PostgresStore) ListRepositoriesForNamespace(ctx context.Context, namesp
 	var out []domain.Repository
 	for rows.Next() {
 		var repository domain.Repository
-		if err := rows.Scan(&repository.ID, &repository.Name, &repository.OwnerID, &repository.Slug, &repository.OwnerUsername,
-			&repository.OwnerNamespaceID, &repository.Visibility, &repository.SecretsPolicy, &repository.SettingsPolicy,
-			&repository.GHVisibilitySync, &repository.GHSyncedAt, &repository.Archived, &repository.WebhookURL,
-			&repository.PublicRole, &repository.ReplacedReportRetentionDays, &repository.CreatedAt); err != nil {
+		if err := rows.Scan(pgRepositoryFields(&repository)...); err != nil {
 			return nil, err
 		}
 		if err := domain.ValidateRepositoryRecord(repository); err != nil {
