@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 )
 
@@ -135,6 +136,46 @@ func TestReplacingAFileOpenShared(t *testing.T) {
 	}
 	defer f.Close()
 	t.Logf("os.Rename onto a file OpenShared holds: %v", os.Rename(next, path))
+}
+
+// ReadFile waits for a file that is held open without any sharing, which
+// os.ReadFile is refused at once, and does not wait for one that is not there.
+func TestReadFileWaitsForAHeldFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte("state"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	name, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := syscall.CreateFile(name, syscall.GENERIC_READ, 0, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(path); !errors.Is(err, errorSharingViolation) {
+		t.Fatalf("os.ReadFile of a held file: %v", err)
+	}
+	released := make(chan error, 1)
+	go func() { time.Sleep(200 * time.Millisecond); released <- syscall.CloseHandle(held) }()
+	start := time.Now()
+	raw, err := ReadFile(path)
+	if err != nil || string(raw) != "state" {
+		t.Fatalf("%q, %v", raw, err)
+	}
+	if took := time.Since(start); took < 100*time.Millisecond {
+		t.Errorf("ReadFile took %v, before the holder let go", took)
+	}
+	if err := <-released; err != nil {
+		t.Fatal(err)
+	}
+	start = time.Now()
+	if _, err := ReadFile(path + ".missing"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a missing file: %v", err)
+	}
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Errorf("a file that is not there took %v", took)
+	}
 }
 
 // OpenSharedNoFollow refuses a junction, a link to a folder, with ELOOP, as

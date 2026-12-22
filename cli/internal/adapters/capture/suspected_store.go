@@ -62,7 +62,8 @@ func (f *SuspectedFiles) Load(repoRoot string) (domain.SuspectedState, Suspected
 }
 
 func loadSuspected(dir string) (domain.SuspectedState, SuspectedStateFound, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, suspectedStateFile))
+	// Read without the lock: another cxt may be replacing it.
+	raw, err := platform.ReadFile(filepath.Join(dir, suspectedStateFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return domain.SuspectedState{}, SuspectedStateMissing, nil
 	}
