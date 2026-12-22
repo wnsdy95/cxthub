@@ -9,6 +9,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- "Forgot your password?" on the sign-in card: people who signed up with an
+  e-mail address and a password get a link to choose a new one. The answer is
+  the same for every address, so it never tells whether there is an account.
 - The server learns what became of its e-mails from a webhook in Resend
   (`RESEND_WEBHOOK_SECRET`, optional). An invitation whose e-mail bounced shows
   it, and the last notice before a deletion's year ends counts only if it did

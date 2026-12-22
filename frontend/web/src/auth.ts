@@ -8,6 +8,7 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendEmailVerification,
+  sendPasswordResetEmail,
   GoogleAuthProvider,
   GithubAuthProvider,
   linkWithCredential,
@@ -21,7 +22,7 @@ import {
   type AuthCredential,
 } from 'firebase/auth';
 import type { FirebaseError } from 'firebase/app';
-import type { MsgKey, Vars } from './i18n';
+import type { Locale, MsgKey, Vars } from './i18n';
 import { AuthFlow, AuthStepError } from './auth-flow';
 import type { ErrorCategory } from './telemetry/events';
 
@@ -155,6 +156,22 @@ export async function firebaseEmailIdToken(email: string, password: string, t: (
     return await flow.finish(cred.user);
   } catch (e) {
     throw translateAuthError(e, t);
+  }
+}
+
+/**
+ * Asks Firebase to e-mail a link for choosing a new password, in the reader's language. Whether the address has an
+ * account is never told, also where Firebase itself says so.
+ */
+export async function firebasePasswordReset(email: string, locale: Locale, t: (k: MsgKey, v?: Vars) => string): Promise<void> {
+  if (!auth) throw new Error(t('auth.firebaseNotConfigured'));
+  auth.languageCode = locale;
+  try {
+    // Firebase's page leads back here once the password is changed. Never the address the reader is at: it may hold a code.
+    await sendPasswordResetEmail(auth, email, { url: `${window.location.origin}/` });
+  } catch (e) {
+    if ((e as Partial<FirebaseError>)?.code === 'auth/user-not-found') return;
+    throw fbError(e, t);
   }
 }
 
