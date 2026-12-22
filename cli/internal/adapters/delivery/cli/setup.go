@@ -90,7 +90,6 @@ func listSetUpRepository(ctx context.Context, cwd string) error {
 	return nil
 }
 
-// runSetup runs the cxt setup.
 // setupGitRemote returns the value of --git-remote among the arguments, and
 // whether the flag was given.
 func setupGitRemote(args []string) (string, bool) {
@@ -107,15 +106,47 @@ func setupGitRemote(args []string) (string, bool) {
 	return "", false
 }
 
+// setupRun is one run of cxt setup: what it was given and what its steps
+// found. Each step says in a line what it did.
+type setupRun struct {
+	ctx  context.Context
+	c    *Container
+	cwd  string
+	rest []string
+
+	// failed counts the steps that failed. One makes setup fail at its end:
+	// whoever runs it (a person, a script, an AI tool) learns from the exit
+	// code that it is not set up, and the rest of the steps still run.
+	failed int
+	// connectGitHubAt and githubMissing are what the server said of GitHub;
+	// refused says that it does not register the repository for this account.
+	connectGitHubAt        string
+	githubMissing, refused bool
+}
+
+func (r *setupRun) ok(f string, a ...any)   { fmt.Printf("  ✓ "+f+"\n", a...) }
+func (r *setupRun) warn(f string, a ...any) { fmt.Printf("  ⚠ "+f+"\n", a...) }
+func (r *setupRun) bad(f string, a ...any) {
+	r.failed++
+	fmt.Printf("  ✗ "+f+"\n", a...)
+}
+
+// step prints the line of a step whose mark was chosen elsewhere, and counts
+// it when it failed.
+func (r *setupRun) step(mark, line string) {
+	if mark == setupMissing {
+		r.failed++
+	}
+	r.say(mark, line)
+}
+
+// say prints a line whose mark was chosen elsewhere; it counts no failure.
+func (r *setupRun) say(mark, line string) { fmt.Printf("  %s %s\n", mark, line) }
+
+// runSetup runs the cxt setup.
 func runSetup(ctx context.Context, c *Container, cwd string, rest []string) error {
+	r := &setupRun{ctx: ctx, c: c, cwd: cwd, rest: rest}
 	remoteURL := firstPositional(rest)
-	ok := func(f string, a ...interface{}) { fmt.Printf("  ✓ "+f+"\n", a...) }
-	// A step that failed makes setup fail at its end: whoever runs it (a
-	// person, a script, an AI tool) learns from the exit code that it is not
-	// set up, and the rest of the steps still run.
-	failed := 0
-	bad := func(f string, a ...interface{}) { failed++; fmt.Printf("  ✗ "+f+"\n", a...) }
-	warn := func(f string, a ...interface{}) { fmt.Printf("  ⚠ "+f+"\n", a...) }
 
 	// A .cxt that Git tracks came with the clone, and so did the origin it
 	// names: setup adopts nothing from it.
@@ -123,260 +154,361 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 		return fmt.Errorf("%s; cxt setup adopts nothing from it — remove it from Git and from this folder, then set up again: git rm -r --cached .cxt && rm -r .cxt && echo .cxt/ >> .gitignore && cxt setup <remote-url>", TrackedCxtWarning(state.Tracked))
 	}
 
-	// 0) The Git remote cxt follows, before anything reads it: its address
-	// names the repository. It is the one named with --git-remote, else the
-	// one set before, else origin, else the repository's only remote.
-	if name, named := setupGitRemote(rest); named {
-		if err := gitctx.FollowRemote(ctx, cwd, name); err != nil {
-			return err
-		}
-	}
-	followed, followedExists := gitctx.FollowOnlyRemote(ctx, cwd)
-
-	// 1) .cxt store (git repo required — otherwise, fail here).
-	var out inbound.InitOutput
-	var err error
-	if state := gitctx.InspectContextRoot(ctx, cwd); state.Initialized {
-		repo, rerr := resolveLocalRepo(ctx, c, cwd)
-		err = rerr
-		out = inbound.InitOutput{RepoID: repo.ID, LocalStorePath: filepath.Join(state.Root, ".cxt")}
-	} else {
-		out, err = c.Init.Init(ctx, inbound.InitInput{Cwd: cwd})
-	}
+	followed, followedExists, err := r.followGitRemote()
 	if err != nil {
-		return fmt.Errorf(".cxt initialization failed: %w", err)
+		return err
 	}
-	ok(".cxt store (repo %s)", shortHash(out.RepoID))
+	if err := r.openStore(); err != nil {
+		return err
+	}
 	if followedExists {
-		ok("Git remote %s (cxt reads from it what was pushed)", followed)
+		r.ok("Git remote %s (cxt reads from it what was pushed)", followed)
 	} else {
-		warn("this repository has no Git remote named %s, so cxt cannot see what was pushed — name the one to follow: cxt setup --git-remote <name>", followed)
+		r.warn("this repository has no Git remote named %s, so cxt cannot see what was pushed — name the one to follow: cxt setup --git-remote <name>", followed)
 	}
 	_, _ = githooks.EnsureGitignore(cwd)
 	_ = githooks.EnsureExcluded(cwd)
 
-	// Verify a new connection only after login, so private repository aliases
-	// cannot create a different URL-derived identity before authentication.
-	if remoteURL != "" && !flagPresent(rest, "--no-login") {
-		binding, err := remotecfg.ResolveEndpoint(ctx, cwd, remoteURL)
-		if err != nil {
-			return err
-		}
-		base := binding.Endpoint
-		server, err := url.Parse(base)
-		if err != nil {
-			return err
-		}
-		// An upload token stands in for a login where nobody can approve
-		// one in a browser: a cloud agent's container, a CI job.
-		if authcfg.Token(server.Host) == "" && os.Getenv("CXT_TOKEN") == "" && !authcfg.HasUploadIdentity() {
-			if err = c.deviceLogin(ctx, base, server.Host); err != nil {
-				return fmt.Errorf("login before repository connection: %w", err)
-			}
-		}
-	}
-	// 3) Preserve existing connections, including a migrated display alias.
 	if remoteURL != "" {
-		if cur, has := remotecfg.Origin(cwd); has {
-			matches, err := setupRemoteMatches(ctx, c, cwd, cur, remoteURL)
-			if err != nil {
+		if !flagPresent(rest, "--no-login") {
+			if err := r.loginBeforeConnecting(remoteURL); err != nil {
 				return err
 			}
-			moved := false
-			if !matches {
-				if moved, err = setupOriginMoved(ctx, c, cwd, cur, remoteURL); err != nil {
-					return err
-				}
-			}
-			switch {
-			case matches:
-				ok("remote origin already registered = %s", cur)
-			case !moved:
-				return fmt.Errorf("requested repository differs from configured origin (%s); preserved without attachment — change: cxt remote remove origin then setup", cur)
-			default:
-				if err := setupMoveOrigin(ctx, c, cwd, cur, remoteURL); err != nil {
-					return err
-				}
-			}
-		} else if rerr := runRemote(ctx, c, cwd, []string{"add", "origin", remoteURL}); rerr != nil {
-			// Git origin mismatch is server rejection — invalid folder, so stop setup.
-			var he *backendclient.HTTPError
-			if errors.As(rerr, &he) && he.Code == "git_origin_mismatch" {
-				return fmt.Errorf("this folder cannot connect to %s — %w", remoteURL, he)
-			}
-			return fmt.Errorf("remote registration failed: %w", rerr)
+		}
+		if err := r.connect(remoteURL); err != nil {
+			return err
 		}
 	}
 	origin, hasOrigin := remotecfg.Origin(cwd)
 	if hasOrigin {
-		ok("remote origin = %s", origin)
+		r.ok("remote origin = %s", origin)
 	} else {
-		warn("remote not registered — repository connection: cxt setup https://<host>/<owner>/<repository>")
+		r.warn("remote not registered — repository connection: cxt setup https://<host>/<owner>/<repository>")
 	}
 	// The hooks that run in every folder act only for a listed repository,
 	// with the origin it was listed with.
 	if lerr := listSetUpRepository(ctx, cwd); lerr != nil {
-		warn("this repository could not be added to ~/.cxt/repositories.json (%v): Codex and a session started in a folder above it upload only at Git hooks", lerr)
+		r.warn("this repository could not be added to ~/.cxt/repositories.json (%v): Codex and a session started in a folder above it upload only at Git hooks", lerr)
 	}
 
-	// 4) Login (device flow). Keep token if already present.
 	if hasOrigin && !flagPresent(rest, "--no-login") {
-		if _, host, aerr := remoteAPIBase(cwd); aerr == nil {
-			if authcfg.Token(host) != "" {
-				ok("login (existing token: %s)", host)
-			} else if kind, _ := authcfg.UploadIdentity(os.Getenv("CXT_TOKEN") != ""); kind == authcfg.UploadAsToken || kind == authcfg.UploadAsCloudToken {
-				ok("no login: automatic uploads use the %s (%s); nothing else is sent as you", kind, uploadIdentitySource(kind))
-			} else if base, host2, berr := remoteAPIBase(cwd); berr == nil {
-				fmt.Println("  … login (device flow) — approve in browser")
-				if lerr := c.deviceLogin(ctx, base, host2); lerr != nil {
-					bad("Login failed: %v (try cxt login later)", lerr)
-				} else {
-					ok("Login completed")
-				}
-			}
-		}
+		r.login()
 	}
-
-	// 2) Git hooks. They only wake the reading of the tools' session records.
-	if installed, herr := githooks.Install(cwd); herr == nil {
-		ok("git hooks %d (commit·checkout·merge·rewrite·push; each only wakes the reading of your sessions)", len(installed))
-	} else {
-		bad("git hook installation failed: %v", herr)
-	}
-
-	// 5) Agent hooks — the same events exist in the Claude Code/Codex
-	// desktop clients as well as their CLIs. Claude Code gets them twice:
-	// in the project's settings, which the team shares, and in the user's
-	// ~/.claude/settings.json, which Claude Code loads in every folder, so
-	// that a session started above the clone runs them too; only one of the
-	// two acts for an event (cxt hook). Codex performs a global merge shared
-	// by its app and CLI clients. The CXTHub MCP server goes beside them
-	// (setup_mcp.go): the hook at the start of a session tells the session
-	// how its tools help.
-	mcpURL, mcpErr := "", errors.New("no repository is connected yet")
-	if hasOrigin {
-		mcpURL, mcpErr = mcpServerURL(origin)
-	}
-	if mcpErr != nil {
-		warn("CXTHub MCP server not added: %v", mcpErr)
-	}
-	claudePath := filepath.Join(cwd, ".claude", "settings.json")
-	if result, merr := mergeAgentHooks(claudePath, "claude"); merr != nil {
-		bad("claude hook(%s): %v", claudePath, merr)
-	} else if result.Added > 0 {
-		ok("claude hook registered (.claude/settings.json — git commit to apply to team)")
-	} else if result.Changed() {
-		ok("claude hook repaired (.claude/settings.json — git commit to apply to team)")
-	} else {
-		ok("claude hook (.claude/settings.json — already registered)")
-	}
-	userHooksOff := agenthooks.UserHooksOff()
-	if home, herr := os.UserHomeDir(); herr == nil {
-		userPath := agenthooks.UserClaudeSettings(home)
-		switch _, serr := os.Stat(filepath.Join(home, ".claude")); {
-		case userHooksOff:
-			warn("claude user hook not added: you turned the hooks in your home folder off (cxt hooks uninstall --user); turn them on: cxt hooks install --user")
-		case serr != nil:
-			warn("claude user hook not added (~/.claude missing) — run cxt setup again once Claude Code is installed")
-		default:
-			if result, merr := agenthooks.Ensure(userPath, "claude", agenthooks.ScopeUser, agentHookProgram(), agenthooks.AddAndRepair); merr != nil {
-				bad("claude user hook(%s): %v", userPath, merr)
-			} else if result.Added > 0 {
-				ok("claude user hook registered (~/.claude/settings.json — a session started in a folder above this clone uploads too; remove: cxt hooks uninstall --user)")
-			} else if result.Changed() {
-				ok("claude user hook repaired (~/.claude/settings.json)")
-			} else {
-				ok("claude user hook (~/.claude/settings.json — already registered)")
-			}
-		}
-	}
-	if mcpErr == nil {
-		outcome, merr := mergeClaudeMCP(filepath.Join(cwd, ".mcp.json"), mcpURL)
-		mark, line := setupMCPLine("Claude Code", ".mcp.json", "git commit to share it with the team; Claude Code asks once before using it, and /mcp signs in", mcpURL, outcome, merr)
-		fmt.Printf("  %s %s\n", mark, line)
-	}
-	if home, herr := os.UserHomeDir(); herr == nil {
-		codexPath := filepath.Join(home, ".codex", "hooks.json")
-		if _, serr := os.Stat(filepath.Join(home, ".codex")); serr != nil {
-			warn("codex not installed (~/.codex missing) — run cxt setup again if using codex")
-		} else {
-			if userHooksOff {
-				warn("codex hook not added: you turned the hooks in your home folder off (cxt hooks uninstall --user); turn them on: cxt hooks install --user")
-			} else if result, merr := mergeAgentHooks(codexPath, "codex"); merr != nil {
-				bad("codex hook(%s): %v", codexPath, merr)
-			} else {
-				if result.Changed() {
-					agenthooks.NoteAdded("codex")
-					ok("codex hook registered (~/.codex/hooks.json — existing hooks merged)")
-				} else {
-					ok("codex hook (~/.codex/hooks.json — already registered)")
-				}
-				warn("codex requires one-time approval: codex run → /hooks → cxt item approval")
-			}
-			if mcpErr == nil {
-				outcome, merr := mergeCodexMCP(filepath.Join(home, ".codex", "config.toml"), mcpURL)
-				mark, line := setupMCPLine("Codex", "~/.codex/config.toml", "sign in once: codex mcp login "+cxtMCPServerName, mcpURL, outcome, merr)
-				fmt.Printf("  %s %s\n", mark, line)
-			}
-		}
-	}
+	r.gitHooks()
+	r.agentTools(origin, hasOrigin)
 
 	// Automatic upload is on unless someone turned it off in this repository.
 	// Whoever sets up is told which, and how to change it.
 	mark, line := setupAutomaticUploadLine(remotecfg.SegmentsAuto(cxtRepoRoot(ctx, cwd)))
-	fmt.Printf("  %s %s\n", mark, line)
+	r.say(mark, line)
 	// Whether cxt may install its own updates is asked once, in a terminal.
 	if c.AskUpdateConsent != nil {
 		c.AskUpdateConsent()
 	}
 
-	// 6) Team default settings pull(.claude/.agents/.codex) — only when login and origin exist.
-	connectGitHubAt, githubMissing, refused := "", false, false
-	if hasOrigin && authTokenPresent(cwd) {
-		if conn, cerr := c.Connection.Connect(ctx, cwd); cerr == nil {
-			// The connection with GitHub: the server reads through it what
-			// was pushed.
-			if c.GitHub != nil {
-				connection, gerr := c.GitHub.ReadGitHubConnection(ctx, string(conn.Repo.ID))
-				mark, line := setupGitHubLine(connection, gerr)
-				if mark != "" {
-					fmt.Printf("  %s %s\n", mark, line)
-				}
-				connectGitHubAt, githubMissing = connection.ConnectURL, mark == setupMissing
-			}
-			// The server derives RepositoryID from the URL's namespace/repository
-			// prefix. A missing binding is a legacy/local state worth surfacing.
-			if conn.Repo.RepositoryID == "" {
-				warn("connection has no repository ownership record and will not appear on the web — check <owner>/<repository> in the URL: %s", origin)
-			}
-			team := applyTeamSettings(ctx, c, cwd, string(conn.Repo.ID), "before cxt setup")
-			switch {
-			case team.Err != nil && team.Applied > 0:
-				bad("Team default settings pulled in part (%d files applied; the folders as they were: cxt settings list); %v", team.Applied, team.Err)
-			case team.Err != nil:
-				bad("Team default settings not applied: %v", team.Err)
-			case team.Applied > 0:
-				ok("Team default settings pulled (%d files applied; the folders as they were: cxt settings list)", team.Applied)
-			default:
-				ok("No team default settings (upload possible in web About ⚙)")
-			}
-			if mark, line := describeKeptHooks(team); mark == setupMissing {
-				bad("%s", line)
-			} else if mark != "" {
-				ok("%s", line)
-			}
-		} else if refused = accountRefused(cerr); refused {
-			warn("Team default settings not pulled: the server does not register this repository for your account (%v)", cerr)
-		} else {
-			warn("Team setup pull deferred: %v", cerr)
-		}
+	accessTokenOnly := false
+	switch {
+	case hasOrigin && authTokenPresent(cwd):
+		r.pullTeamSettings(origin)
+	case hasOrigin && os.Getenv("CXT_TOKEN") != "":
+		accessTokenOnly = true
+		r.checkWithAccessToken(origin)
+	}
+	if accessTokenOnly && r.githubMissing && r.failed == 0 {
+		// Nobody in a CI job can pair the repository there, so the job goes
+		// on.
+		fmt.Printf("This computer is set up, but the server does not read this repository on GitHub, so no session is shown with its commits — open %s and pair the repository there. Check with: cxt doctor\n", r.connectGitHubAt)
+		return nil
 	}
 
-	if err := setupOutcome(failed, githubMissing, connectGitHubAt); err != nil {
+	if err := setupOutcome(r.failed, r.githubMissing, r.connectGitHubAt); err != nil {
 		return err
 	}
-	fmt.Println(setupEnding(refused))
+	fmt.Println(setupEnding(r.refused))
 	return nil
+}
+
+// followGitRemote settles the Git remote cxt follows, before anything reads
+// it: its address names the repository. It is the one named with
+// --git-remote, else the one set before, else origin, else the repository's
+// only remote. It answers the remote's name and whether it exists.
+func (r *setupRun) followGitRemote() (string, bool, error) {
+	if name, named := setupGitRemote(r.rest); named {
+		if err := gitctx.FollowRemote(r.ctx, r.cwd, name); err != nil {
+			return "", false, err
+		}
+	}
+	followed, exists := gitctx.FollowOnlyRemote(r.ctx, r.cwd)
+	return followed, exists, nil
+}
+
+// openStore makes the .cxt store, or finds the one that is there. It needs a
+// Git repository.
+func (r *setupRun) openStore() error {
+	var out inbound.InitOutput
+	var err error
+	if state := gitctx.InspectContextRoot(r.ctx, r.cwd); state.Initialized {
+		repo, rerr := resolveLocalRepo(r.ctx, r.c, r.cwd)
+		err = rerr
+		out = inbound.InitOutput{RepoID: repo.ID, LocalStorePath: filepath.Join(state.Root, ".cxt")}
+	} else {
+		out, err = r.c.Init.Init(r.ctx, inbound.InitInput{Cwd: r.cwd})
+	}
+	if err != nil {
+		return fmt.Errorf(".cxt initialization failed: %w", err)
+	}
+	r.ok(".cxt store (repo %s)", shortHash(out.RepoID))
+	return nil
+}
+
+// loginBeforeConnecting logs in when nothing else speaks for the user.
+// A new connection is verified only after login, so private repository
+// aliases cannot create a different URL-derived identity before
+// authentication.
+func (r *setupRun) loginBeforeConnecting(remoteURL string) error {
+	binding, err := remotecfg.ResolveEndpoint(r.ctx, r.cwd, remoteURL)
+	if err != nil {
+		return err
+	}
+	base := binding.Endpoint
+	server, err := url.Parse(base)
+	if err != nil {
+		return err
+	}
+	// An upload token stands in for a login where nobody can approve
+	// one in a browser: a cloud agent's container, a CI job.
+	if authcfg.Token(server.Host) == "" && os.Getenv("CXT_TOKEN") == "" && !authcfg.HasUploadIdentity() {
+		if err = r.c.deviceLogin(r.ctx, base, server.Host); err != nil {
+			return fmt.Errorf("login before repository connection: %w", err)
+		}
+	}
+	return nil
+}
+
+// connect registers the origin. It preserves an existing connection,
+// including a migrated display alias.
+func (r *setupRun) connect(remoteURL string) error {
+	if cur, has := remotecfg.Origin(r.cwd); has {
+		matches, err := setupRemoteMatches(r.ctx, r.c, r.cwd, cur, remoteURL)
+		if err != nil {
+			return err
+		}
+		moved := false
+		if !matches {
+			if moved, err = setupOriginMoved(r.ctx, r.c, r.cwd, cur, remoteURL); err != nil {
+				return err
+			}
+		}
+		switch {
+		case matches:
+			r.ok("remote origin already registered = %s", cur)
+		case !moved:
+			return fmt.Errorf("requested repository differs from configured origin (%s); preserved without attachment — change: cxt remote remove origin then setup", cur)
+		default:
+			if err := setupMoveOrigin(r.ctx, r.c, r.cwd, cur, remoteURL); err != nil {
+				return err
+			}
+		}
+	} else if rerr := runRemote(r.ctx, r.c, r.cwd, []string{"add", "origin", remoteURL}); rerr != nil {
+		// Git origin mismatch is server rejection — invalid folder, so stop setup.
+		var he *backendclient.HTTPError
+		if errors.As(rerr, &he) && he.Code == "git_origin_mismatch" {
+			return fmt.Errorf("this folder cannot connect to %s — %w", remoteURL, he)
+		}
+		return fmt.Errorf("remote registration failed: %w", rerr)
+	}
+	return nil
+}
+
+// login is the device flow, unless a token is there already: CXT_TOKEN,
+// which goes before a stored one and is for where nobody can approve a login
+// in a browser, a stored one, or an upload token.
+func (r *setupRun) login() {
+	if _, host, aerr := remoteAPIBase(r.cwd); aerr == nil {
+		if os.Getenv("CXT_TOKEN") != "" {
+			r.ok("no login needed: cxt uses the access token in CXT_TOKEN (%s)", host)
+		} else if authcfg.Token(host) != "" {
+			r.ok("login (existing token: %s)", host)
+		} else if kind, _ := authcfg.UploadIdentity(false); kind == authcfg.UploadAsToken || kind == authcfg.UploadAsCloudToken {
+			r.ok("no login: automatic uploads use the %s (%s); nothing else is sent as you", kind, uploadIdentitySource(kind))
+		} else if base, host2, berr := remoteAPIBase(r.cwd); berr == nil {
+			fmt.Println("  … login (device flow) — approve in browser")
+			if lerr := r.c.deviceLogin(r.ctx, base, host2); lerr != nil {
+				r.bad("Login failed: %v (try cxt login later)", lerr)
+			} else {
+				r.ok("Login completed")
+			}
+		}
+	}
+}
+
+// gitHooks installs the Git hooks. They only wake the reading of the tools'
+// session records.
+func (r *setupRun) gitHooks() {
+	if installed, herr := githooks.Install(r.cwd); herr == nil {
+		r.ok("git hooks %d (commit·checkout·merge·rewrite·push; each only wakes the reading of your sessions)", len(installed))
+	} else {
+		r.bad("git hook installation failed: %v", herr)
+	}
+}
+
+// agentTools adds the agent hooks and the CXTHub MCP server.
+//
+// The hooks run in the Claude Code and Codex desktop clients as well as in
+// their CLIs. Claude Code gets them twice:
+// in the project's settings, which the team shares, and in the user's
+// ~/.claude/settings.json, which Claude Code loads in every folder, so
+// that a session started above the clone runs them too; only one of the
+// two acts for an event (cxt hook). Codex performs a global merge shared
+// by its app and CLI clients. The CXTHub MCP server goes beside them
+// (setup_mcp.go): the hook at the start of a session tells the session
+// how its tools help.
+func (r *setupRun) agentTools(origin string, hasOrigin bool) {
+	mcpURL, mcpErr := "", errors.New("no repository is connected yet")
+	if hasOrigin {
+		mcpURL, mcpErr = mcpServerURL(origin)
+	}
+	if mcpErr != nil {
+		r.warn("CXTHub MCP server not added: %v", mcpErr)
+	}
+	r.claudeProjectHooks()
+	hooksOff := agenthooks.UserHooksOff()
+	r.claudeUserHooks(hooksOff)
+	if mcpErr == nil {
+		outcome, merr := mergeClaudeMCP(filepath.Join(r.cwd, ".mcp.json"), mcpURL)
+		mark, line := setupMCPLine("Claude Code", ".mcp.json", "git commit to share it with the team; Claude Code asks once before using it, and /mcp signs in", mcpURL, outcome, merr)
+		r.step(mark, line)
+	}
+	r.codex(hooksOff, mcpURL, mcpErr == nil)
+}
+
+func (r *setupRun) claudeProjectHooks() {
+	claudePath := filepath.Join(r.cwd, ".claude", "settings.json")
+	if result, merr := mergeAgentHooks(claudePath, "claude"); merr != nil {
+		r.bad("claude hook(%s): %v", claudePath, merr)
+	} else if result.Added > 0 {
+		r.ok("claude hook registered (.claude/settings.json — git commit to apply to team)")
+	} else if result.Changed() {
+		r.ok("claude hook repaired (.claude/settings.json — git commit to apply to team)")
+	} else {
+		r.ok("claude hook (.claude/settings.json — already registered)")
+	}
+}
+
+func (r *setupRun) claudeUserHooks(hooksOff bool) {
+	if home, herr := os.UserHomeDir(); herr == nil {
+		userPath := agenthooks.UserClaudeSettings(home)
+		switch _, serr := os.Stat(filepath.Join(home, ".claude")); {
+		case hooksOff:
+			r.warn("claude user hook not added: you turned the hooks in your home folder off (cxt hooks uninstall --user); turn them on: cxt hooks install --user")
+		case serr != nil:
+			r.warn("claude user hook not added (~/.claude missing) — run cxt setup again once Claude Code is installed")
+		default:
+			if result, merr := agenthooks.Ensure(userPath, "claude", agenthooks.ScopeUser, agentHookProgram(), agenthooks.AddAndRepair); merr != nil {
+				r.bad("claude user hook(%s): %v", userPath, merr)
+			} else if result.Added > 0 {
+				r.ok("claude user hook registered (~/.claude/settings.json — a session started in a folder above this clone uploads too; remove: cxt hooks uninstall --user)")
+			} else if result.Changed() {
+				r.ok("claude user hook repaired (~/.claude/settings.json)")
+			} else {
+				r.ok("claude user hook (~/.claude/settings.json — already registered)")
+			}
+		}
+	}
+}
+
+// codex adds the hooks and, when there is one to add, the MCP server to
+// Codex, whose settings are in the home folder.
+func (r *setupRun) codex(hooksOff bool, mcpURL string, addMCP bool) {
+	if home, herr := os.UserHomeDir(); herr == nil {
+		codexPath := filepath.Join(home, ".codex", "hooks.json")
+		if _, serr := os.Stat(filepath.Join(home, ".codex")); serr != nil {
+			r.warn("codex not installed (~/.codex missing) — run cxt setup again if using codex")
+		} else {
+			if hooksOff {
+				r.warn("codex hook not added: you turned the hooks in your home folder off (cxt hooks uninstall --user); turn them on: cxt hooks install --user")
+			} else if result, merr := mergeAgentHooks(codexPath, "codex"); merr != nil {
+				r.bad("codex hook(%s): %v", codexPath, merr)
+			} else {
+				if result.Changed() {
+					agenthooks.NoteAdded("codex")
+					r.ok("codex hook registered (~/.codex/hooks.json — existing hooks merged)")
+				} else {
+					r.ok("codex hook (~/.codex/hooks.json — already registered)")
+				}
+				r.warn("codex requires one-time approval: codex run → /hooks → cxt item approval")
+			}
+			if addMCP {
+				outcome, merr := mergeCodexMCP(filepath.Join(home, ".codex", "config.toml"), mcpURL)
+				mark, line := setupMCPLine("Codex", "~/.codex/config.toml", "sign in once: codex mcp login "+cxtMCPServerName, mcpURL, outcome, merr)
+				r.step(mark, line)
+			}
+		}
+	}
+}
+
+// connectRepository asks the server of the repository, and says whether the
+// server reads it on GitHub.
+func (r *setupRun) connectRepository(origin string) (domain.Repo, error) {
+	conn, err := r.c.Connection.Connect(r.ctx, r.cwd)
+	if err != nil {
+		r.refused = accountRefused(err)
+		return domain.Repo{}, err
+	}
+	// The connection with GitHub: the server reads through it what
+	// was pushed.
+	if r.c.GitHub != nil {
+		connection, gerr := r.c.GitHub.ReadGitHubConnection(r.ctx, string(conn.Repo.ID))
+		mark, line := setupGitHubLine(connection, gerr)
+		if mark != "" {
+			r.say(mark, line)
+		}
+		r.connectGitHubAt, r.githubMissing = connection.ConnectURL, mark == setupMissing
+	}
+	// The server derives RepositoryID from the URL's namespace/repository
+	// prefix. A missing binding is a legacy/local state worth surfacing.
+	if conn.Repo.RepositoryID == "" {
+		r.warn("connection has no repository ownership record and will not appear on the web — check <owner>/<repository> in the URL: %s", origin)
+	}
+	return conn.Repo, nil
+}
+
+// checkWithAccessToken is what setup asks the server when CXT_TOKEN alone
+// speaks for the user, as in CI. The team's settings are not pulled there:
+// they would change files of the checkout.
+func (r *setupRun) checkWithAccessToken(origin string) {
+	if _, err := r.connectRepository(origin); r.refused {
+		r.warn("the server does not register this repository for the account of CXT_TOKEN (%v)", err)
+	} else if err != nil {
+		r.warn("the server could not be asked about this repository: %v", err)
+	}
+}
+
+// pullTeamSettings asks the server of the repository and pulls the team's
+// default settings (.claude/.agents/.codex).
+func (r *setupRun) pullTeamSettings(origin string) {
+	if repo, cerr := r.connectRepository(origin); cerr == nil {
+		team := applyTeamSettings(r.ctx, r.c, r.cwd, string(repo.ID), "before cxt setup")
+		switch {
+		case team.Err != nil && team.Applied > 0:
+			r.bad("Team default settings pulled in part (%d files applied; the folders as they were: cxt settings list); %v", team.Applied, team.Err)
+		case team.Err != nil:
+			r.bad("Team default settings not applied: %v", team.Err)
+		case team.Applied > 0:
+			r.ok("Team default settings pulled (%d files applied; the folders as they were: cxt settings list)", team.Applied)
+		default:
+			r.ok("No team default settings (upload possible in web About ⚙)")
+		}
+		if mark, line := describeKeptHooks(team); mark == setupMissing {
+			r.bad("%s", line)
+		} else if mark != "" {
+			r.ok("%s", line)
+		}
+	} else if r.refused {
+		r.warn("Team default settings not pulled: the server does not register this repository for your account (%v)", cerr)
+	} else {
+		r.warn("Team setup pull deferred: %v", cerr)
+	}
 }
 
 // setupEnding is the last line of a cxt setup in which every step was done.

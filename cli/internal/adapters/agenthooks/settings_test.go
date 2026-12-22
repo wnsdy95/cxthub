@@ -123,6 +123,24 @@ func TestMergeRefusesAFileItCannotRead(t *testing.T) {
 	}
 }
 
+// A file that was cut off is named as one, wherever it ends and whatever Go
+// calls it; a file that is wrong in another way is not.
+func TestASettingsFileThatWasCutOffIsSaidSo(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	for content, cutOff := range map[string]bool{
+		`{`: true, `{"a`: true, `{"a"`: true, `{"a":`: true, `{"a":1`: true, `{"a":1,`: true, `{"a":[1`: true,
+		`{x`: false, `[`: false, `{"a":1} x`: false, `{"a":1}{`: false, `{"hooks": []}`: false,
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Merge(path, "claude", ScopeUser)
+		if err == nil || strings.Contains(err.Error(), "(the file ends too early)") != cutOff {
+			t.Errorf("%s: %v", content, err)
+		}
+	}
+}
+
 func TestMergeKeepsTheFilesLayoutAndBytes(t *testing.T) {
 	dir := t.TempDir()
 	// A file laid out with tabs keeps its tabs, and merging then removing

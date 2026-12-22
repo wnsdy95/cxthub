@@ -257,6 +257,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `..`, as cxt sends none. One stored before stays readable.
 - `cxt doctor` names the commands that connect a clone to a repository that was
   deleted and created again, instead of `cxt segments push`.
+- `cxt setup` no longer waits for a browser login in CI when `CXT_TOKEN` is set.
+- `cxt setup` with `CXT_TOKEN` says whether the server can read the repository on
+  GitHub and where to connect it, and does not fail the CI job when it cannot.
+- `cxt setup` ends with exit status 1 when it could not add the CXTHub MCP
+  server, instead of saying that everything is complete.
+- cxt says that a settings file of an agent ends too early, instead of "EOF",
+  when the file was cut off.
 - Deleting a repository no longer makes the MCP tools fail for every account
   until the deleted repository's content is gone, and neither does a repository
   whose record cannot be read.
