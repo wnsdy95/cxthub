@@ -47,6 +47,32 @@ func pgUserFields(u *domain.User) []any {
 	return []any{&u.ID, &u.Email, &u.Name, &u.Username, &u.Nickname, &u.Avatar, &u.Locale, &u.CreatedAt, pgTokenActivitySetting{u}, pgComputerNameSetting{u}}
 }
 
+// Each column list below has its fields in the same order right after it: a
+// column added to one goes to the same place in the other, and then every read
+// has it. The lists name no table, so they fit a query on that table alone.
+
+const pgRepositoryColumns = `id, name, owner_id, COALESCE(slug,''), COALESCE(owner_username,''), COALESCE(owner_namespace_id,''),
+	COALESCE(visibility,''), COALESCE(secrets_policy,''), COALESCE(settings_policy,''), COALESCE(gh_visibility_sync,false), gh_synced_at,
+	COALESCE(archived,false), COALESCE(webhook_url,''), COALESCE(public_role,''), COALESCE(replaced_report_retention_days,0), created_at`
+
+func pgRepositoryFields(r *domain.Repository) []any {
+	return []any{&r.ID, &r.Name, &r.OwnerID, &r.Slug, &r.OwnerUsername, &r.OwnerNamespaceID,
+		&r.Visibility, &r.SecretsPolicy, &r.SettingsPolicy, &r.GHVisibilitySync, &r.GHSyncedAt,
+		&r.Archived, &r.WebhookURL, &r.PublicRole, &r.ReplacedReportRetentionDays, &r.CreatedAt}
+}
+
+const pgSessionColumns = `token, user_id, created_at, expires_at, COALESCE(hint,''), COALESCE(kind,''), COALESCE(label,''), COALESCE(grant_id,''), credential_id`
+
+func pgSessionFields(s *domain.Session) []any {
+	return []any{&s.Token, &s.UserID, &s.CreatedAt, &s.ExpiresAt, &s.Hint, &s.Kind, &s.Label, &s.GrantID, &s.CredentialID}
+}
+
+const pgInviteColumns = `token, repository_id, email, role, status, created_by, created_at, expires_at`
+
+func pgInviteFields(i *domain.Invite) []any {
+	return []any{&i.Token, &i.RepositoryID, &i.Email, &i.Role, &i.Status, &i.CreatedBy, &i.CreatedAt, &i.ExpiresAt}
+}
+
 // pgComputerNameSetting scans users.show_computer_name into a user, as
 // pgTokenActivitySetting does: nil is the default.
 type pgComputerNameSetting struct{ user *domain.User }
@@ -155,8 +181,8 @@ func (s *PostgresStore) GetRepository(ctx context.Context, id string) (domain.Re
 		return domain.Repository{}, err
 	}
 	var repositoryRecord domain.Repository
-	err := s.db(ctx).QueryRow(ctx, `SELECT id, name, owner_id, COALESCE(slug,''), COALESCE(owner_username,''), COALESCE(owner_namespace_id,''), COALESCE(visibility,''), COALESCE(secrets_policy,''), COALESCE(settings_policy,''), COALESCE(gh_visibility_sync,false), gh_synced_at, COALESCE(archived,false), COALESCE(webhook_url,''), COALESCE(public_role,''), COALESCE(replaced_report_retention_days,0), created_at FROM repositories WHERE id=$1 AND deleted_at IS NULL`, id).
-		Scan(&repositoryRecord.ID, &repositoryRecord.Name, &repositoryRecord.OwnerID, &repositoryRecord.Slug, &repositoryRecord.OwnerUsername, &repositoryRecord.OwnerNamespaceID, &repositoryRecord.Visibility, &repositoryRecord.SecretsPolicy, &repositoryRecord.SettingsPolicy, &repositoryRecord.GHVisibilitySync, &repositoryRecord.GHSyncedAt, &repositoryRecord.Archived, &repositoryRecord.WebhookURL, &repositoryRecord.PublicRole, &repositoryRecord.ReplacedReportRetentionDays, &repositoryRecord.CreatedAt)
+	err := s.db(ctx).QueryRow(ctx, `SELECT `+pgRepositoryColumns+` FROM repositories WHERE id=$1 AND deleted_at IS NULL`, id).
+		Scan(pgRepositoryFields(&repositoryRecord)...)
 	if err != nil {
 		return domain.Repository{}, mapNoRows(err)
 	}
@@ -173,9 +199,9 @@ func (s *PostgresStore) GetRepository(ctx context.Context, id string) (domain.Re
 func (s *PostgresStore) GetRepositoryByPath(ctx context.Context, ownerUsername, slug string) (domain.Repository, error) {
 	var repositoryRecord domain.Repository
 	err := s.db(ctx).QueryRow(ctx,
-		`SELECT id, name, owner_id, COALESCE(slug,''), COALESCE(owner_username,''), COALESCE(owner_namespace_id,''), COALESCE(visibility,''), COALESCE(secrets_policy,''), COALESCE(settings_policy,''), COALESCE(gh_visibility_sync,false), gh_synced_at, COALESCE(archived,false), COALESCE(webhook_url,''), COALESCE(public_role,''), COALESCE(replaced_report_retention_days,0), created_at
+		`SELECT `+pgRepositoryColumns+`
 		 FROM repositories WHERE owner_username=$1 AND slug=$2 AND deleted_at IS NULL`, ownerUsername, slug).
-		Scan(&repositoryRecord.ID, &repositoryRecord.Name, &repositoryRecord.OwnerID, &repositoryRecord.Slug, &repositoryRecord.OwnerUsername, &repositoryRecord.OwnerNamespaceID, &repositoryRecord.Visibility, &repositoryRecord.SecretsPolicy, &repositoryRecord.SettingsPolicy, &repositoryRecord.GHVisibilitySync, &repositoryRecord.GHSyncedAt, &repositoryRecord.Archived, &repositoryRecord.WebhookURL, &repositoryRecord.PublicRole, &repositoryRecord.ReplacedReportRetentionDays, &repositoryRecord.CreatedAt)
+		Scan(pgRepositoryFields(&repositoryRecord)...)
 	if errors.Is(mapNoRows(err), domain.ErrNotFound) {
 		if alias, aliasErr := s.repositoryAlias(ctx, "handle:"+ownerUsername, slug); aliasErr == nil {
 			return s.GetRepository(ctx, alias.RepositoryID)
@@ -198,9 +224,9 @@ func (s *PostgresStore) GetRepositoryByNamespacePath(ctx context.Context, namesp
 	}
 	var repositoryRecord domain.Repository
 	err := s.db(ctx).QueryRow(ctx,
-		`SELECT id, name, owner_id, COALESCE(slug,''), COALESCE(owner_username,''), COALESCE(owner_namespace_id,''), COALESCE(visibility,''), COALESCE(secrets_policy,''), COALESCE(settings_policy,''), COALESCE(gh_visibility_sync,false), gh_synced_at, COALESCE(archived,false), COALESCE(webhook_url,''), COALESCE(public_role,''), COALESCE(replaced_report_retention_days,0), created_at
+		`SELECT `+pgRepositoryColumns+`
 		 FROM repositories WHERE owner_namespace_id=$1 AND slug=$2 AND deleted_at IS NULL`, namespaceID, slug).
-		Scan(&repositoryRecord.ID, &repositoryRecord.Name, &repositoryRecord.OwnerID, &repositoryRecord.Slug, &repositoryRecord.OwnerUsername, &repositoryRecord.OwnerNamespaceID, &repositoryRecord.Visibility, &repositoryRecord.SecretsPolicy, &repositoryRecord.SettingsPolicy, &repositoryRecord.GHVisibilitySync, &repositoryRecord.GHSyncedAt, &repositoryRecord.Archived, &repositoryRecord.WebhookURL, &repositoryRecord.PublicRole, &repositoryRecord.ReplacedReportRetentionDays, &repositoryRecord.CreatedAt)
+		Scan(pgRepositoryFields(&repositoryRecord)...)
 	if errors.Is(mapNoRows(err), domain.ErrNotFound) {
 		if alias, aliasErr := s.repositoryAlias(ctx, namespaceID, slug); aliasErr == nil {
 			return s.GetRepository(ctx, alias.RepositoryID)
@@ -222,7 +248,7 @@ func (s *PostgresStore) ListRepositoriesForUser(ctx context.Context, userID stri
 		return nil, err
 	}
 	rows, err := s.db(ctx).Query(ctx,
-		`SELECT w.id, w.name, w.owner_id, COALESCE(w.slug,''), COALESCE(w.owner_username,''), COALESCE(w.owner_namespace_id,''), COALESCE(w.visibility,''), COALESCE(w.secrets_policy,''), COALESCE(w.settings_policy,''), COALESCE(w.gh_visibility_sync,false), w.gh_synced_at, COALESCE(w.archived,false), COALESCE(w.webhook_url,''), COALESCE(w.public_role,''), COALESCE(w.replaced_report_retention_days,0), w.created_at FROM repositories w
+		`SELECT `+pgRepositoryColumns+` FROM repositories w
 		 WHERE w.deleted_at IS NULL AND (w.owner_id=$1 OR EXISTS (SELECT 1 FROM memberships m WHERE m.repository_id=w.id AND m.user_id=$1)
  OR EXISTS (SELECT 1 FROM team_repository_grants g
  JOIN organizations o ON o.id=g.organization_id AND o.namespace_id=w.owner_namespace_id
@@ -242,7 +268,7 @@ func (s *PostgresStore) ListRepositoriesForUser(ctx context.Context, userID stri
 	var out []domain.Repository
 	for rows.Next() {
 		var repositoryRecord domain.Repository
-		if err := rows.Scan(&repositoryRecord.ID, &repositoryRecord.Name, &repositoryRecord.OwnerID, &repositoryRecord.Slug, &repositoryRecord.OwnerUsername, &repositoryRecord.OwnerNamespaceID, &repositoryRecord.Visibility, &repositoryRecord.SecretsPolicy, &repositoryRecord.SettingsPolicy, &repositoryRecord.GHVisibilitySync, &repositoryRecord.GHSyncedAt, &repositoryRecord.Archived, &repositoryRecord.WebhookURL, &repositoryRecord.PublicRole, &repositoryRecord.ReplacedReportRetentionDays, &repositoryRecord.CreatedAt); err != nil {
+		if err := rows.Scan(pgRepositoryFields(&repositoryRecord)...); err != nil {
 			return nil, err
 		}
 		if err := domain.ValidateRepositoryRecord(repositoryRecord); err != nil {
@@ -343,15 +369,12 @@ func (s *PostgresStore) GetInvite(ctx context.Context, token string) (domain.Inv
 		return domain.Invite{}, err
 	}
 	var inv domain.Invite
-	var role, status string
 	err := s.db(ctx).QueryRow(ctx,
-		`SELECT token, repository_id, email, role, status, created_by, created_at, expires_at FROM invites WHERE token=$1`, token).
-		Scan(&inv.Token, &inv.RepositoryID, &inv.Email, &role, &status, &inv.CreatedBy, &inv.CreatedAt, &inv.ExpiresAt)
+		`SELECT `+pgInviteColumns+` FROM invites WHERE token=$1`, token).
+		Scan(pgInviteFields(&inv)...)
 	if err != nil {
 		return domain.Invite{}, mapNoRows(err)
 	}
-	inv.Role = domain.MemberRole(role)
-	inv.Status = domain.InviteStatus(status)
 	if inv.Token != token {
 		return domain.Invite{}, domain.ErrNotFound
 	}
@@ -389,8 +412,8 @@ func (s *PostgresStore) GetSession(ctx context.Context, token string) (domain.Se
 	}
 	var sess domain.Session
 	err := s.db(ctx).QueryRow(ctx,
-		`SELECT token, user_id, created_at, expires_at, COALESCE(hint,''), COALESCE(kind,''), COALESCE(label,''), COALESCE(grant_id,''), credential_id FROM sessions WHERE token=$1`, token).
-		Scan(&sess.Token, &sess.UserID, &sess.CreatedAt, &sess.ExpiresAt, &sess.Hint, &sess.Kind, &sess.Label, &sess.GrantID, &sess.CredentialID)
+		`SELECT `+pgSessionColumns+` FROM sessions WHERE token=$1`, token).
+		Scan(pgSessionFields(&sess)...)
 	if err != nil {
 		return domain.Session{}, mapNoRows(err)
 	}
@@ -410,9 +433,9 @@ func (s *PostgresStore) ConsumeSession(ctx context.Context, token, kind, label s
 	var sess domain.Session
 	err := s.db(ctx).QueryRow(ctx,
 		`DELETE FROM sessions WHERE token=$1 AND kind=$2 AND label=$3
-		 RETURNING token, user_id, created_at, expires_at, COALESCE(hint,''), COALESCE(kind,''), COALESCE(label,''), COALESCE(grant_id,''), credential_id`,
+		 RETURNING `+pgSessionColumns,
 		token, kind, label).
-		Scan(&sess.Token, &sess.UserID, &sess.CreatedAt, &sess.ExpiresAt, &sess.Hint, &sess.Kind, &sess.Label, &sess.GrantID, &sess.CredentialID)
+		Scan(pgSessionFields(&sess)...)
 	if err != nil {
 		return domain.Session{}, mapNoRows(err)
 	}
@@ -432,9 +455,9 @@ func (storage *PostgresStore) MigrateSession(ctx context.Context, token string) 
 	var session domain.Session
 	err := storage.db(ctx).QueryRow(ctx,
 		`UPDATE sessions SET token=$2, hint=$3, kind=COALESCE(NULLIF(kind,''),$4) WHERE token=$1
-		 RETURNING token, user_id, created_at, expires_at, COALESCE(hint,''), COALESCE(kind,''), COALESCE(label,''), COALESCE(grant_id,''), credential_id`,
+		 RETURNING `+pgSessionColumns,
 		token, domain.HashToken(token), domain.TokenHint(token), legacySessionKind(token)).
-		Scan(&session.Token, &session.UserID, &session.CreatedAt, &session.ExpiresAt, &session.Hint, &session.Kind, &session.Label, &session.GrantID, &session.CredentialID)
+		Scan(pgSessionFields(&session)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storage.GetSession(ctx, domain.HashToken(token))
 	}
@@ -467,7 +490,7 @@ func (s *PostgresStore) ListSessionsForUser(ctx context.Context, userID string) 
 		return nil, err
 	}
 	rows, err := s.db(ctx).Query(ctx,
-		`SELECT token, user_id, created_at, expires_at, COALESCE(hint,''), COALESCE(kind,''), COALESCE(label,''), COALESCE(grant_id,''), credential_id FROM sessions WHERE user_id=$1 ORDER BY created_at DESC`, userID)
+		`SELECT `+pgSessionColumns+` FROM sessions WHERE user_id=$1 ORDER BY created_at DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -475,7 +498,7 @@ func (s *PostgresStore) ListSessionsForUser(ctx context.Context, userID string) 
 	var out []domain.Session
 	for rows.Next() {
 		var sess domain.Session
-		if err := rows.Scan(&sess.Token, &sess.UserID, &sess.CreatedAt, &sess.ExpiresAt, &sess.Hint, &sess.Kind, &sess.Label, &sess.GrantID, &sess.CredentialID); err != nil {
+		if err := rows.Scan(pgSessionFields(&sess)...); err != nil {
 			return nil, err
 		}
 		if err := domain.ValidateSessionRecord(sess); err != nil {
@@ -491,7 +514,7 @@ func (s *PostgresStore) ListInvites(ctx context.Context, repositoryID string) ([
 		return nil, err
 	}
 	rows, err := s.db(ctx).Query(ctx,
-		`SELECT token, repository_id, email, role, status, created_by, created_at, expires_at
+		`SELECT `+pgInviteColumns+`
 		 FROM invites WHERE repository_id=$1 ORDER BY created_at DESC`, repositoryID)
 	if err != nil {
 		return nil, err
@@ -500,12 +523,9 @@ func (s *PostgresStore) ListInvites(ctx context.Context, repositoryID string) ([
 	var out []domain.Invite
 	for rows.Next() {
 		var inv domain.Invite
-		var role, status string
-		if err := rows.Scan(&inv.Token, &inv.RepositoryID, &inv.Email, &role, &status, &inv.CreatedBy, &inv.CreatedAt, &inv.ExpiresAt); err != nil {
+		if err := rows.Scan(pgInviteFields(&inv)...); err != nil {
 			return nil, err
 		}
-		inv.Role = domain.MemberRole(role)
-		inv.Status = domain.InviteStatus(status)
 		if err := domain.ValidateInviteRecord(inv); err != nil {
 			return nil, storedIdentityIntegrity(err)
 		}
