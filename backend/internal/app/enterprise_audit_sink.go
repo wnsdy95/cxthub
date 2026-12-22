@@ -71,7 +71,7 @@ type AuditSinkTest struct {
 }
 
 func (s *IdentityService) requireEnterpriseOwner(ctx context.Context, actor, id string) error {
-	if role, ok := s.EnterpriseRoleOf(ctx, id, actor); !ok || role != domain.EnterpriseOwner {
+	if !s.ownsEnterprise(ctx, actor, id) {
 		return domain.ErrForbidden
 	}
 	return nil

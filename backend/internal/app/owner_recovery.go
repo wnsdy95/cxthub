@@ -37,8 +37,8 @@ func (s *IdentityService) recoveryStore() (outbound.OwnerRecoveryStore, error) {
 func (s *IdentityService) recoveryOwner(ctx context.Context, st outbound.OwnerRecoveryStore, actor, ep, token string, fresh bool) (domain.Session, error) {
 	// Raw membership is deliberate: recovery must remain available during IdP
 	// failure, but never to a former owner or to an organization-only owner.
-	if role, ok := s.EnterpriseRoleOf(ctx, ep, actor); !ok || role != domain.EnterpriseOwner {
-		return domain.Session{}, domain.ErrForbidden
+	if err := s.requireEnterpriseOwner(ctx, actor, ep); err != nil {
+		return domain.Session{}, err
 	}
 	if !strings.HasPrefix(token, "sess_") {
 		return domain.Session{}, domain.ErrUnauthorized
