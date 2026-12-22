@@ -928,6 +928,8 @@ func mapError(err error) (code string, status int) {
 		return "billing_provider_unavailable", http.StatusBadGateway
 	case errors.Is(err, domain.ErrBillingWebhookUnverified):
 		return "webhook_unverified", http.StatusBadRequest
+	case errors.Is(err, domain.ErrEmailEventUnverified):
+		return "email_event_unverified", http.StatusBadRequest
 	case errors.Is(err, domain.ErrSubscriptionExists):
 		return "subscription_exists", http.StatusConflict
 	case errors.Is(err, domain.ErrConfirmationMismatch):

@@ -39,6 +39,7 @@ func TestEveryErrorHasOneCodeAndOneStatus(t *testing.T) {
 		{domain.ErrBillingPlanUnverified, "billing_plan_unverified", http.StatusServiceUnavailable},
 		{domain.ErrBillingProvider, "billing_provider_unavailable", http.StatusBadGateway},
 		{domain.ErrBillingWebhookUnverified, "webhook_unverified", http.StatusBadRequest},
+		{domain.ErrEmailEventUnverified, "email_event_unverified", http.StatusBadRequest},
 		{domain.ErrSubscriptionExists, "subscription_exists", http.StatusConflict},
 		{domain.ErrConfirmationMismatch, "confirmation_mismatch", http.StatusBadRequest},
 		{domain.ErrDeletionTooEarly, "deletion_too_early", http.StatusConflict},

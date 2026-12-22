@@ -318,6 +318,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	s.registerTeamRoutes(mux)
 	s.registerGitHubRoutes(mux)
 	s.registerBillingRoutes(mux)
+	mux.HandleFunc("POST /api/v1/email/resend/webhook", s.resendWebhook)
 	s.registerEnterpriseRoutes(mux)
 	mux.HandleFunc("GET /api/v1/repository-connections", s.optionalUser(s.resolveRepositoryConnection))
 	// cxt asks which repository a clone's Git origin belongs to, to connect

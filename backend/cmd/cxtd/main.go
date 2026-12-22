@@ -190,6 +190,9 @@ func serve(ctx context.Context, args []string) error {
 	if err := configureInvitationEmail(idSvc, addr, publicURL); err != nil {
 		return err
 	}
+	if err := configureEmailEvents(idSvc); err != nil {
+		return err
+	}
 	// Billing runs where its PayPal configuration is: in this process, with
 	// or without external workers.
 	billingService := configureBilling(st, publicURL)

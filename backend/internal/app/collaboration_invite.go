@@ -54,7 +54,9 @@ func (s *IdentityService) invitationView(ctx context.Context, i domain.Collabora
 			return v, err
 		}
 		if err == nil {
-			v.EmailStatus, v.EmailReason = j.State, j.Reason
+			if v.EmailStatus, v.EmailReason, err = s.invitationEmailState(ctx, j.EmailDelivery); err != nil {
+				return v, err
+			}
 		}
 	}
 	if i.Status == "pending" && !time.Now().Before(i.ExpiresAt) {

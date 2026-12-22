@@ -28,3 +28,18 @@ func configureInvitationEmail(s *app.IdentityService, addr, publicURL string) er
 	}
 	return s.ConfigureInvitationEmail(resend.New(key), from, origin)
 }
+
+// configureEmailEvents takes the signing secret of Resend's webhook. Without
+// one the route answers 404; one that cannot be right stops the start, because
+// every delivery would be refused unnoticed.
+func configureEmailEvents(s *app.IdentityService) error {
+	secret := strings.TrimSpace(os.Getenv("RESEND_WEBHOOK_SECRET"))
+	if secret == "" {
+		return nil
+	}
+	webhook, err := resend.NewWebhook(secret)
+	if err != nil {
+		return err
+	}
+	return s.ConfigureEmailEvents(webhook)
+}
