@@ -390,15 +390,6 @@ func (r anchoredReader) counted(ctx context.Context, repo domain.ContentHash, se
 	return counting.of(ctx, anchoredKey{session.Provider, session.SessionID})
 }
 
-// know gives the reader reports it has read already, so that the parents
-// what counts rests on are not read again.
-func (r anchoredReader) know(repo domain.ContentHash, sessions []domain.AnchoredSession) {
-	counting := r.countingOf(repo)
-	for _, session := range sessions {
-		counting.know(session)
-	}
-}
-
 func (r anchoredReader) countingOf(repo domain.ContentHash) *anchoredCounting {
 	counting, ok := r.counting[repo]
 	if !ok {
