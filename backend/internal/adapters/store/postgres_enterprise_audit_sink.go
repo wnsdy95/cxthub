@@ -193,8 +193,5 @@ func (s *PostgresStore) ResetEnterpriseAuditBackoff(ctx context.Context, enterpr
 // audit event (which reads the sinks and queues the event) and delivering it
 // need: without them every enterprise change, SSO sign-ins included, fails.
 func (s *PostgresStore) AuditSinkRightsMissing(ctx context.Context) ([]string, error) {
-	return s.tableRightsMissing(ctx, "public.", []tableRight{
-		{"enterprise_audit_sinks", "SELECT"}, {"enterprise_audit_sinks", "INSERT"}, {"enterprise_audit_sinks", "UPDATE"}, {"enterprise_audit_sinks", "DELETE"},
-		{"enterprise_audit_outbox", "SELECT"}, {"enterprise_audit_outbox", "INSERT"}, {"enterprise_audit_outbox", "UPDATE"}, {"enterprise_audit_outbox", "DELETE"},
-	})
+	return s.tableRightsMissing(ctx, "public.", everyTableRight("enterprise_audit_sinks", "enterprise_audit_outbox"))
 }

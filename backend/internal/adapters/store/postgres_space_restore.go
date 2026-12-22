@@ -217,15 +217,9 @@ func writeDeletionEmail(ctx context.Context, db interface {
 
 // DeletionRightsMissing checks the rights the script of 0208 gives the API.
 func (s *PostgresStore) DeletionRightsMissing(ctx context.Context) ([]string, error) {
-	var missing []string
-	for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
-		held, err := s.holdsTablePrivilege(ctx, "deletion_emails", privilege)
-		if err != nil {
-			return nil, err
-		}
-		if !held {
-			missing = append(missing, privilege+" on deletion_emails")
-		}
+	missing, err := s.tableRightsMissing(ctx, "public.", everyTableRight("deletion_emails"))
+	if err != nil {
+		return nil, err
 	}
 	for _, function := range []string{
 		"cxt_archive_deletion(text, text, text, text, text, timestamptz, text[], text[])",
