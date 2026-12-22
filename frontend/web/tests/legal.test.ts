@@ -127,6 +127,14 @@ test('the clauses on deleted content have a day of their own, which each place n
   }
 });
 
+test('a restore within the paid period brings the plan back, and the announcement says so too', () => {
+  const policy = translate('en', 'legal.refund.s2Body');
+  assert.match(policy, /stops its plan and its payments at once\. The rest of a period already paid for is not refunded/);
+  assert.match(policy, /restored before that period ends, the plan can be used again for what is left of the period, and a subscription that was not cancelled goes on renewing automatically/);
+  assert.match(policy, /If the period ends before that, the subscription is cancelled/);
+  assert.match(translate('en', 'legal.noticeBody'), /restored within the period already paid for, the plan and its automatic renewal go on/);
+});
+
 test('the change is announced to people who are signed in, where the terms are this operator\'s own', () => {
   const [own, origin] = ['https://cxthub.io/legal/terms', 'https://cxthub.io'];
   const before = Date.parse('2026-12-23T00:00:00Z');
