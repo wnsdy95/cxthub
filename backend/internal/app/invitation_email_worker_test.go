@@ -596,26 +596,30 @@ func TestWave46InvitationEmailClaimErrorsRollbackAndReturnZero(test *testing.T) 
 	}
 }
 
+// emailRetryScenarios are the retry rules of every e-mail queue: what a failed
+// attempt at the storage's time leaves stored.
+var emailRetryScenarios = []struct {
+	name     string
+	attempts int
+	failure  error
+	delay    time.Duration
+	state    string
+	reason   string
+	window   time.Duration
+}{
+	{name: "transport", failure: errors.New("unclassified transport failure"), delay: 70 * time.Second, state: "retrying", reason: "transport_failed"},
+	{name: "retry-after", failure: &outbound.EmailDeliveryError{Reason: "rate_limited", Retryable: true, RetryAfter: 4 * time.Minute}, delay: 4*time.Minute + 10*time.Second, state: "retrying", reason: "rate_limited"},
+	{name: "short-retry-after", failure: &outbound.EmailDeliveryError{Reason: "rate_limited", Retryable: true, RetryAfter: time.Second}, delay: 70 * time.Second, state: "retrying", reason: "rate_limited"},
+	{name: "provider-longer-than-backoff-cap", failure: &outbound.EmailDeliveryError{Reason: "rate_limited", Retryable: true, RetryAfter: 2 * time.Hour}, delay: 2*time.Hour + 10*time.Second, state: "retrying", reason: "rate_limited"},
+	{name: "backoff-cap", attempts: 10, failure: errors.New("transport"), delay: time.Hour + 10*time.Second, state: "retrying", reason: "transport_failed"},
+	{name: "last-attempt", attempts: 11, failure: errors.New("transport"), delay: 2 * time.Minute, state: "attention", reason: "transport_failed"},
+	{name: "permanent", failure: &outbound.EmailDeliveryError{Reason: "invalid_api_key"}, delay: 2 * time.Minute, state: "attention", reason: "invalid_api_key"},
+	{name: "window-equality", attempts: 1, failure: errors.New("transport"), delay: 130 * time.Second, state: "attention", reason: "retry_window_expired", window: 130 * time.Second},
+	{name: "inside-window", attempts: 1, failure: errors.New("transport"), delay: 130 * time.Second, state: "retrying", reason: "transport_failed", window: 131 * time.Second},
+}
+
 func TestWave46InvitationEmailRetryScheduleUsesStorageClockAndOriginalLimits(test *testing.T) {
-	for _, scenario := range []struct {
-		name     string
-		attempts int
-		failure  error
-		delay    time.Duration
-		state    string
-		reason   string
-		window   time.Duration
-	}{
-		{name: "transport", failure: errors.New("unclassified transport failure"), delay: 70 * time.Second, state: "retrying", reason: "transport_failed"},
-		{name: "retry-after", failure: &outbound.EmailDeliveryError{Reason: "rate_limited", Retryable: true, RetryAfter: 4 * time.Minute}, delay: 4*time.Minute + 10*time.Second, state: "retrying", reason: "rate_limited"},
-		{name: "short-retry-after", failure: &outbound.EmailDeliveryError{Reason: "rate_limited", Retryable: true, RetryAfter: time.Second}, delay: 70 * time.Second, state: "retrying", reason: "rate_limited"},
-		{name: "provider-longer-than-backoff-cap", failure: &outbound.EmailDeliveryError{Reason: "rate_limited", Retryable: true, RetryAfter: 2 * time.Hour}, delay: 2*time.Hour + 10*time.Second, state: "retrying", reason: "rate_limited"},
-		{name: "backoff-cap", attempts: 10, failure: errors.New("transport"), delay: time.Hour + 10*time.Second, state: "retrying", reason: "transport_failed"},
-		{name: "last-attempt", attempts: 11, failure: errors.New("transport"), delay: 2 * time.Minute, state: "attention", reason: "transport_failed"},
-		{name: "permanent", failure: &outbound.EmailDeliveryError{Reason: "invalid_api_key"}, delay: 2 * time.Minute, state: "attention", reason: "invalid_api_key"},
-		{name: "window-equality", attempts: 1, failure: errors.New("transport"), delay: 130 * time.Second, state: "attention", reason: "retry_window_expired", window: 130 * time.Second},
-		{name: "inside-window", attempts: 1, failure: errors.New("transport"), delay: 130 * time.Second, state: "retrying", reason: "transport_failed", window: 131 * time.Second},
-	} {
+	for _, scenario := range emailRetryScenarios {
 		test.Run(scenario.name, func(test *testing.T) {
 			fixture := newWave46EmailFixture(test, 1)
 			job := fixture.storage.jobs[fixture.id]
