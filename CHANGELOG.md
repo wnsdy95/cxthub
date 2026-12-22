@@ -360,6 +360,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   them are kept). Migration 0205 adds the setting, the key and the numbers to
   `users`, and numbers the computers already known; see
   `docs/DATABASE_MIGRATIONS.md`. `cxt` is unchanged.
+- The session search, on the Sessions tab and through MCP `session_search`,
+  answers from an index of the words in current conversations. It finds and
+  shows exactly what it did. On a database with a tenth of a CPU a search for
+  a word takes 10 to 20 ms where a word not searched for before took up to one
+  and a half seconds, and the first search after a start half a second instead
+  of two. A phrase of very common words can still take seconds. Migration 0210
+  adds the tables, and the server fills them in the background: about 15 MB for
+  each 100,000 messages. It needs the rights script
+  `schemas/db/runtime_rights/0210.sql`; without it the search works as before.
+  See `docs/DATABASE_MIGRATIONS.md`.
 - `scripts/paypal-billing-setup.sh` registers PayPal's webhook at
   `https://api.cxthub.io/api/v1/billing/paypal/webhook` by default, the API's
   own domain, instead of going through the web host's `/api` rewrite, so
