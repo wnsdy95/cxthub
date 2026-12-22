@@ -4,7 +4,7 @@ import { api } from '../api';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import type { SAMLInput, SAMLView, SAMLSigningInput } from '../federation';
-import { useSsoAtStake } from './EnterpriseAccessPolicy';
+import { useAskToVerifyAgain, useSsoAtStake } from './EnterpriseAccessPolicy';
 import { ConnectionState } from './EnterpriseConnectionState';
 import { Check, CopyField, Field, Section, useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
@@ -40,10 +40,11 @@ export function EnterpriseSAML({ id, owner }: { id: string; owner: boolean }) {
 function SAMLSigning({ id, view, onSaved }: { id: string; view: SAMLView; onSaved: () => Promise<unknown> }) {
  const t = useT(); const [confirmed, setConfirmed] = useState(false); const { dateTime } = useDateFormat();
  const c = view.connection!; const r = c.rotation;
- const [ask, sheet] = useAsk(); const { atStake } = useSsoAtStake(id, true);
+ const [ask, sheet] = useAsk(); const { atStake } = useSsoAtStake(id, true); const [again, againSheet] = useAskToVerifyAgain(id, 'connection');
+ // Each of these gives the connection a new revision, and a verification holds for one.
  const change = useMutation({ mutationFn: (action: SAMLSigningInput['action']) => api.samlSigning(id, { action, revision: c.revision, trust_confirmed: confirmed }),
   ...trackedOutcome('enterprise_setting_changed', (action: SAMLSigningInput['action']) => (action === 'cancel' ? null : { setting: 'saml', action: 'configured' }), onSaved) });
- const button = (action: SAMLSigningInput['action'], label: string, blocked = false, run = () => change.mutate(action)) => <button type="button" className="ds-btn" disabled={change.isPending || blocked} onClick={run}>{label}</button>;
+ const button = (action: SAMLSigningInput['action'], label: string, blocked = false, run = () => again(label, () => change.mutate(action))) => <button type="button" className="ds-btn" disabled={change.isPending || blocked} onClick={run}>{label}</button>;
  return <section className="ds-stack ds-wide" aria-label={t('enterpriseSAML.signing')}>
   <h3>{t('enterpriseSAML.signing')}</h3>
   {(view.signing_certificate || view.alternate_certificate) && <dl className="ds-dl">
@@ -61,15 +62,16 @@ function SAMLSigning({ id, view, onSaved }: { id: string; view: SAMLView; onSave
    <p className="ds-small ds-read">{r.verified_at ? t('enterpriseSAML.roundtrip') : t('enterpriseSAML.testRequired')}</p>
    <div className="ds-row">{button('rollback', t('enterpriseSAML.rollback'))}{button('retire', t('enterpriseSAML.retire'), !r.verified_at, () => ask({ text: t(atStake ? 'enterpriseSAML.retireConfirmSso' : 'enterpriseSAML.retireConfirm'), action: t('enterpriseSAML.retire'), run: () => change.mutate('retire') }))}</div>
   </>}
-  {sheet}
+  {sheet}{againSheet}
  </section>;
 }
 function SAMLEditor({ id, view, onSaved }: { id: string; view: SAMLView; onSaved: () => Promise<unknown> }) {
  const t = useT();
  const [form, setForm] = useState<SAMLInput>({ domain: view.connection?.domain ?? '', metadata: '', revision: view.connection?.revision ?? '' });
  const save = useMutation({ mutationFn: () => api.samlConfigure(id, form), ...trackedOutcome('enterprise_setting_changed', { setting: 'saml', action: 'configured' }), onSuccess: async () => { setForm(f => ({ ...f, metadata: '' })); await onSaved(); } });
+ const [again, againSheet] = useAskToVerifyAgain(id, 'connection');
  const leaving = useLeaveGuard(form.metadata !== '' || form.domain !== (view.connection?.domain ?? ''));
- return <details className="ds-stack-details"><summary>{t('enterpriseSAML.configure')}</summary><form className="ds-form" onSubmit={e => { e.preventDefault(); save.mutate(); }}>
+ return <details className="ds-stack-details"><summary>{t('enterpriseSAML.configure')}</summary><form className="ds-form" onSubmit={e => { e.preventDefault(); if (view.connection) again(t('enterpriseIdentity.save'), () => save.mutate()); else save.mutate(); }}>
   <p className="ds-small ds-read">{t('enterpriseSAML.setup')}</p>
   <CopyField label={t('enterpriseSAML.entity')} value={view.entity_id} />
   <CopyField label={t('enterpriseSAML.acs')} value={view.acs} />
@@ -77,6 +79,6 @@ function SAMLEditor({ id, view, onSaved }: { id: string; view: SAMLView; onSaved
   <Field label={t('enterpriseSAML.metadata')}>{control => <textarea {...control} className="ds-input ds-mono" required rows={8} maxLength={262144} value={form.metadata} spellCheck={false} disabled={save.isPending} onChange={e => setForm({ ...form, metadata: e.target.value })} />}</Field>
   <button className="ds-btn ds-btn-1" disabled={save.isPending} aria-busy={save.isPending || undefined}>{t('enterpriseIdentity.save')}</button>
   <ErrorText error={save.error} />
-  {leaving}
+  {leaving}{againSheet}
  </form></details>;
 }

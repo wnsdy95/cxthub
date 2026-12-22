@@ -379,7 +379,7 @@ for (const sso of ['on', 'off', 'unknown'] as const) {
       if (request.pathname.endsWith('/credential-assessment')) return { body: { state: 'verified', protocol: 'oidc', authenticated_at: NOW, verified_until: new Date(Date.parse(NOW) + 3_600_000).toISOString() } };
       return answer;
     });
-    const loses = /While Require SSO is on, everybody who verified with .*, you included, loses access/;
+    const loses = /While Require SSO is on, everybody who (?:has verified|verified with .*), you included, loses access/;
     const asks = async (part: string, button: string, question: string, more?: RegExp) => {
       await page.getByRole('region', { name: part, exact: true }).getByRole('button', { name: button, exact: true }).first().click();
       const sheet = page.getByRole('dialog', { name: question, exact: true });
@@ -395,6 +395,27 @@ for (const sso of ['on', 'off', 'unknown'] as const) {
     await asks(en.enterpriseIdentity.title, 'Disable identity connection', 'Disable this identity connection?');
     await asks(en.enterpriseSAML.title, 'Disable identity connection', 'Disable this identity connection?');
     await asks(en.enterpriseSAML.title, 'Retire previous key', 'Retire the previous key?');
+    if (sso !== 'off') {
+      const again = 'Make everybody verify again?';
+      await asks(en.enterpriseSAML.title, 'Restore previous certificate', again);
+      const oidc = page.getByRole('region', { name: en.enterpriseIdentity.title, exact: true });
+      await oidc.getByText('Configure OpenID Connect', { exact: true }).click();
+      await oidc.getByLabel('Client secret', { exact: true }).fill('synthetic-browser-secret');
+      await asks(en.enterpriseIdentity.title, 'Save identity connection', again);
+      const saml = page.getByRole('region', { name: en.enterpriseSAML.title, exact: true });
+      await saml.getByText('Configure SAML', { exact: true }).click();
+      await saml.getByLabel(en.enterpriseSAML.metadata, { exact: true }).fill('<synthetic/>');
+      await asks(en.enterpriseSAML.title, 'Save identity connection', again);
+      const approvals = page.getByRole('region', { name: en.credentialAssurance.title, exact: true });
+      await approvals.getByText('Maximum approval duration', { exact: true }).click();
+      const saves = approvals.getByRole('button', { name: en.credentialAssurance.save, exact: true });
+      await expect(saves).toBeDisabled(); // nothing has changed
+      await approvals.getByLabel('Hours', { exact: true }).fill('4');
+      await asks(en.credentialAssurance.title, en.credentialAssurance.save, again);
+      // What was typed has been seen; it is left behind.
+      await page.reload();
+      await page.waitForLoadState('networkidle');
+    }
     await asks(en.ownerRecovery.title, en.ownerRecovery.revoke, 'Revoke the recovery code?',
       { on: /the last saved code of an owner/, off: /You can prepare a new one/, unknown: /no other owner has a saved code/ }[sso]);
     await settled(page, enterprise('settings'));

@@ -7,7 +7,7 @@ import type { OIDCInput, OIDCView } from '../federation';
 import { EnterpriseSAML } from './EnterpriseSAML';
 import { EnterpriseCredentialAssurances } from './EnterpriseCredentialAssurances';
 import { EnterpriseOwnerRecovery } from './EnterpriseOwnerRecovery';
-import { EnterpriseAccessPolicy, useSsoAtStake } from './EnterpriseAccessPolicy';
+import { EnterpriseAccessPolicy, useAskToVerifyAgain, useSsoAtStake } from './EnterpriseAccessPolicy';
 import { ConnectionState } from './EnterpriseConnectionState';
 import { CopyField, Field, SecretInput, Section, Select, useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
@@ -51,9 +51,10 @@ function OIDCEditor({ id, view, onSaved }: { id: string; view: OIDCView; onSaved
  const t = useT();
  const [form, setForm] = useState<OIDCInput>({ domain: view.connection?.domain ?? '', issuer: view.connection?.issuer ?? '', client_id: view.connection?.client_id ?? '', client_secret: '', auth_method: view.connection?.auth_method ?? 'client_secret_basic', revision: view.connection?.revision ?? '' });
  const mutation = useMutation({ mutationFn: () => api.oidcConfigure(id, form), ...trackedOutcome('enterprise_setting_changed', { setting: 'oidc', action: 'configured' }), onSuccess: async () => { setForm((f) => ({ ...f, client_secret: '' })); await onSaved(); } });
- const stored = Boolean(view.connection);
+ const stored = Boolean(view.connection); const [again, againSheet] = useAskToVerifyAgain(id, 'connection');
+ const save = () => mutation.mutate();
  const leaving = useLeaveGuard(form.client_secret !== '' || (['domain', 'issuer', 'client_id'] as const).some((field) => form[field] !== (view.connection?.[field] ?? '')) || form.auth_method !== (view.connection?.auth_method ?? 'client_secret_basic'));
- return <details className="ds-stack-details"><summary>{t('enterpriseIdentity.configure')}</summary><form className="ds-form" onSubmit={(e) => { e.preventDefault(); mutation.mutate(); }}>
+ return <details className="ds-stack-details"><summary>{t('enterpriseIdentity.configure')}</summary><form className="ds-form" onSubmit={(e) => { e.preventDefault(); if (stored) again(t('enterpriseIdentity.save'), save); else save(); }}>
   <p className="ds-small ds-read">{t('enterpriseIdentity.setupNote')}</p>
   <CopyField label={t('enterpriseIdentity.callback')} value={view.callback_uri} />
   {(['domain', 'issuer', 'client_id'] as const).map((field) => <Field key={field} label={t(`enterpriseIdentity.${field}`)}>{control => <input {...control} className="ds-input" type="text" autoComplete="off" spellCheck={false} value={form[field]} onChange={(e) => setForm({ ...form, [field]: e.target.value })} required maxLength={512} disabled={mutation.isPending} />}</Field>)}
@@ -61,6 +62,6 @@ function OIDCEditor({ id, view, onSaved }: { id: string; view: OIDCView; onSaved
   <Field label={t('enterpriseIdentity.method')}>{control => <Select {...control} value={form.auth_method} onChange={(e) => setForm({ ...form, auth_method: e.target.value as OIDCInput['auth_method'] })}><option value="client_secret_basic">client_secret_basic</option><option value="client_secret_post">client_secret_post</option></Select>}</Field>
   <button className="ds-btn ds-btn-1" disabled={mutation.isPending} aria-busy={mutation.isPending || undefined}>{t('enterpriseIdentity.save')}</button>
   <ErrorText error={mutation.error} />
-  {leaving}
+  {leaving}{againSheet}
  </form></details>;
 }

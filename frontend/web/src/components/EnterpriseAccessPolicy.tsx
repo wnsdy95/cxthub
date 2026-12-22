@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type EnterpriseAccessRefusal } from '../api';
 import { useT } from '../i18n';
@@ -28,6 +28,15 @@ export function useSsoAtStake(id: string, owner: boolean): { atStake: boolean; l
  const { data, isError } = useQuery({ queryKey: ['enterpriseAccessPolicy', id], queryFn: () => api.enterpriseAccessPolicy(id), enabled: owner });
  if (isError || !data) return { atStake: true };
  return { atStake: data.available && data.policy.require_sso, lastCode: data.recoverable_owners <= 1 };
+}
+
+/**
+ * For an act of an owner after which everybody has to verify again, with one connection or with any: asks first when that
+ * takes their access away, and acts at once when it does not. `button` is what the button says. Draw what it returns: the question.
+ */
+export function useAskToVerifyAgain(id: string, who: 'connection' | 'any'): [(button: string, run: () => void) => void, ReactNode] {
+ const t = useT(); const [ask, sheet] = useAsk(); const { atStake } = useSsoAtStake(id, true);
+ return [(button, run) => (atStake ? ask({ text: t(who === 'any' ? 'enterpriseAccess.againAnyConfirm' : 'enterpriseAccess.againConfirm'), action: button, run }) : run()), sheet];
 }
 
 /** Require SSO (and Require MFA) for the repositories of the Enterprise's organizations. Owners change it; admins read it. */

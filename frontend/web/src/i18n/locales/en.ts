@@ -230,6 +230,8 @@ export const en: Messages = {
  },
  enterpriseAccess: {
   title: 'Require SSO',
+  againConfirm: "Make everybody verify again? While Require SSO is on, everybody who verified with this connection, you included, loses access to the repositories of this enterprise's organizations at once, until they verify again.",
+  againAnyConfirm: "Make everybody verify again? While Require SSO is on, everybody who has verified, you included, loses access to the repositories of this enterprise's organizations at once, until they verify again.",
   note: 'While Require SSO is on, every read and write of the repositories of this Enterprise’s organizations — on the web, with the CLI and over MCP — needs a credential verified with this Enterprise’s identity provider: this browser after OIDC or SAML verification, or a CLI or MCP connection approved above. Anything else is refused with a link to verify. Public repositories stay readable to everyone.',
   adminNote: 'Only owners change this policy.',
   on: 'Require SSO is on.', off: 'Require SSO is off.',
