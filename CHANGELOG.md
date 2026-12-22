@@ -279,6 +279,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it still called MFA enforcement not built.
 - Deleting an Enterprise ends its SCIM tokens at once. A request that was
   already authenticated could still add a person after the deletion.
+- `cxt secrets pull` and `cxt init` write `.cxtsecrets` only where Git ignores
+  it. They add the entry to `.git/info/exclude`, and stop with an explanation
+  when the file is tracked or a `.gitignore` takes it back in.
 - A conversation continued as a Codex session (`cxt fork … --to codex`, or a
   Codex session without `--to`) opens in Codex. The new session's file had no
   start time, so Codex neither listed nor opened it. A message without a time

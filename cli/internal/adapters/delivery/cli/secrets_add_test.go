@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -222,5 +223,43 @@ func TestSecretsAddTakesACodeAndNoPassphrase(t *testing.T) {
 	_, _, err := parseCommand("secrets", []string{"add", "--suspected", "S-AAAA", "-p", "synthetic words here"})
 	if err == nil || !strings.Contains(err.Error(), "command line is recorded") || strings.Contains(err.Error(), "synthetic") {
 		t.Error(err)
+	}
+}
+
+// Every command that writes the list first sees to it that Git ignores it.
+func TestSecretsAreWrittenOnlyWhereGitIgnoresThem(t *testing.T) {
+	ctx := context.Background()
+	git := func(cwd string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", cwd}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	cwd, remote, _ := secretsAddFolder(t)
+	teammatePushes(t, remote, "synthetic-team\n")
+	git(cwd, "init", "-q")
+	pull := func() error {
+		return syncSecrets(ctx, secretsLockForTest, remote, cwd, secretsAddRepo, "pull", secretsAddPass, false, false)
+	}
+	ignore := filepath.Join(cwd, ".gitignore")
+	if err := os.WriteFile(ignore, []byte("!.cxtsecrets\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := pull(); err == nil || !strings.Contains(err.Error(), "Git does not ignore .cxtsecrets") || readSecretsFile(t, cwd) != "none" {
+		t.Fatalf("written where a .gitignore takes it back in: %v", err)
+	}
+	if err := os.Remove(ignore); err != nil {
+		t.Fatal(err)
+	}
+	if err := pull(); err != nil || readSecretsFile(t, cwd) != "synthetic-team\n" {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", cwd, "status", "--porcelain", "--", ".cxtsecrets").Output(); err != nil || len(out) != 0 {
+		t.Errorf("Git sees the list: %s %v", out, err)
+	}
+	git(cwd, "add", "-f", ".cxtsecrets")
+	teammatePushes(t, remote, "synthetic-later\n")
+	if err := pull(); err == nil || !strings.Contains(err.Error(), "git rm --cached") || readSecretsFile(t, cwd) != "synthetic-team\n" {
+		t.Errorf("written while tracked: %v", err)
 	}
 }

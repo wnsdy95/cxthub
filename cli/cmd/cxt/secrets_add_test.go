@@ -157,3 +157,28 @@ func TestSuspectedIsAddedToTheTeamKeys(t *testing.T) {
 		}
 	}
 }
+
+// cxt init does not fill a list from .env that Git would commit.
+func TestInitWritesNoSecretsListGitWouldCommit(t *testing.T) {
+	f := newSuspectedCmdFixture(t)
+	for name, text := range map[string]string{".env": "DB=synthetic-value\n", ".cxtsecrets": "old\n"} {
+		if err := os.WriteFile(filepath.Join(f.repo, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := filepath.Join(f.repo, ".cxtsecrets")
+	mainTestGit(t, f.repo, "add", "-f", ".cxtsecrets")
+	if err := os.Remove(list); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.run("init", "--no-hooks"); !strings.Contains(out, "Git does not ignore .cxtsecrets here") {
+		t.Errorf("init says:\n%s", out)
+	}
+	if _, err := os.Stat(list); !os.IsNotExist(err) {
+		t.Errorf("the list was written: %v", err)
+	}
+	mainTestGit(t, f.repo, "rm", "-q", "--cached", ".cxtsecrets")
+	if out := f.run("init", "--no-hooks"); !strings.Contains(out, "1 values extracted") {
+		t.Errorf("init says:\n%s", out)
+	}
+}

@@ -1955,7 +1955,9 @@ server confirms that no envelope exists.
 If another editor saves first, push fails and leaves your draft unchanged.
 Copy the draft aside, pull the latest, compare and reapply your changes. A pull
 refuses to overwrite unsaved local changes; `--force` explicitly permits that
-replacement. A failed baseline write after a successful transfer requires
+replacement. `pull` writes `.cxtsecrets` only where Git ignores it: it adds the
+entry to `.git/info/exclude`, and stops when the file is tracked or a
+`.gitignore` takes it back in. A failed baseline write after a successful transfer requires
 reloading before further edits. Do not delete the baseline to bypass a conflict.
 
 `--rotate` performs a compare-and-swap passphrase rotation and rejects a stale

@@ -502,7 +502,8 @@ cxt secrets add --suspected <code>
   `.git/info/exclude`, and stops when the file is tracked or taken back in. It
   could be committed otherwise. Also, Claude Code 2.1.355 shows what a command
   changed in files Git does not ignore and keeps it in its records, so the
-  value would be on the screen.
+  value would be on the screen. `cxt secrets pull` and `cxt init` check the same
+  before they write the file.
 - The passphrase comes from `CXT_SECRETS_PASSPHRASE` or from the credential
   `--remember` saved; `-p` is refused, since a command line is recorded. With
   no passphrase the string is masked on this computer only, and the person is

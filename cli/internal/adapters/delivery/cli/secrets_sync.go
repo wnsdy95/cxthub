@@ -8,9 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/githooks"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/secretscrypto"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
@@ -112,6 +115,31 @@ func secretsConflict(err error) bool {
 	return err != nil && (strings.Contains(err.Error(), "secrets_conflict") || strings.Contains(err.Error(), "rotate_conflict"))
 }
 
+// keepSecretsIgnored makes sure that Git ignores .cxtsecrets in the folder
+// before cxt writes a value to it. It could be committed otherwise, and Claude
+// Code shows what a command changed in files Git does not ignore, and keeps it
+// in its records. Outside a Git repository there is nothing to do.
+func keepSecretsIgnored(ctx context.Context, root string) error {
+	ignored := func() (bool, string) {
+		check := exec.CommandContext(ctx, "git", "-C", root, "check-ignore", "-q", "--", capture.SecretsFile)
+		check.Env = append(os.Environ(), "LC_ALL=C")
+		var said strings.Builder
+		check.Stderr = &said
+		return check.Run() == nil, said.String()
+	}
+	is, said := ignored()
+	if is || strings.Contains(said, "not a git repository") {
+		return nil
+	}
+	if err := githooks.EnsureExcluded(root); err != nil {
+		return fmt.Errorf(".cxtsecrets was not written: Git cannot be told to ignore it: %w", err)
+	}
+	if is, _ := ignored(); !is {
+		return errors.New(".cxtsecrets was not written: Git does not ignore .cxtsecrets here, because it is tracked or a .gitignore takes it back in. Correct that first (git rm --cached .cxtsecrets, if it is tracked)")
+	}
+	return nil
+}
+
 func syncSecrets(ctx context.Context, withLock func(context.Context, string, func() error) error, remote secretsRemote, cwd, repo, sub, pass string, rotate, force bool) error {
 	if withLock == nil {
 		return fmt.Errorf("secrets lock unavailable")
@@ -154,6 +182,9 @@ func syncSecrets(ctx context.Context, withLock func(context.Context, string, fun
 			}
 			baseline.Revision, baseline.Fingerprint = revision, fingerprint
 		} else {
+			if err := keepSecretsIgnored(ctx, cwd); err != nil {
+				return err
+			}
 			decrypted, revision, fingerprint, err := fetchSecrets(ctx, remote, repo, pass)
 			if err != nil {
 				return err

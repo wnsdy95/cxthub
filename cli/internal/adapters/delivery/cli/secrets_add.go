@@ -5,13 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"runtime"
 	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
-	"github.com/wnsdy95/cxthub-cli/internal/adapters/githooks"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
@@ -31,6 +29,9 @@ func addSecrets(ctx context.Context, withLock func(context.Context, string, func
 		return errors.New("secrets lock unavailable")
 	}
 	return withLock(ctx, cwd, func() error {
+		if err := keepSecretsIgnored(ctx, cwd); err != nil {
+			return err
+		}
 		baseline, err := loadSecretsBaseline(remote, cwd, repo)
 		if err != nil {
 			return err
@@ -220,34 +221,12 @@ func noSecretsPassphrase(goos string) error {
 	return errors.New("no team passphrase on this computer. Never type or ask for it in a conversation. The person enters it in their own terminal, in this repository, and then runs the command below there:\n  " + enter)
 }
 
-// keepSecretsIgnored makes sure that Git ignores .cxtsecrets before a value is
-// written to it. It could be committed otherwise, and Claude Code shows what a
-// command changed in files Git does not ignore, and keeps it in its records.
-func keepSecretsIgnored(ctx context.Context, root string) error {
-	ignored := func() bool {
-		return exec.CommandContext(ctx, "git", "-C", root, "check-ignore", "-q", "--", capture.SecretsFile).Run() == nil
-	}
-	if ignored() {
-		return nil
-	}
-	if err := githooks.EnsureExcluded(root); err != nil {
-		return err
-	}
-	if !ignored() {
-		return errors.New("Git does not ignore .cxtsecrets here: it is tracked, or a .gitignore takes it back in. Correct that first (git rm --cached .cxtsecrets, if it is tracked)")
-	}
-	return nil
-}
-
 func shareSecrets(ctx context.Context, c *Container, cwd string, values []string) error {
 	if err := requireRemote(cwd); err != nil {
 		return err
 	}
 	roots, err := gitctx.ResolveRepositoryRoots(ctx, cwd)
 	if err != nil {
-		return err
-	}
-	if err := keepSecretsIgnored(ctx, roots.WorktreeRoot); err != nil {
 		return err
 	}
 	conn, err := c.Connection.Connect(ctx, roots.WorktreeRoot)
