@@ -160,6 +160,38 @@ func TestPGRepositoryNetworkREST(t *testing.T) {
 		}
 		server.SetClientAddressResolver(clientaddress.Resolver{})
 	}
+	// Two paths: two proxies directly, three through the web's.
+	webSecret := strings.Repeat("w", 32)
+	twoPaths, err := behindProxies.WithWebProxy([]string{webSecret}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.SetClientAddressResolver(twoPaths)
+	both := server.Handler()
+	for _, check := range []struct {
+		name, forwarded, header string
+		allowed                 bool
+	}{
+		{"the office, directly", "203.0.113.5, 100.64.0.9", "", true},
+		{"the office through the web", "203.0.113.5, 198.51.100.20, 100.64.0.9", webSecret, true},
+		{"home prepending the office, directly", "203.0.113.5, 192.0.2.1, 100.64.0.9", "", false},
+		{"home prepending the office with a forged header, directly", "203.0.113.5, 192.0.2.1, 100.64.0.9", strings.Repeat("x", 32), false},
+		{"home prepending the office, through the web", "203.0.113.5, 192.0.2.1, 198.51.100.20, 100.64.0.9", webSecret, false},
+	} {
+		req := httptest.NewRequest("GET", repoPath, nil)
+		req.RemoteAddr = "10.1.2.3:443"
+		req.Header.Set("X-Forwarded-For", check.forwarded)
+		req.Header.Set("Authorization", "Bearer "+session.Token)
+		if check.header != "" {
+			req.Header.Set(clientaddress.WebProxyHeader, check.header)
+		}
+		res := httptest.NewRecorder()
+		both.ServeHTTP(res, req)
+		if want := map[bool]int{true: 200, false: 403}[check.allowed]; res.Code != want {
+			t.Fatalf("%s: %d %s", check.name, res.Code, res.Body)
+		}
+	}
+	server.SetClientAddressResolver(clientaddress.Resolver{})
 	// Writes are refused before the body is read.
 	if got = call(direct, "PUT", repoPath+"/branch-ids", home, nil, session.Token, map[string]any{}); got.status != 403 || got.code != "enterprise_ip_not_allowed" {
 		t.Fatalf("a write from home %d %v", got.status, got.body)

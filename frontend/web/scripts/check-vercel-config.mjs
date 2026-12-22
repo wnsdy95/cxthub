@@ -26,7 +26,8 @@ process.env.CXT_MCP_ORIGIN = 'https://cxthub-mcp.onrender.com';
 process.env.VITE_FIREBASE_API_KEY = 'AIzaSyExampleFirebaseWebApiKey123456';
 process.env.VITE_FIREBASE_AUTH_DOMAIN = 'example-firebase-project.firebaseapp.com';
 process.env.VITE_FIREBASE_PROJECT_ID = 'example-firebase-project';
-const { config, normalizeApiOrigin, normalizeFirebaseWebConfig, posthogHostOrigin, sentryIngestOrigin } = await import('../vercel.mjs');
+delete process.env.CXT_WEB_PROXY_SECRET;
+const { WEB_PROXY_HEADER, config, normalizeApiOrigin, normalizeFirebaseWebConfig, posthogHostOrigin, sentryIngestOrigin } = await import('../vercel.mjs');
 
 const serializedConfig = JSON.parse(JSON.stringify(config));
 assert.deepEqual(serializedConfig, config);
@@ -170,6 +171,69 @@ assert.ok(!existsSync(new URL('../public/assets', import.meta.url)), 'public/ass
 const viteConfig = readFileSync(new URL('../vite.config.ts', import.meta.url), 'utf8');
 assert.ok(!/assetsDir|assetFileNames|entryFileNames|chunkFileNames/.test(viteConfig), 'the build must keep writing content-named files under assets/');
 
+// The web's proxy secret. Without it the configuration has no `routes`; with it, `routes` alone, with the header on the
+// five rewrites to the servers and nowhere else, and every address answered as before.
+assert.deepEqual(Object.keys(config).sort(), ['headers', 'redirects', 'rewrites']);
+function configWithSecret(secret) {
+  return spawnSync(process.execPath, ['--input-type=module', '-e',
+    "const { config } = await import('./vercel.mjs'); process.stdout.write(JSON.stringify(config));",
+  ], { cwd: new URL('..', import.meta.url), env: { ...process.env, CXT_WEB_PROXY_SECRET: secret }, encoding: 'utf8' });
+}
+assert.deepEqual(JSON.parse(configWithSecret('').stdout), serializedConfig, 'an empty secret is no secret');
+const webProxySecret = 'examplesecret-'.repeat(3);
+const signed = configWithSecret(webProxySecret);
+assert.equal(signed.status, 0, signed.stderr);
+assert.ok(!signed.stdout.includes(webProxySecret), 'the secret is named in the configuration, never written into it');
+const signedConfig = JSON.parse(signed.stdout);
+assert.deepEqual(Object.keys(signedConfig), ['routes'], 'routes replace the other forms: none is left beside them');
+const { routes } = signedConfig;
+const expectedTransform = [{
+  type: 'request.headers', op: 'set', target: { key: WEB_PROXY_HEADER }, args: '$CXT_WEB_PROXY_SECRET', env: ['CXT_WEB_PROXY_SECRET'],
+}];
+for (const route of routes) {
+  if (route.handle) continue;
+  assert.equal(route.caseSensitive, true, `${route.src} matches with case, as rewrites do`);
+  assert.deepEqual(route.transforms, route.dest?.startsWith('https://') ? expectedTransform : undefined, `${route.src}: the header goes to the servers only`);
+}
+// The routes Vercel's own compiler (@vercel/routing-utils, getTransformedRoutes) makes of the configuration without the
+// secret, but for groups around a whole pattern that match nothing more.
+const pathParameter = '(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))?';
+const headersOf = (entry) => Object.fromEntries(entry.headers.map(({ key, value }) => [key, value]));
+assert.deepEqual(routes.map(({ caseSensitive, transforms, ...route }) => route), [
+  { src: '^/install$', headers: { Location: config.redirects[0].destination }, status: 307 },
+  { src: '^/install\\.ps1$', headers: { Location: config.redirects[1].destination }, status: 307 },
+  { src: '^/(.*)$', headers: headersOf(config.headers[0]), continue: true },
+  { src: '^/assets/(.*)$', headers: headersOf(config.headers[1]), continue: true },
+  { handle: 'filesystem' },
+  { src: `^/api/v1/oauth/requests${pathParameter}$`, dest: 'https://cxthub-mcp.onrender.com/api/v1/oauth/requests/$1', check: true },
+  { src: `^/api${pathParameter}$`, dest: 'https://cxthub-api.onrender.com/api/$1', check: true },
+  { src: '^/mcp$', dest: 'https://cxthub-mcp.onrender.com/mcp', check: true },
+  { src: `^/oauth${pathParameter}$`, dest: 'https://cxthub-mcp.onrender.com/oauth/$1', check: true },
+  { src: `^/\\.well-known${pathParameter}$`, dest: 'https://cxthub-mcp.onrender.com/.well-known/$1', check: true },
+  { src: '^/((?!assets/).*)$', dest: '/index.html', check: true },
+]);
+const destinationOf = (path) => {
+  const route = routes.slice(routes.findIndex((entry) => entry.handle) + 1).find((entry) => new RegExp(entry.src).test(path));
+  return route && path.replace(new RegExp(route.src), route.dest);
+};
+for (const [path, destination] of [
+  ['/api/v1/health', 'https://cxthub-api.onrender.com/api/v1/health'],
+  ['/api/v1/oauth/requests/abc', 'https://cxthub-mcp.onrender.com/api/v1/oauth/requests/abc'],
+  ['/mcp', 'https://cxthub-mcp.onrender.com/mcp'],
+  ['/oauth/token', 'https://cxthub-mcp.onrender.com/oauth/token'],
+  ['/.well-known/oauth-protected-resource/mcp', 'https://cxthub-mcp.onrender.com/.well-known/oauth-protected-resource/mcp'],
+  ['/xwell-known/a', '/index.html'],
+  ['/apis', '/index.html'],
+  ['/', '/index.html'],
+  ['/acme/repository', '/index.html'],
+  ['/assets/missing.js', undefined],
+]) assert.equal(destinationOf(path), destination, path);
+for (const invalid of ['short', `${webProxySecret} `, `${webProxySecret},${webProxySecret}`, `${webProxySecret}$`, 'x'.repeat(257)]) {
+  const failed = configWithSecret(invalid);
+  assert.notEqual(failed.status, 0, 'a secret the servers would refuse must fail the deployment');
+  assert.ok(failed.stderr.includes('CXT_WEB_PROXY_SECRET must be') && !failed.stderr.includes(webProxySecret), 'the failure names the variable and not its value');
+}
+
 assert.equal(normalizeApiOrigin('https://api.example.com'), 'https://api.example.com');
 assert.equal(normalizeApiOrigin('https://cxthub-mcp.onrender.com/'), 'https://cxthub-mcp.onrender.com');
 
@@ -253,4 +317,4 @@ const colocated = spawnSync(process.execPath, ['--input-type=module', '-e', "imp
 assert.notEqual(colocated.status, 0, 'co-located MCP origin must fail deployment');
 assert.match(colocated.stderr, /API and MCP must use independent service origins/);
 
-console.log('✓ Vercel config: dynamic export boundary · bundled evaluation · complete rewrites · independent origins · Firebase auth · immutable assets · fail-closed');
+console.log('✓ Vercel config: dynamic export boundary · bundled evaluation · complete rewrites · independent origins · Firebase auth · immutable assets · web proxy secret · fail-closed');

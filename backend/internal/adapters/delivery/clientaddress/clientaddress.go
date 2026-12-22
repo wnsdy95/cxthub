@@ -21,9 +21,18 @@
 // and is answered as undetermined: a server whose rule does not match its
 // proxies refuses enterprise repositories rather than seeing every client at
 // its proxy's address.
+//
+// A server that is reached on two paths needs two counts. With
+// CXT_WEB_PROXY_SECRET set, a request that carries the secret in
+// WebProxyHeader came through the web's proxy and is read under
+// CXT_WEB_PROXY_HOPS; every other request is direct and is read under
+// CXT_TRUSTED_PROXY_HOPS, the smaller count, so that a client which writes
+// its own X-Forwarded-For never has it read. A wrong secret, or the headers
+// of Vercel without a secret, leaves the address undetermined.
 package clientaddress
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"net"
 	"net/http"
@@ -55,6 +64,12 @@ var defaultTrusted = []netip.Prefix{
 type Resolver struct {
 	hops    int
 	trusted []netip.Prefix
+	// webSecrets are the hashes of the web proxy's secrets, none when the
+	// server knows one path only; webHops is the count behind it.
+	webSecrets [][sha256.Size]byte
+	webHops    int
+	// probe is the hash of the operator's probe token, none when it is off.
+	probe [][sha256.Size]byte
 }
 
 // New answers a resolver for hops proxies connecting from trusted (the
@@ -69,7 +84,8 @@ func New(hops int, trusted []netip.Prefix) (Resolver, error) {
 	return Resolver{hops: hops, trusted: append([]netip.Prefix(nil), trusted...)}, nil
 }
 
-// FromEnv reads CXT_TRUSTED_PROXY_HOPS and CXT_TRUSTED_PROXY_CIDRS. An
+// FromEnv reads CXT_TRUSTED_PROXY_HOPS, CXT_TRUSTED_PROXY_CIDRS,
+// CXT_WEB_PROXY_SECRET, CXT_WEB_PROXY_HOPS and CXT_PROXY_PROBE_TOKEN. An
 // invalid value is an error: the server must not start with a rule it does
 // not apply.
 func FromEnv(getenv func(string) string) (Resolver, error) {
@@ -93,10 +109,18 @@ func FromEnv(getenv func(string) string) (Resolver, error) {
 		}
 		trusted = append(trusted, prefix.Masked())
 	}
-	return New(hops, trusted)
+	resolver, err := New(hops, trusted)
+	if err != nil {
+		return Resolver{}, err
+	}
+	if resolver, err = resolver.webProxyFromEnv(getenv); err != nil {
+		return Resolver{}, err
+	}
+	return resolver.probeFromEnv(getenv)
 }
 
-// Hops answers how many proxies the rule trusts.
+// Hops answers how many proxies the rule trusts in front of a request that
+// did not come through the web's proxy.
 func (r Resolver) Hops() int { return r.hops }
 
 // Resolve answers the client's address, or an invalid address when the rule
@@ -121,19 +145,43 @@ var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
 
 func (r Resolver) resolve(request *http.Request) netip.Addr {
 	peer := parseAddress(request.RemoteAddr)
-	if r.hops == 0 || !peer.IsValid() || !r.trustedPeer(peer) {
+	came := r.pathOf(request)
+	hops := r.hopsOf(came)
+	if came != pathDirect && (hops == 0 || !peer.IsValid() || !r.trustedPeer(peer)) {
+		return netip.Addr{}
+	}
+	if hops == 0 || !peer.IsValid() || !r.trustedPeer(peer) {
 		return peer
 	}
+	chain := forwardedFor(request)
+	if len(chain) < hops {
+		return netip.Addr{}
+	}
+	return parseAddress(chain[len(chain)-hops])
+}
+
+// hopsOf is the count in force for a path; 0 when there is none.
+func (r Resolver) hopsOf(came path) int {
+	switch came {
+	case pathDirect:
+		return r.hops
+	case pathWeb:
+		return r.webHops
+	default:
+		return 0
+	}
+}
+
+// forwardedFor answers the entries of X-Forwarded-For, all its lines joined
+// in order.
+func forwardedFor(request *http.Request) []string {
 	var chain []string
 	for _, line := range request.Header.Values("X-Forwarded-For") {
 		for _, entry := range strings.Split(line, ",") {
 			chain = append(chain, strings.TrimSpace(entry))
 		}
 	}
-	if len(chain) < r.hops {
-		return netip.Addr{}
-	}
-	return parseAddress(chain[len(chain)-r.hops])
+	return chain
 }
 
 func (r Resolver) trustedPeer(peer netip.Addr) bool {
@@ -145,10 +193,20 @@ func (r Resolver) trustedPeer(peer netip.Addr) bool {
 	return false
 }
 
-// Middleware puts the client's address in each request's context.
+// Middleware puts the client's address in each request's context. It takes
+// WebProxyHeader and ProbeHeader off every request, whatever the settings, so
+// that nothing after it can log, report or forward them, and answers the
+// operator's probe itself.
 func (r Resolver) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		next.ServeHTTP(w, request.WithContext(inbound.WithClientAddress(request.Context(), r.Resolve(request))))
+		client := r.Resolve(request)
+		if r.probes(request) {
+			r.answerProbe(w, request, client)
+			return
+		}
+		request.Header.Del(WebProxyHeader)
+		request.Header.Del(ProbeHeader)
+		next.ServeHTTP(w, request.WithContext(inbound.WithClientAddress(request.Context(), client)))
 	})
 }
 

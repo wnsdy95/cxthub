@@ -96,7 +96,10 @@ tests as cloud certification. Preserve user data and existing Git/provider hooks
 ## Remaining Enterprise slices — deferred (2026-12-06)
 
 On 2026-12-06 the owner deferred the slices below until a customer needs
-them. They are not built, and `PRICING.md` keeps them marked as coming. Taken
+them. Since then all but SCIM Groups (5) and the restore window of 7 have been
+built: Require SSO and Require MFA, which is enforced under Require SSO
+(migration 0198), the IP allowlist (0199), SCIM Users (0200) and retention
+(0201). There was no report-only step. The list is kept as the plan it was. Taken
 up the same day in their own pull requests, and not repeated here: the
 enterprise audit log's paged read and export, invoice contracts, and delivery
 of the audit log to an HTTPS sink.
@@ -140,8 +143,8 @@ remembered, and recovery is from backups; a restore window remains open.
 An enforced policy keeps enforcing after the Enterprise plan lapses; only
 changes to it are refused, and SSO sign-in is never blocked by a lapse.
 
-Open owner decisions. The recommendation is given first; none of these has
-been decided yet.
+Owner decisions as they were put on 2026-12-06, with the recommendation first.
+What was built is described in [Enterprise identity](ENTERPRISE_IDENTITY.md).
 
 1. **What "required SSO" means.** Keep the CXTHub sign-in and also require a
    recent company-IdP verification before the enterprise's repositories open,
@@ -162,4 +165,6 @@ been decided yet.
    which is kept at least one year.
 7. **Client address.** The server trusts the client address that Vercel and
    Render forward, with the hop count set by the operator; until it is set, the
-   IP allowlist cannot be turned on.
+   IP allowlist cannot be turned on. As built, the web and direct paths have a
+   count each, and an unset count refuses rather than blocks turning a list on
+   (see [Which address counts](ENTERPRISE_IDENTITY.md#which-address-counts)).

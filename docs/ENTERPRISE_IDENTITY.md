@@ -694,10 +694,30 @@ server, under a trusted-proxy rule set by the operator:
   it to `X-Forwarded-For`, so with N proxies the client's address is the Nth
   entry from the right (all header lines joined in order). Entries further
   left were written by the client and are never read, so a client cannot choose
-  its address by sending the header. The reference deployment (Vercel's rewrite,
-  then Render's proxy) is expected to need 2; see
-  [Render](../deploy/RENDER.md#upgrading-a-0198-database-to-0199) for how to
-  confirm it.
+  its address by sending the header.
+- **Two paths.** One count cannot be right for a server that is reached both
+  through the web (browser, Vercel's rewrite, then the server's own proxies)
+  and directly (`cxt`, MCP clients and webhooks at the API's and MCP server's
+  own names, or anyone at their platform names). With
+  `CXT_WEB_PROXY_SECRET` set, a request that carries that secret in the
+  `X-CXT-Web-Proxy` header is read under `CXT_WEB_PROXY_HOPS`, and every other
+  request is direct and read under `CXT_TRUSTED_PROXY_HOPS`, the smaller
+  count. Vercel sets the header on its rewrites, replacing any copy a
+  browser sent. A direct client does not know the secret, so an entry it
+  writes itself is never read, and the servers' own names need not be closed.
+- A header with another value, or more than one, leaves the address
+  undetermined, and so do Vercel's own headers (`X-Vercel-*`) without the
+  secret: under the direct count that address would be Vercel's, shared by
+  every visitor of the web. Someone who forges either only refuses themselves.
+- `CXT_WEB_PROXY_SECRET` holds one secret, or two separated by a comma while one
+  replaces the other; each is 32 to 256 letters, digits, hyphens or
+  underscores. They are compared in constant time, and the API and the MCP
+  server take the header off every request before anything logs, reports or
+  handles it. While `CXT_WEB_PROXY_HOPS` is unset, requests through the web are
+  undetermined. Without `CXT_WEB_PROXY_SECRET` one count holds for every
+  request, as before.
+- The counts are measured, not assumed: see [Setting the client address for IP
+  allowlists](../deploy/RENDER.md#setting-the-client-address-for-ip-allowlists).
 - The connecting address must be a trusted proxy: one in
   `CXT_TRUSTED_PROXY_CIDRS` (a comma-separated list), or by default in the
   private, loopback, link-local and shared ranges. A request connecting from
@@ -706,16 +726,17 @@ server, under a trusted-proxy rule set by the operator:
 - A chain shorter than N, an entry that is not an IP address, or an address
   that no client of the public service has (private, loopback, link-local,
   shared, unique-local) leaves the address undetermined. An enabled list
-  refuses an undetermined address. This is the safe failure of a rule that does
-  not match the proxies: the server never takes a proxy's address for the
-  client's, so "add my address" cannot add the proxy and let everyone in.
-- An invalid setting stops the API and the MCP server at start.
-- The rule holds only if the servers are reachable through those proxies
-  alone. A client that reaches a Render origin (`*.onrender.com`) directly
-  passes fewer proxies than N and could choose the address the server reads.
-  Restricting the origins to the proxy (a private origin, inbound IP rules for
-  the proxy's egress, or a proxy that authenticates to the origin) is an
-  operator step outside this release.
+  refuses an undetermined address. This is the safe failure of a count that
+  ends at a proxy inside the platform. A proxy with a public address, such as
+  Vercel's, cannot be told from a client that way: a count that ends at it would
+  let "add my address" add the proxy and let everyone in, which is why the web
+  has a count of its own.
+- An invalid setting stops the API and the MCP server at start, as do a web
+  count without a secret and a web count not above the direct one.
+- The rule holds only if each count is not higher than the number of proxies
+  that really stand on its path: with a higher one the server reads an entry
+  the client wrote. The operator checks this with a made-up entry before an
+  enterprise turns a list on.
 
 The anonymous request allowance keeps its own rule and still never reads
 forwarding headers.
@@ -863,18 +884,23 @@ can attach recent browser evidence to one of these credentials. Issuance and ref
 never copy evidence automatically. See [MCP lifecycle](MCP.md#authentication-and-authorization)
 and [OAuth refresh security](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2).
 
-These are planned boundaries, not enabled policies or delivered SSO features:
+Required SSO, required MFA and the IP allowlist are enforced ([Require SSO and
+Require MFA](#require-sso-and-require-mfa), [IP allowlist](#ip-allowlist)). What
+is implemented and what remains, by slice:
 
-1. Extend OIDC/SAML browser verification into policy-enforced sign-in. The
-   coordinated SP signing lifecycle is implemented; additional SAML profiles
-   require their own interoperability coverage. Mandatory policy remains disabled.
-2. Bind the external issuer/subject to an explicitly authenticated existing account;
-   never merge accounts solely on matching email. Carry credential-specific
-   authentication time and MFA evidence into API, CLI and MCP authorization.
-3. Enforce SSO/MFA/session limits at reads and transaction-time writes (the
-   [IP allowlist](#ip-allowlist) is enforced). One browser's verification must
-   not silently authorize unrelated long-lived tokens. Preserve a recoverable
-   owner before enforcing or changing policy.
+1. Policy-enforced sign-in is implemented: Require SSO asks for a recent
+   verification by the Enterprise's provider. The coordinated SP signing
+   lifecycle is implemented too; additional SAML profiles require their own
+   interoperability coverage.
+2. The external issuer/subject is bound to an explicitly authenticated existing
+   account, never on a matching email alone, and credential-specific
+   authentication time and MFA evidence reach API, CLI and MCP authorization.
+3. SSO and MFA are enforced at reads and transaction-time writes: Require MFA is
+   enforced under Require SSO, from the provider's signed claims. One browser's
+   verification does not authorize other long-lived tokens, and a recoverable
+   owner is required before the policy is turned on. The IP allowlist is
+   enforced too; the hosted service offers it once the operator has [measured
+   the proxies on both paths](#which-address-counts).
 4. SCIM Users are implemented ([SCIM provisioning](#scim-provisioning)): atomic
    PATCH with ETags, deprovisioning that never removes the last owner and
    advertises only supported operations. SCIM Groups, mapped to organizations
