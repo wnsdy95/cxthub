@@ -8,21 +8,26 @@ name: Release checks on macOS
 #
 # It is not part of CI (ci.yml). The services are distributed only after CI
 # passed on main (distribute.yml), and GitHub cancels a job that got no macOS
-# runner for 15 minutes: that says nothing about the change, and kept server
-# changes from being distributed. Before a release is tagged, this has to have
-# passed for its commit (docs/RELEASING.md); one that was cancelled is run
-# again.
+# runner for 15 minutes: that says nothing about the change. So it asks for a
+# runner only where it can find something:
+#
+#   - for a pull request that changes how a release is built. Other code of
+#     the CLI builds alike on every host, and CI rebuilds it on Linux;
+#   - once a day for main, at an hour when runners are free, if anything a
+#     release holds changed since it last passed;
+#   - when it is started by hand, before a release is tagged: it has to have
+#     passed for that commit (docs/RELEASING.md).
+#
+# A run that got no runner starts again by itself (release-macos-again.yml).
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
   pull_request:
-    # What a release is built, packed and signed from.
     paths:
-      - "cli/**"
-      - "distrib/**"
       - ".goreleaser.yaml"
-      - "NOTICE"
-      - "THIRD_PARTY_NOTICES.md"
+      - "cli/go.mod"
+      - "cli/go.sum"
       - "scripts/sign-release.sh"
       - "scripts/test-sign-release.sh"
       - ".github/workflows/release.yml"
@@ -32,15 +37,51 @@ permissions:
   contents: read
 
 concurrency:
-  # As in ci.yml: a newer push to a pull request supersedes its older run, and
-  # runs of main are never cancelled.
+  # As in ci.yml: a newer push to a pull request supersedes its older run. No
+  # other run is cancelled.
   group: release-macos-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The daily run has nothing to do while main holds what it last passed with.
+  needed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run: ${{ steps.compare.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare with the commit it last passed for
+        id: compare
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=true
+          if [ "$EVENT" = schedule ]; then
+            passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-macos.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')"
+            # A commit that is not known here differs too.
+            if [ -n "$passed" ] && git diff --quiet "$passed" HEAD -- \
+              cli distrib .goreleaser.yaml NOTICE THIRD_PARTY_NOTICES.md \
+              scripts/sign-release.sh scripts/test-sign-release.sh \
+              .github/workflows/release.yml .github/workflows/release-macos.yml; then
+              run=false
+            fi
+            echo "It last passed for ${passed:-no commit}; run again: $run"
+          fi
+          echo "run=$run" >>"$GITHUB_OUTPUT"
+
   linux-snapshot:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    needs: needed
+    if: ${{ needs.needed.outputs.run == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,7 +111,9 @@ jobs:
   # One job, so that one macOS runner is enough. It uses macOS's own
   # /bin/bash 3.2, which the owner's computer may run the script with.
   release-reproducibility-macos:
-    runs-on: macos-latest
+    # Every second attempt asks for the image before the newest, which has
+    # runners of its own.
+    runs-on: ${{ contains(fromJSON('["2","4","6","8"]'), github.run_attempt) && 'macos-15' || 'macos-latest' }}
     timeout-minutes: 45
     needs: linux-snapshot
     steps:
@@ -118,3 +161,20 @@ jobs:
         run: |
           PATH="/bin:$PATH"
           bash scripts/test-sign-release.sh
+
+  # Only another workflow can start this one again, once it has ended.
+  again:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: release-reproducibility-macos
+    if: ${{ always() && !contains(fromJSON('["success","skipped"]'), needs.release-reproducibility-macos.result) }}
+    permissions:
+      actions: write
+    steps:
+      - name: Have it started again if GitHub had no macOS runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/release-macos-again.yml/dispatches" \
+            -f ref=main -f "inputs[run]=$GITHUB_RUN_ID" ||
+            echo "::notice::This run may not start another one (a fork's or Dependabot's pull request). Run the failed job again by hand."
