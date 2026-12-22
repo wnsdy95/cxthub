@@ -22,6 +22,26 @@ var ErrDeletionSubscriptionAppeared = errors.New("a subscription was bought whil
 // deletes at once (an organization's or an enterprise's).
 var ErrDeletionTooLarge = errors.New("too many repositories to delete at once; delete some repositories first")
 
+// SpaceKind is what a deletion deleted.
+type SpaceKind string
+
+const (
+	SpaceRepository   SpaceKind = "repository"
+	SpaceOrganization SpaceKind = "organization"
+	SpaceEnterprise   SpaceKind = "enterprise"
+)
+
+// SpaceDeletion is one deletion of a repository, organization or enterprise,
+// with everything that went with it. Name is what was typed to confirm it.
+type SpaceDeletion struct {
+	ID        string
+	Kind      SpaceKind
+	SubjectID string
+	Name      string
+	DeletedBy string
+	DeletedAt time.Time
+}
+
 // RepositoryDeletionAuthority is what a user holds that decides whether they
 // may delete a repository.
 type RepositoryDeletionAuthority struct {

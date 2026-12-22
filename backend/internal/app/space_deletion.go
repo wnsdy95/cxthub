@@ -474,6 +474,9 @@ func (s *IdentityService) applyDeletion(ctx context.Context, store outbound.Spac
 	for _, organization := range scope.organizations {
 		namespaces[organization.NamespaceID] = true
 	}
+	if err := s.archiveDeletion(ctx, store, actor, scope, now); err != nil {
+		return err
+	}
 	if err := s.cancelDeletedTransfers(ctx, actor, scope, namespaces, now); err != nil {
 		return err
 	}
@@ -526,6 +529,30 @@ func (s *IdentityService) applyDeletion(ctx context.Context, store outbound.Spac
 		}
 	}
 	return nil
+}
+
+// archiveDeletion keeps what a deletion is about to take away.
+func (s *IdentityService) archiveDeletion(ctx context.Context, store outbound.SpaceDeletionStore, actor string, scope deletionScope, now time.Time) error {
+	deletion := domain.SpaceDeletion{ID: domain.NewID("del_"), DeletedBy: actor, DeletedAt: now}
+	switch {
+	case scope.enterprise != nil:
+		deletion.Kind, deletion.SubjectID, deletion.Name = domain.SpaceEnterprise, scope.enterprise.ID, scope.enterprise.Slug
+	case len(scope.organizations) == 1:
+		deletion.Kind, deletion.SubjectID, deletion.Name = domain.SpaceOrganization, scope.organizations[0].ID, scope.organizations[0].Slug
+	case len(scope.repositories) == 1:
+		deletion.Kind, deletion.SubjectID, deletion.Name = domain.SpaceRepository, scope.repositories[0].ID, s.repositoryDeletionName(ctx, scope.repositories[0])
+	default:
+		return fmt.Errorf("%w: a deletion deletes one thing", domain.ErrIntegrity)
+	}
+	repositories := make([]string, 0, len(scope.repositories))
+	for _, repository := range scope.repositories {
+		repositories = append(repositories, repository.ID)
+	}
+	organizations := make([]string, 0, len(scope.organizations))
+	for _, organization := range scope.organizations {
+		organizations = append(organizations, organization.ID)
+	}
+	return store.ArchiveDeletion(ctx, deletion, repositories, organizations)
 }
 
 // cancelDeletedTransfers cancels the pending transfer requests of the
