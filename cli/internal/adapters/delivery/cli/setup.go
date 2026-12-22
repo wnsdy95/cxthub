@@ -206,8 +206,19 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 		c.AskUpdateConsent()
 	}
 
-	if hasOrigin && authTokenPresent(cwd) {
+	accessTokenOnly := false
+	switch {
+	case hasOrigin && authTokenPresent(cwd):
 		r.pullTeamSettings(origin)
+	case hasOrigin && os.Getenv("CXT_TOKEN") != "":
+		accessTokenOnly = true
+		r.checkWithAccessToken(origin)
+	}
+	if accessTokenOnly && r.githubMissing && r.failed == 0 {
+		// Nobody in a CI job can pair the repository there, so the job goes
+		// on.
+		fmt.Printf("This computer is set up, but the server does not read this repository on GitHub, so no session is shown with its commits — open %s and pair the repository there. Check with: cxt doctor\n", r.connectGitHubAt)
+		return nil
 	}
 
 	if err := setupOutcome(r.failed, r.githubMissing, r.connectGitHubAt); err != nil {
@@ -436,27 +447,48 @@ func (r *setupRun) codex(hooksOff bool, mcpURL string, addMCP bool) {
 	}
 }
 
-// pullTeamSettings asks the server of the repository, says whether it reads
-// it on GitHub, and pulls the team's default settings
-// (.claude/.agents/.codex).
+// connectRepository asks the server of the repository, and says whether the
+// server reads it on GitHub.
+func (r *setupRun) connectRepository(origin string) (domain.Repo, error) {
+	conn, err := r.c.Connection.Connect(r.ctx, r.cwd)
+	if err != nil {
+		r.refused = accountRefused(err)
+		return domain.Repo{}, err
+	}
+	// The connection with GitHub: the server reads through it what
+	// was pushed.
+	if r.c.GitHub != nil {
+		connection, gerr := r.c.GitHub.ReadGitHubConnection(r.ctx, string(conn.Repo.ID))
+		mark, line := setupGitHubLine(connection, gerr)
+		if mark != "" {
+			r.say(mark, line)
+		}
+		r.connectGitHubAt, r.githubMissing = connection.ConnectURL, mark == setupMissing
+	}
+	// The server derives RepositoryID from the URL's namespace/repository
+	// prefix. A missing binding is a legacy/local state worth surfacing.
+	if conn.Repo.RepositoryID == "" {
+		r.warn("connection has no repository ownership record and will not appear on the web — check <owner>/<repository> in the URL: %s", origin)
+	}
+	return conn.Repo, nil
+}
+
+// checkWithAccessToken is what setup asks the server when CXT_TOKEN alone
+// speaks for the user, as in CI. The team's settings are not pulled there:
+// they would change files of the checkout.
+func (r *setupRun) checkWithAccessToken(origin string) {
+	if _, err := r.connectRepository(origin); r.refused {
+		r.warn("the server does not register this repository for the account of CXT_TOKEN (%v)", err)
+	} else if err != nil {
+		r.warn("the server could not be asked about this repository: %v", err)
+	}
+}
+
+// pullTeamSettings asks the server of the repository and pulls the team's
+// default settings (.claude/.agents/.codex).
 func (r *setupRun) pullTeamSettings(origin string) {
-	if conn, cerr := r.c.Connection.Connect(r.ctx, r.cwd); cerr == nil {
-		// The connection with GitHub: the server reads through it what
-		// was pushed.
-		if r.c.GitHub != nil {
-			connection, gerr := r.c.GitHub.ReadGitHubConnection(r.ctx, string(conn.Repo.ID))
-			mark, line := setupGitHubLine(connection, gerr)
-			if mark != "" {
-				r.say(mark, line)
-			}
-			r.connectGitHubAt, r.githubMissing = connection.ConnectURL, mark == setupMissing
-		}
-		// The server derives RepositoryID from the URL's namespace/repository
-		// prefix. A missing binding is a legacy/local state worth surfacing.
-		if conn.Repo.RepositoryID == "" {
-			r.warn("connection has no repository ownership record and will not appear on the web — check <owner>/<repository> in the URL: %s", origin)
-		}
-		team := applyTeamSettings(r.ctx, r.c, r.cwd, string(conn.Repo.ID), "before cxt setup")
+	if repo, cerr := r.connectRepository(origin); cerr == nil {
+		team := applyTeamSettings(r.ctx, r.c, r.cwd, string(repo.ID), "before cxt setup")
 		switch {
 		case team.Err != nil && team.Applied > 0:
 			r.bad("Team default settings pulled in part (%d files applied; the folders as they were: cxt settings list); %v", team.Applied, team.Err)
@@ -472,7 +504,7 @@ func (r *setupRun) pullTeamSettings(origin string) {
 		} else if mark != "" {
 			r.ok("%s", line)
 		}
-	} else if r.refused = accountRefused(cerr); r.refused {
+	} else if r.refused {
 		r.warn("Team default settings not pulled: the server does not register this repository for your account (%v)", cerr)
 	} else {
 		r.warn("Team setup pull deferred: %v", cerr)

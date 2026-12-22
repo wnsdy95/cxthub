@@ -130,8 +130,71 @@ remote "origin" → https://cxthub.example/acme/project (repo a078ba057a)
   ✓ CXTHub MCP server added for Claude Code (.mcp.json; git commit to share it with the team; Claude Code asks once before using it, and /mcp signs in)
   ⚠ codex not installed (~/.codex missing) — run cxt setup again if using codex
   ✓ automatic upload on: your Claude Code and Codex sessions in this repository go to the server on their own as you work; sessions that ended before it began go with cxt push (to stop it: cxt config segments.auto off)
+  ✓ GitHub connected (the server reads what is pushed through the GitHub App)
 Complete — use Claude Code/Codex as usual; your sessions are read from their own records and shown with your commits once you push them. Check with: cxt doctor
-asked: init, prepare, connect, consent
+asked: init, prepare, connect, consent, connect, github
+error: <nil>
+files: home/.cxt/repositories.json home/.cxt/repositories.lock repo/.claude/settings.json repo/.cxt/HEAD repo/.cxt/config repo/.cxt/locks/first-tracking/repo.flock repo/.gitignore repo/.mcp.json
+
+## an access token in the environment, GitHub not connected
+$ cxt setup https://cxthub.example/acme/project
+  ✓ .cxt store (repo 0123456789)
+  ✓ Git remote origin (cxt reads from it what was pushed)
+remote "origin" → https://cxthub.example/acme/project (repo a078ba057a)
+✓ Connected — server registration complete, bound to repository (repository-1). Visible on the web.
+  ✓ remote origin = https://cxthub.example/acme/project
+  ✓ no login needed: cxt uses the access token in CXT_TOKEN (cxthub.example)
+  ✓ git hooks 5 (commit·checkout·merge·rewrite·push; each only wakes the reading of your sessions)
+  ✓ claude hook registered (.claude/settings.json — git commit to apply to team)
+  ⚠ claude user hook not added (~/.claude missing) — run cxt setup again once Claude Code is installed
+  ✓ CXTHub MCP server added for Claude Code (.mcp.json; git commit to share it with the team; Claude Code asks once before using it, and /mcp signs in)
+  ⚠ codex not installed (~/.codex missing) — run cxt setup again if using codex
+  ✓ automatic upload on: your Claude Code and Codex sessions in this repository go to the server on their own as you work; sessions that ended before it began go with cxt push (to stop it: cxt config segments.auto off)
+  ✗ GitHub is not connected — the repository is registered on the server; open https://cxthub.example/connect, pair the repository there (under your own GitHub connection), then run cxt setup again
+This computer is set up, but the server does not read this repository on GitHub, so no session is shown with its commits — open https://cxthub.example/connect and pair the repository there. Check with: cxt doctor
+asked: init, prepare, connect, consent, connect, github
+error: <nil>
+files: home/.cxt/repositories.json home/.cxt/repositories.lock repo/.claude/settings.json repo/.cxt/HEAD repo/.cxt/config repo/.cxt/locks/first-tracking/repo.flock repo/.gitignore repo/.mcp.json
+
+## an access token in the environment that is refused
+$ cxt setup https://cxthub.example/acme/project
+  ✓ .cxt store (repo 0123456789)
+  ✓ Git remote origin (cxt reads from it what was pushed)
+remote "origin" → https://cxthub.example/acme/project (repo a078ba057a)
+⚠ The server did not register this repository for your account ((403): not a member)
+  settings saved — from here you can read what your account may read. To upload from here, fix what the server says above, then run cxt setup again.
+  ✓ remote origin = https://cxthub.example/acme/project
+  ✓ no login needed: cxt uses the access token in CXT_TOKEN (cxthub.example)
+  ✓ git hooks 5 (commit·checkout·merge·rewrite·push; each only wakes the reading of your sessions)
+  ✓ claude hook registered (.claude/settings.json — git commit to apply to team)
+  ⚠ claude user hook not added (~/.claude missing) — run cxt setup again once Claude Code is installed
+  ✓ CXTHub MCP server added for Claude Code (.mcp.json; git commit to share it with the team; Claude Code asks once before using it, and /mcp signs in)
+  ⚠ codex not installed (~/.codex missing) — run cxt setup again if using codex
+  ✓ automatic upload on: your Claude Code and Codex sessions in this repository go to the server on their own as you work; sessions that ended before it began go with cxt push (to stop it: cxt config segments.auto off)
+  ⚠ the server does not register this repository for the account of CXT_TOKEN ((403): not a member)
+Set up for reading only — the server does not register this repository for your account, so your sessions are not shown with it. To upload, fix what the server says above, then run cxt setup again. Check with: cxt doctor
+asked: init, prepare, connect, consent, connect
+error: <nil>
+files: home/.cxt/repositories.json home/.cxt/repositories.lock repo/.claude/settings.json repo/.cxt/HEAD repo/.cxt/config repo/.cxt/locks/first-tracking/repo.flock repo/.gitignore repo/.mcp.json
+
+## an access token in the environment, the server is down
+$ cxt setup https://cxthub.example/acme/project
+  ✓ .cxt store (repo 0123456789)
+  ✓ Git remote origin (cxt reads from it what was pushed)
+remote "origin" → https://cxthub.example/acme/project (repo a078ba057a)
+⚠ Unable to connect to server (synthetic outage)
+  settings saved — the repository is registered the next time cxt setup runs with the server up.
+  ✓ remote origin = https://cxthub.example/acme/project
+  ✓ no login needed: cxt uses the access token in CXT_TOKEN (cxthub.example)
+  ✓ git hooks 5 (commit·checkout·merge·rewrite·push; each only wakes the reading of your sessions)
+  ✓ claude hook registered (.claude/settings.json — git commit to apply to team)
+  ⚠ claude user hook not added (~/.claude missing) — run cxt setup again once Claude Code is installed
+  ✓ CXTHub MCP server added for Claude Code (.mcp.json; git commit to share it with the team; Claude Code asks once before using it, and /mcp signs in)
+  ⚠ codex not installed (~/.codex missing) — run cxt setup again if using codex
+  ✓ automatic upload on: your Claude Code and Codex sessions in this repository go to the server on their own as you work; sessions that ended before it began go with cxt push (to stop it: cxt config segments.auto off)
+  ⚠ the server could not be asked about this repository: synthetic outage
+Complete — use Claude Code/Codex as usual; your sessions are read from their own records and shown with your commits once you push them. Check with: cxt doctor
+asked: init, prepare, connect, consent, connect
 error: <nil>
 files: home/.cxt/repositories.json home/.cxt/repositories.lock repo/.claude/settings.json repo/.cxt/HEAD repo/.cxt/config repo/.cxt/locks/first-tracking/repo.flock repo/.gitignore repo/.mcp.json
 

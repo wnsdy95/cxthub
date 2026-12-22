@@ -109,6 +109,11 @@ computer (`localhost` or a loopback address); never to plain HTTP elsewhere.
 `cxt setup` does not start a browser login when an upload token or `CXT_TOKEN`
 is set.
 
+With `CXT_TOKEN`, `cxt setup` also asks the server whether it reads the
+repository on GitHub. When it does not, setup names the page to pair it on and
+still ends with exit status 0; after a login it ends with 1. It does not pull
+the team's default settings, which would change files in the checkout.
+
 ## Which identity uploads use
 
 `cxt doctor` starts with one line:

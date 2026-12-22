@@ -129,6 +129,14 @@ func TestSetupTranscript(t *testing.T) {
 		{name: "without a login", server: connected, before: []before{tools}, runs: [][]string{{address, "--no-login"}, {}, {address}}},
 		{name: "an upload token in the environment", server: connected, before: []before{func(t *testing.T, _, _ string) { t.Setenv("CXT_UPLOAD_TOKEN", "token") }}, runs: [][]string{{address}}},
 		{name: "an access token in the environment", server: connected, before: []before{func(t *testing.T, _, _ string) { t.Setenv("CXT_TOKEN", "token") }}, runs: [][]string{{address}}},
+		{name: "an access token in the environment, GitHub not connected", server: func(s *setupServer) {
+			s.repository = "repository-1"
+			s.github = domain.GitHubRepositoryConnection{State: domain.GitHubRepositoryNotConnected, ConnectURL: "https://cxthub.example/connect"}
+		}, before: []before{func(t *testing.T, _, _ string) { t.Setenv("CXT_TOKEN", "token") }}, runs: [][]string{{address}}},
+		{name: "an access token in the environment that is refused", server: func(s *setupServer) {
+			s.connect = &backendclient.HTTPError{Status: http.StatusForbidden, Message: "not a member"}
+		}, before: []before{func(t *testing.T, _, _ string) { t.Setenv("CXT_TOKEN", "token") }}, runs: [][]string{{address}}},
+		{name: "an access token in the environment, the server is down", server: func(s *setupServer) { s.connect = errors.New("synthetic outage") }, before: []before{func(t *testing.T, _, _ string) { t.Setenv("CXT_TOKEN", "token") }}, runs: [][]string{{address}}},
 		{name: "an access token in the environment and a stored login", server: connected, before: []before{signedIn, func(t *testing.T, _, _ string) { t.Setenv("CXT_TOKEN", "token") }}, runs: [][]string{{address}}},
 		{name: "only the MCP servers cannot be added", server: connected, before: []before{signedIn, tools, func(t *testing.T, home, repo string) {
 			write(filepath.Join(repo, ".mcp.json"), "{")

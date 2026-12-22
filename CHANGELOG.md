@@ -259,6 +259,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   deleted and created again, instead of `cxt segments push`.
 - `cxt setup` with `CXT_TOKEN` set no longer starts a browser login that nobody
   can approve in CI. It says that the token is used.
+- `cxt setup` with `CXT_TOKEN` set says whether the server reads the repository
+  on GitHub. When it does not, setup names the page to pair it on and still ends
+  with exit status 0, so that a CI job goes on.
 - `cxt setup` counts a CXTHub MCP server it could not add as a failed step, as
   it marks it, and ends with exit status 1. When nothing else failed it said
   that setup was complete.
