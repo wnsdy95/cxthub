@@ -99,6 +99,7 @@ func (s *IdentityService) GetSAMLView(ctx context.Context, actor, id, token stri
 		c.Rotation.PrivateKey = ""
 	}
 	c.Metadata = ""
+	c.TrustRevision = ""
 	c.PrivateKey = ""
 	out.Connection = &c
 	_, err = st.GetFederationIdentity(ctx, id, "saml", actor)
@@ -275,7 +276,7 @@ func (s *IdentityService) checkSAMLAttempt(ctx context.Context, st outbound.SAML
 	if err != nil {
 		return zero, sess, err
 	}
-	if c.Revision != a.ConnectionRevision || !time.Now().Before(a.ExpiresAt) {
+	if c.EvidenceRevision() != a.ConnectionRevision || !time.Now().Before(a.ExpiresAt) {
 		return zero, sess, domain.ErrConflict
 	}
 	if err = s.verifiedSAMLDomain(ctx, c); err != nil {
@@ -315,7 +316,7 @@ func (s *IdentityService) BeginSAML(ctx context.Context, actor, id, token string
 		if err != nil {
 			return err
 		}
-		a.ConnectionRevision = c.Revision
+		a.ConnectionRevision = c.EvidenceRevision()
 		if _, _, err = s.checkSAMLAttempt(ctx, st, a); err != nil {
 			return err
 		}
@@ -382,7 +383,7 @@ func (s *IdentityService) ReceiveSAML(ctx context.Context, id, state string, raw
 		if proof.Issuer != current.Issuer || proof.Subject == "" || len(proof.Subject) > 1024 || proof.AssertionID == "" || len(proof.AssertionID) > 256 || !time.Now().Before(proof.ExpiresAt) {
 			return domain.ErrUnauthorized
 		}
-		a.Proof, err = s.makeFederationSession(ctx, id, "saml", current.Revision, current.Domain, sess, proof.FederationProof)
+		a.Proof, err = s.makeFederationSession(ctx, id, "saml", current.EvidenceRevision(), current.Domain, sess, proof.FederationProof)
 		if err != nil {
 			return err
 		}

@@ -137,6 +137,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Preparing a new SAML signing certificate, or cancelling that, no longer ends
+  what people verified with the identity provider, their approved CLI and MCP
+  credentials and sign-ins under way. While servers of the old and the new
+  version run together, an old one can still ask to verify again.
 - The web app asks before unsaved changes of a settings form or a note are
   dropped by a link, a tab, a search, signing out, Back or Forward; before, only
   closing the page asked, and not for every form.

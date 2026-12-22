@@ -12,15 +12,22 @@ type SAMLSigningInput struct {
 	TrustConfirmed bool   `json:"trust_confirmed"`
 }
 
+// SAMLSigningActions are the steps of a rollover, and whether what people
+// verified, and the sign-ins under way, go on being valid after it. Evidence
+// rests on the identity provider's certificates, never on ours, and preparing or
+// cancelling does not even change the key that signs. Activation must end the
+// sign-ins under way: one that began before would count as proof that the new
+// key works. A step that ends evidence is the safe choice.
+var SAMLSigningActions = map[string]bool{
+	"prepare": true, "cancel": true,
+	"activate": false, "rollback": false, "retire": false,
+}
+
 // ChangeSAMLSigning owns the rollover state machine. The browser submits an
 // intention and editor revision, never a private key or a computed authority.
 func (s *IdentityService) ChangeSAMLSigning(ctx context.Context, actor, id string, in SAMLSigningInput) (SAMLView, error) {
-	switch in.Action {
-	case "prepare", "activate", "cancel", "rollback", "retire":
-	default:
-		return SAMLView{}, domain.ErrValidation
-	}
-	if in.Revision == "" {
+	keepsEvidence, known := SAMLSigningActions[in.Action]
+	if !known || in.Revision == "" {
 		return SAMLView{}, domain.ErrValidation
 	}
 	st, err := s.samlStore()
@@ -149,8 +156,14 @@ func (s *IdentityService) ChangeSAMLSigning(ctx context.Context, actor, id strin
 			auditTarget = r.ID
 			c.Rotation = nil
 		}
-		// Every lifecycle action invalidates outstanding attempts and proofs. A
-		// completion can mark verification without changing this editor revision.
+		// Every action has a new editor revision, so a stale page cannot act on
+		// another rotation than it shows. A completion can mark verification
+		// without changing it.
+		evidence := c.EvidenceRevision()
+		c.TrustRevision = ""
+		if keepsEvidence {
+			c.TrustRevision = evidence
+		}
 		c.Revision = domain.NewID("sc_")
 		c.PrivateKey, err = s.saml.cipher.Seal("saml:"+id+":"+c.Revision, activeKey)
 		if err != nil {

@@ -146,16 +146,11 @@ func TestPGSAMLSigningRolloverAndEncryptionRewrap(t *testing.T) {
 	f := newSAMLFlow(t)
 	ctx := context.Background()
 	original := f.view.Connection.Certificate
-	// The old revision is a real outstanding browser request, not a fixture flag.
-	state, raw := f.start(t, domain.NewID("old_"))
 	prepared := signingChange(t, f, "prepare")
 	if prepared.Connection.Certificate != original || prepared.Connection.Rotation.State != "prepared" {
 		t.Fatal("preparation switched active key")
 	}
 	verifyRequestCertificate(t, f, original)
-	if _, err := f.ids.ReceiveSAML(ctx, f.ep.ID, state, raw); !errors.Is(err, domain.ErrConflict) {
-		t.Fatal("old revision accepted", err)
-	}
 	md, err := f.ids.SAMLMetadata(ctx, f.ep.ID)
 	if err != nil || strings.Count(md, `use="signing"`) != 2 || strings.Contains(md, "PRIVATE KEY") {
 		t.Fatal("rollover metadata", err)
@@ -175,7 +170,12 @@ func TestPGSAMLSigningRolloverAndEncryptionRewrap(t *testing.T) {
 		t.Fatal("alternate omitted from rewrap", batch, err)
 	}
 	f.ids = app.NewIdentityService(auth.NewDevVerifier(), f.st).WithSAML(NewSAML(), signingVault(t, false), "https://cxthub.example.test")
+	// The old revision is a real outstanding browser request, not a fixture flag.
+	state, raw := f.start(t, domain.NewID("old_"))
 	active := signingChange(t, f, "activate")
+	if _, err := f.ids.ReceiveSAML(ctx, f.ep.ID, state, raw); !errors.Is(err, domain.ErrConflict) {
+		t.Fatal("old revision accepted", err)
+	}
 	if active.Connection.Certificate != prepared.Connection.Rotation.Certificate || active.Connection.Rotation.Certificate != original || active.Connection.Rotation.VerifiedAt != nil {
 		t.Fatal("bad activation")
 	}
