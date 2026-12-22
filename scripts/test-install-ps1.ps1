@@ -374,6 +374,22 @@ function Printed([string] $Program) {
     if (-not (Test-Path -LiteralPath $Program)) { return '(no program)' }
     try { return (& $Program version | Out-String).Trim() } catch { return "(does not start: $($_.Exception.Message))" }
 }
+# Windows can hold a program's file for a moment after the program has ended.
+# RemoveProgram tries again while the file is in use, and fails when it still
+# is after $Seconds, or for any other reason at once.
+function RemoveProgram([string] $Program, [int] $Seconds = 10) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        try {
+            Remove-Item -LiteralPath $Program -ErrorAction Stop
+            return
+        } catch {
+            $inUse = $_.Exception -is [IO.IOException] -or $_.Exception -is [UnauthorizedAccessException]
+            if (-not $inUse -or $clock.Elapsed.TotalSeconds -ge $Seconds) { throw }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+}
 function Leftovers([string] $Dir) { @(Get-ChildItem -LiteralPath $Dir -Force -File | Where-Object { $_.Name -like '.cxt-*' }) }
 
 try {
@@ -383,6 +399,26 @@ try {
     $r1 = Release $v1
     $r2 = Release $v2 -Version '0.9.2' -Arm
     $rWrong = Release $wrong -Version '0.9.3'
+
+    # The helper itself: it waits for a program that ends, and fails for one
+    # that goes on.
+    $dir = NewDir 'remove-program'
+    foreach ($seconds in @(2, 30)) {
+        Copy-Item -LiteralPath $v1 -Destination "$dir\cxt.exe"
+        $running = Start-Process -FilePath "$dir\cxt.exe" -ArgumentList 'sleep', "$seconds" -PassThru -WindowStyle Hidden
+        try {
+            if ($seconds -eq 2) {
+                RemoveProgram "$dir\cxt.exe"
+                Check 'RemoveProgram: waits for a program that is about to end' (-not (Test-Path -LiteralPath "$dir\cxt.exe")) ''
+            } else {
+                $refused = Throws { RemoveProgram "$dir\cxt.exe" 1 } '.'
+                Check 'RemoveProgram: fails when the file stays in use' ($refused -and (Test-Path -LiteralPath "$dir\cxt.exe")) ''
+            }
+        } finally {
+            Stop-Process -Id $running.Id -Force -ErrorAction SilentlyContinue
+            $running.WaitForExit()
+        }
+    }
 
     foreach ($shell in $Shells) {
         $s = "[$shell]"
@@ -493,7 +529,7 @@ try {
         Copy-Item -LiteralPath $v1 -Destination "$dir\.cxt-old-0123456789ab.exe"
         Install $shell @{ CXT_VERSION = 'v0.9.3'; CXT_ASSET_DIR = $rWrong; CXT_INSTALL_DIR = $dir }
         Check "$s puts an orphaned .cxt-old back before anything else" ($status -ne 0 -and $out -match 'an earlier install stopped halfway' -and (Printed "$dir\cxt.exe") -eq 'cxt 0.9.1') $out
-        Remove-Item -LiteralPath "$dir\cxt.exe"
+        RemoveProgram "$dir\cxt.exe"
         Copy-Item -LiteralPath $v1 -Destination "$dir\.cxt-old-0123456789ab.exe"
         Install $shell @{ CXT_VERSION = 'v0.9.2'; CXT_ASSET_DIR = $r2; CXT_INSTALL_DIR = $dir }
         Check "$s ... and then installs over it" ($status -eq 0 -and (Printed "$dir\cxt.exe") -eq 'cxt 0.9.2' -and @(Leftovers $dir).Count -eq 0) $out
