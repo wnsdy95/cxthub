@@ -348,6 +348,16 @@ export const api = {
   enterpriseSCIM: (id: string) => call<import('./enterpriseSCIM').SCIMView>('GET', `/enterprises/${encodeURIComponent(id)}/scim`),
   createEnterpriseSCIMToken: (id: string, name: string) => call<import('./enterpriseSCIM').SCIMTokenCreated>('POST', `/enterprises/${encodeURIComponent(id)}/scim/tokens`, { name }),
   revokeEnterpriseSCIMToken: (id: string, token: string) => call<{ status: string }>('POST', `/enterprises/${encodeURIComponent(id)}/scim/tokens/${encodeURIComponent(token)}/revoke`, {}),
+  enterpriseGroups: (id: string) => call<import('./enterpriseGroups').GroupsView>('GET', `/enterprises/${encodeURIComponent(id)}/groups`),
+  previewEnterpriseGroupMapping: (id: string, group: string, organization: string, team: string) =>
+    call<import('./enterpriseGroups').GroupPreview>('POST', `/enterprises/${encodeURIComponent(id)}/groups/${encodeURIComponent(group)}/mapping-preview`, { organization_id: organization, team_id: team }),
+  mapEnterpriseGroup: (id: string, group: string, organization: string, team: string) =>
+    call<import('./enterpriseGroups').GroupMapping>('POST', `/enterprises/${encodeURIComponent(id)}/groups/${encodeURIComponent(group)}/mappings`, { organization_id: organization, team_id: team }),
+  previewEnterpriseGroupRemoval: (id: string, mapping: string) => call<import('./enterpriseGroups').GroupPreview>('GET', `/enterprises/${encodeURIComponent(id)}/group-mappings/${encodeURIComponent(mapping)}/removal-preview`),
+  removeEnterpriseGroupMapping: (id: string, mapping: string) => call<{ status: string }>('DELETE', `/enterprises/${encodeURIComponent(id)}/group-mappings/${encodeURIComponent(mapping)}`),
+  restoreEnterpriseGroupChange: (id: string, change: string) => call<import('./enterpriseGroups').GroupRestored>('POST', `/enterprises/${encodeURIComponent(id)}/group-changes/${encodeURIComponent(change)}/restore`, {}),
+  settleEnterpriseGroupStay: (id: string, stay: import('./enterpriseGroups').GroupStay, action: 'keep' | 'remove') =>
+    call<{ status: string }>('POST', `/enterprises/${encodeURIComponent(id)}/group-stays`, { organization_id: stay.organization_id, team_id: stay.team_id ?? '', user_id: stay.user_id, action }),
   enterpriseJoin: (slug: string) => call<import('./enterpriseSCIM').SCIMJoin>('GET', `/enterprise-join/${encodeURIComponent(slug)}`),
   enterpriseRetention: (id: string) => call<import('./enterpriseRetention').RetentionView>('GET', `/enterprises/${encodeURIComponent(id)}/retention`),
   previewEnterpriseRetention: (id: string, days: number) =>
@@ -366,7 +376,7 @@ export const api = {
   removeEnterpriseMember: (id: string, user: string) => call('DELETE', `/enterprises/${encodeURIComponent(id)}/members/${encodeURIComponent(user)}`),
   listEnterpriseOrganizations: (id: string) => call<Organization[]>('GET', `/enterprises/${encodeURIComponent(id)}/organizations`),
   linkEnterpriseOrganization: (id: string, organization: string) => call('PUT', `/enterprises/${encodeURIComponent(id)}/organizations/${encodeURIComponent(organization)}`, {}),
-  unlinkEnterpriseOrganization: (id: string, organization: string) => call('DELETE', `/enterprises/${encodeURIComponent(id)}/organizations/${encodeURIComponent(organization)}`),
+  unlinkEnterpriseOrganization: (id: string, organization: string) => call<{ status: string; group_people_kept?: number }>('DELETE', `/enterprises/${encodeURIComponent(id)}/organizations/${encodeURIComponent(organization)}`),
   requestOrganizationJoin: (id: string, organization: string) => call<import('./types').EnterpriseJoinRequest>('POST', `/enterprises/${encodeURIComponent(id)}/join-requests`, { organization }),
   requestEnterpriseJoin: (organizationId: string, enterprise: string) => call<import('./types').EnterpriseJoinRequest>('POST', `/organizations/${encodeURIComponent(organizationId)}/join-requests`, { enterprise }),
   listEnterpriseJoins: () => call<import('./types').EnterpriseJoins>('GET', '/me/enterprise-join-requests'),

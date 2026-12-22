@@ -616,6 +616,7 @@ func TestPGGroupLossOfManyIsTold(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.mapTo(t, g, "")
+	link := "https://hub.example.test/enterprises/" + f.enterprise.Slug + "?tab=settings#group-changes"
 	worker, _ := f.s.IdentityGroupWorker()
 	notices, _ := f.s.NoticeEmailWorker()
 	told := func() (n int) {
@@ -628,7 +629,7 @@ func TestPGGroupLossOfManyIsTold(t *testing.T) {
 			}
 		}
 		for _, m := range mail.sent {
-			if strings.Contains(m.Text, f.enterprise.Name) && strings.Contains(m.Text, `At least 20 people lost access`) && strings.Contains(m.Text, `"Sales"`) && strings.Contains(m.Text, "/restore") && !strings.Contains(m.Text+m.HTML, "https://") {
+			if strings.Contains(m.Text, f.enterprise.Name) && strings.Contains(m.Text, `At least 20 people lost access`) && strings.Contains(m.Text, `"Sales"`) && strings.Contains(m.Text, link) && strings.Contains(m.HTML, `href="`+link+`"`) {
 				n++
 			}
 		}

@@ -5,6 +5,7 @@ import { EnterpriseRetention } from './EnterpriseRetention';
 import { EnterpriseIdentity } from './EnterpriseIdentity';
 import { EnterpriseIPAllowlist } from './EnterpriseIPAllowlist';
 import { EnterpriseSCIM } from './EnterpriseSCIM';
+import { EnterpriseGroups } from './EnterpriseGroups';
 import { RenameSpace } from './NamespaceAdministration';
 import { DeleteEnterprise } from './DeleteSpace';
 import { InvitationManager } from './CollaborationInvitations';
@@ -68,11 +69,13 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
  const mutation = useMutation({ mutationFn: (run: () => Promise<unknown>) => run(), onSuccess: async () => { await Promise.all([
   qc.invalidateQueries({ queryKey: ['enterprise', enterprise.slug] }), qc.invalidateQueries({ queryKey: ['enterprises'] }),
   qc.invalidateQueries({ queryKey: ['enterpriseMembers', enterprise.id] }), qc.invalidateQueries({ queryKey: ['enterpriseOrganizations', enterprise.id] }),
-  qc.invalidateQueries({ queryKey: ['enterpriseAudit', enterprise.id] }), qc.invalidateQueries({ queryKey: ['organizationEffectivePolicy'] }), qc.invalidateQueries({ queryKey: ['organizations'] }),
+  qc.invalidateQueries({ queryKey: ['enterpriseAudit', enterprise.id] }), qc.invalidateQueries({ queryKey: ['enterpriseGroups', enterprise.id] }), qc.invalidateQueries({ queryKey: ['organizationEffectivePolicy'] }), qc.invalidateQueries({ queryKey: ['organizations'] }),
  ]); } });
  const busy = mutation.isPending;
  const error = members.error ?? organizations.error ?? mine.error ?? mutation.error;
  const [ask, sheet] = useAsk();
+ // People that groups had brought to an organization just removed: they stay there.
+ const [stayed, setStayed] = useState<{ name: string; count: number } | null>(null);
  const memberLabel = (member: EnterpriseMembership) => member.user?.nickname || member.user?.name || member.user?.username || member.user_id;
  const names = useMemo(() => {
   const known = new Map<string, string>([[enterprise.id, enterprise.name]]);
@@ -92,9 +95,10 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
    {tab === 'organizations' && <>
     <section className="ds-stack ds-wide" aria-labelledby="enterprise-organizations"><h2 id="enterprise-organizations">{t('enterprise.organizations')} {organizations.data && <span className="ds-count">{organizations.data.length}</span>}</h2>
     {organizations.isPending && <LoadingNote />}
+    {stayed && <p className="ds-small" role="status">{t('enterprise.unlinkStayed', { name: stayed.name, count: String(stayed.count) })}</p>}
     {Boolean(organizations.data?.length) && <ul className="ds-rows enterprise-organizations">{organizations.data!.map((organization) => <li key={organization.id}>{named(organization)}
      <div className="ds-acts">{role === 'owner' && !memberOf.has(organization.id) && (['member', 'owner'] as const).map((as) => <button key={as} type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => ask({ text: t('enterprise.joinConfirm', { name: organization.name, role: spaceRoleLabel(t, as) }), action: t(as === 'owner' ? 'enterprise.joinAsOwner' : 'enterprise.joinAsMember'), run: () => mutation.mutate(() => api.joinEnterpriseOrganization(enterprise.id, organization.id, as)) })}>{t(as === 'owner' ? 'enterprise.joinAsOwner' : 'enterprise.joinAsMember')}<span className="ds-vh"> {organization.name}</span></button>)}
-     {canAdmin && <button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => ask({ text: t('enterprise.unlinkConfirm', { name: organization.name }), action: t('enterprise.unlink'), run: () => mutation.mutate(() => api.unlinkEnterpriseOrganization(enterprise.id, organization.id)) })}>{t('enterprise.unlink')}<span className="ds-vh"> {organization.name}</span></button>}</div></li>)}</ul>}
+     {canAdmin && <button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => ask({ text: t('enterprise.unlinkConfirm', { name: organization.name }), action: t('enterprise.unlink'), run: () => mutation.mutate(async () => { const { group_people_kept: count = 0 } = await api.unlinkEnterpriseOrganization(enterprise.id, organization.id); setStayed(count > 0 ? { name: organization.name, count } : null); }) })}>{t('enterprise.unlink')}<span className="ds-vh"> {organization.name}</span></button>}</div></li>)}</ul>}
     {role === 'owner' && <p className="ds-meta ds-read">{t('enterprise.joinOwnerHint')}</p>}
     <EnterpriseGitHubConnections id={enterprise.id} />
     </section>
@@ -128,7 +132,7 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
    />}
    {tab === 'settings' && canAdmin && <div className="ds-wide">
     <EnterpriseSettings enterprise={enterprise} disabled={busy} onSave={(patch) => mutation.mutate(countedRun('enterprise_setting_changed', { setting: 'profile', action: 'configured' }, () => api.updateEnterprise(enterprise.id, patch)))} />
-    <EnterpriseDomains id={enterprise.id} owner={role === 'owner'} /><EnterpriseAuditSink id={enterprise.id} owner={role === 'owner'} /><EnterpriseRetention id={enterprise.id} owner={role === 'owner'} /><EnterpriseIPAllowlist id={enterprise.id} /><EnterpriseSCIM id={enterprise.id} owner={role === 'owner'} />
+    <EnterpriseDomains id={enterprise.id} owner={role === 'owner'} /><EnterpriseAuditSink id={enterprise.id} owner={role === 'owner'} /><EnterpriseRetention id={enterprise.id} owner={role === 'owner'} /><EnterpriseIPAllowlist id={enterprise.id} /><EnterpriseSCIM id={enterprise.id} owner={role === 'owner'} /><EnterpriseGroups id={enterprise.id} owner={role === 'owner'} organizations={organizations.data ?? []} />
     {(role === 'owner' || enterprise.can_delete === true) && <DangerSection>
      {role === 'owner' && <RenameSpace key={enterprise.slug} kind="enterprise" id={enterprise.id} slug={enterprise.slug} />}
      <DeleteEnterprise enterprise={enterprise} />

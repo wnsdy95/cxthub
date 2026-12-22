@@ -56,9 +56,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   gives it. Memberships given or changed by hand stay, and whoever stays
   behind is listed. What a change ended can be restored for 30 days, and
   owners and admins get an e-mail when one change ends the access of 20
-  people or more. API only (`/api/v1/enterprises/{id}/groups`,
-  `/group-mappings`, `/group-changes`, `/group-stays`); the settings page
-  follows. Apply migration 0207 and run
+  people or more (`/api/v1/enterprises/{id}/groups`, `/group-mappings`,
+  `/group-changes`, `/group-stays`). Apply migration 0207 and run
   `schemas/db/runtime_rights/0207.sql` with those of 0206, before starting the
   API.
 - SCIM Groups (RFC 7643 §4.2): an Enterprise's identity provider can send its
@@ -84,6 +83,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   setting every upload is what it was. `cxt secrets suspected --count` now
   leaves out random-looking names made of words, such as a test's name, and
   its JSON is version 3.
+- An Enterprise's settings show what its identity provider's groups give
+  access to: owners map groups to organizations and teams after seeing who
+  gets access, undo a change with one button, and keep or remove people who
+  stayed behind. The e-mail about people who lost access links to it.
 - Product analytics count more of the site: opening the sign-in card and
   from where, sign-in and sign-up failures by category, resending the
   verification e-mail, signing out, approving `cxt login` on

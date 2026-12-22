@@ -76,7 +76,7 @@ export const ANALYTICS_EVENTS = {
   repository_transferred: { to: ['user', 'organization'], action: ['requested', 'accepted', 'declined', 'completed'], result: RESULTS, error_category: ERROR_CATEGORIES },
   join_request_changed: { direction: ['to_enterprise', 'to_organization'], action: ['requested', 'accepted', 'declined', 'cancelled'], result: RESULTS, error_category: ERROR_CATEGORIES },
   enterprise_setting_changed: {
-    setting: ['saml', 'oidc', 'scim', 'domain', 'retention', 'legal_hold', 'audit_sink', 'ip_allowlist', 'access_policy', 'credential_assurance', 'owner_recovery', 'profile', 'policy'],
+    setting: ['saml', 'oidc', 'scim', 'domain', 'retention', 'legal_hold', 'audit_sink', 'ip_allowlist', 'access_policy', 'credential_assurance', 'owner_recovery', 'groups', 'profile', 'policy'],
     action: ['configured', 'removed', 'verified', 'tested', 'enabled', 'disabled', 'requested', 'released', 'approved', 'revoked', 'redeemed'],
     result: RESULTS, error_category: ERROR_CATEGORIES,
   },

@@ -940,7 +940,9 @@ gives it. Once a group gives it again, the group manages it again and ends it
 when the person leaves. People who are members already, whom the company
 deactivated, who are no longer in the Enterprise, or whose team or
 organization is gone are skipped and counted. A change that is still taking
-effect answers 409 until it is done. When one change ends the access of 20
+effect answers 409 until it is done. In the settings one button repeats the
+request until everything is back and shows how far it came; after a reload it
+goes on from there when asked. When one change ends the access of 20
 people or more, the Enterprise's owners and admins get an e-mail, if the server
 sends e-mail. It goes out once nothing was added to the change for 5 minutes;
 because a change takes in new requests for an hour, that can be a little over
@@ -972,7 +974,9 @@ with the group, mapping and change as the reason, and
 `organization.group_mapping.created` and `.removed`.
 
 Apply migration 0207 and run `schemas/db/runtime_rights/0207.sql` before the
-compatible API starts. This is an API only so far: the settings page follows.
+compatible API starts. Owners map groups, undo changes and settle who stayed
+behind under **Access by groups** in the Enterprise's settings; the e-mail links
+to the changes there (`/enterprises/{slug}?tab=settings#group-changes`).
 **Checked with local fixtures only**, as `Groups` above.
 
 ### Identity provider setup

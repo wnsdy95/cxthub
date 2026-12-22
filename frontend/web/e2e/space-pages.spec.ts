@@ -174,3 +174,132 @@ test('a tab of an organization or an enterprise asks before it drops what was ty
     await expect(sheet).toHaveCount(0);
   }
 });
+
+test('a group is mapped only after the page has said who gets access', async ({ page }) => {
+  const sent: unknown[] = [];
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+  await page.clock.setFixedTime(new Date(NOW));
+  await installApiFixture(page, (request) => {
+    if (request.method === 'POST' && request.pathname.endsWith('/groups/g2/mappings')) { sent.push(request.body); return { body: { id: 'gm9' } }; }
+    return spacePagesAnswer(request);
+  });
+  await settled(page, enterprise('settings'));
+  const groups = page.getByRole('region', { name: en.enterpriseGroups.title, exact: true });
+  await groups.getByLabel(en.enterpriseGroups.group, { exact: true }).selectOption('g2');
+  // Only the organization this person owns is offered.
+  await expect(groups.getByLabel(en.enterpriseGroups.organization, { exact: true }).locator('option')).toHaveCount(2);
+  await groups.getByLabel(en.enterpriseGroups.organization, { exact: true }).selectOption('org-acme');
+  await groups.getByLabel(en.enterpriseGroups.teamField, { exact: true }).selectOption('team-2');
+  await groups.getByRole('button', { name: en.enterpriseGroups.preview, exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('12 become members now; 3 already are.');
+  await expectNoAxeViolations(page, 'mapping a group');
+  expect(sent).toEqual([]);
+  await dialog.getByRole('button', { name: en.enterpriseGroups.map, exact: true }).click();
+  await expect.poll(() => sent).toEqual([{ organization_id: 'org-acme', team_id: 'team-2' }]);
+});
+
+test('an undo goes on by itself, shows how far it is, and can go on after a reload', async ({ page }) => {
+  let left = 300;
+  let hold = true;
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+  await page.clock.setFixedTime(new Date(NOW));
+  await installApiFixture(page, (request) => {
+    const answer = spacePagesAnswer(request);
+    if (request.method !== 'GET' || !request.pathname.endsWith('/ent-group/groups') || left === 300) return answer;
+    const body = structuredClone(answer!.body) as { changes: object[] };
+    Object.assign(body.changes[0], { undo_started_at: NOW, undo_total: 300, undo_left: left, ...(left === 0 ? { undone_at: NOW } : {}) });
+    return { body };
+  });
+  await page.route('**/group-changes/gc1/restore', async (route) => {
+    // The second request is still running when the page is reloaded.
+    if (hold && left === 200) return;
+    left -= 100;
+    await route.fulfill({ json: { organizations: 60, teams: 40, already: 0, deactivated: 0, gone: 0, not_owned: 0, total: 300, left, more: left > 0 } });
+  });
+  await settled(page, enterprise('settings'));
+  const row = page.getByRole('region', { name: en.enterpriseGroups.title, exact: true }).getByRole('listitem').filter({ hasText: 'Who lost it: 41.' });
+  await row.getByRole('button', { name: new RegExp(`^${en.enterpriseGroups.undo}`) }).click();
+  await expect(row.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+  await expect(row.getByRole('button')).toBeDisabled();
+  await expectNoAxeViolations(page, 'an undo under way');
+  await page.reload();
+  hold = false;
+  await expect(row.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+  await expect(row.getByText(en.enterpriseGroups.stopped)).toBeVisible();
+  await row.getByRole('button', { name: new RegExp(`^${en.enterpriseGroups.goOn}`) }).click();
+  await expect(row.getByText(en.enterpriseGroups.undone, { exact: true })).toBeVisible();
+  await expect(row.getByRole('status')).toContainText('120 organization and 80 team memberships');
+  await expect(row.getByRole('button')).toHaveCount(0);
+});
+
+/** The enterprise's settings with another answer about its groups. */
+async function openGroups(page: Page, change: (body: Record<string, unknown>) => object, role?: 'admin') {
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+  await page.clock.setFixedTime(new Date(NOW));
+  await installApiFixture(page, (request) => {
+    const answer = spacePagesAnswer(request);
+    if (request.method !== 'GET' || !answer) return answer;
+    if (request.pathname.endsWith('/ent-group/groups')) return { body: change(structuredClone(answer.body) as Record<string, unknown>) };
+    if (role && request.pathname.endsWith('/ent-group/members')) return { body: (answer.body as { user_id: string }[]).map((member) => (member.user_id === 'alex' ? { ...member, role } : member)) };
+    return answer;
+  });
+  return page.getByRole('region', { name: en.enterpriseGroups.title, exact: true });
+}
+
+test('the link of the e-mail about lost access leads to the changes, however late the rest of the page loads', async ({ page }) => {
+  await openGroups(page, (body) => body);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/ent-group/retention', async (route) => { await held; await route.fallback(); });
+  await page.goto(`${enterprise('settings')}#group-changes`);
+  const changes = page.getByRole('group', { name: en.enterpriseGroups.changes, exact: true });
+  await expect(changes).toBeFocused();
+  const top = async () => (await changes.boundingBox())!.y;
+  await expect.poll(top).toBeLessThan(200);
+  release();
+  await expect(page.getByText('mobile-app-with-a-long-repository-name-that-wraps').first()).toBeAttached();
+  await page.waitForLoadState('networkidle');
+  await expect.poll(top).toBeLessThan(200);
+  expect(await top()).toBeGreaterThanOrEqual(0);
+  await expect(changes.getByRole('button', { name: new RegExp(`^${en.enterpriseGroups.undo}`) })).toBeInViewport();
+});
+
+test('an admin sees what groups do, and who can change it', async ({ page }) => {
+  const groups = await openGroups(page, (body) => body, 'admin');
+  await settled(page, enterprise('settings'));
+  await expect(groups.getByText(en.enterpriseGroups.ownerOnly)).toBeVisible();
+  await expect(groups.getByRole('listitem').first()).toBeVisible();
+  await expect(groups.getByRole('button')).toHaveCount(0);
+  await expect(groups.getByRole('combobox')).toHaveCount(0);
+});
+
+test('without groups the page says where they come from', async ({ page }) => {
+  const groups = await openGroups(page, (body) => ({ ...body, groups: [], changes: [], stays: [] }));
+  await settled(page, enterprise('settings'));
+  await expect(groups.getByText(en.enterpriseGroups.noGroups)).toBeVisible();
+  await expect(groups.getByText(en.enterpriseGroups.noChanges)).toBeVisible();
+  await expect(groups.getByRole('combobox')).toHaveCount(0);
+});
+
+test('an undo that fails part way says so and goes on when asked', async ({ page }) => {
+  let calls = 0;
+  const groups = await openGroups(page, (body) => {
+    const changes = body.changes as object[];
+    if (calls > 0) Object.assign(changes[0], { undo_started_at: NOW, undo_total: 300, undo_left: calls > 2 ? 0 : 200, ...(calls > 2 ? { undone_at: NOW } : {}) });
+    return body;
+  });
+  await page.route('**/group-changes/gc1/restore', async (route) => {
+    calls += 1;
+    if (calls === 2) return route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'internal error' } } });
+    await route.fulfill({ json: { organizations: 100, teams: 0, already: 0, deactivated: 0, gone: 0, not_owned: 0, total: 300, left: calls === 1 ? 200 : 0, more: calls === 1 } });
+  });
+  await settled(page, enterprise('settings'));
+  const row = groups.getByRole('listitem').filter({ hasText: 'Who lost it: 41.' });
+  await row.getByRole('button', { name: new RegExp(`^${en.enterpriseGroups.undo}`) }).click();
+  await expect(row.getByRole('alert')).toBeVisible();
+  await expect(row.getByText(en.enterpriseGroups.stopped)).toBeVisible();
+  await row.getByRole('button', { name: new RegExp(`^${en.enterpriseGroups.goOn}`) }).click();
+  await expect(row.getByText(en.enterpriseGroups.undone, { exact: true })).toBeVisible();
+  await expect(row.getByRole('alert')).toHaveCount(0);
+});
