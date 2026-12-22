@@ -27,6 +27,7 @@ func TestConversationManifestWireAndFixtureParity(t *testing.T) {
 		// The code these check differs between the two sides; what it must do does not.
 		"canonical_stream_test.go", "document_representation_publication_test.go",
 		filepath.Join("testdata", "doc_finalization_vectors.json"),
+		"shared_rule_vectors_test.go", filepath.Join("testdata", "shared_rule_vectors.json"),
 	} {
 		backend, err := os.ReadFile(filepath.Join(root, "backend", "internal", "domain", name))
 		if err != nil {

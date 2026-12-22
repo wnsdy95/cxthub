@@ -1,0 +1,810 @@
+{
+ "content_hashes": [
+  {
+   "value": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "valid": true
+  },
+  {
+   "value": "",
+   "valid": false
+  },
+  {
+   "value": "sha256:",
+   "valid": false
+  },
+  {
+   "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "valid": false
+  },
+  {
+   "value": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b85",
+   "valid": false
+  },
+  {
+   "value": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b8550",
+   "valid": false
+  },
+  {
+   "value": "sha256:E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855",
+   "valid": false
+  },
+  {
+   "value": "SHA256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "valid": false
+  },
+  {
+   "value": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b85g",
+   "valid": false
+  },
+  {
+   "value": " sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "valid": false
+  }
+ ],
+ "hashed": [
+  {
+   "text": "",
+   "hash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "text": "cxt\n",
+   "hash": "sha256:eb194801ebdd7a774486e9b50ff22795253b21b466a311c1d30837f92fa5c318"
+  }
+ ],
+ "ref_names": [
+  {
+   "value": "main",
+   "valid": true
+  },
+  {
+   "value": "feature/one",
+   "valid": true
+  },
+  {
+   "value": "a.b",
+   "valid": true
+  },
+  {
+   "value": "v1.0-rc",
+   "valid": true
+  },
+  {
+   "value": "\ud55c\uae00/\uac00\uc9c0",
+   "valid": true
+  },
+  {
+   "value": "a@b",
+   "valid": true
+  },
+  {
+   "value": "lock",
+   "valid": true
+  },
+  {
+   "value": "a%b",
+   "valid": true
+  },
+  {
+   "value": "",
+   "valid": false
+  },
+  {
+   "value": "-x",
+   "valid": false
+  },
+  {
+   "value": "/a",
+   "valid": false
+  },
+  {
+   "value": "a/",
+   "valid": false
+  },
+  {
+   "value": "a//b",
+   "valid": false
+  },
+  {
+   "value": "a\\b",
+   "valid": false
+  },
+  {
+   "value": "a..b",
+   "valid": false
+  },
+  {
+   "value": "a@{b",
+   "valid": false
+  },
+  {
+   "value": "@",
+   "valid": false
+  },
+  {
+   "value": "a.",
+   "valid": false
+  },
+  {
+   "value": ".a",
+   "valid": false
+  },
+  {
+   "value": "a/.b",
+   "valid": false
+  },
+  {
+   "value": "a.lock",
+   "valid": false
+  },
+  {
+   "value": "a.lock/b",
+   "valid": false
+  },
+  {
+   "value": "a b",
+   "valid": false
+  },
+  {
+   "value": "a\tb",
+   "valid": false
+  },
+  {
+   "value": "a\u007f",
+   "valid": false
+  },
+  {
+   "value": "a~",
+   "valid": false
+  },
+  {
+   "value": "a^",
+   "valid": false
+  },
+  {
+   "value": "a:",
+   "valid": false
+  },
+  {
+   "value": "a?",
+   "valid": false
+  },
+  {
+   "value": "a*",
+   "valid": false
+  },
+  {
+   "value": "a[",
+   "valid": false
+  }
+ ],
+ "session_ids": [
+  {
+   "value": "0f8a-1",
+   "valid": true
+  },
+  {
+   "value": "A.b_c-9",
+   "valid": true
+  },
+  {
+   "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "valid": true
+  },
+  {
+   "value": "",
+   "valid": false
+  },
+  {
+   "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "valid": false
+  },
+  {
+   "value": "a/b",
+   "valid": false
+  },
+  {
+   "value": "a b",
+   "valid": false
+  },
+  {
+   "value": "a:b",
+   "valid": false
+  },
+  {
+   "value": "\u00e9",
+   "valid": false
+  },
+  {
+   "value": "a\n",
+   "valid": false
+  }
+ ],
+ "commit_subject_bytes": 1024,
+ "summary_limits": {
+  "text_bytes": 65536,
+  "items": 256,
+  "item_bytes": 4096
+ },
+ "memory_local_commits": 50,
+ "settings": [
+  {
+   "name": "as stored",
+   "kind": "claude",
+   "hash": "sha256:78049b02e6436387b8bb7bc0c280ba588e27f2fca80e45d49e39bad9b51c0393",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "commands/review.md",
+      "content_b64": "cmV2aWV3IDxhbGw+ICYgZ28="
+     },
+     {
+      "path": "settings.json",
+      "content_b64": "e30="
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "name": "no hash asked for",
+   "kind": "claude",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "commands/review.md",
+      "content_b64": "cmV2aWV3IDxhbGw+ICYgZ28="
+     },
+     {
+      "path": "settings.json",
+      "content_b64": "e30="
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "name": "no files",
+   "kind": "codex",
+   "hash": "",
+   "bundle": {
+    "kind": "codex",
+    "files": []
+   },
+   "valid": true
+  },
+  {
+   "name": "names that differ in case",
+   "kind": "agents",
+   "hash": "",
+   "bundle": {
+    "kind": "agents",
+    "files": [
+     {
+      "path": "A.md",
+      "content_b64": ""
+     },
+     {
+      "path": "a.md",
+      "content_b64": ""
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "name": "another hash",
+   "kind": "claude",
+   "hash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "commands/review.md",
+      "content_b64": "cmV2aWV3IDxhbGw+ICYgZ28="
+     },
+     {
+      "path": "settings.json",
+      "content_b64": "e30="
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "a hash that is none",
+   "kind": "claude",
+   "hash": "sha256:1",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "commands/review.md",
+      "content_b64": "cmV2aWV3IDxhbGw+ICYgZ28="
+     },
+     {
+      "path": "settings.json",
+      "content_b64": "e30="
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "another kind",
+   "kind": "codex",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "commands/review.md",
+      "content_b64": "cmV2aWV3IDxhbGw+ICYgZ28="
+     },
+     {
+      "path": "settings.json",
+      "content_b64": "e30="
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "an unknown kind",
+   "kind": "cursor",
+   "hash": "",
+   "bundle": {
+    "kind": "cursor",
+    "files": []
+   },
+   "valid": false
+  },
+  {
+   "name": "a name given twice",
+   "kind": "claude",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "a",
+      "content_b64": ""
+     },
+     {
+      "path": "a",
+      "content_b64": ""
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "content that is not base64",
+   "kind": "claude",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "a",
+      "content_b64": "%%%"
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "path \"\"",
+   "kind": "claude",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "",
+      "content_b64": ""
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "path \"../a\"",
+   "kind": "claude",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "../a",
+      "content_b64": ""
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "path \"/a\"",
+   "kind": "claude",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "/a",
+      "content_b64": ""
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "path \"a//b\"",
+   "kind": "claude",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "a//b",
+      "content_b64": ""
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "path \"./a\"",
+   "kind": "claude",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "./a",
+      "content_b64": ""
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "path \"a/\"",
+   "kind": "claude",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "a/",
+      "content_b64": ""
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "path \"a\\\\b\"",
+   "kind": "claude",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "a\\b",
+      "content_b64": ""
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "path \"C:/a\"",
+   "kind": "claude",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "C:/a",
+      "content_b64": ""
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "path \"a\\u0001\"",
+   "kind": "claude",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "a\u0001",
+      "content_b64": ""
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "path \"commands/NUL.txt\"",
+   "kind": "claude",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "commands/NUL.txt",
+      "content_b64": ""
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "path \"com1\"",
+   "kind": "claude",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "com1",
+      "content_b64": ""
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "path \"a \"",
+   "kind": "claude",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "a ",
+      "content_b64": ""
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "path \"a.\"",
+   "kind": "claude",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": "a.",
+      "content_b64": ""
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "path \" a/b. /c\"",
+   "kind": "claude",
+   "hash": "",
+   "bundle": {
+    "kind": "claude",
+    "files": [
+     {
+      "path": " a/b. /c",
+      "content_b64": ""
+     }
+    ]
+   },
+   "valid": false
+  }
+ ],
+ "session_reports": [
+  {
+   "rule_version": 1,
+   "sub": true,
+   "parent": "parent-1",
+   "spawn": {
+    "at_record": "r9",
+    "at_ordinal": 9,
+    "rule": "tool-call",
+    "call_id": "call-1"
+   },
+   "scope": "working-folder",
+   "machine": "desk",
+   "started_at": "2026-12-01T10:00:00Z",
+   "ended_at": "2026-12-01T10:09:00Z",
+   "records": 10,
+   "commands": 7,
+   "copied_records": 2,
+   "copied_from": [
+    "other-1"
+   ],
+   "file_copies": 1,
+   "segments": [
+    {
+     "first": "r0",
+     "last": "r4",
+     "first_ordinal": 0,
+     "last_ordinal": 4,
+     "commands": 4,
+     "started_at": "2026-12-01T10:00:00Z",
+     "ended_at": "2026-12-01T10:01:00Z",
+     "events": 3,
+     "closes_turn": true,
+     "commits": [
+      {
+       "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "rule": "printed-number",
+       "created_at": "2026-12-01T10:01:00Z",
+       "authored_at": "2026-12-01T10:01:00Z",
+       "author_email": "a@example.test",
+       "subject": "One",
+       "session": "https://claude.ai/code/session_0123abcXYZ"
+      },
+      {
+       "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+       "rule": "same-folder-and-time",
+       "created_at": "2026-12-01T10:01:00Z",
+       "authored_at": "2026-12-01T10:00:00Z",
+       "author_email": "a@example.test",
+       "subject": "Two"
+      }
+     ],
+     "origin": {
+      "kind": "cloud",
+      "session": "https://claude.ai/code/session_0123abcXYZ"
+     }
+    },
+    {
+     "first": "r5",
+     "last": "r7",
+     "first_ordinal": 5,
+     "last_ordinal": 7,
+     "commands": 2,
+     "started_at": "2026-12-01T10:02:00Z",
+     "ended_at": "2026-12-01T10:03:00Z",
+     "first_event": 3,
+     "events": 2,
+     "closes_turn": false,
+     "commits": [
+      {
+       "sha": "cccccccccccccccccccccccccccccccccccccccc",
+       "rule": "holds-written-files"
+      }
+     ],
+     "origin": {
+      "kind": "local",
+      "computer": "desk"
+     }
+    }
+   ],
+   "uncommitted": {
+    "first": "r8",
+    "last": "r9",
+    "first_ordinal": 8,
+    "last_ordinal": 9,
+    "commands": 1,
+    "started_at": "2026-12-01T10:04:00Z",
+    "ended_at": "2026-12-01T10:05:00Z",
+    "first_event": 5,
+    "events": 2,
+    "turns": [
+     {
+      "first_ordinal": 8,
+      "first_event": 5,
+      "started_at": "2026-12-01T10:04:00Z"
+     },
+     {
+      "first_ordinal": 9,
+      "first_event": 6
+     }
+    ],
+    "places": [
+     {
+      "worktree": "repo",
+      "branch": "main",
+      "rule": "recorded-by-tool"
+     },
+     {
+      "worktree": "old",
+      "branch": "topic",
+      "removed": true,
+      "rule": "folder-no-longer-a-worktree"
+     },
+     {
+      "worktree": "a",
+      "rule": "head-log"
+     },
+     {
+      "worktree": "b",
+      "rule": "current-branch"
+     }
+    ],
+    "unplaced": false,
+    "origin": {
+     "kind": "codex"
+    }
+   },
+   "agent_calls": [
+    {
+     "tool": "Task",
+     "from": "s1",
+     "to": [
+      "s2",
+      "s3"
+     ],
+     "status": "done",
+     "at": "2026-12-01T10:03:00Z",
+     "record": "r5"
+    }
+   ],
+   "content": {
+    "events": 7,
+    "parts": [
+     {
+      "doc": "sha256:7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+      "identity": "cxt-manifest-sha256-v1",
+      "events": 4
+     },
+     {
+      "doc": "sha256:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3",
+      "events": 3
+     }
+    ]
+   }
+  },
+  {
+   "rule_version": 1,
+   "sub": false,
+   "parent": "parent-1",
+   "spawn": {
+    "at_record": "r1",
+    "at_ordinal": 0,
+    "rule": "start-time"
+   },
+   "scope": "origin-url",
+   "records": 1,
+   "commands": 0,
+   "copied_records": 0,
+   "segments": [],
+   "uncommitted": {
+    "first": "r0",
+    "last": "r0",
+    "first_ordinal": 0,
+    "last_ordinal": 0,
+    "commands": 0,
+    "started_at": "2026-12-01T10:00:00Z",
+    "ended_at": "2026-12-01T10:01:00Z",
+    "places": [],
+    "unplaced": true,
+    "origin": {
+     "kind": "unknown"
+    }
+   }
+  }
+ ],
+ "session_usage": {
+  "rule_version": 1,
+  "body_hash": "sha256:845e91831319e89c4d656bdb80c278ac09a7230d61e5dfd2e1b1fbb436ac8917",
+  "slots": [
+   {
+    "at": "2026-12-01T10:00:00Z",
+    "first_ordinal": 1,
+    "last_ordinal": 4,
+    "output": 5,
+    "input": 6,
+    "cache_write": 7,
+    "cache_read": 8,
+    "messages": 2
+   }
+  ]
+ }
+}
