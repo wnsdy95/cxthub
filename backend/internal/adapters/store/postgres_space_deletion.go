@@ -132,11 +132,8 @@ func (s *PostgresStore) DeleteEnterpriseRecord(ctx context.Context, enterpriseID
 	if tag.RowsAffected() != 1 {
 		return domain.ErrNotFound
 	}
-	if _, err := s.db(ctx).Exec(ctx, `SELECT cxt_release_deleted_enterprise($1)`, enterpriseID); err != nil {
-		return mapPGConstraint(err)
-	}
-	_, err = s.db(ctx).Exec(ctx, `DELETE FROM identity_groups WHERE enterprise_id=$1`, enterpriseID)
-	return err
+	_, err = s.db(ctx).Exec(ctx, `SELECT cxt_release_deleted_enterprise($1)`, enterpriseID)
+	return mapPGConstraint(err)
 }
 
 // BillingSubjectDeleted says whether a billing subject was deleted. A

@@ -873,6 +873,8 @@ func mapError(err error) (code string, status int) {
 		return "confirmation_mismatch", http.StatusBadRequest
 	case errors.Is(err, domain.ErrEmailUnavailable):
 		return "email_unavailable", http.StatusServiceUnavailable
+	case errors.Is(err, domain.ErrManagedByGroup):
+		return "managed_by_group", http.StatusConflict
 	case errors.Is(err, domain.ErrInvitationRequired):
 		return "invitation_required", http.StatusConflict
 	case errors.Is(err, domain.ErrSettingChangeAllowed):

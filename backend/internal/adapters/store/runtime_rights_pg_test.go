@@ -191,6 +191,11 @@ func TestPGRuntimeRights0206GiveGroupsOnlyToWriters(t *testing.T) {
 	checkPGRuntimeRights(t, runtimeRights0206, false)
 }
 
+// So does the script of 0207 with what they give access to.
+func TestPGRuntimeRights0207GiveGroupAccessOnlyToWriters(t *testing.T) {
+	checkPGRuntimeRights(t, runtimeRights0207, false)
+}
+
 func TestPGIdentityGroupRightsMissingUntilTheScriptRuns(t *testing.T) {
 	fixture, storage := migrationVerificationStorePG(t)
 	if _, err := storage.ApplyPublicMigrations(fixture.ctx, migrationVerificationBundlePG); err != nil {
@@ -210,18 +215,23 @@ func TestPGIdentityGroupRightsMissingUntilTheScriptRuns(t *testing.T) {
 	account := &PostgresStore{pool: pool}
 	t.Cleanup(account.Close)
 	missing, err := account.IdentityGroupRightsMissing(fixture.ctx)
-	if err != nil || len(missing) != 8 || missing[0] != "SELECT on identity_groups" || missing[7] != "DELETE on identity_group_members" {
-		t.Fatalf("before the script: %q %v", missing, err)
+	if err != nil || len(missing) != 28 || missing[0] != "SELECT on identity_groups" || missing[7] != "DELETE on identity_group_members" || missing[27] != "DELETE on identity_group_pending" {
+		t.Fatalf("before the scripts: %q %v", missing, err)
 	}
-	script, err := os.ReadFile(runtimeRights0206)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.observer.Exec(fixture.ctx, string(script)); err != nil {
-		t.Fatal(err)
+	for _, path := range []string{runtimeRights0206, runtimeRights0207} {
+		if missing, err = account.IdentityGroupRightsMissing(fixture.ctx); err != nil || len(missing) == 0 {
+			t.Fatalf("before %s: %q %v", path, missing, err)
+		}
+		script, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fixture.observer.Exec(fixture.ctx, string(script)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if missing, err = account.IdentityGroupRightsMissing(fixture.ctx); err != nil || len(missing) != 0 {
-		t.Fatalf("after the script: %q %v", missing, err)
+		t.Fatalf("after the scripts: %q %v", missing, err)
 	}
 }
 
@@ -541,7 +551,7 @@ func TestPGRuntimeRights0179CountStorageByRepository(t *testing.T) {
 // or no account but the owner may use repos.
 func TestPGRuntimeRightsRefuseWhatTheyCannotDo(t *testing.T) {
 	fixture, storage := migrationVerificationStorePG(t)
-	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0179: "apply migration 0179 first", runtimeRights0180: "apply migration 0180 first", runtimeRights0181: "apply migration 0181 first", runtimeRights0182: "apply migration 0182 first", runtimeRights0196: "apply migration 0196 first", runtimeRights0197: "apply migration 0197 first", runtimeRights0198: "apply migration 0198 first", runtimeRights0199: "apply migration 0199 first", runtimeRights0200: "apply migration 0200 first", runtimeRights0201: "apply migration 0201 first", runtimeRights0202: "apply migration 0202 first", runtimeRights0206: "apply migration 0206 first"}
+	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0179: "apply migration 0179 first", runtimeRights0180: "apply migration 0180 first", runtimeRights0181: "apply migration 0181 first", runtimeRights0182: "apply migration 0182 first", runtimeRights0196: "apply migration 0196 first", runtimeRights0197: "apply migration 0197 first", runtimeRights0198: "apply migration 0198 first", runtimeRights0199: "apply migration 0199 first", runtimeRights0200: "apply migration 0200 first", runtimeRights0201: "apply migration 0201 first", runtimeRights0202: "apply migration 0202 first", runtimeRights0206: "apply migration 0206 first", runtimeRights0207: "apply migration 0207 first"}
 	for path, missing := range scripts {
 		script, err := os.ReadFile(path)
 		if err != nil {

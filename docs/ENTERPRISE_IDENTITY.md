@@ -814,9 +814,9 @@ every OIDC or SAML verification reads the provisioned identities.
 ### SCIM Groups
 
 The provider may also send its groups and who is in them (RFC 7643 §4.2).
-**A group gives nobody access.** This release only keeps the groups; giving
-the people in one a place in an organization or a team is the next step, and
-until an owner sets that up a group changes nothing for the people in it.
+A group gives access only where an owner mapped it: see [What a group gives
+access to](#what-a-group-gives-access-to). Until then it changes nothing for the
+people in it.
 
 `Groups` under the same base URL, with the same token, errors, ETags and
 allowance as `Users`:
@@ -835,14 +835,15 @@ allowance as `Users`:
   their groups. A value that is not one, or a group as a member, answers 400
   and changes nothing. For nested groups, let the provider send the people.
 - `excludedAttributes=members`, or `attributes` that do not name `members`,
-  leaves the members out of any answer.
+  leaves the members out of any answer. Excluding only a part of them
+  (`members.display`) does not.
 - At most 1,000 groups an Enterprise (403 beyond), 5,000 members a group,
   1,000 operations a PATCH and 1 MiB a body. A page of the list ends before
   it holds more than 20,000 members in all; read on from `startIndex` plus
   `itemsPerPage`.
 
 A deactivated identity stays in its groups for as long as the provider says so;
-a deleted one leaves them. Deleting the Enterprise deletes its groups. Audit
+a deleted one leaves them. A deleted Enterprise keeps its groups unused. Audit
 events: `enterprise.scim.group_created`, `.group_updated` (name or
 `externalId`), `.group_members_changed` (how many joined and left) and
 `.group_deleted`, with the group's ID and never its name. Apply migration 0206
@@ -853,6 +854,75 @@ the API refuses to start without those rights.
 documentation: the requests Okta and Microsoft Entra ID send. No real Okta or
 Entra tenant has been connected to `Groups`, and Google Workspace has not been
 checked at all.
+
+### What a group gives access to
+
+An Enterprise owner who also owns an organization of it maps a group to that
+organization, and to one of its teams if they choose. Everyone in the group
+whose provisioned identity is active and linked to an account becomes a
+**member** there. A group never makes or unmakes an owner, admin or maintainer,
+and direct repository roles are not touched. A preview says first how many
+people a mapping adds, or how many lose access when it is removed.
+
+- **By hand wins.** A membership someone gave by hand is never ended by a
+  group. A role changed by hand makes the membership one given by hand.
+- **The last source.** A membership a group gave ends when no mapped group
+  gives it any more: the person leaves the last such group, the group or the
+  mapping is deleted, or the identity is deactivated. Leaving an organization
+  ends the person's teams there, those given by hand included.
+- **A deactivated identity gets nothing** from any group until it is active
+  again. An identity linked later gets its groups' access with the link.
+- **Not removed by hand.** While a mapped group gives a membership, removing
+  the person answers 409 `managed_by_group`: take them out of the group or
+  remove the mapping.
+- **A lapsed plan** stops new mappings (402). Existing ones go on giving and
+  ending access, and can be removed.
+- A deleted team turns its mappings into mappings of the organization alone.
+  An organization that leaves the Enterprise loses its mappings and keeps its
+  people, as given by hand. A mapping to a deleted organization stays in the
+  database and gives nothing.
+- A group has at most 20 mappings.
+
+**When a change ends access by mistake.** The settings list each change of the
+last 30 days that gave or ended access; changes of one group by one actor
+within an hour are one, because some providers send a request per person. An
+owner can restore what a change ended in one step, teams given by hand
+included, for the organizations they own. Restored memberships count as given
+by hand, so the provider's next synchronization does not end them again.
+People who are members already, whom the company deactivated, or whose team or
+organization is gone are skipped and counted. A change that is still taking
+effect answers 409 until it is done. When one change ends the access of 20
+people or more, the Enterprise's owners and admins get an e-mail, if the server
+sends e-mail.
+
+**Who stayed behind.** A person whose role was changed by hand stays when their
+last group stops giving the membership. The settings list them with the group
+and the time, until an owner removes or keeps them.
+
+**Large changes take effect in steps.** A change of up to 100 people is one
+transaction with the provider's request. A larger one is stored first and
+settled in further short transactions, those who lose access first; until their
+turn people keep the access they had, although `Groups` already answers the new
+members. The request goes on with it for 5 seconds and the API's background
+worker finishes it. With 5,000 people, three mappings and a database held to a
+tenth of a CPU, that took about 40 seconds, and no step held the lock that all
+identity changes share for longer than 0.7 seconds (storing the change itself:
+1.4 seconds). An undo works in the same steps: when its answer says `more`, the
+caller repeats the call. There, everything that change ended (20,000
+memberships) was back after 8 calls and 40 seconds.
+
+Audit: the Enterprise's log records `enterprise.group.mapping_created`,
+`.mapping_removed`, `.access_changed` (the group, the change and how many
+memberships each step gave and ended), `.access_restored`, `.stay_kept` and
+`.stay_removed`. Each
+organization's log names every person who got or lost a membership
+(`organization.member.updated`, `.removed`, `team.member.updated`, `.removed`)
+with the group, mapping and change as the reason, and
+`organization.group_mapping.created` and `.removed`.
+
+Apply migration 0207 and run `schemas/db/runtime_rights/0207.sql` before the
+compatible API starts. This is an API only so far: the settings page follows.
+**Checked with local fixtures only**, as `Groups` above.
 
 ### Identity provider setup
 

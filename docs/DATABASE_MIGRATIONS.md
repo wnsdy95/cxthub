@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 205-file SQL bundle, from
-`0001_init.sql` through `0206_identity_groups.sql` (0186 is not used).
+This source release requires the complete 206-file SQL bundle, from
+`0001_init.sql` through `0207_identity_group_access.sql` (0186 is not used).
 Its catalog digest is
-`b8ba36a3431a3b793323e71592c046c5b6c3dd04c6dd4be4564362c6199b686f`, matching
+`e76f7f813b5d4d774ad644e89f2d969635e1c905dad9d28e73fff5e0bfbcd9d1`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -241,10 +241,18 @@ rewrites `users` once under the lock `ALTER TABLE` takes. Follow
 **`0206_identity_groups.sql` only adds; it destroys nothing and changes no
 existing row.** It creates two empty tables, `identity_groups` and
 `identity_group_members`: the groups an Enterprise's identity provider sends
-over SCIM and who is in them. No group gives anyone access. The tables need
+over SCIM and who is in them. The tables need
 runtime rights of their own: `schemas/db/runtime_rights/0206.sql` gives them,
 and the API of this release does not start without them. Follow
 [Upgrading to 0206](#upgrading-to-0206).
+
+**`0207_identity_group_access.sql` only adds; it destroys nothing and changes no
+existing row.** It creates five empty tables, `identity_group_mappings`,
+`identity_group_grants`, `identity_group_changes`, `identity_group_ended` and
+`identity_group_pending`, for what those groups give access to, and an index of
+the owners in `organization_memberships`. The tables need
+`schemas/db/runtime_rights/0207.sql`, and the API of this release does not
+start without it. Follow [Upgrading to 0207](#upgrading-to-0207).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -683,13 +691,22 @@ Migration 0206 creates two tables, `identity_groups` and
 `identity_group_members`: the groups of an Enterprise's identity provider and
 who is in them. Its script gives a principal that writes `repos` read, insert,
 update and delete rights on both (the identity provider deletes groups and
-members), and a principal that only reads `repos` (the MCP server's) nothing: a
-group decides no access. The API checks these rights at start and refuses to
+members), and a principal that only reads `repos` (the MCP server's) nothing:
+access is decided by the memberships. The API checks these rights at start and refuses to
 start without them, naming this script: deleting a provisioned identity takes
-it out of its groups, and deleting an Enterprise deletes its groups.
+it out of its groups.
 
 ```sh
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0206.sql
+```
+
+Migration 0207 creates five tables: what the groups give access to, and what
+their changes did. Its script gives the same rights to the same principals on
+all five. The API checks them at start too: every change of an organization's or
+a team's members marks the membership a group gave.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0207.sql
 ```
 
 ## Operator image and invocation
@@ -901,6 +918,47 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0207
+
+A database that holds 0206 needs only 0207; one that holds 0205 applies both in
+the same window. It adds five empty tables for [groups that give
+access](ENTERPRISE_IDENTITY.md#what-a-group-gives-access-to) and an index of the
+owners in `organization_memberships`, and changes no row.
+
+The tables' foreign keys take a `SHARE ROW EXCLUSIVE` lock on `enterprises`,
+`organizations`, `organization_memberships`, `team_memberships` and `users`
+until the migration commits: reads go on, writes to those tables wait.
+It waits at most 5 s for a lock (`lock_timeout`) and otherwise stops and
+changes nothing. Only the index reads existing rows, once for every
+organization member.
+
+The window is the one for [0206](#upgrading-to-0206), and one window serves
+both: apply (`{"mode":"apply","applied":2,"verified":true}` from 0205), run
+`schemas/db/runtime_rights/0206.sql` and then
+`schemas/db/runtime_rights/0207.sql` as the migration principal, check without
+`--apply`, and start this release's API, MCP and workers. **Without the rights
+step the API does not start**: it stops with `the API's database account lacks
+SELECT on identity_group_mappings, ...` and names both scripts. MCP needs no
+new right. Nothing new is configured, and nobody's access changes until an
+owner maps a group.
+
+A server of the previous release refuses to start once 0207 is applied
+(`schema mismatch`), so going back means restoring the backup taken before
+`--apply`; prefer to fix forward. One that is still running would keep
+serving, but it must not: a role it changes by hand would not be marked, and a
+person it adds to an organization by hand could later lose the membership with
+their group. The offline sequence rules that state out.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0207_identity_group_access.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.identity_group_mappings', 'SELECT'),
+       has_table_privilege(r.oid, 'public.identity_group_pending', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
 
 ### Upgrading to 0206
 
