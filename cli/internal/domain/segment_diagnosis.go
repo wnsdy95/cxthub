@@ -123,47 +123,137 @@ const collectorBehindAfter = 10 * time.Minute
 // here and what the server holds, and says each thing that does not fit, with
 // the command that puts it right.
 func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
-	out := SegmentDiagnosis{Version: 1, Checked: []string{}, Findings: []SegmentFinding{}}
-	add := func(finding SegmentFinding) {
-		if finding.Problem {
-			out.Problems++
-		}
-		out.Findings = append(out.Findings, finding)
+	d := newSegmentDoctor(in)
+	d.uploads()
+	d.computer()
+	d.unreadRecords()
+	d.weakLinks()
+	d.collectorBehind()
+	d.copies()
+	d.conversations()
+	if in.Server == nil {
+		// What the last upload found is all there is to go by.
+		d.withoutServer()
+		return d.out
 	}
-	name := func(key SessionUploadKey) string { return string(key.Provider) + " " + key.SessionID }
-	keyOf := func(provider ProviderKind, id string) SessionUploadKey {
-		return SessionUploadKey{Provider: provider, SessionID: id}
-	}
-	short := func(sha string) string {
-		if len(sha) > 10 {
-			return sha[:10]
-		}
-		return sha
-	}
+	d.gitHubConnection()
+	d.serverSessions()
+	d.convertedOnServer()
+	d.differsOnServer()
+	d.absentOnServer()
+	d.pausedUploads()
+	d.withoutCopy()
+	d.onlyInCopy()
+	sort.SliceStable(d.out.Findings, func(i, j int) bool { return d.out.Findings[i].Problem && !d.out.Findings[j].Problem })
+	return d.out
+}
 
-	// 1. Whether uploads happen at all.
-	out.Checked = append(out.Checked, "set-up", "collector")
-	if !in.SetUp {
-		add(SegmentFinding{Code: "not-set-up", Problem: true, What: "cxt is not set up in this repository",
+// segmentDoctor is one diagnosis under way: what it was given, what it has
+// found, and what its steps share. The steps run in the order in which
+// DiagnoseSegments names them.
+type segmentDoctor struct {
+	in  SegmentDiagnosisInput
+	out SegmentDiagnosis
+	// lastRun is when the collector last ran; zero when it is off or never
+	// did.
+	lastRun time.Time
+	// local holds the sessions the tools' records have, kept the copies on
+	// this computer.
+	local map[SessionUploadKey]SegmentedSession
+	kept  map[SessionUploadKey]SessionUploadListing
+	// protected holds the sessions whose last upload found that the server's
+	// report holds records the tool's files here no longer have, and left it
+	// as it was.
+	protected map[SessionUploadKey]SessionUploadLogEntry
+	// removed holds the sessions the server says were removed from it; empty
+	// where it was not read, and removedHere then asks this computer's log.
+	// What the last upload of a removed session lacked is not something to
+	// put right: serverSessions says the removal.
+	removed map[SessionUploadKey]AnchoredSessionRemoval
+	// withoutConversation names the sessions conversation-not-uploaded is
+	// said of.
+	withoutConversation map[SessionUploadKey]bool
+	// listed holds the caller's own sessions as the server lists them, and
+	// keys, in order, the sessions compared with it.
+	listed map[SessionUploadKey]AnchoredSessionListed
+	keys   []SessionUploadKey
+	// What the comparison leaves to be said together.
+	absent, differs, converted []SessionUploadKey
+	noCopy                     int
+}
+
+func newSegmentDoctor(in SegmentDiagnosisInput) *segmentDoctor {
+	d := &segmentDoctor{in: in, out: SegmentDiagnosis{Version: 1, Checked: []string{}, Findings: []SegmentFinding{}},
+		local: map[SessionUploadKey]SegmentedSession{}, kept: map[SessionUploadKey]SessionUploadListing{},
+		protected: map[SessionUploadKey]SessionUploadLogEntry{}, removed: map[SessionUploadKey]AnchoredSessionRemoval{},
+		withoutConversation: map[SessionUploadKey]bool{}, listed: map[SessionUploadKey]AnchoredSessionListed{}}
+	for _, session := range in.Report.Sessions {
+		d.local[sessionKeyOf(session.Provider, session.ID)] = session
+	}
+	for _, listing := range in.Kept {
+		d.kept[sessionKeyOf(listing.Provider, listing.SessionID)] = listing
+	}
+	for key, listing := range d.kept {
+		if entry, ok := LastHeldBack(listing.Log); ok {
+			d.protected[key] = entry
+		}
+	}
+	if in.Server != nil {
+		for _, removal := range in.Server.Removed {
+			d.removed[sessionKeyOf(removal.Provider, removal.SessionID)] = removal
+		}
+		for _, session := range in.Server.Sessions {
+			if !session.Shared {
+				d.listed[sessionKeyOf(session.Provider, session.SessionID)] = session
+			}
+		}
+	}
+	return d
+}
+
+func sessionKeyOf(provider ProviderKind, id string) SessionUploadKey {
+	return SessionUploadKey{Provider: provider, SessionID: id}
+}
+
+func sessionKeyName(key SessionUploadKey) string { return string(key.Provider) + " " + key.SessionID }
+
+func shortCommit(sha string) string {
+	if len(sha) > 10 {
+		return sha[:10]
+	}
+	return sha
+}
+
+func (d *segmentDoctor) add(finding SegmentFinding) {
+	if finding.Problem {
+		d.out.Problems++
+	}
+	d.out.Findings = append(d.out.Findings, finding)
+}
+
+// uploads says whether uploads happen at all.
+func (d *segmentDoctor) uploads() {
+	d.out.Checked = append(d.out.Checked, "set-up", "collector")
+	if !d.in.SetUp {
+		d.add(SegmentFinding{Code: "not-set-up", Problem: true, What: "cxt is not set up in this repository",
 			Why: "the collector runs only where cxt is set up, and no copy of what is uploaded is kept here", Fix: "cxt setup"})
 	}
-	if !in.Connected {
-		add(SegmentFinding{Code: "not-connected", Problem: true, What: "this repository is not connected to a CXTHub server",
+	if !d.in.Connected {
+		d.add(SegmentFinding{Code: "not-connected", Problem: true, What: "this repository is not connected to a CXTHub server",
 			Why: "nothing can be uploaded", Fix: "cxt setup <server-url>"})
 	}
-	var lastRun time.Time
 	switch {
-	case !in.AutoOn:
-		add(SegmentFinding{Code: "collector-off", Problem: true, What: "automatic upload is turned off in this repository",
+	case !d.in.AutoOn:
+		d.add(SegmentFinding{Code: "collector-off", Problem: true, What: "automatic upload is turned off in this repository",
 			Why: "sessions are uploaded only by cxt segments push", Fix: "cxt config segments.auto on"})
-	case in.Collector == nil || in.Collector.LastRun == nil:
-		if in.SetUp && in.Connected {
-			add(SegmentFinding{Code: "collector-never-ran", What: "the collector has not run in this repository yet",
+	case d.in.Collector == nil || d.in.Collector.LastRun == nil:
+		if d.in.SetUp && d.in.Connected {
+			d.add(SegmentFinding{Code: "collector-never-ran", What: "the collector has not run in this repository yet",
 				Why: "it starts with the next Git or agent hook, and uploads sessions recorded from then on", Fix: "cxt segments push"})
 		}
 	default:
-		run := in.Collector.LastRun
-		lastRun, _ = time.Parse(time.RFC3339Nano, run.At)
+		run := d.in.Collector.LastRun
+		d.lastRun, _ = time.Parse(time.RFC3339Nano, run.At)
 		if run.Error != "" {
 			fix := "cxt segments push"
 			// The clone's repository was deleted and its address names a new
@@ -173,45 +263,51 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 			} else if strings.Contains(run.Error, "401") || strings.Contains(strings.ToLower(run.Error), "login") || strings.Contains(strings.ToLower(run.Error), "unauthorized") {
 				fix = "cxt login"
 			}
-			add(SegmentFinding{Code: "collector-failing", Problem: true, What: fmt.Sprintf("the collector's last run, at %s, failed: %s", run.At, run.Error),
+			d.add(SegmentFinding{Code: "collector-failing", Problem: true, What: fmt.Sprintf("the collector's last run, at %s, failed: %s", run.At, run.Error),
 				Why: "nothing is uploaded automatically while it fails; it tries again 10 minutes after a failure", Fix: fix})
 		}
 	}
+}
 
-	// 1b. cxt itself: whether it is the newest release, whether it can
+// computer says what stops cxt on this computer: cxt itself, the repository's
+// folder and the agent hooks outside the repository.
+func (d *segmentDoctor) computer() {
+	// cxt itself: whether it is the newest release, whether it can
 	// update itself, and whether one program works here.
-	if in.Update != nil {
-		out.Checked = append(out.Checked, "cxt-update")
-		for _, finding := range UpdateFindings(*in.Update) {
-			add(finding)
+	if d.in.Update != nil {
+		d.out.Checked = append(d.out.Checked, "cxt-update")
+		for _, finding := range UpdateFindings(*d.in.Update) {
+			d.add(finding)
 		}
 	}
 
-	// 1c. The folder the repository is in, where that stops cxt.
-	if in.Host != nil {
-		out.Checked = append(out.Checked, "host")
-		for _, finding := range HostFindings(*in.Host) {
-			add(finding)
+	// The folder the repository is in, where that stops cxt.
+	if d.in.Host != nil {
+		d.out.Checked = append(d.out.Checked, "host")
+		for _, finding := range HostFindings(*d.in.Host) {
+			d.add(finding)
 		}
 	}
 
-	// 1d. The agent hooks outside the repository, which wake the collector
+	// The agent hooks outside the repository, which wake the collector
 	// for a session started above it.
-	if in.AgentHooks != nil {
-		out.Checked = append(out.Checked, "agent-hooks")
-		for _, finding := range AgentHookFindings(*in.AgentHooks) {
-			add(finding)
+	if d.in.AgentHooks != nil {
+		d.out.Checked = append(d.out.Checked, "agent-hooks")
+		for _, finding := range AgentHookFindings(*d.in.AgentHooks) {
+			d.add(finding)
 		}
-		out.AgentHookRuns = AgentHookRuns(*in.AgentHooks)
+		d.out.AgentHookRuns = AgentHookRuns(*d.in.AgentHooks)
 	}
+}
 
-	// 2. What could not be read.
-	out.Checked = append(out.Checked, "unread-records")
-	for _, unread := range in.Report.Unread {
+// unreadRecords says what could not be read.
+func (d *segmentDoctor) unreadRecords() {
+	d.out.Checked = append(d.out.Checked, "unread-records")
+	for _, unread := range d.in.Report.Unread {
 		fix := ""
 		switch {
-		case strings.Contains(unread.Reason, "sqlite3 program is not installed") && in.Host != nil && in.Host.SQLiteInstall != "":
-			fix = in.Host.SQLiteInstall
+		case strings.Contains(unread.Reason, "sqlite3 program is not installed") && d.in.Host != nil && d.in.Host.SQLiteInstall != "":
+			fix = d.in.Host.SQLiteInstall
 		case strings.Contains(unread.Reason, "sqlite3 program is not installed"):
 			fix = "install the sqlite3 program"
 		case strings.Contains(unread.Reason, "A newer cxt is needed"):
@@ -221,359 +317,368 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 		if unread.Provider != "" {
 			tool = "[" + string(unread.Provider) + "] "
 		}
-		add(SegmentFinding{Code: "unread-records", Problem: true, What: tool + unread.Source + ": " + unread.Reason,
+		d.add(SegmentFinding{Code: "unread-records", Problem: true, What: tool + unread.Source + ": " + unread.Reason,
 			Why: "no report covers records that were not read", Fix: fix})
 	}
+}
 
-	// 3. Links made by the weaker rule.
-	out.Checked = append(out.Checked, "links")
-	for _, commit := range in.Report.Commits {
+// weakLinks says which links were made by a weaker rule.
+func (d *segmentDoctor) weakLinks() {
+	d.out.Checked = append(d.out.Checked, "links")
+	for _, commit := range d.in.Report.Commits {
 		for _, session := range commit.Sessions {
 			if session.Rule == SegmentLinkFolderAndTime {
-				key := keyOf(session.Provider, session.ID)
-				add(SegmentFinding{Code: "weak-link", Session: &key, Commit: commit.SHA,
-					What: fmt.Sprintf("commit %s is linked to %s because a command of that session was running in the same folder when the commit was made, or ran a git commit giving the commit's subject at that time, not because the session printed the commit's number", short(commit.SHA), name(key)),
+				key := sessionKeyOf(session.Provider, session.ID)
+				d.add(SegmentFinding{Code: "weak-link", Session: &key, Commit: commit.SHA,
+					What: fmt.Sprintf("commit %s is linked to %s because a command of that session was running in the same folder when the commit was made, or ran a git commit giving the commit's subject at that time, not because the session printed the commit's number", shortCommit(commit.SHA), sessionKeyName(key)),
 					Why:  "another session working in the same folder at that moment could be the one that made the commit; nothing re-links a commit by hand"})
 			}
 			if session.Rule == SegmentLinkHeldWork {
-				key := keyOf(session.Provider, session.ID)
-				add(SegmentFinding{Code: "held-work-link", Session: &key, Commit: commit.SHA,
-					What: fmt.Sprintf("commit %s is linked to %s because no session made it and it changed every file that session wrote since its last commit", short(commit.SHA), name(key)),
+				key := sessionKeyOf(session.Provider, session.ID)
+				d.add(SegmentFinding{Code: "held-work-link", Session: &key, Commit: commit.SHA,
+					What: fmt.Sprintf("commit %s is linked to %s because no session made it and it changed every file that session wrote since its last commit", shortCommit(commit.SHA), sessionKeyName(key)),
 					Why:  "the commit holds the files, not necessarily what the session wrote in them; once the commit is pushed, the session's turns up to it open with it"})
 			}
 		}
 	}
+}
 
-	local := map[SessionUploadKey]SegmentedSession{}
-	for _, session := range in.Report.Sessions {
-		local[keyOf(session.Provider, session.ID)] = session
+// notReplaced says that no upload replaces the server's report of a session,
+// and what gets the missing records back.
+func (d *segmentDoctor) notReplaced(key SessionUploadKey, entry SessionUploadLogEntry) {
+	why := "replacing the report would drop those records from the server; if the tool's files come back, the next upload sends the session as usual, and " + DropMissingCommand(key) + " replaces the report only if losing them is what you want"
+	switch remedy, allow := entry.Lacking.Remedy(), entry.Lacking.AllowAgain(); {
+	case remedy != "":
+		why = "replacing the report would drop those records from the server; " + remedy + ", and " + DropMissingCommand(key) + " replaces the report only if losing them is what you want"
+	case allow != "":
+		why = "replacing the report would drop those records from the server; " + allow + ", and " + DropMissingCommand(key) + " replaces the report only if losing them is what you want"
+	case entry.Lacking.Held > 0:
+		why = "replacing the report would drop those records from the server; " + DropMissingCommand(key) + " replaces the report only if losing them is what you want"
 	}
-	kept := map[SessionUploadKey]SessionUploadListing{}
-	for _, listing := range in.Kept {
-		kept[keyOf(listing.Provider, listing.SessionID)] = listing
-	}
-	// A session whose last upload found that the server's report holds
-	// records the tool's files here no longer have, and left it as it was.
-	protected := map[SessionUploadKey]SessionUploadLogEntry{}
-	for key, listing := range kept {
-		if entry, ok := LastHeldBack(listing.Log); ok {
-			protected[key] = entry
+	// What the log here last says of the sessions the records wait on,
+	// when the server did not take them.
+	for _, owner := range append(append([]string(nil), entry.Lacking.Unstored...), entry.Lacking.Refused...) {
+		provider, id, named := strings.Cut(owner, " ")
+		if !named {
+			continue
+		}
+		line, ok := lastReportLine(d.kept[sessionKeyOf(ProviderKind(provider), id)].Log)
+		switch {
+		case !ok:
+		case line.Reason != "" && (line.Report == SegmentPushRefused || line.Report == SegmentPushKept):
+			why += "; the last upload of " + owner + " from this computer was " + string(line.Report) + ": " + line.Reason
+		case line.Content == SegmentContentNotUploaded && line.ContentReason != "" && (line.Report == SegmentPushStored || line.Report == SegmentPushUnchanged):
+			why += "; the last upload of " + owner + " from this computer was " + string(line.Report) + " without its conversation: " + line.ContentReason
 		}
 	}
-	notReplaced := func(key SessionUploadKey, entry SessionUploadLogEntry) {
-		why := "replacing the report would drop those records from the server; if the tool's files come back, the next upload sends the session as usual, and " + DropMissingCommand(key) + " replaces the report only if losing them is what you want"
-		switch remedy, allow := entry.Lacking.Remedy(), entry.Lacking.AllowAgain(); {
-		case remedy != "":
-			why = "replacing the report would drop those records from the server; " + remedy + ", and " + DropMissingCommand(key) + " replaces the report only if losing them is what you want"
-		case allow != "":
-			why = "replacing the report would drop those records from the server; " + allow + ", and " + DropMissingCommand(key) + " replaces the report only if losing them is what you want"
-		case entry.Lacking.Held > 0:
-			why = "replacing the report would drop those records from the server; " + DropMissingCommand(key) + " replaces the report only if losing them is what you want"
-		}
-		// What the log here last says of the sessions the records wait on,
-		// when the server did not take them.
-		for _, owner := range append(append([]string(nil), entry.Lacking.Unstored...), entry.Lacking.Refused...) {
-			provider, id, named := strings.Cut(owner, " ")
-			if !named {
-				continue
-			}
-			line, ok := lastReportLine(kept[keyOf(ProviderKind(provider), id)].Log)
-			switch {
-			case !ok:
-			case line.Reason != "" && (line.Report == SegmentPushRefused || line.Report == SegmentPushKept):
-				why += "; the last upload of " + owner + " from this computer was " + string(line.Report) + ": " + line.Reason
-			case line.Content == SegmentContentNotUploaded && line.ContentReason != "" && (line.Report == SegmentPushStored || line.Report == SegmentPushUnchanged):
-				why += "; the last upload of " + owner + " from this computer was " + string(line.Report) + " without its conversation: " + line.ContentReason
-			}
-		}
-		add(SegmentFinding{Code: "not-replaced", Problem: true, Session: ptrKey(key),
-			What: fmt.Sprintf("the server's report of %s holds %s, so no upload replaces it and nothing of the session is sent", name(key), entry.Lacking.Says()),
-			Why:  why, Fix: RecordsLackingFix(key, entry.Lacking)})
-	}
+	d.add(SegmentFinding{Code: "not-replaced", Problem: true, Session: ptrKey(key),
+		What: fmt.Sprintf("the server's report of %s holds %s, so no upload replaces it and nothing of the session is sent", sessionKeyName(key), entry.Lacking.Says()),
+		Why:  why, Fix: RecordsLackingFix(key, entry.Lacking)})
+}
 
-	// 4. The collector against what the tools recorded since it last ran.
-	if !lastRun.IsZero() && in.AutoOn {
+// collectorBehind compares the collector with what the tools recorded since it
+// last ran.
+func (d *segmentDoctor) collectorBehind() {
+	if !d.lastRun.IsZero() && d.in.AutoOn {
 		behind := 0
-		for _, session := range in.Report.Sessions {
+		for _, session := range d.in.Report.Sessions {
 			ended, err := time.Parse(time.RFC3339Nano, session.EndedAt)
-			if err == nil && ended.After(lastRun) && in.Now.Sub(ended) > collectorBehindAfter {
+			if err == nil && ended.After(d.lastRun) && d.in.Now.Sub(ended) > collectorBehindAfter {
 				behind++
 			}
 		}
 		if behind > 0 {
-			add(SegmentFinding{Code: "collector-behind", Problem: true,
-				What: fmt.Sprintf("%d sessions have records newer than the collector's last run (%s), which is more than %s ago", behind, in.Collector.LastRun.At, collectorBehindAfter),
+			d.add(SegmentFinding{Code: "collector-behind", Problem: true,
+				What: fmt.Sprintf("%d sessions have records newer than the collector's last run (%s), which is more than %s ago", behind, d.in.Collector.LastRun.At, collectorBehindAfter),
 				Why:  "a hook wakes the collector; none has run since, or the collector did not start", Fix: "cxt segments push"})
 		}
 	}
+}
 
-	// The sessions removed from the server: the server's word where it was
-	// read, else this computer's log. A removed session is not uploaded, so
-	// what its last upload lacked is not something to put right; the
-	// removal is said below.
-	removed := map[SessionUploadKey]AnchoredSessionRemoval{}
-	if in.Server != nil {
-		for _, removal := range in.Server.Removed {
-			removed[keyOf(removal.Provider, removal.SessionID)] = removal
-		}
-	}
-
-	// 5. The copies kept on this computer. A session the server says was
-	// removed is said as removed below, wherever its records went.
-	if in.SetUp {
-		out.Checked = append(out.Checked, "copies")
+// copies looks at the copies kept on this computer. A session the server says
+// was removed is said as removed by serverSessions, wherever its records went.
+func (d *segmentDoctor) copies() {
+	if d.in.SetUp {
+		d.out.Checked = append(d.out.Checked, "copies")
 		gone := 0
-		for key := range kept {
-			_, held := local[key]
-			if _, isRemoved := removed[key]; !held && !isRemoved {
+		for key := range d.kept {
+			_, held := d.local[key]
+			if _, isRemoved := d.removed[key]; !held && !isRemoved {
 				gone++
 			}
 		}
 		if gone > 0 {
-			add(SegmentFinding{Code: "records-gone", What: fmt.Sprintf("the tools no longer hold the records of %d sessions that were uploaded from this computer", gone),
+			d.add(SegmentFinding{Code: "records-gone", What: fmt.Sprintf("the tools no longer hold the records of %d sessions that were uploaded from this computer", gone),
 				Why: "their copies under .cxt/sessions are the only ones on this computer; cxt segments resend sends such a copy again if the server lost the session"})
 		}
 	}
+}
 
-	removedHere := func(key SessionUploadKey) bool {
-		if in.Server != nil {
-			_, gone := removed[key]
-			return gone
-		}
-		return RemovedSinceLastReport(kept[key].Log)
+// removedHere says whether a session is removed from the server: by the
+// server's word where it was read, else by this computer's log.
+func (d *segmentDoctor) removedHere(key SessionUploadKey) bool {
+	if d.in.Server != nil {
+		_, gone := d.removed[key]
+		return gone
 	}
+	return RemovedSinceLastReport(d.kept[key].Log)
+}
 
-	// 5b. The conversations the last uploads from this computer could not
-	// send. The log here says why; the server only holds less than it could.
-	out.Checked = append(out.Checked, "conversations")
-	// An upload the server kept as it was leaves the server what it had.
-	// Where that is every record this computer has of the session, nothing
-	// is missing there until something new is recorded.
-	caughtUp := func(key SessionUploadKey) bool {
-		if in.Server == nil {
-			return false
-		}
-		for _, listed := range in.Server.Sessions {
-			if !listed.Shared && keyOf(listed.Provider, listed.SessionID) == key {
-				return listed.Records >= local[key].Records
-			}
-		}
+// caughtUp says whether the server has every record this computer has of a
+// session. An upload the server kept as it was leaves it what it had; where
+// that is all there is, nothing is missing there until something new is
+// recorded.
+func (d *segmentDoctor) caughtUp(key SessionUploadKey) bool {
+	if d.in.Server == nil {
 		return false
 	}
-	withoutConversation := map[SessionUploadKey]bool{}
+	for _, listed := range d.in.Server.Sessions {
+		if !listed.Shared && sessionKeyOf(listed.Provider, listed.SessionID) == key {
+			return listed.Records >= d.local[key].Records
+		}
+	}
+	return false
+}
+
+// conversations names the sessions whose last upload from this computer could
+// not send the conversation. The log here says why; the server only holds
+// less than it could.
+func (d *segmentDoctor) conversations() {
+	d.out.Checked = append(d.out.Checked, "conversations")
 	var lacking []SessionUploadKey
-	for key := range local {
-		if removedHere(key) {
+	for key := range d.local {
+		if d.removedHere(key) {
 			continue
 		}
-		if line, ok := LastWithoutConversation(kept[key].Log); ok {
-			if line.Report == SegmentPushKept && caughtUp(key) {
+		if line, ok := LastWithoutConversation(d.kept[key].Log); ok {
+			if line.Report == SegmentPushKept && d.caughtUp(key) {
 				continue
 			}
-			withoutConversation[key] = true
+			d.withoutConversation[key] = true
 			lacking = append(lacking, key)
 		}
 	}
-	sort.Slice(lacking, func(i, j int) bool { return name(lacking[i]) < name(lacking[j]) })
+	sort.Slice(lacking, func(i, j int) bool { return sessionKeyName(lacking[i]) < sessionKeyName(lacking[j]) })
 	const conversationWhy = "teammates see what the server holds of the session without what was said in it since; once what stops it is put right, the next upload sends the conversation"
 	if len(lacking) > segmentDiagnosisListLimit {
-		add(SegmentFinding{Code: "conversation-not-uploaded", Problem: true, Sessions: lacking,
+		d.add(SegmentFinding{Code: "conversation-not-uploaded", Problem: true, Sessions: lacking,
 			What: fmt.Sprintf("the last uploads of %d sessions from this computer could not upload their conversations; cxt segments push says why for each", len(lacking)),
 			Why:  conversationWhy, Fix: "cxt segments push"})
 	} else {
 		for _, key := range lacking {
-			line, _ := LastWithoutConversation(kept[key].Log)
-			what := fmt.Sprintf("the last upload of %s from this computer went up without its conversation: %s", name(key), line.ContentReason)
+			line, _ := LastWithoutConversation(d.kept[key].Log)
+			what := fmt.Sprintf("the last upload of %s from this computer went up without its conversation: %s", sessionKeyName(key), line.ContentReason)
 			if line.Report == SegmentPushKept {
-				what = fmt.Sprintf("the last upload of %s from this computer could not upload its conversation, so the server keeps the report and conversation it had, and nothing recorded since then is uploaded: %s", name(key), line.ContentReason)
+				what = fmt.Sprintf("the last upload of %s from this computer could not upload its conversation, so the server keeps the report and conversation it had, and nothing recorded since then is uploaded: %s", sessionKeyName(key), line.ContentReason)
 			}
-			add(SegmentFinding{Code: "conversation-not-uploaded", Problem: true, Session: ptrKey(key), What: what,
-				Why: conversationWhy, Fix: "cxt segments push " + name(key)})
+			d.add(SegmentFinding{Code: "conversation-not-uploaded", Problem: true, Session: ptrKey(key), What: what,
+				Why: conversationWhy, Fix: "cxt segments push " + sessionKeyName(key)})
 		}
 	}
+}
 
-	if in.Server == nil {
-		// What the last upload found is all there is to go by.
-		keys := make([]SessionUploadKey, 0, len(protected))
-		for key := range protected {
-			if _, held := local[key]; held {
-				keys = append(keys, key)
-			}
+// withoutServer says what this computer's logs tell where the server was not
+// read, and why it was not.
+func (d *segmentDoctor) withoutServer() {
+	keys := make([]SessionUploadKey, 0, len(d.protected))
+	for key := range d.protected {
+		if _, held := d.local[key]; held {
+			keys = append(keys, key)
 		}
-		sort.Slice(keys, func(i, j int) bool { return name(keys[i]) < name(keys[j]) })
-		for _, key := range keys {
-			notReplaced(key, protected[key])
-		}
-		if in.ServerError != "" {
-			fix := ""
-			lower := strings.ToLower(in.ServerError)
-			if strings.Contains(lower, "401") || strings.Contains(lower, "login") || strings.Contains(lower, "unauthorized") || strings.Contains(lower, "token") {
-				fix = "cxt login"
-			}
-			add(SegmentFinding{Code: "server-not-read", Problem: true, What: "the server could not be read: " + in.ServerError,
-				Why: "nothing on this computer was compared with the server", Fix: fix})
-		}
-		return out
 	}
+	sort.Slice(keys, func(i, j int) bool { return sessionKeyName(keys[i]) < sessionKeyName(keys[j]) })
+	for _, key := range keys {
+		d.notReplaced(key, d.protected[key])
+	}
+	if d.in.ServerError != "" {
+		fix := ""
+		lower := strings.ToLower(d.in.ServerError)
+		if strings.Contains(lower, "401") || strings.Contains(lower, "login") || strings.Contains(lower, "unauthorized") || strings.Contains(lower, "token") {
+			fix = "cxt login"
+		}
+		d.add(SegmentFinding{Code: "server-not-read", Problem: true, What: "the server could not be read: " + d.in.ServerError,
+			Why: "nothing on this computer was compared with the server", Fix: fix})
+	}
+}
 
-	// The connection with GitHub, where the server says of it. A server
-	// without a GitHub App, or one that does not say, is not looked at.
-	if state := in.Server.GitHub.State; state == GitHubRepositoryConnected || state == GitHubRepositoryNotConnected {
-		out.Checked = append(out.Checked, "github-connection")
+// gitHubConnection says of the connection with GitHub, where the server does.
+// A server without a GitHub App, or one that does not say, is not looked at.
+func (d *segmentDoctor) gitHubConnection() {
+	if state := d.in.Server.GitHub.State; state == GitHubRepositoryConnected || state == GitHubRepositoryNotConnected {
+		d.out.Checked = append(d.out.Checked, "github-connection")
 		if state == GitHubRepositoryNotConnected {
-			add(SegmentFinding{Code: "github-not-connected", Problem: true, What: "this repository is not connected to GitHub on the server",
+			d.add(SegmentFinding{Code: "github-not-connected", Problem: true, What: "this repository is not connected to GitHub on the server",
 				Why: "without the connection the server does not read this repository on GitHub, so no session is shown with its commits and none opens to the team",
-				Fix: "pair the repository at " + in.Server.GitHub.ConnectURL + ", then run cxt setup again; if the repository is not in the list there, add it to the repository access of the GitHub App on GitHub"})
+				Fix: "pair the repository at " + d.in.Server.GitHub.ConnectURL + ", then run cxt setup again; if the repository is not in the list there, add it to the repository access of the GitHub App on GitHub"})
 		}
 	}
+}
 
-	// 6. Each session of this computer against the server.
-	out.Checked = append(out.Checked, "server-sessions", "pushed-commits")
-	listed := map[SessionUploadKey]AnchoredSessionListed{}
-	for _, session := range in.Server.Sessions {
-		if !session.Shared {
-			listed[keyOf(session.Provider, session.SessionID)] = session
-		}
-	}
-	keys := make([]SessionUploadKey, 0, len(local))
-	for key := range local {
-		keys = append(keys, key)
+// serverSessions compares each session of this computer with the server.
+func (d *segmentDoctor) serverSessions() {
+	d.out.Checked = append(d.out.Checked, "server-sessions", "pushed-commits")
+	for key := range d.local {
+		d.keys = append(d.keys, key)
 	}
 	// A removed session whose records the tools no longer hold where they
 	// were (its folder moved, or the tool removed them) is still said as
 	// removed, from the copy kept here.
-	for key := range kept {
-		_, held := local[key]
-		if _, isRemoved := removed[key]; isRemoved && !held {
-			keys = append(keys, key)
+	for key := range d.kept {
+		_, held := d.local[key]
+		if _, isRemoved := d.removed[key]; isRemoved && !held {
+			d.keys = append(d.keys, key)
 		}
 	}
-	sort.Slice(keys, func(i, j int) bool { return name(keys[i]) < name(keys[j]) })
-	var absent, differs, converted []SessionUploadKey
-	// pausedKeys names the sessions a finding already says the collector
-	// sends nothing of, after a refusal.
-	pausedKeys := map[SessionUploadKey]bool{}
-	noCopy := 0
-	for _, key := range keys {
-		session := local[key]
-		if !ValidAnchoredSessionID(key.SessionID) {
-			continue // said by cxt segments push as refused
+	sort.Slice(d.keys, func(i, j int) bool { return sessionKeyName(d.keys[i]) < sessionKeyName(d.keys[j]) })
+	for _, key := range d.keys {
+		d.serverSession(key)
+	}
+	if len(d.in.Server.Summarized) > 0 {
+		d.out.Checked = append(d.out.Checked, "summaries")
+	}
+}
+
+// serverSession compares one session of this computer with the server.
+func (d *segmentDoctor) serverSession(key SessionUploadKey) {
+	session := d.local[key]
+	if !ValidAnchoredSessionID(key.SessionID) {
+		return // said by cxt segments push as refused
+	}
+	if removal, gone := d.removed[key]; gone {
+		who := "you removed it"
+		if !removal.ByYou {
+			who = "someone who manages the repository removed it"
 		}
-		if removal, gone := removed[key]; gone {
-			who := "you removed it"
-			if !removal.ByYou {
-				who = "someone who manages the repository removed it"
-			}
-			add(SegmentFinding{Code: "removed", Session: ptrKey(key), What: fmt.Sprintf("%s is not on the server: %s on %s", name(key), who, removal.RemovedAt),
-				Why: "no upload sends it until it is allowed again", Fix: "cxt segments allow " + name(key)})
-			continue
-		}
-		server, there := listed[key]
-		if !there {
-			absent = append(absent, key)
-			continue
-		}
-		if server.ArchivedAt != "" {
-			add(SegmentFinding{Code: "archived", Session: ptrKey(key), What: fmt.Sprintf("%s is archived on the server since %s", name(key), server.ArchivedAt),
-				Why: "an archived session is left out of commits, the search and the summaries, for every reader", Fix: "cxt segments unarchive " + name(key)})
-		}
-		entry, held := protected[key]
-		// Only while the server still holds the report the upload left as
-		// it was; otherwise the next upload compares again.
-		held = held && (entry.ServerHash == "" || entry.ServerHash == server.BodyHash)
-		if held {
-			notReplaced(key, entry)
-		}
-		// A session whose last upload could not send its conversation is
-		// behind for that reason, which conversation-not-uploaded says.
-		if server.Records < session.Records && !held && !withoutConversation[key] {
-			add(SegmentFinding{Code: "server-behind", Problem: true, Session: ptrKey(key),
-				What: fmt.Sprintf("the server holds %d of the %d records this computer has of %s", server.Records, session.Records, name(key)),
-				Why:  "the collector has not sent what was recorded since, or its memory says it did", Fix: "cxt segments push " + name(key)})
-		}
-		copyOf, copied := kept[key]
-		switch {
-		case !copied && in.SetUp:
-			noCopy++
-		case copied:
-			if sent := lastServerHash(copyOf.Log); sent != "" && sent != server.BodyHash {
-				if convertedOnServer(copyOf, server) {
-					converted = append(converted, key)
-				} else {
-					differs = append(differs, key)
-				}
-			}
-		}
-		// A commit this clone shows on origin that the server has not seen there.
-		for _, commit := range server.Commits {
-			if in.OnOrigin[commit.SHA] && !SeenOnRemote(commit.OnRemote, commit.Copies) {
-				read := "it never read the repository from GitHub"
-				if in.Server.RemoteSyncedAt != "" {
-					read = "its last read of GitHub was at " + in.Server.RemoteSyncedAt
-				}
-				if in.RecentlyOnOrigin[commit.SHA] {
-					// Pushed a moment ago: the server has not read it yet,
-					// which is how it should be.
-					add(SegmentFinding{Code: "push-not-read-yet", Session: ptrKey(key), Commit: commit.SHA,
-						What: fmt.Sprintf("commit %s of %s came onto origin here less than %d minutes ago, and the server has not read it from GitHub yet: %s", short(commit.SHA), name(key), int(PushReadGrace/time.Minute), read),
-						Why:  "the server reads GitHub soon after a push, not in the same moment; the part of the session that explains the commit opens to teammates once it has, and the doctor run again in a minute says whether it has"})
-					continue
-				}
-				add(SegmentFinding{Code: "push-not-seen", Problem: true, Session: ptrKey(key), Commit: commit.SHA,
-					What: fmt.Sprintf("commit %s of %s is on origin here, but the server has not seen it there: %s", short(commit.SHA), name(key), read),
-					Why:  "the part of the session that explains the commit opens to teammates only when the server sees the commit on GitHub", Fix: "cxt segments refresh"})
-			}
-		}
-		// A commit of the session that has no summary on the server.
-		for _, segment := range session.Segments {
-			for _, commit := range segment.Commits {
-				sessions, asked := in.Server.Summarized[commit.SHA]
-				// A session whose conversation was not uploaded has nothing
-				// to summarize from it: conversation-not-uploaded says why.
-				if asked && !sessions[string(key.Provider)+"/"+key.SessionID] && !withoutConversation[key] {
-					add(SegmentFinding{Code: "summary-missing", Session: ptrKey(key), Commit: commit.SHA,
-						What: fmt.Sprintf("%s has no summary on the server at commit %s", name(key), short(commit.SHA)),
-						Why:  "a session is given the summaries along its branch; a conversation that says nothing to write down has none", Fix: "cxt segments push " + name(key)})
-				}
+		d.add(SegmentFinding{Code: "removed", Session: ptrKey(key), What: fmt.Sprintf("%s is not on the server: %s on %s", sessionKeyName(key), who, removal.RemovedAt),
+			Why: "no upload sends it until it is allowed again", Fix: "cxt segments allow " + sessionKeyName(key)})
+		return
+	}
+	server, there := d.listed[key]
+	if !there {
+		d.absent = append(d.absent, key)
+		return
+	}
+	if server.ArchivedAt != "" {
+		d.add(SegmentFinding{Code: "archived", Session: ptrKey(key), What: fmt.Sprintf("%s is archived on the server since %s", sessionKeyName(key), server.ArchivedAt),
+			Why: "an archived session is left out of commits, the search and the summaries, for every reader", Fix: "cxt segments unarchive " + sessionKeyName(key)})
+	}
+	entry, held := d.protected[key]
+	// Only while the server still holds the report the upload left as
+	// it was; otherwise the next upload compares again.
+	held = held && (entry.ServerHash == "" || entry.ServerHash == server.BodyHash)
+	if held {
+		d.notReplaced(key, entry)
+	}
+	// A session whose last upload could not send its conversation is
+	// behind for that reason, which conversation-not-uploaded says.
+	if server.Records < session.Records && !held && !d.withoutConversation[key] {
+		d.add(SegmentFinding{Code: "server-behind", Problem: true, Session: ptrKey(key),
+			What: fmt.Sprintf("the server holds %d of the %d records this computer has of %s", server.Records, session.Records, sessionKeyName(key)),
+			Why:  "the collector has not sent what was recorded since, or its memory says it did", Fix: "cxt segments push " + sessionKeyName(key)})
+	}
+	copyOf, copied := d.kept[key]
+	switch {
+	case !copied && d.in.SetUp:
+		d.noCopy++
+	case copied:
+		if sent := lastServerHash(copyOf.Log); sent != "" && sent != server.BodyHash {
+			if convertedOnServer(copyOf, server) {
+				d.converted = append(d.converted, key)
+			} else {
+				d.differs = append(d.differs, key)
 			}
 		}
 	}
-	if len(in.Server.Summarized) > 0 {
-		out.Checked = append(out.Checked, "summaries")
+	d.pushedCommits(key, server)
+	d.missingSummaries(key, session)
+}
+
+// pushedCommits names the commits of a session that this clone shows on
+// origin and the server has not seen there.
+func (d *segmentDoctor) pushedCommits(key SessionUploadKey, server AnchoredSessionListed) {
+	for _, commit := range server.Commits {
+		if d.in.OnOrigin[commit.SHA] && !SeenOnRemote(commit.OnRemote, commit.Copies) {
+			read := "it never read the repository from GitHub"
+			if d.in.Server.RemoteSyncedAt != "" {
+				read = "its last read of GitHub was at " + d.in.Server.RemoteSyncedAt
+			}
+			if d.in.RecentlyOnOrigin[commit.SHA] {
+				// Pushed a moment ago: the server has not read it yet,
+				// which is how it should be.
+				d.add(SegmentFinding{Code: "push-not-read-yet", Session: ptrKey(key), Commit: commit.SHA,
+					What: fmt.Sprintf("commit %s of %s came onto origin here less than %d minutes ago, and the server has not read it from GitHub yet: %s", shortCommit(commit.SHA), sessionKeyName(key), int(PushReadGrace/time.Minute), read),
+					Why:  "the server reads GitHub soon after a push, not in the same moment; the part of the session that explains the commit opens to teammates once it has, and the doctor run again in a minute says whether it has"})
+				continue
+			}
+			d.add(SegmentFinding{Code: "push-not-seen", Problem: true, Session: ptrKey(key), Commit: commit.SHA,
+				What: fmt.Sprintf("commit %s of %s is on origin here, but the server has not seen it there: %s", shortCommit(commit.SHA), sessionKeyName(key), read),
+				Why:  "the part of the session that explains the commit opens to teammates only when the server sees the commit on GitHub", Fix: "cxt segments refresh"})
+		}
 	}
-	if len(converted) > 0 {
+}
+
+// missingSummaries names the commits of a session that have no summary of it on
+// the server.
+func (d *segmentDoctor) missingSummaries(key SessionUploadKey, session SegmentedSession) {
+	for _, segment := range session.Segments {
+		for _, commit := range segment.Commits {
+			sessions, asked := d.in.Server.Summarized[commit.SHA]
+			// A session whose conversation was not uploaded has nothing
+			// to summarize from it: conversation-not-uploaded says why.
+			if asked && !sessions[string(key.Provider)+"/"+key.SessionID] && !d.withoutConversation[key] {
+				d.add(SegmentFinding{Code: "summary-missing", Session: ptrKey(key), Commit: commit.SHA,
+					What: fmt.Sprintf("%s has no summary on the server at commit %s", sessionKeyName(key), shortCommit(commit.SHA)),
+					Why:  "a session is given the summaries along its branch; a conversation that says nothing to write down has none", Fix: "cxt segments push " + sessionKeyName(key)})
+			}
+		}
+	}
+}
+
+// convertedOnServer names the sessions whose conversations the server converted
+// into the format it reads.
+func (d *segmentDoctor) convertedOnServer() {
+	if len(d.converted) > 0 {
 		// Not a problem: the server holds the same conversations, in the
 		// format it reads, and nothing there is to be done. Only the copies
 		// here are out of date, and with the resend of a copy accepting a
 		// manifest-root document that is exactly the one its report names,
 		// they still serve. The push only brings them in line.
-		add(SegmentFinding{Code: "converted-on-server", Sessions: converted,
-			What: fmt.Sprintf("the server converted the conversations of %d sessions after this computer last sent them, so their reports there are not the ones this computer last sent", len(converted)),
+		d.add(SegmentFinding{Code: "converted-on-server", Sessions: d.converted,
+			What: fmt.Sprintf("the server converted the conversations of %d sessions after this computer last sent them, so their reports there are not the ones this computer last sent", len(d.converted)),
 			Why:  "the server converted the conversations this computer sent in the earlier manifest-root format into the format it reads; the conversations are the same, and only the copies under .cxt/sessions and their logs are out of date",
 			Fix:  "cxt segments push"})
 	}
-	if len(differs) > segmentDiagnosisListLimit {
-		add(SegmentFinding{Code: "server-differs", Problem: true, Sessions: differs,
-			What: fmt.Sprintf("the reports of %d sessions on the server are not the ones this computer last sent", len(differs)),
+}
+
+// differsOnServer names the sessions whose report on the server is not the one
+// this computer last sent.
+func (d *segmentDoctor) differsOnServer() {
+	if len(d.differs) > segmentDiagnosisListLimit {
+		d.add(SegmentFinding{Code: "server-differs", Problem: true, Sessions: d.differs,
+			What: fmt.Sprintf("the reports of %d sessions on the server are not the ones this computer last sent", len(d.differs)),
 			Why:  "they were uploaded from another computer, or changed on the server since", Fix: "cxt segments push"})
 	} else {
-		for _, key := range differs {
-			add(SegmentFinding{Code: "server-differs", Problem: true, Session: ptrKey(key),
-				What: fmt.Sprintf("the report of %s on the server (revision %d) is not the one this computer last sent", name(key), listed[key].Revision),
-				Why:  "it was uploaded from another computer, or changed on the server since", Fix: "cxt segments push " + name(key)})
+		for _, key := range d.differs {
+			d.add(SegmentFinding{Code: "server-differs", Problem: true, Session: ptrKey(key),
+				What: fmt.Sprintf("the report of %s on the server (revision %d) is not the one this computer last sent", sessionKeyName(key), d.listed[key].Revision),
+				Why:  "it was uploaded from another computer, or changed on the server since", Fix: "cxt segments push " + sessionKeyName(key)})
 		}
 	}
-	if len(absent) > segmentDiagnosisListLimit {
+}
+
+// absentOnServer names the sessions of this computer the server does not have.
+func (d *segmentDoctor) absentOnServer() {
+	if len(d.absent) > segmentDiagnosisListLimit {
 		why := "they are uploaded only on request"
-		if in.Collector != nil && in.Collector.EnabledAt != "" {
-			why = "sessions recorded before automatic reading began here (" + in.Collector.EnabledAt + ") are uploaded only on request"
+		if d.in.Collector != nil && d.in.Collector.EnabledAt != "" {
+			why = "sessions recorded before automatic reading began here (" + d.in.Collector.EnabledAt + ") are uploaded only on request"
 		}
-		add(SegmentFinding{Code: "not-on-server", Problem: true, Sessions: absent, What: fmt.Sprintf("%d sessions the tools recorded for this repository on this computer are not on the server", len(absent)),
+		d.add(SegmentFinding{Code: "not-on-server", Problem: true, Sessions: d.absent, What: fmt.Sprintf("%d sessions the tools recorded for this repository on this computer are not on the server", len(d.absent)),
 			Why: why, Fix: "cxt segments push"})
 	} else {
-		for _, key := range absent {
-			why, fix := "the collector uploads only sessions recorded since it first ran here, and only while it works", "cxt segments push "+name(key)
-			if line, ok := lastReportLine(kept[key].Log); ok && line.Report == SegmentPushRefused && line.Reason != "" {
+		for _, key := range d.absent {
+			why, fix := "the collector uploads only sessions recorded since it first ran here, and only while it works", "cxt segments push "+sessionKeyName(key)
+			if line, ok := lastReportLine(d.kept[key].Log); ok && line.Report == SegmentPushRefused && line.Reason != "" {
 				// Another upload meets the same refusal, but for a part the
 				// server no longer holds, which the next upload sends again.
 				why = "the server refused its last upload from this computer: " + line.Reason
@@ -581,49 +686,53 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 					why, fix = why+"; another upload meets the same refusal", ""
 				}
 			}
-			if _, until, paused := RefusalPause(kept[key].Log, in.Now); paused {
-				pausedKeys[key] = true
-				why, fix = why+"; "+pausedWhy(until), "cxt segments push "+name(key)
+			if _, until, paused := RefusalPause(d.kept[key].Log, d.in.Now); paused {
+				why, fix = why+"; "+pausedWhy(until), "cxt segments push "+sessionKeyName(key)
 			}
-			add(SegmentFinding{Code: "not-on-server", Problem: true, Session: ptrKey(key), What: name(key) + " is not on the server", Why: why, Fix: fix})
+			d.add(SegmentFinding{Code: "not-on-server", Problem: true, Session: ptrKey(key), What: sessionKeyName(key) + " is not on the server", Why: why, Fix: fix})
 		}
 	}
-	// A session the server holds an earlier report of, whose newer report
-	// it refused: the collector sends nothing of it for now.
-	for _, key := range keys {
-		if pausedKeys[key] {
+}
+
+// pausedUploads names the sessions the server holds an earlier report of, whose
+// newer report it refused: the collector sends nothing of them for now.
+func (d *segmentDoctor) pausedUploads() {
+	for _, key := range d.keys {
+		if _, there := d.listed[key]; !there {
 			continue
 		}
-		if _, there := listed[key]; !there {
-			continue
-		}
-		if line, until, paused := RefusalPause(kept[key].Log, in.Now); paused {
-			add(SegmentFinding{Code: "upload-paused", Problem: true, Session: ptrKey(key),
-				What: "the server keeps an earlier report of " + name(key) + " and refused the last upload from this computer: " + line.Reason,
-				Why:  pausedWhy(until), Fix: "cxt segments push " + name(key)})
+		if line, until, paused := RefusalPause(d.kept[key].Log, d.in.Now); paused {
+			d.add(SegmentFinding{Code: "upload-paused", Problem: true, Session: ptrKey(key),
+				What: "the server keeps an earlier report of " + sessionKeyName(key) + " and refused the last upload from this computer: " + line.Reason,
+				Why:  pausedWhy(until), Fix: "cxt segments push " + sessionKeyName(key)})
 		}
 	}
-	if noCopy > 0 {
-		add(SegmentFinding{Code: "no-copy", What: fmt.Sprintf("no copy is kept under .cxt/sessions for %d sessions that are on the server", noCopy),
+}
+
+// withoutCopy says how many sessions on the server have no copy here.
+func (d *segmentDoctor) withoutCopy() {
+	if d.noCopy > 0 {
+		d.add(SegmentFinding{Code: "no-copy", What: fmt.Sprintf("no copy is kept under .cxt/sessions for %d sessions that are on the server", d.noCopy),
 			Why: "they were uploaded before copies were kept, or from another folder", Fix: "cxt segments push"})
 	}
-	// Sessions the server holds that this computer can only send from a copy.
-	for key, listing := range kept {
-		if _, held := local[key]; held {
+}
+
+// onlyInCopy names the sessions this computer can only send from a copy.
+func (d *segmentDoctor) onlyInCopy() {
+	for key, listing := range d.kept {
+		if _, held := d.local[key]; held {
 			continue
 		}
-		if _, there := listed[key]; there {
+		if _, there := d.listed[key]; there {
 			continue
 		}
-		if _, gone := removed[key]; gone || !listing.ReportKept {
+		if _, gone := d.removed[key]; gone || !listing.ReportKept {
 			continue
 		}
-		add(SegmentFinding{Code: "only-in-copy", Problem: true, Session: ptrKey(key),
-			What: name(key) + " is neither on the server nor among the tools' records; only the copy under .cxt/sessions is left",
-			Why:  "the tool removed its files and the server no longer holds the session", Fix: "cxt segments resend " + name(key)})
+		d.add(SegmentFinding{Code: "only-in-copy", Problem: true, Session: ptrKey(key),
+			What: sessionKeyName(key) + " is neither on the server nor among the tools' records; only the copy under .cxt/sessions is left",
+			Why:  "the tool removed its files and the server no longer holds the session", Fix: "cxt segments resend " + sessionKeyName(key)})
 	}
-	sort.SliceStable(out.Findings, func(i, j int) bool { return out.Findings[i].Problem && !out.Findings[j].Problem })
-	return out
 }
 
 // pausedWhy says what the collector does with a session after the server
