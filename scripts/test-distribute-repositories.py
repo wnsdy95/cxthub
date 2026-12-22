@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -217,6 +218,38 @@ class DistributionTests(SourceFixture):
                 distribution.check_source_eligibility(self.first)
         with patch.object(distribution, "github", return_value={"object": {"sha": "0" * 40}}), self.assertRaises(distribution.DistributionError):
             distribution.check_source_eligibility(self.first)
+
+    def test_a_run_for_an_older_main_commit_is_superseded(self):
+        with patch.object(distribution, "github", return_value={"object": {"sha": self.first}}):
+            self.assertFalse(distribution.superseded(self.first))
+            self.assertTrue(distribution.superseded("0" * 40))
+        with patch.object(distribution, "github") as read:
+            self.assertFalse(distribution.superseded(""))
+            read.assert_not_called()
+
+    def test_workflow_ends_green_only_when_superseded(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/distribute.yml").read_text()
+        program = textwrap.dedent(workflow.split("python3 - <<'PY'\n")[1].split("          PY\n")[0])
+        self.assertIn("    needs: eligible\n    if: needs.eligible.outputs.current == 'true'\n", workflow)
+        self.assertIn("RUN_COMMIT: ${{ github.event.workflow_run.head_sha }}", workflow)
+        for older, eligible, code, wrote in [(True, False, 0, "current=false\n"), (False, True, 0, "current=true\n"), (False, False, 1, "")]:
+            with self.subTest(older=older, eligible=eligible), tempfile.TemporaryDirectory() as directory:
+                scripts = Path(directory, "scripts")
+                scripts.mkdir()
+                (scripts / "distribute-repositories.py").write_text(textwrap.dedent(f"""
+                    def superseded(commit):
+                        assert commit == "run"
+                        return {older}
+                    def revision(source, ref):
+                        return ref
+                    def check_source_eligibility(commit):
+                        if not {eligible}:
+                            raise SystemExit("refused")
+                """))
+                output = Path(directory, "output")
+                output.touch()
+                done = subprocess.run([sys.executable, "-c", program], cwd=directory, capture_output=True, env={**os.environ, "RUN_COMMIT": "run", "GITHUB_OUTPUT": str(output)})
+                self.assertEqual((done.returncode, output.read_text()), (code, wrote), done.stderr)
 
     def test_destination_visibility_is_exact(self):
         component = {"repository": "wnsdy95/cxthub-backend", "visibility": "private"}

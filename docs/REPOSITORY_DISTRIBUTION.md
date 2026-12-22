@@ -223,6 +223,8 @@ CI completion events are wakeups, not publication revisions. The gated workflow
 always reads protected `main` after obtaining its execution slot and requires
 successful CI for that exact current revision. Thus a delayed old completion
 cannot replace a queued new publication with a permanently stale revision.
+When `main` has moved past the commit whose CI run woke the workflow, the run
+ends green without publishing: the CI run of the newer commit wakes its own.
 
 After all four target push CI runs finish, the authorized owner verifies with
 local `gh` authentication that can read all four repositories' Actions results.

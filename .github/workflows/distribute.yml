@@ -22,29 +22,43 @@ jobs:
         github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      current: ${{ steps.source.outputs.current }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: main
           fetch-depth: 0
           persist-credentials: false
+      # When main has moved on, the CI run of the newer commit distributes it:
+      # this run then ends green and synchronize is skipped.
       - name: Confirm source main and successful CI
+        id: source
         env:
           GH_TOKEN: ${{ github.token }}
+          RUN_COMMIT: ${{ github.event.workflow_run.head_sha }}
         run: |
           python3 - <<'PY'
           import importlib.util
+          import os
           from pathlib import Path
           spec = importlib.util.spec_from_file_location('distribution', 'scripts/distribute-repositories.py')
           module = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(module)
-          module.check_source_eligibility(module.revision(Path.cwd(), 'HEAD'))
+          current = not module.superseded(os.environ['RUN_COMMIT'])
+          if current:
+              module.check_source_eligibility(module.revision(Path.cwd(), 'HEAD'))
+          else:
+              print('main has moved on; the CI run of its newer commit distributes it')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'current={str(current).lower()}\n')
           PY
 
   # The sync App's key is a secret of the repository-sync environment, which
   # deploys from main only, so a workflow on another branch never gets it.
   synchronize:
     needs: eligible
+    if: needs.eligible.outputs.current == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: repository-sync
