@@ -88,7 +88,7 @@ test('without JavaScript the page shows what CXTHub is, with links to sign up, p
 
 test('with JavaScript on, the static page never shows, even before the app has loaded', async ({ page }) => {
   // Hold the app's script back: the page is what a reader sees while it downloads.
-  await page.route('**/src/main.tsx', (route) => route.abort());
+  await page.route('**/assets/*.js', (route) => route.abort());
   await page.goto('/pricing');
   await expect(page.locator('.static-fallback')).toHaveCount(1);
   await expect(page.locator('.static-fallback')).toBeHidden();

@@ -163,7 +163,7 @@ test('without a window the page says that it tries again until that is settled',
   await untilDown(page, PAGE);
 });
 
-test('nobody is asked about analytics while the server is down, and the footer link still opens the choice', async ({ page }) => {
+test('nobody is asked about analytics while the server is down, and the footer link still opens the choice', { tag: '@source' }, async ({ page }) => {
   const state = await setUp(page, { down: true });
   // The test build has no analytics key: this one page gets one, and sends nothing.
   await page.route('https://ph.e2e.invalid/**', (route) => route.abort());

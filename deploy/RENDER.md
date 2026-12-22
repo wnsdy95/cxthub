@@ -805,8 +805,8 @@ bin/cxt-mcp serve --addr 127.0.0.1:8908
 ```
 
 Vite defaults to API :8907 and MCP :8908. For browser tests, the harness builds
-and starts both real executables on isolated ports. Use an empty test database;
-fixtures are written and retained:
+the web app and both real executables and starts them on isolated ports. Use an
+empty test database; fixtures are written and retained:
 
 ```bash
 cd frontend/web

@@ -30,7 +30,7 @@ ReactDOMClient.createRoot(document.getElementById('root')).render(React.createEl
 }
 
 for (const name of ['event-display-v1', 'tool-display-v1'] as const) {
-  for (const fixture of loadDisplayFixture(name).cases) test(`${name} actual content profile: ${fixture.name}`, async ({ page }, testInfo) => {
+  for (const fixture of loadDisplayFixture(name).cases) test(`${name} actual content profile: ${fixture.name}`, { tag: '@source' }, async ({ page }, testInfo) => {
     const errors = await harness(page, fixture.source);
     const event = JSON.parse(fixture.source) as { kind: string };
     const actual = await page.locator('[data-event-index="0"]').evaluate((root, kind) => {
