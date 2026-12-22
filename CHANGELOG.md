@@ -175,8 +175,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and password e-mails sent with the same account still go.
 - One account causes at most 20 invitation e-mails in 24 hours. Beyond that an
   invitation is made without an e-mail, and the inviter copies its link.
-- The default sender of e-mail is `noreply@mail.cxthub.io`. A server that sends
-  from `noreply@cxthub.com` without `RESEND_FROM` must set it now.
+- The default sender of e-mail is `noreply@notification.cxthub.io`. A server
+  that sends from another address without `RESEND_FROM` must set it now.
+- The e-mails about invitations, setting change requests, deletions and a
+  stopped audit log delivery have the design of the web app, in a light and a
+  dark form, and write dates as "December 29, 2026". An invitation says who sent
+  it, by the username. `CXT_CONTACT_EMAIL` sets the address they name for
+  answers. The logo is served by the web app: deploy it before the server.
 - The content of a deleted repository, also one deleted with its organization or
   enterprise, is kept on the server until it is deleted for good; it was
   deleted about a minute later. It is out of everybody's reach at once, as

@@ -26,7 +26,7 @@ github_repository = "wnsdy95/cxthub"
 # Optional invitation email: pre-create this secret and add its API key outside
 # Terraform. Keep empty to use invitation inboxes/links without sending email.
 resend_secret_id = ""
-resend_from      = "CXTHub <noreply@mail.cxthub.io>"
+resend_from      = "CXTHub <noreply@notification.cxthub.io>"
 
 # Optional server GitHub App. Register first; values below are Secret Manager IDs.
 # github_app = {

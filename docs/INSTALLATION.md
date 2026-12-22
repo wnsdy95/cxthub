@@ -622,12 +622,19 @@ Set `RESEND_API_KEY` in that file, then restart `cxtd` (for local dogfooding,
 continue to work. The key belongs only to the backend: never use `VITE_` or put
 it in a frontend environment file.
 
-The default sender is a `noreply` address at `mail.cxthub.io`. Its domain must first be
+The default sender is a `noreply` address at `notification.cxthub.io`. Its domain must first be
 [verified in Resend](https://resend.com/docs/dashboard/domains/introduction).
 If your account uses another verified domain, set `RESEND_FROM`. `CXT_WEB_URL`
 can override the invitation link origin: its default is `http://localhost:5173`
 for a loopback backend and `CXT_PUBLIC_URL` for a hosted backend. A custom
 frontend port or domain needs that override. Hosted links require HTTPS.
+
+The e-mails are the templates of the design system, in
+`backend/internal/app/emailtemplate/templates`. Every address in them, also the
+one of the logo (`/email-logo.png`, which the web app serves), is at that
+origin, so deploy the web app first. `CXT_CONTACT_EMAIL` is the address they name
+for answers; without it they name the contact address of cxthub.io's terms, so
+set your own on another installation.
 
 An explicit `CXT_ENV_FILE` selects another file; a missing explicit file is an
 error. A missing default `.env` is allowed. Existing process variables take

@@ -1,0 +1,20 @@
+Join {{space}} on CXTHub
+
+You are invited to {{space}}.
+
+CXTHub keeps the AI coding sessions behind each Git commit, so that a team can see how the code came about.
+
+Invited as: {{role}}
+For: {{email}}
+Expires: {{expires}}
+
+Review invitation:
+https://cxthub.io/invite/{{id}}
+
+Sign in or sign up with {{email}} to accept. If you did not expect this, ignore this e-mail and nothing happens.
+
+This address does not receive replies. Write to {{contact}}.
+
+CXTHub: https://cxthub.io
+Terms: https://cxthub.io/legal/terms
+Refunds: https://cxthub.io/legal/refund

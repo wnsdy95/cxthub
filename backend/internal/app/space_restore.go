@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"log"
 	"slices"
 	"strings"
@@ -635,59 +634,48 @@ func (s *IdentityService) queueDeletionMail(ctx context.Context, store outbound.
 		if err != nil || !domain.DeletionNoticeDue(before, account.UserID, address, now) {
 			continue
 		}
-		emails = append(emails, domain.DeletionEmail{DeletionID: d.ID, Kind: kind, RecipientID: account.UserID, Message: s.deletionMessage(d, kind, cause, ends, address)})
+		message, err := s.deletionMessage(d, kind, cause, ends, address)
+		if err != nil {
+			return 0, err
+		}
+		emails = append(emails, domain.DeletionEmail{DeletionID: d.ID, Kind: kind, RecipientID: account.UserID, Message: message})
 	}
 	return len(emails), store.QueueDeletionEmails(ctx, emails, now)
 }
 
-func (s *IdentityService) deletionMessage(d domain.SpaceDeletion, kind domain.DeletionMailKind, cause string, ends time.Time, to string) domain.EmailMessage {
-	day := func(at time.Time) string { return at.UTC().Format("2 January 2006") }
-	what := fmt.Sprintf("%s %s", d.Kind, d.Name)
-	from, last := day(domain.DeletionGraceEnds(d.DeletedAt)), day(domain.DeletionYearEnds(d.DeletedAt))
-	var subject string
-	var text []string
+// deletionMessage writes an e-mail about a deletion. ends is the day it is
+// deleted for good by itself.
+func (s *IdentityService) deletionMessage(d domain.SpaceDeletion, kind domain.DeletionMailKind, cause string, ends time.Time, to string) (domain.EmailMessage, error) {
+	values := map[string]string{"kind": string(d.Kind), "name": d.Name}
+	name := ""
 	switch kind {
 	case domain.DeletionMailDeleted:
-		subject = "CXTHub: " + string(d.Kind) + " deleted"
-		text = []string{
-			fmt.Sprintf("The %s was deleted on %s. Nobody can reach it any more.", what, day(d.DeletedAt)),
-			fmt.Sprintf("You can restore it. From %s an owner can also delete it for good. If nobody decides, that happens on %s.", from, last),
-			"To have it deleted for good earlier, write to the contact address on " + s.invitationEmail.baseURL + "/legal/terms. It is done after an online meeting that confirms who is asking.",
-		}
+		name = "deletion-deleted"
+		values["a_kind_capital"], values["deleted"] = capitalized(spaceKindWords(string(d.Kind))), emailDay(d.DeletedAt)
+		values["from"], values["date"] = emailDay(domain.DeletionGraceEnds(d.DeletedAt)), emailDay(ends)
 	case domain.DeletionMailReady:
-		subject = "CXTHub: a deleted " + string(d.Kind) + " can be deleted for good"
-		text = []string{
-			fmt.Sprintf("The %s was deleted on %s. The three months are over: you can now delete it for good or restore it.", what, day(d.DeletedAt)),
-			fmt.Sprintf("If nobody decides, it is deleted for good on %s.", last),
-		}
+		name = "deletion-decide"
 		if d.Kind == domain.SpaceRepository {
-			text = append(text, "From now until then its content counts towards your storage again.")
+			name = "deletion-decide-repository"
 		}
+		values["date"] = emailDay(ends)
 	case domain.DeletionMailLast:
-		subject = "CXTHub: a deleted " + string(d.Kind) + " is deleted for good soon"
-		text = []string{fmt.Sprintf("The %s was deleted on %s. On %s it is deleted for good, with everything in it. Until then you can restore it.", what, day(d.DeletedAt), day(ends))}
+		name = "deletion-last-notice"
+		values["deleted"], values["date"] = emailDay(d.DeletedAt), emailDay(ends)
 	case domain.DeletionMailFinal:
-		subject = "CXTHub: " + string(d.Kind) + " deleted for good"
-		why := "an owner asked for it"
+		name = "deletion-final"
+		values["a_kind_capital"] = capitalized(spaceKindWords(string(d.Kind)))
+		values["reason"] = "an owner asked for it"
 		switch domain.DeletionCause(cause) {
 		case domain.DeletionByOperator:
-			why = "one of you asked the operator for it in an online meeting"
+			values["reason"] = "an owner asked us for it in an online meeting"
 		case domain.DeletionExpired:
-			why = "a year has passed since it was deleted"
+			values["reason"] = "nobody decided about it in time"
 		case domain.DeletionWithParent:
-			why = "what it belonged to is deleted for good"
+			values["reason"] = "what it belonged to was deleted for good"
 		}
-		text = []string{fmt.Sprintf("The %s is deleted for good now, because %s. It cannot be restored. Backups may hold it for up to 30 more days.", what, why)}
 	}
-	link := s.invitationEmail.baseURL + "/settings/deletions"
-	if kind != domain.DeletionMailFinal {
-		text = append(text, "Restore it or decide about it here: "+link)
-	}
-	body := "<h1>" + html.EscapeString(subject) + "</h1>"
-	for _, paragraph := range text {
-		body += "<p>" + html.EscapeString(paragraph) + "</p>"
-	}
-	return domain.EmailMessage{From: s.invitationEmail.from, To: []string{to}, Subject: subject, Text: strings.Join(text, "\n\n"), HTML: body}
+	return s.emailMessage(name, to, values)
 }
 
 // DeletionWorker does what the age of a deletion brings, sends its e-mails,
@@ -786,7 +774,7 @@ func (w *DeletionWorker) age(ctx context.Context, d domain.WaitingDeletion, now 
 			return err
 		}
 		return w.service.withIdentity(ctx, func(ctx context.Context) error {
-			_, err := w.service.queueDeletionMail(ctx, w.store, d.SpaceDeletion, domain.DeletionMailReady, "", now, time.Time{})
+			_, err := w.service.queueDeletionMail(ctx, w.store, d.SpaceDeletion, domain.DeletionMailReady, "", now, domain.DeletionYearEnds(d.DeletedAt))
 			return err
 		})
 	}

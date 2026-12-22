@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"fmt"
-	"html"
 	"log"
 	"net/url"
 	"slices"
@@ -125,8 +123,11 @@ func (s *IdentityService) notifyAuditSinkSuspended(ctx context.Context, sink dom
 		if !s.auditSinkMail.allow(to.ID, at) {
 			continue
 		}
-		message := s.auditSinkSuspendedMessage(enterprise, host, errorClass, at, to.Email)
-		if err := s.queueNotice(ctx, "audit-sink-suspended/"+ep+"/"+sink.Revision+"/"+domain.HashToken(to.ID), message); err != nil {
+		message, err := s.auditSinkSuspendedMessage(enterprise, host, errorClass, at, to.Email)
+		if err == nil {
+			err = s.queueNotice(ctx, "audit-sink-suspended/"+ep+"/"+sink.Revision+"/"+domain.HashToken(to.ID), message)
+		}
+		if err != nil {
 			log.Printf("audit sink: enterprise %s: the suspension e-mail to one owner or admin was not queued: %v", ep, err)
 		}
 	}
@@ -134,15 +135,11 @@ func (s *IdentityService) notifyAuditSinkSuspended(ctx context.Context, sink dom
 
 // auditSinkSuspendedMessage writes the e-mail, in English, like the other server e-mail.
 // The subject is fixed; the enterprise's name is the only text a person chose.
-func (s *IdentityService) auditSinkSuspendedMessage(e domain.Enterprise, host, errorClass string, at time.Time, to string) domain.EmailMessage {
-	when := at.UTC().Format(time.RFC3339)
+func (s *IdentityService) auditSinkSuspendedMessage(e domain.Enterprise, host, errorClass string, at time.Time, to string) (domain.EmailMessage, error) {
 	if errorClass == "" {
 		errorClass = "unknown"
 	}
-	link := s.invitationEmail.baseURL + "/enterprises/" + url.PathEscape(e.Slug) + "?tab=settings"
-	text := fmt.Sprintf("The audit log delivery of the enterprise %s stopped at %s. The endpoint %s failed repeatedly for a week (last error: %s), so the sink is suspended and nothing is queued for it. Events stay in the audit log and its export.\n\nTo resume delivery, an enterprise owner saves the audit sink again in the enterprise settings: %s",
-		e.Name, when, host, errorClass, link)
-	n, h, w, c, l := html.EscapeString(e.Name), html.EscapeString(host), html.EscapeString(when), html.EscapeString(errorClass), html.EscapeString(link)
-	body := fmt.Sprintf(`<h1>CXTHub audit sink suspended</h1><p>The audit log delivery of the enterprise <strong>%[1]s</strong> stopped at %[3]s. The endpoint <code>%[2]s</code> failed repeatedly for a week (last error: <code>%[4]s</code>), so the sink is suspended and nothing is queued for it. Events stay in the audit log and its export.</p><p>To resume delivery, an enterprise owner saves the audit sink again in the <a href="%[5]s">enterprise settings</a>.</p>`, n, h, w, c, l)
-	return domain.EmailMessage{From: s.invitationEmail.from, To: []string{to}, Subject: "CXTHub audit sink suspended", Text: text, HTML: body}
+	return s.emailMessage("audit-delivery-stopped", to, map[string]string{
+		"enterprise": e.Name, "host": host, "error": errorClass, "stopped": emailTime(at), "slug": e.Slug,
+	})
 }
