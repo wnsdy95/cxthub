@@ -376,6 +376,9 @@ Use this order for every API replica:
    print configuration. Run `cxt-admin identity-keys` to inspect up to 100 values.
    Follow each returned `next` cursor with `--after` until `complete` is true.
    Inspection authenticates values but writes neither credentials nor receipts.
+   It includes the secrets of deleted enterprises that can still be restored
+   (`archived_...`), so use the migration credential: a key they need is counted
+   as used, and applying reseals them.
 5. Apply with `cxt-admin identity-keys --apply --operation rotation-1 --actor <operator-id> --reason <reason>`.
    Repeat using the returned cursor until complete. Each bounded page commits
    replacements and its audit receipt together. A failed page rolls back; earlier

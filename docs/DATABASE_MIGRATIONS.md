@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 206-file SQL bundle, from
-`0001_init.sql` through `0207_identity_group_access.sql` (0186 is not used).
+This source release requires the complete 207-file SQL bundle, from
+`0001_init.sql` through `0208_deletion_restore.sql` (0186 is not used).
 Its catalog digest is
-`394865359b92a59294d28bb10a80c098ad8bf6915b759a57e7fc7339de4d630c`, matching
+`66ed01f39c6b4e62956fe6701a9fa54e5a83b20d3cfb8a0c73189e2905e5d216`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -253,6 +253,14 @@ existing row.** It creates five empty tables, `identity_group_mappings`,
 the owners in `organization_memberships`. The tables need
 `schemas/db/runtime_rights/0207.sql`, and the API of this release does not
 start without it. Follow [Upgrading to 0207](#upgrading-to-0207).
+
+**`0208_deletion_restore.sql` destroys nothing.** It creates `deletions`,
+`deletion_subjects`, `deletion_records` and `deletion_emails`: what a deletion
+of a repository, organization or enterprise takes away is kept there until it
+is restored or deleted for good. It lists what earlier releases deleted, as
+far as its content is still there. The API of this release does not start
+without `schemas/db/runtime_rights/0208.sql`. Follow [Upgrading to
+0208](#upgrading-to-0208).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -709,6 +717,19 @@ a team's members marks the membership a group gave.
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0207.sql
 ```
 
+Migration 0208 creates the archive of deletions. Its script lets a principal
+that writes `repos` execute the functions that archive, restore and end a
+deletion, and gives it read, insert, update and delete rights on
+`deletion_emails`. It gives nobody a right on `deletions`,
+`deletion_subjects` and `deletion_records`: the archive holds members and
+sealed secrets, and only the functions reach it. The two functions that rotate
+the key of those secrets stay with the migration principal, which runs
+`cxt-admin identity-keys`. The API checks these rights at start.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0208.sql
+```
+
 ## Operator image and invocation
 
 `deploy/Dockerfile.migrate` builds only the PostgreSQL-tagged `cxt-admin` executable
@@ -918,6 +939,82 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0208
+
+A database that holds 0207 needs only 0208. From this release whoever could
+delete a repository, organization or enterprise can restore it
+(`GET /api/v1/deletions`), and nothing is deleted for good three months after a
+deletion any more: somebody decides it, or a year passes. What that means for
+people is in [Deleting and
+restoring](REPOSITORY_ORGANIZATIONS.md#deleting-and-restoring).
+
+**Apply it less than three months after the release that began to keep deleted
+content (0196, "Changed") was deployed.** That release deletes the content for
+good after three months by itself; the API of this release does not.
+
+The migration creates four tables and the functions of the rights step, adds
+`repositories.storage_waived` (false for every row that exists), and
+replaces the view `storage_source_objects` and the function
+`cxt_storage_refresh_key`, so that a waived repository is not counted. It drops
+the foreign keys from `organization_audit_events` to the account that acted,
+because the operator and the end of the year act too, and no account did. It
+then lists every deletion of an earlier release whose content is still there,
+marked `bare`: its members and settings were not kept, so only the account
+that deleted it can restore it, as its only owner. `ALTER TABLE` takes the
+`ACCESS EXCLUSIVE` lock of `repositories` and `organization_audit_events`
+without rewriting them; `lock_timeout` is 5 s.
+
+The window is the one for [0206](#upgrading-to-0206): apply, run
+`schemas/db/runtime_rights/0208.sql` as the migration principal, check without
+`--apply`, and start this release's API, MCP and workers. **Without the rights
+step the API does not start** and names the script. Nothing new is configured.
+Its owners are told by e-mail through the provider of invitation e-mails
+(`RESEND_API_KEY`). **Without a provider nothing is deleted for good by
+itself**: the API logs once a day `deletions: del_... is not deleted for good
+by itself: ...`.
+
+**Backups.** What is deleted for good must be gone from backups at the latest
+30 days later. Delete every backup taken by hand for a maintenance window,
+this one included, within 30 days, and keep the provider's retention at or
+under 30 days.
+
+**Deleting earlier, on request.** Nobody can do this in the product. After an
+online meeting that confirmed who is asking, that they own what was deleted,
+and that no other owner objects, the operator runs, as the migration
+principal:
+
+```sh
+cxt-admin deletion --list
+cxt-admin deletion --id del_...
+cxt-admin deletion --id del_... --confirm NAME --meeting 2026-12-31 --asked-by u_... --apply
+```
+
+The second command prints what the third deletes for good. The account that
+asked must be one that could decide itself. A legal hold refuses it;
+`--release-holds` with the same arguments releases the holds of an enterprise
+nobody owns any more, and deletes nothing. The audit log says that the
+operator did it, who asked and the day of the meeting.
+
+**The archive in later migrations.** `deletion_records` holds rows as JSON, by
+table and column name, and a restore inserts them again. A migration that
+renames or drops a column of an archived table, or adds one without a default
+that must not be NULL, changes `deletion_records` in the same way. A test
+fails for every new table that belongs to a repository, organization or
+enterprise until it is decided what a deletion does with it.
+
+A server of the previous release refuses to start once 0208 is applied
+(`schema mismatch`), so going back means restoring the backup taken before
+`--apply`; prefer to fix forward. To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0208_deletion_restore.sql';
+SELECT state, bare, count(*) FROM deletions GROUP BY 1, 2;
+SELECT r.rolname, has_function_privilege(r.oid, 'public.cxt_read_deletion(text)', 'EXECUTE'),
+       has_table_privilege(r.oid, 'public.deletion_records', 'SELECT')  -- true, then false
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
 
 ### Upgrading to 0207
 
@@ -1576,53 +1673,19 @@ What one deletion does, in one transaction under the identity lock:
 - An organization is deleted with its repositories, an enterprise with its
   organizations and theirs.
 
-The content of a deleted repository stays in the database, out of everybody's
-reach, for three calendar months after its deletion (in UTC, at the latest on
-the last day of the third month), and as long after that as a legal hold on it
-is not released (a row in `repository_legal_holds`, which outlives the
-deletion of its enterprise). It still counts toward its space's storage.
-Releases before this one deleted it about a minute after the deletion. Nothing
-restores it yet, but an operator can still find it. The other maintenance
-leaves it alone too: the retention of kept reports, the storage count of kept
-reports, waiting document jobs, the orphan chunk cleanup and the Git reads
-skip a deleted repository.
+What was deleted waits, with its content, until somebody restores it or
+deletes it for good: see [Deleting and
+restoring](REPOSITORY_ORGANIZATIONS.md#deleting-and-restoring) and [Upgrading
+to 0208](#upgrading-to-0208). The other maintenance leaves the content alone
+meanwhile: the retention of kept reports, the storage count of kept reports,
+waiting document jobs, the orphan chunk cleanup and the Git reads skip a
+deleted repository.
 
-**Deploy the MCP server first.** The MCP server of a release before this one
-answers no list and no tool call, for any account, while a deleted repository
-still has content. Deploy the MCP server of this release, check that it
-answers a `repository_list`, and only then deploy the API, which begins to
-keep content.
+**Deploy the MCP server first** when the running one is of a release before
+the content was kept: such an MCP server answers no list and no tool call, for
+any account, while a deleted repository still has content.
 
-**Deleting it earlier, on request.** Nobody can do this in the product; an
-operator can:
-
-1. Meet the person online. Confirm that they are an owner of what was deleted,
-   and that no other owner objects. Agree on exactly what is to go.
-2. As the account that applied the migrations, look at what it is. For one
-   repository, with its ID (`repository.deleted` in the audit log names it):
-
-   ```sql
-   SELECT r.id, r.name, r.deleted_at, r.deleted_by, r.purged_at,
-          EXISTS (SELECT 1 FROM repository_legal_holds h WHERE h.repository_id = r.id) AS held
-     FROM repositories r WHERE r.id = 'ws_...';
-   ```
-
-   Stop when `held` is true: the hold must be released first. The repositories
-   of a deleted organization are those with its `owner_namespace_id`.
-3. End the three months for that repository alone:
-
-   ```sql
-   UPDATE repositories SET deleted_at = deleted_at - interval '3 months'
-    WHERE id = 'ws_...' AND deleted_at IS NOT NULL AND purged_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM repository_legal_holds h WHERE h.repository_id = repositories.id);
-   ```
-
-   It must say `UPDATE 1`. This cannot be undone. The maintenance below takes
-   it within a minute; `purged_at` is set when it is done. The real date of
-   the deletion stays in the audit event. Write down the date of the meeting,
-   who asked, and the ID.
-
-After those three months the API's maintenance
+Once it is deleted for good, the API's maintenance
 (`deleted-repository-maintenance`, once a minute for at most 45 s) deletes
 it: per content store, its blob grants (each blob no repository holds any
 more goes with them; a blob another repository holds stays), then its

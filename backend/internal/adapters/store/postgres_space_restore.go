@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -159,4 +160,41 @@ func (s *PostgresStore) SettleDeletionEmail(ctx context.Context, e domain.Deleti
 		WHERE deletion_id=$1 AND kind=$2 AND recipient_id=$3 AND state='sending' AND attempts=$4`,
 		e.DeletionID, string(e.Kind), e.RecipientID, e.Attempts, state, wait.Seconds())
 	return mapPGConstraint(err)
+}
+
+// DeletionRightsMissing checks the rights the script of 0208 gives the API.
+func (s *PostgresStore) DeletionRightsMissing(ctx context.Context) ([]string, error) {
+	var missing []string
+	for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
+		held, err := s.holdsTablePrivilege(ctx, "deletion_emails", privilege)
+		if err != nil {
+			return nil, err
+		}
+		if !held {
+			missing = append(missing, privilege+" on deletion_emails")
+		}
+	}
+	for _, function := range []string{
+		"cxt_archive_deletion(text, text, text, text, text, timestamptz, text[], text[])",
+		"cxt_restore_deletion(text, jsonb, text[], timestamptz)",
+		"cxt_deletion_parents(text)",
+		"cxt_deletion_roles(text, text)",
+		"cxt_read_deletion(text)",
+		"cxt_waiting_deletions(text, integer)",
+		"cxt_waive_deletion_storage(text, boolean)",
+		"cxt_finalize_deletion(text, text, text, timestamptz)",
+		"cxt_release_deletion_holds(text, text)",
+		"cxt_next_final_repository(text)",
+		"cxt_finish_deletion()",
+		"cxt_drop_final_audit_sinks(timestamptz)",
+	} {
+		var held bool
+		if err := s.db(ctx).QueryRow(ctx, `SELECT has_function_privilege('public.'||$1, 'EXECUTE')`, function).Scan(&held); err != nil {
+			return nil, err
+		}
+		if !held {
+			missing = append(missing, "EXECUTE on "+function[:strings.Index(function, "(")])
+		}
+	}
+	return missing, nil
 }

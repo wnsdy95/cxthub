@@ -128,6 +128,44 @@ func TestPGIdentityKeyRotationPreservesOutstandingLoginAndCertificate(t *testing
 	}
 }
 
+// The key of a deleted enterprise's secrets is still needed for its restore:
+// the inspection counts them, and the rotation reseals them.
+func TestPGIdentityKeyRotationReachesTheArchive(t *testing.T) {
+	f, _, _ := keyFixture(t)
+	ctx := systemTestContext()
+	if err := f.team.identity.DeleteEnterprise(ctx, f.team.owner.ID, f.enterprise.ID, f.enterprise.Slug); err != nil {
+		t.Fatal(err)
+	}
+	inspect := keyRequest(f)
+	inspect.Apply, inspect.Limit = false, 100
+	batch, err := RewrapIdentityKeys(ctx, f.st, rotationVault(t, true), inspect)
+	if err != nil || batch.Candidates != 2 || batch.Keys["next"] != 0 {
+		t.Fatal("the archive's secrets are not counted under the old key", batch, err)
+	}
+	rotate := keyRequest(f)
+	rotate.Limit = 100
+	if batch, err = RewrapIdentityKeys(ctx, f.st, rotationVault(t, true), rotate); err != nil || batch.Changed != 2 {
+		t.Fatal(batch, err)
+	}
+	service, _ := f.team.identity.spaceDeletionStore()
+	accounts, err := service.DeletionAccounts(ctx, "", f.team.owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, account := range accounts {
+		if _, err := f.team.identity.RestoreDeletion(ctx, f.team.owner.ID, account.DeletionID, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saml, err := f.st.GetSAMLConnection(ctx, f.enterprise.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain, err := rotationVault(t, false).Open("saml:"+saml.EnterpriseID+":"+saml.Revision, saml.PrivateKey); err != nil || plain != "synthetic-signing-key" {
+		t.Fatal("the restored key does not open with the new one", err)
+	}
+}
+
 type failingKeyAudit struct{ outbound.IdentityKeyStore }
 
 func (f failingKeyAudit) PutIdentityKeyBatch(context.Context, domain.IdentityKeyBatch) error {

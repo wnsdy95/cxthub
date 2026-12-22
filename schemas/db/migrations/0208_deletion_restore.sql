@@ -1,8 +1,7 @@
 -- 0208: a deleted repository, organization or enterprise can be restored.
 --
--- Run schemas/db/runtime_rights/0208.sql right after this migration: until
--- then deleting fails with "permission denied for function
--- cxt_archive_deletion", and nothing is deleted.
+-- Run schemas/db/runtime_rights/0208.sql right after this migration: the
+-- API does not start without it.
 --
 -- One deletion is one row of deletions, however much went with it: an
 -- enterprise with its organizations and their repositories is deleted and
@@ -19,8 +18,8 @@
 -- grants, join requests, pending notifications, sign-in attempts, sessions,
 -- replays and assurances, repair sessions, unsaved recovery codes, and the
 -- GitHub team members, which the synchronization fills again. What nothing
--- reads for a deleted enterprise stays where it is: SCIM people and tokens,
--- identity groups with their mappings and changes, the IP, access and
+-- reads for a deleted enterprise stays where it is: SCIM people and their
+-- revoked tokens, identity groups with their mappings and changes, the IP, access and
 -- retention policies, legal holds and the audit sink.
 --
 -- A deletion waits. The server decides by the date of the deletion when it
@@ -38,6 +37,8 @@
 -- finalized. The migration adds four tables, replaces one view and one
 -- function of the storage count, and changes the rows of deleted
 -- repositories only.
+
+SET LOCAL lock_timeout='5s';
 
 CREATE TABLE deletions (
     id          TEXT PRIMARY KEY CHECK (btrim(id) <> ''),
@@ -167,6 +168,7 @@ BEGIN
   PERFORM cxt_archive_rows(archived_id, 'identity_group_grants', 'organization_id = ANY ($2)', organization_ids);
   PERFORM cxt_archive_rows(archived_id, 'github_connections', 'id = ANY ($2)', namespace_ids);
   PERFORM cxt_archive_rows(archived_id, 'repositories', 'id = ANY ($2)', repository_ids);
+  UPDATE repositories SET storage_waived = true WHERE id = ANY (repository_ids);
   PERFORM cxt_archive_rows(archived_id, 'memberships', 'repository_id = ANY ($2)', repository_ids);
   PERFORM cxt_archive_rows(archived_id, 'team_repository_grants', 'repository_id = ANY ($2)', repository_ids);
   PERFORM cxt_archive_rows(archived_id, 'repository_path_aliases', 'repository_id = ANY ($2)', repository_ids);
@@ -327,6 +329,8 @@ BEGIN
   END IF;
 
   DELETE FROM deletion_records WHERE deletion_id = restored_id;
+  -- What was not sent yet is not true any more.
+  DELETE FROM deletion_emails WHERE deletion_id = restored_id AND state <> 'accepted';
   UPDATE deletions SET state = 'restored', state_at = restored_at WHERE id = restored_id;
   RETURN left_out;
 END
@@ -547,21 +551,27 @@ LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
   SELECT count(*) FROM dropped
 $$;
 
--- The sealed secrets in the archive, for the rotation of their key.
-CREATE FUNCTION cxt_archived_secrets() RETURNS TABLE (deletion_id text, seq bigint, table_name text, record jsonb)
+-- The sealed secrets in the archive, for the rotation of their key
+-- (cxt-admin identity-keys). The server's accounts may not execute these.
+CREATE FUNCTION cxt_archived_secrets() RETURNS TABLE (kind text, enterprise_id text, revision text, sealed text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
-  SELECT deletion_id, seq, table_name, record FROM deletion_records WHERE table_name IN ('enterprise_oidc_connections', 'enterprise_saml_connections')
+  SELECT 'archived_oidc', record ->> 'enterprise_id', record #>> '{record,revision}', record ->> 'sealed_secret' FROM deletion_records WHERE table_name = 'enterprise_oidc_connections'
+  UNION ALL SELECT 'archived_saml_key', record ->> 'enterprise_id', record #>> '{record,revision}', record ->> 'sealed_key' FROM deletion_records WHERE table_name = 'enterprise_saml_connections'
+  UNION ALL SELECT 'archived_saml_other', record ->> 'enterprise_id', record #>> '{record,rotation,id}', record ->> 'sealed_alternate_key' FROM deletion_records
+   WHERE table_name = 'enterprise_saml_connections' AND (record #> '{record,rotation}' IS NOT NULL OR record ->> 'sealed_alternate_key' <> '')
 $$;
 
-CREATE FUNCTION cxt_reseal_archived(archived_id text, archived_seq bigint, held text, old_value text, new_value text) RETURNS boolean
+CREATE FUNCTION cxt_reseal_archived(sealed_kind text, archived_enterprise text, old_value text, new_value text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+  held text := CASE sealed_kind WHEN 'archived_oidc' THEN 'sealed_secret' WHEN 'archived_saml_key' THEN 'sealed_key' WHEN 'archived_saml_other' THEN 'sealed_alternate_key' END;
 BEGIN
-  IF held NOT IN ('sealed_secret', 'sealed_key', 'sealed_alternate_key') OR new_value = '' THEN
+  IF held IS NULL OR new_value = '' THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'not a sealed value of the archive';
   END IF;
   UPDATE deletion_records SET record = jsonb_set(record, ARRAY[held], to_jsonb(new_value))
-   WHERE deletion_id = archived_id AND seq = archived_seq AND record ->> held = old_value
-     AND table_name IN ('enterprise_oidc_connections', 'enterprise_saml_connections');
+   WHERE record ->> 'enterprise_id' = archived_enterprise AND record ->> held = old_value
+     AND table_name = CASE sealed_kind WHEN 'archived_oidc' THEN 'enterprise_oidc_connections' ELSE 'enterprise_saml_connections' END;
   RETURN FOUND;
 END
 $$;
@@ -649,7 +659,7 @@ DECLARE name text;
 BEGIN
   FOREACH name IN ARRAY ARRAY['cxt_deletion_parents(text)', 'cxt_deletion_roles(text, text)', 'cxt_read_deletion(text)', 'cxt_deletion_family(text)', 'cxt_deletion_repositories(text)', 'cxt_waiting_deletions(text, integer)',
     'cxt_waive_deletion_storage(text, boolean)', 'cxt_finalize_deletion(text, text, text, timestamptz)', 'cxt_release_deletion_holds(text, text)', 'cxt_next_final_repository(text)',
-    'cxt_finish_deletion()', 'cxt_drop_final_audit_sinks(timestamptz)', 'cxt_archived_secrets()', 'cxt_reseal_archived(text, bigint, text, text, text)'] LOOP
+    'cxt_finish_deletion()', 'cxt_drop_final_audit_sinks(timestamptz)', 'cxt_archived_secrets()', 'cxt_reseal_archived(text, text, text, text)'] LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION public.%s FROM PUBLIC', name);
   END LOOP;
 END

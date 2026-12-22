@@ -425,13 +425,12 @@ func (s *IdentityService) releaseHolds(ctx context.Context, store outbound.Space
 // for good before its time: its name, the date of the online meeting and the
 // account ID of who asked in it.
 type OperatorDeletion struct {
-	ID       string
-	Confirm  string
-	Meeting  string
-	AskedBy  string
+	ID      string
+	Confirm string
+	Meeting string
+	AskedBy string
+	// Holds releases the legal holds instead; Released is how many.
 	Holds    bool
-	Apply    bool
-	At       time.Time
 	Released int
 }
 
@@ -488,7 +487,6 @@ func (s *IdentityService) DeleteForGoodByOperator(ctx context.Context, request O
 		if len(detail.Holds) > 0 {
 			return domain.ErrDeletionHeld
 		}
-		request.At = now
 		return s.finalizeDeletion(ctx, store, detail, domain.DeletionByOperator, deletionByOperator, "deleted for good "+reason, now)
 	})
 	return request, err
