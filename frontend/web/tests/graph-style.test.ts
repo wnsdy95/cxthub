@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { GRAPH_STYLE, laneColor, lanePitch } from '../src/anchoredGraphStyle';
+import { layoutGitGraph, rowLanes } from '../src/anchoredGraph';
+import { GRAPH_STYLE, laneColor, laneX, lanesWidth } from '../src/anchoredGraphStyle';
 import { splitLimits } from '../src/panes';
 
 // SVG geometry and the divider are computed in code, so their numbers are written out there. Here they are held to the
@@ -31,7 +32,26 @@ assert.equal(splitLimits(wide).max, Math.floor(((wide - pixels('--layout-pane-mi
 assert.equal(laneColor(0), 'var(--lane-main)');
 for (let lane = 0; lane < 20; lane++) assert.match(tokens, new RegExp(`\\s${laneColor(lane).slice(4, -1)}:`), `lane ${lane}`);
 assert.notEqual(laneColor(1), laneColor(2));
-// More lanes than fit stand closer together instead of pushing the text away.
-assert.equal(lanePitch(3), GRAPH_STYLE.lane);
-assert.ok(lanePitch(30) * 30 <= GRAPH_STYLE.maxWidth);
+// A few lanes stand one lane width apart. More than fit stand closer together instead of pushing the text away, but the
+// first ones, the only ones most rows use, never closer than the eye can tell apart.
+const { lane: full, maxWidth, near } = GRAPH_STYLE;
+for (let lane = 0; lane < 5; lane++) assert.equal(laneX(lane, 5), (lane + 1) * full);
+for (let lanes = 1; lanes <= 60; lanes++) {
+  const stands = Array.from({ length: lanes }, (_, lane) => laneX(lane, lanes));
+  const gaps = stands.map((x, lane) => x - (stands[lane - 1] ?? 0));
+  assert.ok(gaps.every((gap, lane) => gap > 0 && gap <= full && (lane >= near.lanes || gap >= near.pitch)), `${lanes} lanes: ${gaps}`);
+  assert.ok(stands[lanes - 1] <= maxWidth + 1e-9, `${lanes} lanes end at ${stands[lanes - 1]}`);
+}
+// A row's text starts beside the lanes the row draws, however many the busiest stretch of the history has.
+assert.equal(lanesWidth(2, 3), 3 * full);
+assert.equal(lanesWidth(4, 28), 5 * near.pitch);
+assert.equal(lanesWidth(28, 28), maxWidth + near.pitch);
+const { rows, laneCount } = layoutGitGraph([
+  { sha: 'd', parents: ['a'], at: '2026-12-22T04:00:00Z' }, { sha: 'c', parents: ['b'], at: '2026-12-22T03:00:00Z' },
+  { sha: 'b', parents: ['a'], at: '2026-12-22T02:00:00Z' }, { sha: 'a', parents: [], at: '2026-12-22T01:00:00Z' },
+], 'c');
+assert.equal(laneCount, 2);
+assert.deepEqual(rows.map(row => row.node.sha + rowLanes(row)), ['d2', 'c2', 'b2', 'a2']);
+const alone = layoutGitGraph([{ sha: 'f', parents: ['e'], at: '2026-12-22T02:00:00Z' }, { sha: 'e', parents: [], at: '2026-12-22T01:00:00Z' }], 'f');
+assert.deepEqual(alone.rows.map(rowLanes), [1, 1]);
 console.log('graph style: the numbers in the code are the design system\'s');

@@ -103,6 +103,11 @@ export interface GitRow<Node> {
   cut: boolean;
 }
 
+/** How many lanes a row draws, counted from the first: up to the last one that comes in, goes out or holds its commit. */
+export function rowLanes(row: GitRow<unknown>): number {
+  return Math.max(row.incoming.length, row.outgoing.length, row.lane + 1);
+}
+
 /**
  * Lays commits out in lanes the way `git log --graph` does. `pin` keeps one
  * line, usually the default branch, on the first lane. The pull request heads a
