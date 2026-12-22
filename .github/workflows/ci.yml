@@ -320,27 +320,35 @@ jobs:
           go version
           go build ./...
           go vet ./...
+      # In PowerShell: bash, which windows-11-arm runs translated from x64, crashed
+      # there at the start of this step in 5 runs within ten days (exit code
+      # 0x80000004), before the first test.
       - name: Test what passes on Windows (scripts/ci-windows-packages.txt)
+        shell: pwsh
         working-directory: cli
         run: |
-          whole=() named=()
-          while read -r package name rest; do
-            case "$package" in "" | "#"*) continue ;; esac
-            case "$name" in "" | "#"*) whole+=("$package"); continue ;; esac
-            case "$rest" in "" | "#"*) ;; *) echo "::error::scripts/ci-windows-packages.txt: more than a package and a test name: $package $name $rest"; exit 1 ;; esac
-            named+=("$package $name")
-          done < <(tr -d '\r' < ../scripts/ci-windows-packages.txt)
-          if [ "${#whole[@]}" -gt 0 ]; then
-            go test -count=1 -timeout 15m "${whole[@]}"
-          fi
-          for entry in "${named[@]}"; do
-            read -r package name <<< "$entry"
-            if [ -z "$(go test -list "^${name}\$" "$package" | grep -x "$name")" ]; then
-              echo "::error::scripts/ci-windows-packages.txt: $package has no test $name"
-              exit 1
-            fi
-            go test -count=1 -timeout 5m -run "^${name}\$" "$package"
-          done
+          $whole = @(); $named = @()
+          foreach ($line in Get-Content ../scripts/ci-windows-packages.txt) {
+            $words = @(($line -replace '(^|\s)#.*$').Trim() -split '\s+' -ne '')
+            switch ($words.Count) {
+              0 { }
+              1 { $whole += $words[0] }
+              2 { $named += , $words }
+              default { Write-Output "::error::scripts/ci-windows-packages.txt: more than a package and a test name: $line"; exit 1 }
+            }
+          }
+          if ($whole.Count -gt 0) {
+            go test -count=1 -timeout 15m @whole
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          foreach ($entry in $named) {
+            $package, $name = $entry
+            $found = go test -list "^$name`$" $package
+            if ($LASTEXITCODE -ne 0) { Write-Output $found; exit $LASTEXITCODE }
+            if ($found -cnotcontains $name) { Write-Output "::error::scripts/ci-windows-packages.txt: $package has no test $name"; exit 1 }
+            go test -count=1 -timeout 5m -run "^$name`$" $package
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: The hooks a Windows cxt runs exit 0 and print nothing
         working-directory: cli
         run: |
