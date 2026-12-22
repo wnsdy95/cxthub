@@ -135,7 +135,8 @@ does not start without it, so the services are stopped for the window:
    `--apply`; it prints `{"mode":"apply","applied":1,"verified":true}`. Then
    run it without arguments; it prints `"verified":true`. 0171 needs no new
    runtime rights, so the rights job need not run again.
-5. Restore `ipAllowList: []`.
+5. Restore `ipAllowList: []`. When the last entry is removed, the dashboard
+   asks for the phrase `block all internet traffic to PostgreSQL` first.
 6. Deploy this release to both services and resume them. Each log shows
    `schema: verified`; then open a repository's Sessions tab. Resuming a
    service can itself deploy the newest commit of its branch (on cxthub.io
