@@ -39,8 +39,9 @@ type IdentityGroupAccessStore interface {
 	CreateIdentityGroupMapping(ctx context.Context, m domain.IdentityGroupMapping) error
 	DeleteIdentityGroupMapping(ctx context.Context, enterpriseID, id string) error
 	// DropIdentityGroupMappingsOf removes an organization's mappings and
-	// keeps the memberships they gave, as given by hand.
-	DropIdentityGroupMappingsOf(ctx context.Context, organizationID string) error
+	// keeps the memberships they gave, as given by hand. It answers how many
+	// people those are.
+	DropIdentityGroupMappingsOf(ctx context.Context, organizationID string) (int, error)
 	// ForgetIdentityGroupTeam lets the mappings to a team give only its
 	// organization, before the team is deleted.
 	ForgetIdentityGroupTeam(ctx context.Context, teamID string) error

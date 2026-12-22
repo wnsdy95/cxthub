@@ -321,7 +321,8 @@ func (s *IdentityService) checkEnterpriseOrganizationPolicy(ctx context.Context,
 // organization: an owner or admin of the enterprise does it alone.
 func (s *IdentityService) LinkEnterpriseOrganization(ctx context.Context, user, id, org string, link bool) error {
 	if !link {
-		return s.RemoveEnterpriseOrganization(ctx, user, id, org)
+		_, err := s.RemoveEnterpriseOrganization(ctx, user, id, org)
+		return err
 	}
 	return s.withIdentity(ctx, func(ctx context.Context) error {
 		if !s.ownsEnterprise(ctx, user, id) || !s.ownsOrganization(ctx, user, org) {
