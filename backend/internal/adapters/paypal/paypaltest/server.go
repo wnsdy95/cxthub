@@ -85,6 +85,8 @@ type Server struct {
 	Down bool
 	// IgnoreCancel makes a cancellation answer 204 and change nothing.
 	IgnoreCancel bool
+	// IgnoreSuspend does the same to a suspension.
+	IgnoreSuspend bool
 	// LoseAnswers makes requests to these paths ("cancel", "suspend" or
 	// "activate") do what they ask and answer 503, as when PayPal's answer
 	// is lost.
@@ -398,7 +400,9 @@ func (s *Server) suspend(w http.ResponseWriter, id string) {
 		if sub.Status != domain.BillingActive {
 			return false
 		}
-		sub.Status, sub.NextBillingTime, sub.resumes = domain.BillingSuspended, nil, sub.NextBillingTime
+		if !s.IgnoreSuspend {
+			sub.Status, sub.NextBillingTime, sub.resumes = domain.BillingSuspended, nil, sub.NextBillingTime
+		}
 		return true
 	})
 }

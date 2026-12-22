@@ -504,13 +504,15 @@ func TestPGSpaceDeletionKeepsInvitesToOtherRepositories(t *testing.T) {
 
 type recordedDeletionBilling struct{ cancelled []string }
 
-func (b *recordedDeletionBilling) CancelForDeletion(_ context.Context, id string) error {
+func (b *recordedDeletionBilling) PauseForDeletion(_ context.Context, id string, _ domain.BillingPause) (bool, error) {
 	b.cancelled = append(b.cancelled, id)
-	return nil
+	return false, nil
 }
 
+func (b *recordedDeletionBilling) ReleaseForDeletion(context.Context, string) error { return nil }
+
 // An organization with more repositories than one deletion deletes is
-// refused before anything is cancelled at PayPal, and nothing is deleted.
+// refused before anything is stopped at PayPal, and nothing is deleted.
 func TestPGSpaceDeletionRefusesTooManyRepositoriesAtOnce(t *testing.T) {
 	f := newSpaceDeletionPG(t)
 	ctx := f.ctx
@@ -541,6 +543,6 @@ func TestPGSpaceDeletionRefusesTooManyRepositoriesAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(billing.cancelled) != 1 || billing.cancelled[0] != plan.SubscriptionID {
-		t.Fatalf("cancelled at PayPal: %v", billing.cancelled)
+		t.Fatalf("stopped at PayPal: %v", billing.cancelled)
 	}
 }

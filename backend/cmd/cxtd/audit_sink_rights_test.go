@@ -111,6 +111,23 @@ func TestAPIRefusesToStartWithoutTheEmailRights(t *testing.T) {
 	}
 }
 
+type billingPauseRights struct{ missing []string }
+
+func (r billingPauseRights) BillingPauseRightsMissing(context.Context) ([]string, error) {
+	return r.missing, nil
+}
+
+// Nor while it lacks a right of 0211's script.
+func TestAPIRefusesToStartWithoutTheBillingPauseRights(t *testing.T) {
+	err := requireBillingPauseRights(context.Background(), billingPauseRights{missing: []string{"UPDATE on billing_pauses"}})
+	if err == nil || !strings.Contains(err.Error(), "UPDATE on billing_pauses") || !strings.Contains(err.Error(), "runtime_rights/0211.sql") {
+		t.Fatalf("missing rights: %v", err)
+	}
+	if err := requireBillingPauseRights(context.Background(), billingPauseRights{}); err != nil {
+		t.Fatalf("every right: %v", err)
+	}
+}
+
 type deletionRights struct {
 	missing []string
 	err     error

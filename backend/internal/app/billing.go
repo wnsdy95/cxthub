@@ -151,6 +151,7 @@ type BillingService struct {
 	verified map[domain.BillingPlanKey]bool
 	// alertedPlans are the subscriptions UnknownPlanAlerts told about.
 	alertedPlans map[string]bool
+	pauseNotices BillingPauseNotices
 }
 
 var _ EnterpriseSettingsPolicy = (*BillingService)(nil)
@@ -660,6 +661,11 @@ func (b *BillingService) sync(ctx context.Context, read outbound.BillingProvider
 	if !ok || !valid || !subject.Sells(key.Tier) {
 		return domain.BillingSubscription{}, false, nil
 	}
+	if paused, err := b.paused(ctx, read.ID); err != nil {
+		return domain.BillingSubscription{}, false, err
+	} else if paused {
+		return b.syncPaused(ctx, read, event)
+	}
 	if read.Status == domain.BillingActive {
 		reason, err := b.activationRefusal(ctx, read, subject, key)
 		if err != nil {
@@ -688,6 +694,16 @@ func (b *BillingService) sync(ctx context.Context, read outbound.BillingProvider
 		return b.refuseActivation(ctx, read, subject, key, "the PayPal account that paid already had the launch promotion", event)
 	}
 	return saved, fresh, err
+}
+
+// paused says whether a deletion paused a subscription, and nothing decided
+// yet what becomes of it.
+func (b *BillingService) paused(ctx context.Context, id string) (bool, error) {
+	_, err := b.store.OpenBillingPause(ctx, domain.BillingProviderPayPal, id)
+	if errors.Is(err, domain.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // planKey answers the plan key of a subscription PayPal answered: the
@@ -888,6 +904,12 @@ func (b *BillingService) activationRefusal(ctx context.Context, read outbound.Bi
 // it active, nothing is stored and the refusal is tried again on the next
 // read (confirmation, webhook or refresh).
 func (b *BillingService) refuseActivation(ctx context.Context, read outbound.BillingProviderSubscription, subject domain.BillingSubject, key domain.BillingPlanKey, reason string, event *billingEvent) (domain.BillingSubscription, bool, error) {
+	// A deletion may have paused it since it was read.
+	if paused, err := b.paused(ctx, read.ID); err != nil {
+		return domain.BillingSubscription{}, false, err
+	} else if paused {
+		return b.syncPaused(ctx, read, event)
+	}
 	if err := b.provider.CancelSubscription(ctx, read.ID, "Superseded: "+reason); err != nil && !errors.Is(err, domain.ErrConflict) {
 		return domain.BillingSubscription{}, false, err
 	}

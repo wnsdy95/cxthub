@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 209-file SQL bundle, from
-`0001_init.sql` through `0210_search_packs.sql` (0186 is not used).
+This source release requires the complete 210-file SQL bundle, from
+`0001_init.sql` through `0211_billing_pauses.sql` (0186 is not used).
 Its catalog digest is
-`55775bb7ba603cba90092335e9df3e15bc6f9d519a5893bc2708fe5cbd05b17e`, matching
+`ec2bfd93ef6ca5ba51f78df3870772814f8d63b1e63fe442e50c4e743d774de3`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -276,6 +276,12 @@ few rows. It holds only what other tables also hold, and may be emptied at any
 time. A trigger on `repositories.deleted_at` deletes a repository's rows as
 soon as the repository is deleted; after a restore they are filled again.
 Follow [Upgrading to 0210](#upgrading-to-0210).
+
+**`0211_billing_pauses.sql` only adds; it destroys nothing.** It creates one
+empty table, `billing_pauses`, with a trigger on `deletions`, and replaces two
+functions of 0208. The API of this release does not start without
+`schemas/db/runtime_rights/0211.sql`. Follow [Upgrading to
+0211](#upgrading-to-0211).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -778,6 +784,15 @@ superuser runs. To see it, as the server's account:
 SELECT has_function_privilege('pg_control_system()', 'EXECUTE');
 ```
 
+Migration 0211 creates one table: the plans that deletions paused. Its script
+gives a principal that writes `repos` read, insert and update rights on it, and
+a principal that only reads `repos` nothing. The API checks these rights at
+start.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0211.sql
+```
+
 One script comes without a migration: `schemas/db/runtime_rights/0062.sql` lets
 a principal that writes `repos` delete from `github_identities`. Run it before
 the release in which a person can unlink their GitHub account; without it only
@@ -997,6 +1012,57 @@ for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
 
+### Upgrading to 0211
+
+It creates one empty table, `billing_pauses`: each paid plan that a deletion
+stopped, from before PayPal is asked until nothing is left to do about it. It
+adds a trigger to `deletions`, for which it takes a `SHARE ROW EXCLUSIVE` lock,
+and replaces `cxt_next_final_repository` and `cxt_finish_deletion`: the content
+of what is deleted for good stays until its payments are cancelled. It reads no
+table and takes milliseconds at any size; `lock_timeout` is 5 s, after which it
+stops and changes nothing.
+
+From this release on a deletion suspends the payments at PayPal instead of
+cancelling them, and a restore within the period paid for lets the plan and its
+payments go on ([Deleting and
+restoring](REPOSITORY_ORGANIZATIONS.md#deleting-and-restoring)). What was
+deleted before has no row: its plans were cancelled, and it comes back without
+them.
+
+After `--apply`, run `schemas/db/runtime_rights/0211.sql` as the migration
+principal, check without `--apply`, and start this release's API, MCP and
+workers. **Without the rights step the API does not start** and names the
+script. MCP needs no new right, and nothing has to be configured. A server of
+the previous release refuses to start once 0211 is applied (`schema
+mismatch`); prefer to fix forward. Payments suspended at PayPal stay suspended
+while the API is stopped: nothing is charged for what is deleted.
+
+The API's worker looks every minute at what is due and tries again what PayPal
+did not take, after a minute at first and then up to every hour. It writes
+`billing: operator alert:` lines when PayPal has not taken something for about
+an hour (then daily), when a restored plan's period ended and PayPal still does
+not let its payments go on (it keeps the plan and tries for 72 hours, then
+cancels), when something deleted was active at PayPal, and when PayPal would
+charge a restored plan before the period paid for ends. In the last case it
+suspends the payments again and waits for a decision, repeating the line daily;
+without one it cancels when the period ends:
+
+```sh
+cxt-admin billing-pause --list
+cxt-admin billing-pause --id bps_... --activate --apply   # take the date PayPal gives
+cxt-admin billing-pause --id bps_... --cancel --apply     # end the payments
+```
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0211_billing_pauses.sql';
+SELECT count(*) FROM billing_pauses;  -- 0
+SELECT r.rolname, has_table_privilege(r.oid, 'public.billing_pauses', 'UPDATE')  -- true for the API's account, false for MCP's
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
 ### Upgrading to 0210
 
 The session search finds every message that holds a query anywhere in it, also
@@ -1022,7 +1088,7 @@ above):
    (`cxt-admin migrate --apply`, as the migration principal).
 3. Run `schemas/db/runtime_rights/0210.sql` as the migration principal (or the
    rights job, which runs every script).
-4. Start this release's API, MCP and worker. Each verifies the 209-file
+4. Start this release's API, MCP and worker. Each verifies the whole
    catalog, and a server of the previous release refuses the database.
 
 The process that runs the background maintenance then fills the tables
@@ -1813,17 +1879,19 @@ What one deletion does, in one transaction under the identity lock:
 
 - **At most 500 repositories.** A deletion of an organization or enterprise
   with more is refused with 409 (`too many repositories to delete at once;
-  delete some repositories first`) before anything is cancelled, since every
+  delete some repositories first`) before anything is stopped at PayPal, since every
   upload waits for the identity lock meanwhile.
 - **Billing first.** A live operator contract (`cxt-admin billing-contract`)
   refuses the deletion with 409 until the operator ends it. A live PayPal
-  subscription of what is deleted is cancelled before the transaction
-  (reason `Deleted on CXTHub`); one PayPal already cancelled counts as done.
+  subscription of what is deleted is suspended before the transaction (reason
+  `Deleted on CXTHub`; before 0211 it was cancelled), and `billing_pauses` says
+  so first; one never approved is cancelled, and one PayPal already cancelled
+  counts as done.
   Any other PayPal failure refuses the deletion (502, or 503 without billing)
   and nothing is deleted. A subscription that became live meanwhile refuses
-  it with 409. When the transaction fails after a cancellation, the error
-  says the plans were cancelled already; deleting again takes them as
-  cancelled. The subscription rows stay, marked cancelled; a checkout
+  it with 409. When the transaction fails after a suspension, the payments are
+  activated again, by the worker if PayPal does not answer or the process
+  stopped. The subscription rows stay, marked ended; a checkout
   approved later for a deleted subject is refused at activation.
 - **The tombstone.** The row stays with `deleted_at` (and `deleted_by` for a
   repository). Its name is scrubbed: an organization's, namespace's or
