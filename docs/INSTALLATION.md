@@ -711,7 +711,12 @@ with `cxt-admin account`. The person must be told what became of the request
 | Plans the person pays for | cancelled at PayPal; another space keeps its plan until the period that was paid ends |
 | Handle | free again; the account is shown as "Deleted account", `deleted-` and eight characters |
 | Sessions and notes in other people's repositories | stay there, under "Deleted account" |
+| Commits in other people's repositories | stay, with the name and address Git wrote into them |
 | Subscriptions and invoices, audit logs of organizations and enterprises, "who did it" fields | stay, with the bare account ID |
+| E-mails at Resend (address, subject and text) | not deleted by the command; gone when Resend's own period for sent e-mails ends |
+| Error reports at Sentry | nothing to delete: they carry no account ID, name, address or IP address ([Telemetry](TELEMETRY.md)) |
+| Analytics at PostHog | nothing to find the person by: only a random ID of the browser, never linked to the account; they can clear it under **Analytics choice** |
+| The request and the answers in the mailbox | not deleted by the command; the operator deletes them in step 8 |
 
 The row in `users` stays, emptied. Its ID is Firebase's and leads to nobody
 once the account is deleted there.
@@ -723,7 +728,15 @@ while a legal hold keeps something only they could restore.
 
 ### Steps
 
+**Not used yet:** reports of sessions that stay in other people's repositories
+still name the person's computers.
+
 Days count from the request.
+
+The database of the hosted service is closed to the outside. For every run,
+also one that only looks, open it for the operator's own IP address as
+[RENDER.md](../deploy/RENDER.md#upgrading-a-0170-database-to-0171) says for
+the backup, and close it again right after.
 
 1. **Day 1.** Look at what it does. It changes nothing.
 
@@ -735,31 +748,45 @@ Days count from the request.
    says how many others use a personal repository: they lose it too, and the
    command sends them no e-mail.
 2. **Day 1.** Answer the person: what will be deleted, what stays, and what
-   `refused_by` lists, with how to solve it. Send a random code of at least
+   `refused_by` lists, with how to solve it. Say that commits in other
+   people's repositories keep the name and address Git wrote into them. When
+   others use a personal repository, ask the person to tell them. Send a random code of at least
    eight characters **to the account's own address**, whatever address the
    request came from. The person signs in and sets it as their nickname, which
    proves the address and the sign-in. Agree on the online meeting.
+   Somebody who can no longer sign in cannot do this and is refused for now.
 3. **Until day 7.** Hold the online meeting: content is deleted for good. Then
-   check the code; `code_matches` must be `true`.
+   cancel each plan the report lists in PayPal's dashboard, and wait until the
+   webhook has set it to `CANCELLED` here, which the report shows. Check
+   everything:
 
    ```sh
    cxt-admin account --id ID --code CODE
    ```
+
+   Go on only when the last lines say `ready`, `refused_by` is empty and
+   `code_matches` is `true`. After `not ready: ...` solve what it names first:
+   once step 4 is done the person can no longer sign in to do it.
 4. **The same day.** Delete the account in Firebase and note the time. Wait two
    hours: a sign-in token stays valid for up to an hour, and a sign-in would
    fill the account again.
-5. Run it, as the migration principal and with the API's `PAYPAL_` variables
-   when the report lists a plan. After a failure the same command goes on.
+5. Run it, as the migration principal. After a failure the same command goes
+   on. It needs no PayPal credentials when step 3 cancelled the plans; the
+   second way is to give it the API's `PAYPAL_` variables, also in step 3, and
+   it cancels them itself.
 
    ```sh
    cxt-admin account --id ID --confirm NAME --code CODE --meeting 2026-12-31 --sign-in-deleted 2026-12-31T09:00:00Z --apply
    ```
-6. Write the account ID and the date it prints in the list of finished
-   deletions, which is kept **outside the database**. Nothing else belongs in
-   that list.
+6. Write the line it prints (the account ID, the date, and the date of the
+   meeting) in the list of finished deletions, which is kept **outside the
+   database**. Nothing else belongs in that list. Audit logs of organizations
+   say only "account deleted on request".
 7. **By day 10.** Tell the person that it is done. Say what still runs after
    that: backups hold the data for at most 30 more days, and a plan of another
    space ends with the period that was paid.
+8. **30 days later**, when the last backup with the data is gone, delete the
+   request and the answers from the mailbox, unless the person objected.
 
 When it is not finished by day 10, because an organization has not been handed
 over for example, say so by then, with the reason and how to object.
@@ -768,7 +795,8 @@ over for example, say so by then, with the reason and how to object.
 
 A backup from before a deletion brings the account back. Before the API is
 opened again, repeat every deletion of the list that is newer than the backup.
-The report shows the handle:
+The report shows the handle. `--done-on` asks for no proof, so it is only for
+this case; it refuses an account that is not older than the day it names:
 
 ```sh
 cxt-admin account --id ID

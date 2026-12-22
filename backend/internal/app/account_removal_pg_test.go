@@ -193,6 +193,22 @@ func TestPGAccountRemoval(t *testing.T) {
 		t.Fatalf("a refusal changed something: %+v", got)
 	}
 
+	// What only the command could solve is said before Firebase.
+	if open := plan.NotReady(person.Nickname, true); len(open) != 0 {
+		t.Fatalf("not ready: %v", open)
+	}
+	if open := plan.NotReady("something else", false); len(open) != 3 {
+		t.Fatalf("not ready without the code and with two live plans: %v", open)
+	}
+	f.s.SetSpaceDeletionBilling(nil)
+	if _, err := f.s.RemoveAccount(ctx, removalOf(person), ""); !errors.Is(err, domain.ErrBillingUnavailable) {
+		t.Fatalf("live plans without PayPal: %v", err)
+	}
+	if got := f.text(`SELECT count(*)::text FROM sessions WHERE user_id=$1`, person.ID); got != "1" {
+		t.Fatal("the refusal signed the person out")
+	}
+	f.s.SetSpaceDeletionBilling(billing)
+
 	handle, err := f.s.RemoveAccount(ctx, removalOf(person), "live")
 	if err != nil {
 		t.Fatal(err)
@@ -215,11 +231,14 @@ func TestPGAccountRemoval(t *testing.T) {
 			t.Errorf("%q is still in %v", text, found)
 		}
 	}
+	if got := f.text(`SELECT count(*)::text FROM organization_audit_events t WHERE strpos(t::text,'2026-12-20')>0`); got != "0" {
+		t.Fatalf("an audit log tells the day of the meeting %s times", got)
+	}
 	after := f.plan(person)
 	if len(after.Deleted) != 0 || len(after.PersonalRepositories) != 0 || len(after.Subscriptions) != 1 || after.Subscriptions[0].Own || len(after.OrganizationIDs) != 0 || !after.User.AccountRemoved() || after.User.Name != domain.DeletedAccountName {
 		t.Fatalf("after the deletion: %+v", after)
 	}
-	if got := f.text(`SELECT concat_ws(',', (SELECT owner_id=$2 FROM repositories WHERE id=$1), (SELECT uploader=$3 FROM anchored_sessions WHERE repo_id=$4),
+	if got := f.text(`SELECT concat_ws(',', (SELECT owner_id=$2 FROM repositories WHERE id=$1), (SELECT uploader=$3 FROM anchored_sessions WHERE repo_id=$4 AND session_id='s'),
 		(SELECT count(*) FROM organization_memberships WHERE organization_id=$5), (SELECT count(*) FROM claimed_pushes WHERE account=$3),
 		(SELECT string_agg(state, ' ' ORDER BY d.subject_id=$1) FROM deletions d WHERE d.subject_id IN ($1,$6,$7) ))`,
 		created.ID, other.ID, person.ID, theirStore, org.ID, alone.ID, own.ID); got != "t,t,1,1,finalizing finalizing waiting" {
@@ -296,6 +315,10 @@ func TestPGAccountRemovalRepeated(t *testing.T) {
 		t.Fatalf("a day to come: %v", err)
 	}
 	request.DoneOn = "2026-12-01"
+	if _, err := f.s.RemoveAccount(f.ctx, request, ""); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("an account made after that day: %v", err)
+	}
+	f.exec(`UPDATE users SET created_at='2026-11-30' WHERE id=$1`, person.ID)
 	if _, err := f.s.RemoveAccount(f.ctx, request, ""); err != nil {
 		t.Fatal(err)
 	}
