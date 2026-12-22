@@ -32,8 +32,9 @@
 -- space's storage; the server sets and clears it (cxt_waive_deletion_storage).
 --
 -- What was deleted before this migration and still has its content becomes a
--- waiting deletion that the account that deleted it can restore, as its only
--- owner: its members and settings are gone. What lost content already is
+-- waiting deletion that the account that deleted it can restore, as its
+-- owner, and the creator of a repository too: its members and settings are
+-- gone. What lost content already is
 -- finalized. The migration adds four tables, replaces one view and one
 -- function of the storage count, and changes the rows of deleted
 -- repositories only.
@@ -224,6 +225,7 @@ DECLARE
   left_out jsonb := '{}';
   missing bigint;
   step record;
+  new_owner text;
 BEGIN
   SELECT state INTO current_state FROM deletions WHERE id = restored_id FOR UPDATE;
   IF current_state IS DISTINCT FROM 'waiting' THEN
@@ -310,6 +312,24 @@ BEGIN
                  record ->> 'webhook_url' AS webhook_url, record ->> 'owner_username' AS owner_username
             FROM deletion_records WHERE deletion_id = restored_id AND table_name = 'repositories') named
    WHERE r.id = named.id AND r.purged_at IS NULL;
+  -- The creator is an owner of a repository without a membership. In an
+  -- organization's one whose creator is left out, another owner of it
+  -- becomes that, or else the organization's first owner.
+  FOR step IN SELECT w.id, n.organization_id FROM deletion_records d
+      JOIN repositories w ON w.id = d.record ->> 'id' JOIN namespaces n ON n.id = w.owner_namespace_id
+     WHERE d.deletion_id = restored_id AND d.table_name = 'repositories' AND n.organization_id IS NOT NULL
+       AND (w.owner_id = ANY (without) OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = w.owner_id)) LOOP
+    SELECT heir.user_id INTO new_owner FROM (
+      SELECT m.user_id, 1 AS rank, m.created_at AS since FROM memberships m WHERE m.repository_id = step.id AND m.role = 'owner'
+      UNION ALL SELECT m.user_id, 2, m.created_at FROM organization_memberships m WHERE m.organization_id = step.organization_id AND m.role = 'owner') heir
+     ORDER BY heir.rank, heir.since, heir.user_id LIMIT 1;
+    IF new_owner IS NULL THEN
+      RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'what is restored needs an owner';
+    END IF;
+    UPDATE repositories SET owner_id = new_owner WHERE id = step.id;
+    INSERT INTO memberships (repository_id, user_id, role, created_at) VALUES (step.id, new_owner, 'owner', restored_at)
+      ON CONFLICT (repository_id, user_id) DO UPDATE SET role = 'owner';
+  END LOOP;
   -- A binding returns when its connection is still the same installation's
   -- and binds neither the repository nor its GitHub repository again.
   missing := 0;
@@ -329,8 +349,8 @@ BEGIN
   END IF;
 
   DELETE FROM deletion_records WHERE deletion_id = restored_id;
-  -- What was not sent yet is not true any more.
-  DELETE FROM deletion_emails WHERE deletion_id = restored_id AND state <> 'accepted';
+  -- What was not sent yet is not true any more, and nothing reads the rest.
+  DELETE FROM deletion_emails WHERE deletion_id = restored_id;
   UPDATE deletions SET state = 'restored', state_at = restored_at WHERE id = restored_id;
   RETURN left_out;
 END
@@ -377,6 +397,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     UNION ALL SELECT d.id, m.user_id, NULL, NULL, r.record ->> 'role', false
       FROM d JOIN deletion_records r ON r.deletion_id = d.id AND r.table_name = 'team_repository_grants'
              JOIN team_memberships m ON m.team_id = r.record ->> 'team_id' WHERE d.kind = 'repository'
+    UNION ALL SELECT d.id, r.record ->> 'owner_id', NULL, NULL, 'owner', false
+      FROM d JOIN deletion_records r ON r.deletion_id = d.id AND r.table_name = 'repositories' WHERE d.kind = 'repository'
     UNION ALL SELECT d.id, d.space_user, NULL, NULL, NULL, true FROM d WHERE d.space_user IS NOT NULL
   )
   SELECT d.id, h.user_id, max(h.organization_role), max(h.enterprise_role),
@@ -385,6 +407,63 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     FROM held h JOIN d ON d.id = h.id JOIN users u ON u.id = h.user_id
    WHERE (only_account IS NULL OR h.user_id = only_account) AND (NOT d.bare OR h.user_id = d.deleted_by)
    GROUP BY d.id, h.user_id
+$$;
+
+-- What became of the space a deletion belongs to: 'waiting' while it is
+-- deleted and can be restored, 'gone' when it is deleted for good, and ''
+-- while it is there or when there is none.
+CREATE FUNCTION cxt_deletion_above(child text) RETURNS text
+LANGUAGE sql STABLE SET search_path = public, pg_temp AS $$
+  SELECT coalesce((SELECT CASE WHEN bool_or(EXISTS (SELECT 1 FROM deletion_subjects s JOIN deletions p ON p.id = s.deletion_id AND p.state = 'waiting'
+                                                     WHERE s.kind = above.kind AND s.subject_id = above.id)) THEN 'waiting' WHEN count(*) > 0 THEN 'gone' END
+    FROM (SELECT 'organization' AS kind, n.organization_id AS id FROM deletions d JOIN repositories w ON w.id = d.subject_id JOIN namespaces n ON n.id = w.owner_namespace_id
+           WHERE d.id = child AND d.kind = 'repository' AND n.deleted_at IS NOT NULL
+          UNION ALL SELECT 'enterprise', e.id FROM deletions d JOIN deletion_records r ON r.deletion_id = d.id AND r.table_name = 'enterprise_organizations'
+            JOIN enterprises e ON e.id = r.record ->> 'enterprise_id' WHERE d.id = child AND d.kind = 'organization' AND e.deleted_at IS NOT NULL) above), '')
+$$;
+
+-- Someone taken out of an organization with their direct access to its
+-- repositories (OffboardOrganizationMember, "revoke") loses it in its
+-- deleted repositories too. The creator of one stays its owner, as in a
+-- repository that is there; the answer names those.
+CREATE FUNCTION cxt_forget_archived_access(in_organization text, person text) RETURNS SETOF text
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+  open_ids text[] := ARRAY(SELECT d.id FROM deletions d JOIN repositories w ON w.id = d.subject_id JOIN namespaces n ON n.id = w.owner_namespace_id
+    WHERE d.kind = 'repository' AND d.state IN ('waiting', 'finalizing') AND n.organization_id = in_organization);
+  created text[] := ARRAY(SELECT r.record ->> 'id' FROM deletion_records r WHERE r.deletion_id = ANY (open_ids) AND r.table_name = 'repositories' AND r.record ->> 'owner_id' = person);
+BEGIN
+  DELETE FROM deletion_records WHERE deletion_id = ANY (open_ids) AND table_name = 'memberships' AND record ->> 'user_id' = person
+    AND NOT record ->> 'repository_id' = ANY (created);
+  RETURN QUERY SELECT unnest(created);
+END
+$$;
+
+-- A deprovisioned account of an enterprise that is there loses what it had
+-- in what was deleted on its own in it: repositories, and organizations with
+-- theirs. As in what is there, the last owner of an organization and the
+-- creator of a repository stay; the answer names them.
+CREATE FUNCTION cxt_forget_archived_account(in_enterprise text, person text) RETURNS SETOF text
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+  organization_ids text[] := ARRAY(SELECT eo.organization_id FROM enterprise_organizations eo WHERE eo.enterprise_id = in_enterprise
+    UNION SELECT d.subject_id FROM deletions d JOIN deletion_records r ON r.deletion_id = d.id AND r.table_name = 'enterprise_organizations' AND r.record ->> 'enterprise_id' = in_enterprise
+           WHERE d.kind = 'organization' AND d.state IN ('waiting', 'finalizing'));
+  open_ids text[] := ARRAY(SELECT d.id FROM deletions d JOIN repositories w ON w.id = d.subject_id JOIN namespaces n ON n.id = w.owner_namespace_id
+      WHERE d.kind = 'repository' AND d.state IN ('waiting', 'finalizing') AND n.organization_id = ANY (organization_ids)
+    UNION SELECT d.id FROM deletions d WHERE d.kind = 'organization' AND d.state IN ('waiting', 'finalizing') AND d.subject_id = ANY (organization_ids));
+  created text[] := ARRAY(SELECT r.record ->> 'id' FROM deletion_records r WHERE r.deletion_id = ANY (open_ids) AND r.table_name = 'repositories' AND r.record ->> 'owner_id' = person);
+  last_in text[] := ARRAY(SELECT r.record ->> 'organization_id' FROM deletion_records r
+    WHERE r.deletion_id = ANY (open_ids) AND r.table_name = 'organization_memberships' AND r.record ->> 'user_id' = person AND r.record ->> 'role' = 'owner'
+      AND NOT EXISTS (SELECT 1 FROM deletion_records o JOIN users u ON u.id = o.record ->> 'user_id' WHERE o.deletion_id = r.deletion_id AND o.table_name = 'organization_memberships'
+                       AND o.record ->> 'role' = 'owner' AND o.record ->> 'user_id' <> person));
+BEGIN
+  DELETE FROM deletion_records r WHERE r.deletion_id = ANY (open_ids) AND r.record ->> 'user_id' = person AND (
+    r.table_name = 'memberships' AND NOT r.record ->> 'repository_id' = ANY (created)
+    OR r.table_name IN ('organization_memberships', 'team_memberships', 'identity_group_grants')
+       AND NOT EXISTS (SELECT 1 FROM deletions d WHERE d.id = r.deletion_id AND d.subject_id = ANY (last_in)));
+  RETURN QUERY SELECT 'repository:' || c FROM unnest(created) c UNION ALL SELECT 'organization:' || o FROM unnest(last_in) o;
+END
 $$;
 
 -- The deletions inside another: what was deleted on its own before the space
@@ -416,8 +495,7 @@ CREATE FUNCTION cxt_read_deletion(read_id text) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
   SELECT jsonb_build_object('id', d.id, 'kind', d.kind, 'subject_id', d.subject_id, 'name', d.name, 'deleted_by', d.deleted_by, 'deleted_at', d.deleted_at,
     'state', d.state, 'bare', d.bare,
-    'parent_deleted', d.kind = 'repository' AND EXISTS (SELECT 1 FROM repositories w JOIN namespaces n ON n.id = w.owner_namespace_id WHERE w.id = d.subject_id AND n.deleted_at IS NOT NULL)
-      OR d.kind = 'organization' AND EXISTS (SELECT 1 FROM deletion_records r JOIN enterprises e ON e.id = r.record ->> 'enterprise_id' WHERE r.deletion_id = d.id AND r.table_name = 'enterprise_organizations' AND e.deleted_at IS NOT NULL),
+    'parent_deleted', cxt_deletion_above(d.id) <> '',
     'names', coalesce((SELECT jsonb_agg(jsonb_build_object('id', x.id, 'kind', x.kind, 'name', x.slug, 'taken', x.taken) ORDER BY x.kind, x.slug) FROM (
       SELECT r.record ->> 'id' AS id, 'enterprise' AS kind, r.record ->> 'slug' AS slug,
              EXISTS (SELECT 1 FROM enterprises e WHERE e.slug = r.record ->> 'slug') OR EXISTS (SELECT 1 FROM enterprise_slug_aliases a WHERE a.slug = r.record ->> 'slug') AS taken
@@ -429,8 +507,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
              d.kind = 'repository' AND EXISTS (SELECT 1 FROM repository_path_aliases a WHERE a.namespace_key = r.record ->> 'owner_namespace_id' AND a.path = r.record ->> 'slug')
         FROM deletion_records r WHERE r.deletion_id = d.id AND r.table_name = 'repositories') x), '[]'),
     'people', coalesce((SELECT jsonb_agg(jsonb_build_object('user_id', p.id, 'username', u.username, 'name', u.name, 'role', p.role) ORDER BY p.role <> 'owner', u.username) FROM (
-      SELECT r.record ->> 'user_id' AS id, CASE WHEN bool_or(r.record ->> 'role' = 'owner') THEN 'owner' WHEN bool_or(r.record ->> 'role' = 'admin') THEN 'admin' ELSE 'member' END AS role
-        FROM deletion_records r WHERE r.deletion_id = d.id AND r.table_name IN ('enterprise_memberships', 'organization_memberships', 'memberships')
+      -- The creator of a repository is an owner of it without a membership.
+      SELECT coalesce(r.record ->> 'user_id', r.record ->> 'owner_id') AS id, CASE WHEN bool_or(r.record ->> 'role' = 'owner' OR r.table_name = 'repositories') THEN 'owner' WHEN bool_or(r.record ->> 'role' = 'admin') THEN 'admin' ELSE 'member' END AS role
+        FROM deletion_records r WHERE r.deletion_id = d.id AND r.table_name IN ('enterprise_memberships', 'organization_memberships', 'memberships', 'repositories')
        GROUP BY 1) p JOIN users u ON u.id = p.id), '[]'),
     'holds', coalesce((SELECT jsonb_agg(jsonb_build_object('repository_id', h.repository_id, 'enterprise_id', h.enterprise_id) ORDER BY h.repository_id)
       FROM repository_legal_holds h JOIN cxt_deletion_repositories(d.id) x ON x = h.repository_id), '[]'))
@@ -439,11 +518,12 @@ $$;
 
 -- The deletions that wait, for the work their age brings.
 CREATE FUNCTION cxt_waiting_deletions(after_id text, at_most integer)
-RETURNS TABLE (id text, kind text, subject_id text, name text, deleted_by text, deleted_at timestamptz, waived boolean, held boolean)
+RETURNS TABLE (id text, kind text, subject_id text, name text, deleted_by text, deleted_at timestamptz, waived boolean, held boolean, above text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
   SELECT d.id, d.kind, d.subject_id, d.name, d.deleted_by, d.deleted_at,
          EXISTS (SELECT 1 FROM deletion_subjects s JOIN repositories w ON w.id = s.subject_id WHERE s.deletion_id = d.id AND s.kind = 'repository' AND w.storage_waived),
-         EXISTS (SELECT 1 FROM repository_legal_holds h JOIN cxt_deletion_repositories(d.id) x ON x = h.repository_id)
+         EXISTS (SELECT 1 FROM repository_legal_holds h JOIN cxt_deletion_repositories(d.id) x ON x = h.repository_id),
+         cxt_deletion_above(d.id)
     FROM deletions d WHERE d.state = 'waiting' AND d.id > after_id ORDER BY d.id LIMIT at_most
 $$;
 
@@ -507,6 +587,9 @@ DECLARE
   done text;
   gone text[];
 BEGIN
+  -- An e-mail about the end goes with its sending; one a server without a
+  -- mailer never sends goes here.
+  DELETE FROM deletion_emails WHERE kind = 'final' AND queued_at < now() - interval '30 days';
   SELECT d.id INTO done FROM deletions d
    WHERE d.state = 'finalizing' AND NOT EXISTS (SELECT 1 FROM deletion_subjects s JOIN repositories w ON w.id = s.subject_id
            WHERE s.deletion_id = d.id AND s.kind = 'repository' AND w.purged_at IS NULL)
@@ -533,6 +616,8 @@ BEGIN
   DELETE FROM setting_change_emails e USING setting_change_requests q, deletion_subjects s WHERE e.request_id = q.id AND s.deletion_id = done AND s.kind = q.kind AND s.subject_id = q.target_id;
   DELETE FROM setting_change_requests q USING deletion_subjects s WHERE s.deletion_id = done AND s.kind = q.kind AND s.subject_id = q.target_id;
   DELETE FROM deletion_records WHERE deletion_id = done;
+  -- Only what says that it is deleted for good may still be on its way.
+  DELETE FROM deletion_emails WHERE deletion_id = done AND (kind <> 'final' OR state IN ('accepted', 'attention'));
   UPDATE deletions SET state = 'final', name = '', state_at = now() WHERE id = done;
   RETURN done;
 END
@@ -657,7 +742,7 @@ END $function$;
 DO $revoke$
 DECLARE name text;
 BEGIN
-  FOREACH name IN ARRAY ARRAY['cxt_deletion_parents(text)', 'cxt_deletion_roles(text, text)', 'cxt_read_deletion(text)', 'cxt_deletion_family(text)', 'cxt_deletion_repositories(text)', 'cxt_waiting_deletions(text, integer)',
+  FOREACH name IN ARRAY ARRAY['cxt_deletion_parents(text)', 'cxt_deletion_roles(text, text)', 'cxt_read_deletion(text)', 'cxt_deletion_family(text)', 'cxt_deletion_above(text)', 'cxt_forget_archived_access(text, text)', 'cxt_forget_archived_account(text, text)', 'cxt_deletion_repositories(text)', 'cxt_waiting_deletions(text, integer)',
     'cxt_waive_deletion_storage(text, boolean)', 'cxt_finalize_deletion(text, text, text, timestamptz)', 'cxt_release_deletion_holds(text, text)', 'cxt_next_final_repository(text)',
     'cxt_finish_deletion()', 'cxt_drop_final_audit_sinks(timestamptz)', 'cxt_archived_secrets()', 'cxt_reseal_archived(text, text, text, text)'] LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION public.%s FROM PUBLIC', name);

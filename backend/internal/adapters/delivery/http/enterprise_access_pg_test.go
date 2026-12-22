@@ -188,6 +188,42 @@ func TestPGRequireSSOOverRESTCLIAndMCP(t *testing.T) {
 	}
 	status, out := call("PUT", "/api/v1/repos/"+string(repo)+"/worktrees", "", map[string]any{}, map[string]string{UploadTokenHeader: upload.Secret, uploadTokenMachineHeader: "machine-1"})
 	refusal(status, out, "enterprise_sso_required")
+	// A deleted repository is under the same policy: a credential it refuses
+	// sees that it is there, not who had access, and decides nothing.
+	spare, err := ids.CreateOrganizationRepository(ctx, owner, org.ID, "spare")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ids.DeleteRepository(ctx, owner.ID, spare.ID, org.Slug+"/"+spare.Slug); err != nil {
+		t.Fatal(err)
+	}
+	deletion := func(token string) map[string]any {
+		t.Helper()
+		status, out := call("GET", "/api/v1/deletions", token, nil, nil)
+		listed, _ := out["deletions"].([]any)
+		if status != 200 || len(listed) != 1 {
+			t.Fatal("the deletions", status, out)
+		}
+		return listed[0].(map[string]any)
+	}
+	refused, seen := deletion(cli.Token), deletion(browser.Token)
+	if people, _ := refused["people"].([]any); refused["access_refused"] != true || len(people) != 0 {
+		t.Fatal("an unapproved CLI token sees", refused)
+	}
+	if people, _ := seen["people"].([]any); seen["access_refused"] != false || len(people) == 0 {
+		t.Fatal("the verified browser sees", seen)
+	}
+	deletionPath := "/api/v1/deletions/" + seen["id"].(string)
+	for _, c := range []struct {
+		method, path string
+		body         map[string]any
+	}{{"POST", "/restore", map[string]any{}}, {"DELETE", "", map[string]any{"confirm": seen["name"]}}, {"DELETE", "/legal-holds", nil}} {
+		status, out := call(c.method, deletionPath+c.path, cli.Token, c.body, nil)
+		refusal(status, out, "enterprise_sso_required")
+	}
+	if status, out := call("POST", deletionPath+"/restore", browser.Token, map[string]any{}, nil); status != 200 {
+		t.Fatal("the verified browser restores", status, out)
+	}
 	assurances, err := ids.GetCredentialAssurances(ctx, owner.ID, e.ID, browser.Token)
 	if err != nil || assurances.BrowserProof == nil {
 		t.Fatal(assurances, err)

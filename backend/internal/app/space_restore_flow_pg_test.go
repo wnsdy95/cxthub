@@ -325,6 +325,274 @@ func TestPGDeletionInsideAnother(t *testing.T) {
 	}
 }
 
+// While its organization waits, a repository deleted before it waits too,
+// even past its own year and with its last notice sent, and nobody is
+// written to about it. Its month begins when the organization is back.
+func TestPGDeletionWaitsWithTheSpaceAbove(t *testing.T) {
+	f := newDeletionFlow(t)
+	if err := f.s.DeleteRepository(f.ctx, f.owner.ID, f.repo.ID, f.org.Slug+"/"+f.repo.Slug); err != nil {
+		t.Fatal(err)
+	}
+	inner := f.waiting()
+	f.age(inner.ID, 11, 20)
+	f.pass()
+	if got := f.mail.take(f.owner.Email); !strings.HasSuffix(got, "is deleted for good soon") {
+		t.Fatalf("the last notice: %q", got)
+	}
+	if err := f.s.DeleteOrganization(f.ctx, f.owner.ID, f.org.ID, f.org.Slug); err != nil {
+		t.Fatal(err)
+	}
+	f.pass()
+	f.mail.take("")
+	f.exec(`UPDATE deletion_emails SET accepted_at=now()-interval '40 days' WHERE deletion_id=$1`, inner.ID)
+	f.age(inner.ID, 14, 0)
+	f.pass()
+	if got, mail := f.state(inner.ID), f.mail.take(f.owner.Email); got != "waiting:" || mail != "" {
+		t.Fatalf("inside a deletion that waits: %s, %q", got, mail)
+	}
+	if err := f.s.DeleteForGood(f.ctx, f.owner.ID, inner.ID, inner.Name); !errors.Is(err, domain.ErrDeletionParent) {
+		t.Fatalf("for good before its organization: %v", err)
+	}
+	outer := f.text(`SELECT id FROM deletions WHERE subject_id=$1 AND state='waiting'`, f.org.ID)
+	if _, err := f.s.RestoreDeletion(f.ctx, f.owner.ID, outer, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.pass()
+	f.pass()
+	if got, mail := f.state(inner.ID), f.mail.take(f.owner.Email); got != "waiting:" || !strings.HasSuffix(mail, "is deleted for good soon") {
+		t.Fatalf("after the organization is back: %s, %q", got, mail)
+	}
+	if ends := f.waiting().FinalBy; ends.Before(time.Now().AddDate(0, 0, 27)) {
+		t.Fatalf("the list says %s", ends)
+	}
+}
+
+// The migration can find a repository whose organization is deleted for good
+// already. Nobody can restore it, so it does not wait.
+func TestPGDeletionAfterTheSpaceAboveIsGone(t *testing.T) {
+	f := newDeletionFlow(t)
+	if err := f.s.DeleteRepository(f.ctx, f.owner.ID, f.repo.ID, f.org.Slug+"/"+f.repo.Slug); err != nil {
+		t.Fatal(err)
+	}
+	inner := f.waiting()
+	if err := f.s.DeleteOrganization(f.ctx, f.owner.ID, f.org.ID, f.org.Slug); err != nil {
+		t.Fatal(err)
+	}
+	outer := f.text(`SELECT id FROM deletions WHERE subject_id=$1`, f.org.ID)
+	f.exec(`UPDATE deletions SET state='final', final_cause='before' WHERE id=$1`, outer)
+	f.pass()
+	if got := f.state(inner.ID); got != "waiting:" {
+		t.Fatalf("within its three months: %s", got)
+	}
+	f.age(inner.ID, domain.DeletionGraceMonths, 1)
+	f.pass()
+	if got := f.state(inner.ID); got != "finalizing:parent" {
+		t.Fatalf("after three months: %s", got)
+	}
+}
+
+// What the e-mails say goes with the deletion: no row is left once the last
+// one is sent, nor after a restore.
+func TestPGDeletionEmailsAreNotKept(t *testing.T) {
+	f := newDeletionFlow(t)
+	rows := func(id string) string {
+		return f.text(`SELECT count(*)::text FROM deletion_emails WHERE deletion_id=$1`, id)
+	}
+	d := f.deleteOrganization()
+	f.pass()
+	if got := rows(d.ID); got == "0" {
+		t.Fatal("no e-mail about the deletion")
+	}
+	if _, err := f.s.RestoreDeletion(f.ctx, f.owner.ID, d.ID, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := rows(d.ID); got != "0" {
+		t.Fatalf("%s e-mails after the restore", got)
+	}
+	d = f.deleteOrganization()
+	f.pass()
+	f.age(d.ID, domain.DeletionGraceMonths, 0)
+	if err := f.s.DeleteForGood(f.ctx, f.owner.ID, d.ID, d.Name); err != nil {
+		t.Fatal(err)
+	}
+	f.purge(f.repo.ID)
+	for f.state(d.ID) != "final:request" {
+		if id, err := f.st.FinishDeletion(f.ctx); err != nil || id == "" {
+			t.Fatal(id, err)
+		}
+	}
+	if got := rows(d.ID); got != "1" {
+		t.Fatalf("%s e-mails wait after the end, want the last one", got)
+	}
+	f.pass()
+	if got, mail := rows(d.ID), f.mail.take(f.owner.Email); got != "0" || !strings.HasSuffix(mail, "deleted for good") {
+		t.Fatalf("%s e-mails are left, sent %q", got, mail)
+	}
+}
+
+// Who leaves the organization and loses the direct access loses it in the
+// deleted repositories too; "retain" keeps it, and the creator stays.
+func TestPGLeavingAnOrganizationAndItsDeletedRepositories(t *testing.T) {
+	f := newDeletionFlow(t)
+	f.exec(`INSERT INTO memberships(repository_id,user_id,role,created_at) VALUES($1,$2,'owner',now())`, f.repo.ID, f.other.ID)
+	second := f.user("flow-second")
+	join := func(user domain.User, role domain.OrganizationRole) {
+		t.Helper()
+		if err := f.s.UpdateOrganizationMember(f.ctx, f.owner.ID, f.org.ID, user.ID, role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	join(second, domain.OrganizationOwner)
+	if err := f.s.DeleteRepository(f.ctx, f.owner.ID, f.repo.ID, f.org.Slug+"/"+f.repo.Slug); err != nil {
+		t.Fatal(err)
+	}
+	d := f.waiting()
+	sees := func(user domain.User) bool {
+		t.Helper()
+		views, err := f.s.ListDeletions(f.ctx, user.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(views) == 1
+	}
+	leave := func(user domain.User, access string) {
+		t.Helper()
+		if err := f.s.OffboardOrganizationMember(f.ctx, second.ID, f.org.ID, user.ID, access); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leave(f.other, "retain")
+	if !sees(f.other) {
+		t.Fatal("retained access is gone")
+	}
+	join(f.other, domain.OrganizationMember)
+	leave(f.other, "revoke")
+	if sees(f.other) {
+		t.Fatal("a former member still sees the deletion")
+	}
+	if _, err := f.s.RestoreDeletion(f.ctx, f.other.ID, d.ID, nil, nil); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("a former member restores: %v", err)
+	}
+	leave(f.owner, "revoke")
+	if !sees(f.owner) {
+		t.Fatal("the creator lost it")
+	}
+	if got := f.text(`SELECT reason FROM organization_audit_events WHERE organization_id=$1 AND target_id=$2 AND action='organization.member.removed'`, f.org.ID, f.owner.ID); !strings.Contains(got, "creator of deleted repositories: 1") {
+		t.Errorf("the audit event: %q", got)
+	}
+	views, err := f.s.ListDeletions(f.ctx, second.ID)
+	if err != nil || len(views) != 1 {
+		t.Fatal(views, err)
+	}
+	for _, person := range views[0].People {
+		if person.UserID == f.other.ID {
+			t.Fatalf("the list still names the former member: %+v", views[0].People)
+		}
+	}
+	// Left out of the restore, the creator is no owner of it any more.
+	if _, err := f.s.RestoreDeletion(f.ctx, second.ID, d.ID, nil, []string{f.owner.ID}); err != nil {
+		t.Fatal(err)
+	}
+	for _, user := range []domain.User{f.owner, f.other} {
+		if role, ok := f.s.RoleOf(f.ctx, f.repo.ID, user.ID); ok {
+			t.Errorf("%s is %s after the restore", user.Username, role)
+		}
+	}
+	if got := f.text(`SELECT owner_id FROM repositories WHERE id=$1`, f.repo.ID); got != second.ID {
+		t.Errorf("the repository belongs to %s", got)
+	}
+}
+
+// An admin of the organization sees and restores a deletion but does not
+// delete it for good, neither themselves nor through the operator.
+func TestPGOnlyOwnersDeleteForGood(t *testing.T) {
+	f := newDeletionFlow(t)
+	f.exec(`INSERT INTO memberships(repository_id,user_id,role,created_at) VALUES($1,$2,'maintainer',now())`, f.repo.ID, f.other.ID)
+	if err := f.s.UpdateOrganizationMember(f.ctx, f.owner.ID, f.org.ID, f.other.ID, domain.OrganizationAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.DeleteRepository(f.ctx, f.owner.ID, f.repo.ID, f.org.Slug+"/"+f.repo.Slug); err != nil {
+		t.Fatal(err)
+	}
+	d := f.waiting()
+	if !d.CanDeleteForGood {
+		t.Error("the owner may not delete it for good")
+	}
+	f.age(d.ID, domain.DeletionGraceMonths, 1)
+	views, err := f.s.ListDeletions(f.ctx, f.other.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(views) != 1 || views[0].CanDeleteForGood {
+		t.Fatalf("the admin sees %+v", views)
+	}
+	if err := f.s.DeleteForGood(f.ctx, f.other.ID, d.ID, d.Name); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("an admin deletes it for good: %v", err)
+	}
+	request := OperatorDeletion{ID: d.ID, Confirm: d.Name, Meeting: time.Now().UTC().Format(time.DateOnly), AskedBy: f.other.ID}
+	if _, err := f.s.DeleteForGoodByOperator(f.ctx, request); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("asked by an admin: %v", err)
+	}
+	if _, err := f.s.RestoreDeletion(f.ctx, f.other.ID, d.ID, nil, nil); err != nil {
+		t.Fatalf("an admin restores: %v", err)
+	}
+}
+
+// A deprovisioned account loses what it had in what was deleted on its own
+// in the enterprise, except as the last owner of an organization.
+func TestPGDeprovisionedAccountAndWhatIsDeleted(t *testing.T) {
+	f := newRestoreFixture(t)
+	owner, person, org, ep := f.team.owner, f.member, f.team.organization, f.enterprise.ID
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(f.ctx, query, args...); err != nil {
+			t.Fatal(query, err)
+		}
+	}
+	exec(`UPDATE memberships SET role='owner' WHERE repository_id=$1 AND user_id=$2`, f.repo.ID, person.ID)
+	if err := f.s.DeleteRepository(f.ctx, owner.ID, f.repo.ID, org.Slug+"/"+f.repo.Slug+"-new"); err != nil {
+		t.Fatal(err)
+	}
+	deprovision := func(user string) {
+		t.Helper()
+		if err := f.s.withIdentity(f.ctx, func(ctx context.Context) error {
+			return f.s.deprovisionSCIMAccount(ctx, ep, scimActor{audit: owner.ID, account: owner.ID}, "identity", user)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archived := func(subject, user string) string {
+		return f.one(`SELECT count(*)::text FROM deletion_records r JOIN deletions d ON d.id=r.deletion_id WHERE d.subject_id=$1 AND r.record->>'user_id'=$2`, subject, user)
+	}
+	if archived(f.repo.ID, person.ID) == "0" {
+		t.Fatal("the fixture archived nothing of the person")
+	}
+	// The organization too, on its own, with the person as another owner.
+	exec(`UPDATE organization_memberships SET role='owner' WHERE organization_id=$1 AND user_id=$2`, org.ID, person.ID)
+	if err := f.s.DeleteOrganization(f.ctx, owner.ID, org.ID, org.Slug); err != nil {
+		t.Fatal(err)
+	}
+	if archived(org.ID, person.ID) == "0" {
+		t.Fatal("the fixture archived nothing of the person's organization")
+	}
+	deprovision(person.ID)
+	for _, subject := range []string{f.repo.ID, org.ID} {
+		if got := archived(subject, person.ID); got != "0" {
+			t.Errorf("%s keeps %s rows of the person", subject, got)
+		}
+	}
+	if views, err := f.s.ListDeletions(f.ctx, person.ID); err != nil || len(views) != 0 {
+		t.Errorf("the person sees %+v %v", views, err)
+	}
+	deprovision(owner.ID)
+	if archived(org.ID, owner.ID) == "0" {
+		t.Error("the organization's last owner is gone")
+	}
+	if got := f.one(`SELECT count(*)::text FROM enterprise_audit_events WHERE enterprise_id=$1 AND action='enterprise.scim.deprovision_kept' AND target_id=$2`, ep, "organization:"+org.ID+":"+owner.ID); got != "1" {
+		t.Errorf("%s audit events name the kept owner", got)
+	}
+}
+
 // Of a restore and a final deletion at the same moment exactly one happens,
 // whole.
 func TestPGRestoreAgainstDeletingForGood(t *testing.T) {
@@ -395,8 +663,46 @@ func TestPGDeletionUnderALegalHold(t *testing.T) {
 	}
 	f.deleteEnterprise()
 	d = list()
+	// Held beyond the year it sends no notice; the month of the notice
+	// begins after the release.
+	mail := &deletionMailbox{}
+	if err := f.s.ConfigureInvitationEmail(mail, "CXTHub <noreply@example.test>", "https://example.test"); err != nil {
+		t.Fatal(err)
+	}
+	worker, _ := f.s.DeletionWorker()
+	pass := func() (state string, notices int) {
+		t.Helper()
+		if err := worker.Process(f.ctx, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		for sent := true; sent; {
+			var err error
+			if sent, err = worker.Send(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, message := range mail.sent {
+			if message.To[0] == f.team.owner.Email && strings.HasSuffix(message.Subject, "is deleted for good soon") {
+				notices++
+			}
+		}
+		mail.sent = nil
+		return f.one(`SELECT state FROM deletions WHERE id=$1`, d.ID), notices
+	}
+	if _, err := f.pool.Exec(f.ctx, `UPDATE deletions SET deleted_at=deleted_at-interval '30 months' WHERE id=$1`, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if state, notices := pass(); state != "waiting" || notices != 0 {
+		t.Fatalf("held for thirty months: %s, %d notices", state, notices)
+	}
 	if released, err := f.s.ReleaseDeletionHolds(f.ctx, owner, d.ID); err != nil || released != 1 {
 		t.Fatalf("released: %d %v", released, err)
+	}
+	if state, notices := pass(); state != "waiting" || notices != 1 {
+		t.Fatalf("after the release: %s, %d notices", state, notices)
+	}
+	if state, _ := pass(); state != "waiting" {
+		t.Fatalf("right after the notice: %s", state)
 	}
 	if _, err := f.pool.Exec(f.ctx, `UPDATE deletions SET deleted_at=deleted_at-interval '4 months' WHERE id=$1`, d.ID); err != nil {
 		t.Fatal(err)

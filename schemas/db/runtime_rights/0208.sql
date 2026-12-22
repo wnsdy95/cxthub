@@ -21,6 +21,8 @@ DECLARE
     'cxt_restore_deletion(text, jsonb, text[], timestamptz)',
     'cxt_deletion_parents(text)',
     'cxt_deletion_roles(text, text)',
+    'cxt_forget_archived_access(text, text)',
+    'cxt_forget_archived_account(text, text)',
     'cxt_read_deletion(text)',
     'cxt_waiting_deletions(text, integer)',
     'cxt_waive_deletion_storage(text, boolean)',

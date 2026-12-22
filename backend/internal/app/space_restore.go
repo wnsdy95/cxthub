@@ -33,6 +33,13 @@ type DeletionView struct {
 	// StorageCounted says whether its content counts towards the storage of
 	// its space now.
 	StorageCounted bool `json:"storage_counted"`
+	// CanDeleteForGood says whether the caller is an owner: only owners may
+	// delete it for good. Whether it is time is FinalFrom and Holds.
+	CanDeleteForGood bool `json:"can_delete_for_good"`
+	// AccessRefused is a repository of an enterprise whose access policy or
+	// IP allowlist refuses the caller's credential: People is left out, and
+	// restoring and deleting for good are refused.
+	AccessRefused bool `json:"access_refused"`
 	// CanReleaseHolds is a legal hold the caller may release.
 	CanReleaseHolds bool `json:"can_release_holds"`
 }
@@ -80,6 +87,13 @@ func (s *IdentityService) ListDeletions(ctx context.Context, actor string) ([]De
 		if err != nil {
 			return nil, err
 		}
+		view.CanDeleteForGood = account.Owns(detail.Kind)
+		if err := s.checkDeletedRepositoryAccess(ctx, detail, actor); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			view.AccessRefused, view.People = true, []domain.DeletionPerson{}
+		}
 		views = append(views, view)
 	}
 	slices.SortFunc(views, func(a, b DeletionView) int {
@@ -93,6 +107,19 @@ func (s *IdentityService) ListDeletions(ctx context.Context, actor string) ([]De
 
 func (s *IdentityService) deletionView(ctx context.Context, detail domain.DeletionDetail, actor string, now time.Time) (DeletionView, error) {
 	view := DeletionView{DeletionDetail: detail, FinalFrom: domain.DeletionGraceEnds(detail.DeletedAt), FinalBy: domain.DeletionYearEnds(detail.DeletedAt)}
+	// A notice that went out late, after a legal hold for example, moves the
+	// end: nobody has less than a month.
+	notice, err := s.lastNotice(ctx, detail.ID)
+	if err != nil {
+		return view, err
+	}
+	told := now
+	if notice.AcceptedAt != nil {
+		told = *notice.AcceptedAt
+	}
+	if ends := domain.DeletionNoticeEnds(told); view.FinalBy.Before(ends) {
+		view.FinalBy = ends
+	}
 	view.StorageCounted = detail.Kind == domain.SpaceRepository && !detail.ParentDeleted && !domain.DeletionStorageWaived(detail.DeletedAt, now)
 	for _, hold := range detail.Holds {
 		owns, err := s.ownsHoldingEnterprise(ctx, hold.EnterpriseID, actor)
@@ -105,6 +132,39 @@ func (s *IdentityService) deletionView(ctx context.Context, detail domain.Deleti
 		}
 	}
 	return view, nil
+}
+
+func (s *IdentityService) lastNotice(ctx context.Context, id string) (domain.DeletionMailState, error) {
+	store, err := s.deletionStore()
+	if err != nil {
+		return domain.DeletionMailState{}, err
+	}
+	return store.DeletionMail(ctx, id, domain.DeletionMailLast)
+}
+
+// checkDeletedRepositoryAccess applies the access policy and the IP
+// allowlist of a repository's enterprise to the credential in the context,
+// as the routes of a repository that is there do. Organizations and
+// enterprises are managed without them, deleted or not. A refusal is
+// recorded, so it runs outside the identity transaction.
+func (s *IdentityService) checkDeletedRepositoryAccess(ctx context.Context, detail domain.DeletionDetail, actor string) error {
+	if detail.Kind != domain.SpaceRepository {
+		return nil
+	}
+	if err := inbound.CheckRepositoryCredential(ctx, detail.SubjectID, actor); err != nil {
+		return err
+	}
+	return s.CheckRepositoryNetwork(ctx, detail.SubjectID, actor)
+}
+
+// enterDeletion is what comes before an account decides about a deletion:
+// it may, and its credential passes.
+func (s *IdentityService) enterDeletion(ctx context.Context, store outbound.SpaceDeletionStore, actor, id string) error {
+	detail, _, err := s.decidableDeletion(ctx, store, actor, id)
+	if err != nil {
+		return err
+	}
+	return s.checkDeletedRepositoryAccess(ctx, detail, actor)
 }
 
 // ownsHoldingEnterprise says whether an account owns an enterprise, or owned
@@ -138,31 +198,31 @@ func (s *IdentityService) ownsHoldingEnterprise(ctx context.Context, enterpriseI
 
 // decidableDeletion reads a deletion the actor may decide about; to anyone
 // else it does not exist.
-func (s *IdentityService) decidableDeletion(ctx context.Context, store outbound.SpaceDeletionStore, actor, id string) (domain.DeletionDetail, error) {
+func (s *IdentityService) decidableDeletion(ctx context.Context, store outbound.SpaceDeletionStore, actor, id string) (domain.DeletionDetail, domain.DeletionAccount, error) {
 	if actor == "" {
-		return domain.DeletionDetail{}, domain.ErrUnauthorized
+		return domain.DeletionDetail{}, domain.DeletionAccount{}, domain.ErrUnauthorized
 	}
 	if id == "" || len(id) > 100 {
-		return domain.DeletionDetail{}, domain.ErrNotFound
+		return domain.DeletionDetail{}, domain.DeletionAccount{}, domain.ErrNotFound
 	}
 	accounts, err := store.DeletionAccounts(ctx, id, actor)
 	if err != nil {
-		return domain.DeletionDetail{}, err
+		return domain.DeletionDetail{}, domain.DeletionAccount{}, err
 	}
 	if len(accounts) != 1 {
-		return domain.DeletionDetail{}, domain.ErrNotFound
+		return domain.DeletionDetail{}, domain.DeletionAccount{}, domain.ErrNotFound
 	}
 	detail, err := store.ReadDeletion(ctx, id)
 	if err != nil {
-		return domain.DeletionDetail{}, err
+		return domain.DeletionDetail{}, domain.DeletionAccount{}, err
 	}
 	if !accounts[0].MayDecideDeletion(detail.Kind) {
-		return domain.DeletionDetail{}, domain.ErrNotFound
+		return domain.DeletionDetail{}, domain.DeletionAccount{}, domain.ErrNotFound
 	}
 	if detail.State != "waiting" {
-		return domain.DeletionDetail{}, domain.ErrDeletionDecided
+		return domain.DeletionDetail{}, domain.DeletionAccount{}, domain.ErrDeletionDecided
 	}
-	return detail, nil
+	return detail, accounts[0], nil
 }
 
 // RestoreDeletion brings back what a deletion deleted, for an account that
@@ -175,11 +235,14 @@ func (s *IdentityService) RestoreDeletion(ctx context.Context, actor, id string,
 	if err != nil {
 		return DeletionRestored{}, err
 	}
+	if err := s.enterDeletion(ctx, store, actor, id); err != nil {
+		return DeletionRestored{}, err
+	}
 	var out DeletionRestored
 	var recount []string
 	err = s.withIdentity(ctx, func(ctx context.Context) error {
 		recount = nil
-		detail, err := s.decidableDeletion(ctx, store, actor, id)
+		detail, _, err := s.decidableDeletion(ctx, store, actor, id)
 		if err != nil {
 			return err
 		}
@@ -343,18 +406,27 @@ func (s *IdentityService) recountSpace(ctx context.Context, store outbound.Space
 	}
 }
 
-// DeleteForGood deletes for good what waits, for an account that may decide
-// about it, once the three months are over. confirm is its name. It cannot
+// DeleteForGood deletes for good what waits, for one of its owners,
+// once the three months are over. confirm is its name. It cannot
 // be restored from then on; the content goes in batches.
 func (s *IdentityService) DeleteForGood(ctx context.Context, actor, id, confirm string) error {
 	store, err := s.deletionStore()
 	if err != nil {
 		return err
 	}
+	if err := s.enterDeletion(ctx, store, actor, id); err != nil {
+		return err
+	}
 	return s.withIdentity(ctx, func(ctx context.Context) error {
-		detail, err := s.decidableDeletion(ctx, store, actor, id)
+		detail, account, err := s.decidableDeletion(ctx, store, actor, id)
 		if err != nil {
 			return err
+		}
+		if !account.Owns(detail.Kind) {
+			return domain.ErrForbidden
+		}
+		if detail.ParentDeleted {
+			return domain.ErrDeletionParent
 		}
 		now := time.Now().UTC()
 		if from := domain.DeletionGraceEnds(detail.DeletedAt); now.Before(from) {
@@ -390,9 +462,12 @@ func (s *IdentityService) ReleaseDeletionHolds(ctx context.Context, actor, id st
 	if err != nil {
 		return 0, err
 	}
+	if err := s.enterDeletion(ctx, store, actor, id); err != nil {
+		return 0, err
+	}
 	released := 0
 	err = s.withIdentity(ctx, func(ctx context.Context) error {
-		detail, err := s.decidableDeletion(ctx, store, actor, id)
+		detail, _, err := s.decidableDeletion(ctx, store, actor, id)
 		if err != nil {
 			return err
 		}
@@ -452,7 +527,7 @@ func (s *IdentityService) OperatorDeletionDetail(ctx context.Context, id string)
 
 // DeleteForGoodByOperator deletes a waiting deletion for good before its
 // time, or with Holds releases its legal holds instead. Who asked must be
-// one who may decide about it. A legal hold refuses the deletion.
+// an owner of it. A legal hold refuses the deletion.
 func (s *IdentityService) DeleteForGoodByOperator(ctx context.Context, request OperatorDeletion) (OperatorDeletion, error) {
 	meeting, err := time.Parse(time.DateOnly, request.Meeting)
 	if err != nil || meeting.After(time.Now().UTC().AddDate(0, 0, 1)) {
@@ -470,8 +545,11 @@ func (s *IdentityService) DeleteForGoodByOperator(ctx context.Context, request O
 		if !domain.ConfirmsDeletion(request.Confirm, detail.Name) {
 			return domain.ErrConfirmationMismatch
 		}
-		if _, err := s.decidableDeletion(ctx, store, request.AskedBy, request.ID); err != nil {
-			return fmt.Errorf("%w: the account that asked may not decide about this deletion", domain.ErrForbidden)
+		if _, account, err := s.decidableDeletion(ctx, store, request.AskedBy, request.ID); err != nil || !account.Owns(detail.Kind) {
+			return fmt.Errorf("%w: the account that asked is not an owner of what was deleted", domain.ErrForbidden)
+		}
+		if detail.ParentDeleted && !request.Holds {
+			return domain.ErrDeletionParent
 		}
 		reason := "by the operator, asked by " + request.AskedBy + " in the meeting of " + request.Meeting
 		now := time.Now().UTC()
@@ -552,12 +630,14 @@ func (s *IdentityService) deletionMessage(d domain.SpaceDeletion, kind domain.De
 		text = []string{fmt.Sprintf("The %s was deleted on %s. On %s it is deleted for good, with everything in it. Until then you can restore it.", what, day(d.DeletedAt), day(ends))}
 	case domain.DeletionMailFinal:
 		subject = "CXTHub: " + string(d.Kind) + " deleted for good"
-		why := "an owner or admin asked for it"
+		why := "an owner asked for it"
 		switch domain.DeletionCause(cause) {
 		case domain.DeletionByOperator:
 			why = "one of you asked the operator for it in an online meeting"
 		case domain.DeletionExpired:
 			why = "a year has passed since it was deleted"
+		case domain.DeletionWithParent:
+			why = "what it belonged to is deleted for good"
 		}
 		text = []string{fmt.Sprintf("The %s is deleted for good now, because %s. It cannot be restored. Backups may hold it for up to 30 more days.", what, why)}
 	}
@@ -648,8 +728,19 @@ func (w *DeletionWorker) age(ctx context.Context, d domain.WaitingDeletion, now 
 			w.service.recountSpace(ctx, w.store, namespace, d.ID)
 		}
 	}
+	// While a legal hold keeps it, or the space it belongs to waits itself,
+	// nobody can delete it for good, and no e-mail would be true. A last
+	// notice from before is not either: when that is over there is another,
+	// and its month begins then.
+	if d.Held || d.Above == domain.DeletionAboveWaits {
+		return w.store.DropDeletionEmails(ctx, d.ID, domain.DeletionMailLast)
+	}
 	if now.Before(domain.DeletionGraceEnds(d.DeletedAt)) {
 		return nil
+	}
+	if d.Above == domain.DeletionAboveGone {
+		// Nobody can restore it any more.
+		return w.finalize(ctx, d, domain.DeletionWithParent, "deleted for good after what it belonged to", now)
 	}
 	if now.Before(domain.DeletionLastNotice(d.DeletedAt)) {
 		ready, err := w.store.DeletionMail(ctx, d.ID, domain.DeletionMailReady)
@@ -712,15 +803,19 @@ func (w *DeletionWorker) lastMonth(ctx context.Context, d domain.WaitingDeletion
 			ends = noticed
 		}
 	}
-	if now.Before(ends) || d.Held {
+	if now.Before(ends) {
 		return nil
 	}
+	return w.finalize(ctx, d, domain.DeletionExpired, "deleted for good one year after the deletion", now)
+}
+
+func (w *DeletionWorker) finalize(ctx context.Context, d domain.WaitingDeletion, cause domain.DeletionCause, reason string, now time.Time) error {
 	return w.service.withIdentity(ctx, func(ctx context.Context) error {
 		detail, err := w.store.ReadDeletion(ctx, d.ID)
-		if err != nil || detail.State != "waiting" || len(detail.Holds) > 0 {
+		if err != nil || detail.State != "waiting" || len(detail.Holds) > 0 || detail.ParentDeleted != (d.Above != "") {
 			return err
 		}
-		return w.service.finalizeDeletion(ctx, w.store, detail, domain.DeletionExpired, deletionBySystem, "deleted for good one year after the deletion", now)
+		return w.service.finalizeDeletion(ctx, w.store, detail, cause, deletionBySystem, reason, now)
 	})
 }
 

@@ -777,6 +777,8 @@ its audit events:
   no longer reach them (organization audit `organization.member.removed`, with
   the token in the reason);
 - its membership in the Enterprise (and its owner recovery code);
+- the same in what was deleted in the Enterprise and can still be restored
+  ([Deleting and restoring](REPOSITORY_ORGANIZATIONS.md#deleting-and-restoring));
 - its CLI and MCP identity approvals for the Enterprise
   (`enterprise.credential.revoked` for each).
 

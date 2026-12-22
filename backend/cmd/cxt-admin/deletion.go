@@ -26,7 +26,7 @@ const deletionUsage = `usage: cxt-admin deletion --list
 Lists the deletions that wait, shows what one of them would delete for good,
 or deletes it for good before its three months are over, on request after an
 online meeting that confirmed who was asking. ACCOUNT_ID is the account that
-asked; it must be one that could delete it for good itself. NAME is the name
+asked; it must be an owner of what was deleted. NAME is the name
 that --id shows. It cannot be undone. A legal hold refuses it; --release-holds
 releases the holds instead and deletes nothing. The API's worker deletes the
 content after it. Requires CXT_POSTGRES_DSN with the migration credential.`
