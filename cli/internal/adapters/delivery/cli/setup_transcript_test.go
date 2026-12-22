@@ -129,6 +129,13 @@ func TestSetupTranscript(t *testing.T) {
 		{name: "without a login", server: connected, before: []before{tools}, runs: [][]string{{address, "--no-login"}, {}, {address}}},
 		{name: "an upload token in the environment", server: connected, before: []before{func(t *testing.T, _, _ string) { t.Setenv("CXT_UPLOAD_TOKEN", "token") }}, runs: [][]string{{address}}},
 		{name: "an access token in the environment", server: connected, before: []before{func(t *testing.T, _, _ string) { t.Setenv("CXT_TOKEN", "token") }}, runs: [][]string{{address}}},
+		{name: "an access token in the environment and a stored login", server: connected, before: []before{signedIn, func(t *testing.T, _, _ string) { t.Setenv("CXT_TOKEN", "token") }}, runs: [][]string{{address}}},
+		{name: "only the MCP servers cannot be added", server: connected, before: []before{signedIn, tools, func(t *testing.T, home, repo string) {
+			write(filepath.Join(repo, ".mcp.json"), "{")
+			if err := os.MkdirAll(filepath.Join(home, ".codex", "config.toml"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}}, runs: [][]string{{address}}},
 		{name: "another origin than the one configured", server: connected, before: []before{signedIn}, runs: [][]string{{address}, {"https://cxthub.example/acme/other"}}},
 		{name: "a Git remote that is not there", runs: [][]string{{"--git-remote", "upstream"}}},
 		{name: "GitHub not connected, no workspace", server: func(s *setupServer) {

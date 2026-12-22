@@ -106,7 +106,8 @@ cxt setup https://cxthub.io/<owner>/<repository>
 With no login, cxt sends `CXT_UPLOAD_TOKEN` with its uploads, and only with
 them. It sends it only to an HTTPS server, or to plain HTTP on the same
 computer (`localhost` or a loopback address); never to plain HTTP elsewhere.
-`cxt setup` does not start a browser login when an upload token is set.
+`cxt setup` does not start a browser login when an upload token or `CXT_TOKEN`
+is set.
 
 ## Which identity uploads use
 

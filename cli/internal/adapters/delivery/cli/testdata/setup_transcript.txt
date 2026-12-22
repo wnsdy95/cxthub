@@ -123,17 +123,60 @@ $ cxt setup https://cxthub.example/acme/project
 remote "origin" → https://cxthub.example/acme/project (repo a078ba057a)
 ✓ Connected — server registration complete, bound to repository (repository-1). Visible on the web.
   ✓ remote origin = https://cxthub.example/acme/project
-  … login (device flow) — approve in browser
-  ✗ Login failed: synthetic login failure (try cxt login later)
+  ✓ no login needed: cxt uses the access token in CXT_TOKEN (cxthub.example)
   ✓ git hooks 5 (commit·checkout·merge·rewrite·push; each only wakes the reading of your sessions)
   ✓ claude hook registered (.claude/settings.json — git commit to apply to team)
   ⚠ claude user hook not added (~/.claude missing) — run cxt setup again once Claude Code is installed
   ✓ CXTHub MCP server added for Claude Code (.mcp.json; git commit to share it with the team; Claude Code asks once before using it, and /mcp signs in)
   ⚠ codex not installed (~/.codex missing) — run cxt setup again if using codex
   ✓ automatic upload on: your Claude Code and Codex sessions in this repository go to the server on their own as you work; sessions that ended before it began go with cxt push (to stop it: cxt config segments.auto off)
-asked: init, prepare, connect, login, consent
-error: not complete: 1 step(s) failed, each marked ✗ above; fix what each says and run cxt setup again
+Complete — use Claude Code/Codex as usual; your sessions are read from their own records and shown with your commits once you push them. Check with: cxt doctor
+asked: init, prepare, connect, consent
+error: <nil>
 files: home/.cxt/repositories.json home/.cxt/repositories.lock repo/.claude/settings.json repo/.cxt/HEAD repo/.cxt/config repo/.cxt/locks/first-tracking/repo.flock repo/.gitignore repo/.mcp.json
+
+## an access token in the environment and a stored login
+$ cxt setup https://cxthub.example/acme/project
+  ✓ .cxt store (repo 0123456789)
+  ✓ Git remote origin (cxt reads from it what was pushed)
+remote "origin" → https://cxthub.example/acme/project (repo a078ba057a)
+✓ Connected — server registration complete, bound to repository (repository-1). Visible on the web.
+  ✓ remote origin = https://cxthub.example/acme/project
+  ✓ no login needed: cxt uses the access token in CXT_TOKEN (cxthub.example)
+  ✓ git hooks 5 (commit·checkout·merge·rewrite·push; each only wakes the reading of your sessions)
+  ✓ claude hook registered (.claude/settings.json — git commit to apply to team)
+  ⚠ claude user hook not added (~/.claude missing) — run cxt setup again once Claude Code is installed
+  ✓ CXTHub MCP server added for Claude Code (.mcp.json; git commit to share it with the team; Claude Code asks once before using it, and /mcp signs in)
+  ⚠ codex not installed (~/.codex missing) — run cxt setup again if using codex
+  ✓ automatic upload on: your Claude Code and Codex sessions in this repository go to the server on their own as you work; sessions that ended before it began go with cxt push (to stop it: cxt config segments.auto off)
+  ✓ GitHub connected (the server reads what is pushed through the GitHub App)
+  ✓ No team default settings (upload possible in web About ⚙)
+Complete — use Claude Code/Codex as usual; your sessions are read from their own records and shown with your commits once you push them. Check with: cxt doctor
+asked: init, prepare, connect, consent, connect, github, settings claude, settings agents, settings codex
+error: <nil>
+files: home/.cxt/auth.json home/.cxt/repositories.json home/.cxt/repositories.lock repo/.claude/settings.json repo/.cxt/HEAD repo/.cxt/config repo/.cxt/locks/first-tracking/repo.flock repo/.gitignore repo/.mcp.json
+
+## only the MCP servers cannot be added
+$ cxt setup https://cxthub.example/acme/project
+  ✓ .cxt store (repo 0123456789)
+  ✓ Git remote origin (cxt reads from it what was pushed)
+remote "origin" → https://cxthub.example/acme/project (repo a078ba057a)
+✓ Connected — server registration complete, bound to repository (repository-1). Visible on the web.
+  ✓ remote origin = https://cxthub.example/acme/project
+  ✓ login (existing token: cxthub.example)
+  ✓ git hooks 5 (commit·checkout·merge·rewrite·push; each only wakes the reading of your sessions)
+  ✓ claude hook registered (.claude/settings.json — git commit to apply to team)
+  ✓ claude user hook registered (~/.claude/settings.json — a session started in a folder above this clone uploads too; remove: cxt hooks uninstall --user)
+  ✗ CXTHub MCP server for Claude Code (.mcp.json): <repo>/.mcp.json parsing failed (manual verification required): unexpected end of JSON input
+  ✓ codex hook registered (~/.codex/hooks.json — existing hooks merged)
+  ⚠ codex requires one-time approval: codex run → /hooks → cxt item approval
+  ✗ CXTHub MCP server for Codex (~/.codex/config.toml): unsafe input target "<home>/.codex/config.toml": regular file required
+  ✓ automatic upload on: your Claude Code and Codex sessions in this repository go to the server on their own as you work; sessions that ended before it began go with cxt push (to stop it: cxt config segments.auto off)
+  ✓ GitHub connected (the server reads what is pushed through the GitHub App)
+  ✓ No team default settings (upload possible in web About ⚙)
+asked: init, prepare, connect, consent, connect, github, settings claude, settings agents, settings codex
+error: not complete: 2 step(s) failed, each marked ✗ above; fix what each says and run cxt setup again
+files: home/.claude/settings.json home/.codex/hooks.json home/.cxt/agent-hooks/codex-added home/.cxt/auth.json home/.cxt/repositories.json home/.cxt/repositories.lock repo/.claude/settings.json repo/.cxt/HEAD repo/.cxt/config repo/.cxt/locks/first-tracking/repo.flock repo/.gitignore repo/.mcp.json
 
 ## another origin than the one configured
 $ cxt setup https://cxthub.example/acme/project
@@ -382,7 +425,7 @@ remote "origin" → https://cxthub.example/acme/project (repo a078ba057a)
   ✓ GitHub connected (the server reads what is pushed through the GitHub App)
   ✓ No team default settings (upload possible in web About ⚙)
 asked: init, prepare, connect, consent, connect, github, settings claude, settings agents, settings codex
-error: not complete: 3 step(s) failed, each marked ✗ above; fix what each says and run cxt setup again
+error: not complete: 4 step(s) failed, each marked ✗ above; fix what each says and run cxt setup again
 files: home/.claude/settings.json home/.codex/config.toml home/.codex/hooks.json home/.cxt/auth.json home/.cxt/repositories.json home/.cxt/repositories.lock repo/.claude/settings.json repo/.cxt/HEAD repo/.cxt/config repo/.cxt/locks/first-tracking/repo.flock repo/.gitignore repo/.mcp.json
 
 ## hooks of an earlier version

@@ -131,6 +131,15 @@ func (r *setupRun) bad(f string, a ...any) {
 	fmt.Printf("  ✗ "+f+"\n", a...)
 }
 
+// step prints the line of a step whose mark was chosen elsewhere, and counts
+// it when it failed.
+func (r *setupRun) step(mark, line string) {
+	if mark == setupMissing {
+		r.failed++
+	}
+	r.say(mark, line)
+}
+
 // say prints a line whose mark was chosen elsewhere; it counts no failure.
 func (r *setupRun) say(mark, line string) { fmt.Printf("  %s %s\n", mark, line) }
 
@@ -300,12 +309,16 @@ func (r *setupRun) connect(remoteURL string) error {
 	return nil
 }
 
-// login is the device flow; a token already present is kept.
+// login is the device flow, unless a token is there already: CXT_TOKEN,
+// which goes before a stored one and is for where nobody can approve a login
+// in a browser, a stored one, or an upload token.
 func (r *setupRun) login() {
 	if _, host, aerr := remoteAPIBase(r.cwd); aerr == nil {
-		if authcfg.Token(host) != "" {
+		if os.Getenv("CXT_TOKEN") != "" {
+			r.ok("no login needed: cxt uses the access token in CXT_TOKEN (%s)", host)
+		} else if authcfg.Token(host) != "" {
 			r.ok("login (existing token: %s)", host)
-		} else if kind, _ := authcfg.UploadIdentity(os.Getenv("CXT_TOKEN") != ""); kind == authcfg.UploadAsToken || kind == authcfg.UploadAsCloudToken {
+		} else if kind, _ := authcfg.UploadIdentity(false); kind == authcfg.UploadAsToken || kind == authcfg.UploadAsCloudToken {
 			r.ok("no login: automatic uploads use the %s (%s); nothing else is sent as you", kind, uploadIdentitySource(kind))
 		} else if base, host2, berr := remoteAPIBase(r.cwd); berr == nil {
 			fmt.Println("  … login (device flow) — approve in browser")
@@ -353,7 +366,7 @@ func (r *setupRun) agentTools(origin string, hasOrigin bool) {
 	if mcpErr == nil {
 		outcome, merr := mergeClaudeMCP(filepath.Join(r.cwd, ".mcp.json"), mcpURL)
 		mark, line := setupMCPLine("Claude Code", ".mcp.json", "git commit to share it with the team; Claude Code asks once before using it, and /mcp signs in", mcpURL, outcome, merr)
-		r.say(mark, line)
+		r.step(mark, line)
 	}
 	r.codex(hooksOff, mcpURL, mcpErr == nil)
 }
@@ -417,7 +430,7 @@ func (r *setupRun) codex(hooksOff bool, mcpURL string, addMCP bool) {
 			if addMCP {
 				outcome, merr := mergeCodexMCP(filepath.Join(home, ".codex", "config.toml"), mcpURL)
 				mark, line := setupMCPLine("Codex", "~/.codex/config.toml", "sign in once: codex mcp login "+cxtMCPServerName, mcpURL, outcome, merr)
-				r.say(mark, line)
+				r.step(mark, line)
 			}
 		}
 	}
