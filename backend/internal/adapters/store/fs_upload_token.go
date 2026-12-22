@@ -18,11 +18,10 @@ var _ outbound.UploadTokenStore = (*FSStore)(nil)
 
 // The file store keeps every upload token in one file, under one lock per
 // data directory: a development store holds few.
-var fsUploadTokenLocks sync.Map
+var fsUploadTokenLocks fsKeyedLocks
 
 func (s *FSStore) uploadTokenLock() *sync.Mutex {
-	lock, _ := fsUploadTokenLocks.LoadOrStore(s.dataDir, &sync.Mutex{})
-	return lock.(*sync.Mutex)
+	return fsUploadTokenLocks.lock(s.dataDir)
 }
 
 func (s *FSStore) uploadTokensPath() string {

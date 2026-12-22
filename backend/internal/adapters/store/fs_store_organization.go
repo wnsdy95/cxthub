@@ -17,11 +17,10 @@ import (
 
 var _ outbound.OrganizationStore = (*FSStore)(nil)
 
-var fsOrganizationMutationLocks sync.Map
+var fsOrganizationMutationLocks fsKeyedLocks
 
 func (s *FSStore) organizationMutationLock() *sync.Mutex {
-	lock, _ := fsOrganizationMutationLocks.LoadOrStore(s.dataDir, &sync.Mutex{})
-	return lock.(*sync.Mutex)
+	return fsOrganizationMutationLocks.lock(s.dataDir)
 }
 
 func (s *FSStore) namespacesByIDDir() string { return filepath.Join(s.dataDir, "namespaces", "by-id") }

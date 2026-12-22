@@ -66,19 +66,7 @@ func (*BranchSummaryGiven) SetGivenBranch(ctx context.Context, cwd string, provi
 	if branch == "" || len(branch) > branchSummaryGivenMax || strings.ContainsAny(branch, "\n\x00") {
 		return domain.ErrInvalidRef
 	}
-	pending, err := os.CreateTemp(filepath.Dir(file), ".pending-*")
-	if err != nil {
-		return err
-	}
-	_, err = pending.WriteString(branch + "\n")
-	if closeErr := pending.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = platform.Rename(pending.Name(), file)
-	}
-	if err != nil {
-		_ = os.Remove(pending.Name())
+	if err := platform.ReplacePrivateFile(file, ".pending-*", []byte(branch+"\n")); err != nil {
 		return err
 	}
 	if entries, listErr := os.ReadDir(filepath.Dir(file)); listErr == nil {

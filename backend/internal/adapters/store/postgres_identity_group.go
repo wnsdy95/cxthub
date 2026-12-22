@@ -193,17 +193,7 @@ func (s *PostgresStore) UnknownSCIMUsers(ctx context.Context, enterpriseID strin
 // every change of an organization's or a team's members (which marks the
 // membership as given by hand) need: the tables of 0206 and of 0207.
 func (s *PostgresStore) IdentityGroupRightsMissing(ctx context.Context) ([]string, error) {
-	var missing []string
-	for _, table := range []string{"identity_groups", "identity_group_members", "identity_group_mappings", "identity_group_grants", "identity_group_changes", "identity_group_ended", "identity_group_pending"} {
-		for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
-			held, err := s.holdsTablePrivilege(ctx, table, privilege)
-			if err != nil {
-				return nil, err
-			}
-			if !held {
-				missing = append(missing, privilege+" on "+table)
-			}
-		}
-	}
-	return missing, nil
+	return s.tableRightsMissing(ctx, "public.", everyTableRight(
+		"identity_groups", "identity_group_members", "identity_group_mappings", "identity_group_grants",
+		"identity_group_changes", "identity_group_ended", "identity_group_pending"))
 }

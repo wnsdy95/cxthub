@@ -15,11 +15,10 @@ import (
 
 var _ outbound.OAuthStore = (*FSStore)(nil)
 
-var fsOAuthLocks sync.Map
+var fsOAuthLocks fsKeyedLocks
 
 func (s *FSStore) oauthLock() *sync.Mutex {
-	lock, _ := fsOAuthLocks.LoadOrStore(s.dataDir, &sync.Mutex{})
-	return lock.(*sync.Mutex)
+	return fsOAuthLocks.lock(s.dataDir)
 }
 
 func (s *FSStore) oauthClientsDir() string {

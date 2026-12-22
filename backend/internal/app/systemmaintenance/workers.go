@@ -149,6 +149,21 @@ func present(dependency any) bool {
 	return true
 }
 
+// everyMinute does the work once a minute, the first time after a minute,
+// until ctx ends. Work that takes longer than a minute is not started twice.
+func everyMinute(ctx context.Context, work func()) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			work()
+		}
+	}
+}
+
 func (worker *Runtime) Process(ctx context.Context) error {
 	if worker.store == nil {
 		return nil
@@ -162,18 +177,11 @@ func (worker *Runtime) Run(ctx context.Context) {
 	if worker.store == nil {
 		return
 	}
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := worker.Process(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("runtime state cleanup: %v", err)
-			}
+	everyMinute(ctx, func() {
+		if err := worker.Process(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("runtime state cleanup: %v", err)
 		}
-	}
+	})
 }
 
 // The first measurement runs slowly, so that a small database keeps serving
@@ -303,18 +311,11 @@ func (worker *Storage) Run(ctx context.Context) {
 	if worker.store == nil {
 		return
 	}
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if _, err := worker.Process(ctx); err != nil {
-				log.Printf("storage reconciliation failed: %v", err)
-			}
+	everyMinute(ctx, func() {
+		if _, err := worker.Process(ctx); err != nil {
+			log.Printf("storage reconciliation failed: %v", err)
 		}
-	}
+	})
 }
 
 // One tick of the chunk cleanup visits at most chunkVisits repositories and
@@ -395,18 +396,11 @@ func (worker *Chunks) Run(ctx context.Context) {
 	case domain.DocChunkCleanupDelete:
 		log.Print("chunk cleanup deletes (CXT_CHUNK_CLEANUP=delete): orphan document chunks are removed after their grace period; set CXT_CHUNK_CLEANUP=report or off and restart to stop")
 	}
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if _, err := worker.Process(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("chunk cleanup failed: %v", err)
-			}
+	everyMinute(ctx, func() {
+		if _, err := worker.Process(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("chunk cleanup failed: %v", err)
 		}
-	}
+	})
 }
 
 // One tick of the replaced report cleanup visits at most replacedVisits
@@ -487,19 +481,12 @@ func (worker *Replaced) Run(ctx context.Context) {
 	if worker.store == nil {
 		return
 	}
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if _, err := worker.Process(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("replaced session report cleanup failed: %v", err)
-			}
-			if err := worker.settle(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("replaced session report storage settling failed: %v", err)
-			}
+	everyMinute(ctx, func() {
+		if _, err := worker.Process(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("replaced session report cleanup failed: %v", err)
 		}
-	}
+		if err := worker.settle(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("replaced session report storage settling failed: %v", err)
+		}
+	})
 }

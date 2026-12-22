@@ -97,17 +97,5 @@ func (s *PostgresStore) FinishNoticeEmail(ctx context.Context, e domain.NoticeEm
 
 // EmailRightsMissing checks the rights the script of 0209 gives the API.
 func (s *PostgresStore) EmailRightsMissing(ctx context.Context) ([]string, error) {
-	var missing []string
-	for _, table := range []string{"email_outcomes", "notice_emails"} {
-		for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
-			held, err := s.holdsTablePrivilege(ctx, table, privilege)
-			if err != nil {
-				return nil, err
-			}
-			if !held {
-				missing = append(missing, privilege+" on "+table)
-			}
-		}
-	}
-	return missing, nil
+	return s.tableRightsMissing(ctx, "public.", everyTableRight("email_outcomes", "notice_emails"))
 }

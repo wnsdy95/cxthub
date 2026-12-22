@@ -12,11 +12,10 @@ import (
 
 var _ outbound.RepositoryBindings = (*FSStore)(nil)
 
-var repositoryBindingLocks sync.Map
+var repositoryBindingLocks fsKeyedLocks
 
 func (s *FSStore) repositoryBindingLock(id string) *sync.Mutex {
-	lock, _ := repositoryBindingLocks.LoadOrStore(s.dataDir+"\x00"+id, &sync.Mutex{})
-	return lock.(*sync.Mutex)
+	return repositoryBindingLocks.lock(s.dataDir + "\x00" + id)
 }
 
 func (s *FSStore) GetBoundRepo(ctx context.Context, id string) (domain.Repo, error) {
