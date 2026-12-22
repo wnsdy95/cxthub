@@ -24,6 +24,7 @@ export function AccountMenu({ user }: { user: User }) {
         <li><AppLink href="/connect/github">{t('github.title')}</AppLink></li>
         <li><AppLink href={accountPath('billing')}>{t('billing.title')}</AppLink></li>
         <li><AppLink href={accountPath('account')}>{t('settings.account')}</AppLink></li>
+        <li><AppLink href={accountPath('deletions')}>{t('deletions.title')}</AppLink></li>
         <li><button type="button" disabled={logout.isPending} onClick={() => leave(() => logout.mutate())}>{t('common.logout')}</button></li>
       </ul>
       {/* On a phone the theme is here and not on the bar (shell.css). */}

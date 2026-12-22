@@ -58,7 +58,7 @@ const enterprisePart: Record<string, unknown> = {
     { id: 'cli:1', kind: 'cli', label: 'Development laptop', hint: '9f2c', created_at: at(-20), expires_at: at(60), state: 'approved', verified_until: at(0, 19) }, { id: 'mcp:2', kind: 'mcp', label: 'Coding assistant', created_at: at(-5), expires_at: at(80), state: 'unapproved' }] },
   'credential-assessment': { state: 'verified', protocol: 'oidc', authenticated_at: at(0, 10), verified_until: at(0, 20) },
   'owner-recovery': { available: true, revision: 'o1', state: 'ready', ready: true },
-  'audit-sink': { available: true, configured: true, revision: 'k1', origin: 'https://logs.acme.example', url_hint: '/in/\u2026', header_name: 'Authorization', state: 'suspended', failures: 40, pending: 214, failing_since: at(-3), last_attempt_at: at(-1), last_status: 401, last_error: 'http_status', last_delivered_at: at(-4) },
+  'audit-sink': { available: true, configured: true, revision: 'k1', origin: 'https://logs.acme.example', url_hint: '/in/\u2026', header_name: 'Authorization', state: 'suspended', failures: 40, pending: 214, failing_since: at(-3), last_attempt_at: at(-1), last_status: 401, last_error: 'http_error', last_delivered_at: at(-4) },
   retention: { available: true, configured: true, revision: 't1', days: 365, set_at: at(-40), last_run_at: at(-1), last_run_sessions: 3, last_run_replaced_reports: 8, repositories: [{ id: 'ledger-core', organization: org.slug, slug: 'ledger-core', hold: { repository_id: 'ledger-core', held_by: 'alex', held_at: at(-9) } }, { id: 'mobile', organization: org.slug, slug: 'mobile-app-with-a-long-repository-name-that-wraps' }] },
   invitations: [invitation({ id: 'ci_9', kind: 'enterprise', space_id: enterprise.id, space_name: enterprise.name, space_path: '/enterprises/acme-group', email: 'new.person@example.test', role: 'admin' })],
 };
@@ -104,7 +104,7 @@ export function spacePagesAnswer({ method, pathname, searchParams }: Pick<ApiReq
   if (p === '/enterprise-join/acme-group') return { body: { enterprise_id: enterprise.id, name: enterprise.name, slug: enterprise.slug, member: false, oidc: true, saml: true } };
   if (p === `/enterprises/${enterprise.slug}`) return { body: { ...enterprise, can_delete: role === 'owner' } };
   const part = new RegExp(`^/enterprises/${enterprise.id}/(.+)$`).exec(p)?.[1];
-  if (part === 'audit/page') return { body: { events: [event(1, 'enterprise.member_set', 'mina'), event(2, 'enterprise.organization_linked', org.id)], next_cursor: 'more' } };
+  if (part === 'audit/page') return { body: { events: [event(1, 'enterprise.member.updated', 'mina'), event(2, 'enterprise.organization.added', org.id), event(3, 'repository.deleted', 'old-ledger'), event(4, 'enterprise.audit_sink.suspended', 'k1'), event(5, 'enterprise.scim.deprovisioned', sam.id)], next_cursor: 'more' } };
   if (part === 'members' && role !== 'owner') return { body: (enterprisePart.members as { user_id: string }[]).map((entry) => (entry.user_id === 'alex' ? { ...entry, role } : entry)) };
   if (part && part in enterprisePart) return { body: enterprisePart[part] };
   const inside = new RegExp(`^/organizations/${org.id}(?:/(.+))?$`).exec(p);
@@ -117,7 +117,7 @@ export function spacePagesAnswer({ method, pathname, searchParams }: Pick<ApiReq
     case 'teams': return { body: [team('team-1', 'Platform', 'Owns the ledger and everything it writes.'), team('team-2', 'Design')] };
     case 'teams/team-1/members': return { body: [{ team_id: 'team-1', organization_id: org.id, user_id: 'mina', role: 'maintainer', created_at: at(-20) }, { team_id: 'team-1', organization_id: org.id, user_id: sam.id, role: 'member', source: 'github', created_at: at(-9) }] };
     case 'teams/team-1/repositories': return { body: [{ team_id: 'team-1', organization_id: org.id, repository_id: 'ledger-core', role: 'maintainer', created_at: at(-20) }] };
-    case 'audit/page': return { body: { events: [event(1, 'member.role_changed', 'mina'), event(2, 'repository.transferred', 'ledger-core'), event(3, 'organization.policy_updated', org.id)] } };
+    case 'audit/page': return { body: { events: [event(1, 'organization.member.updated', 'mina'), event(2, 'repository.transferred', 'ledger-core'), event(3, 'organization.policy.updated', org.id), event(4, 'repository.deleted', 'old-ledger'), event(5, 'anchored_session.reported', 'ledger-core')] } };
     default: return undefined;
   }
   return undefined;

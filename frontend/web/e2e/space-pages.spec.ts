@@ -375,7 +375,7 @@ test('an enterprise page asks before it takes something away, and before typed n
     await expect(sheet).toHaveCount(0);
   };
   await settled(page, enterprise('members'));
-  await asks(/^Remove /, /^Remove .* from this enterprise\?$/);
+  await asks(/^Remove Mina/, /^Remove .* from this enterprise\?$/);
   await settled(page, enterprise('identity'));
   await asks('Disable identity connection', /^Disable this identity connection\?$/);
   await settled(page, enterprise('settings'));
@@ -459,3 +459,54 @@ for (const sso of ['on', 'off', 'unknown'] as const) {
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
 }
+
+test('the only owner of an enterprise keeps the role and the place, and the row says why', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const unexpected = await open(page);
+  await settled(page, enterprise('members'));
+  const reason = 'An enterprise must always keep at least one owner.';
+  const row = page.getByRole('listitem').filter({ hasText: reason });
+  await expect(row).toHaveCount(1);
+  const role = row.getByRole('combobox').first();
+  await expect(role).toHaveValue('owner');
+  await expect(role).toBeDisabled();
+  await expect(role).toHaveAccessibleDescription(reason);
+  await expect(row.getByRole('button', { name: /^Remove/ })).toBeDisabled();
+  await expect(page.getByRole('listitem').filter({ hasText: 'Mina' }).getByRole('button', { name: /^Remove/ }).first()).toBeEnabled();
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('the settings of an account and of an enterprise begin with a list of the sections that are there', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const unexpected = await open(page);
+  for (const path of ['/settings/account', enterprise('settings')]) {
+    await settled(page, path);
+    const links = page.getByRole('navigation', { name: 'On this page', exact: true }).getByRole('link');
+    const listed = await links.allTextContents();
+    expect(await page.locator('main .ds-sec-2 > header > h2').allTextContents(), path).toEqual(listed);
+    await links.last().click();
+    await expect(page.getByRole('region', { name: listed.at(-1)!, exact: true })).toBeInViewport();
+  }
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('a failed delivery of the audit log is told in a sentence, without the code of the server', async ({ page }) => {
+  await open(page);
+  await settled(page, enterprise('settings'));
+  const delivery = page.getByRole('region', { name: 'Audit log delivery', exact: true });
+  await expect(delivery).toContainText('The last attempt failed. The endpoint answered with HTTP 401.');
+  await expect(delivery).toContainText('214 events waiting');
+  await expect(delivery).not.toContainText('http_error');
+});
+
+test('the audit logs say what happened in words, not in the names of the server', async ({ page }) => {
+  await open(page);
+  for (const [path, last] of [[enterprise('audit'), 'Lost membership through SCIM'], [organization('audit'), 'Sent a session']]) {
+    await settled(page, path);
+    await expect(page.getByRole('main')).toContainText('Deleted a repository');
+    await expect(page.getByRole('main')).toContainText(last);
+    await expect(page.getByRole('main')).not.toContainText(/(repository|enterprise|organization|anchored_session)\.[a-z]/);
+  }
+});

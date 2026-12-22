@@ -105,6 +105,9 @@ test('profile menu opens four real pages with reload and browser history', async
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.reload();
   await expect(page.getByLabel('Username (used in your address)', { exact: true })).toHaveValue('alice');
+  await page.getByRole('button', { name: /, Profile menu$/ }).click();
+  await expect(page.getByRole('navigation', { name: 'Profile menu', exact: true }).getByRole('link', { name: 'Deleted', exact: true })).toHaveAttribute('href', '/settings/deletions');
+  await page.keyboard.press('Escape');
   await followMenu(page, 'My profile');
   await expect(page).toHaveURL(/\/alice$/);
   await page.getByRole('link', { name: 'Edit profile', exact: true }).click();
@@ -134,7 +137,7 @@ test('account page saves without a modal and refreshes the profile and its URL',
   await expect(save).toBeDisabled();
   await expect(page.getByLabel('Username (used in your address)', { exact: true })).toHaveValue('alice-updated');
   await expect(page).toHaveURL(/\/settings\/account$/);
-  await expect(page.getByText('Connected MCP applications', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connected MCP applications', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Issue token', exact: true })).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: testInfo.outputPath('account-settings-desktop.png'), fullPage: true });

@@ -24,7 +24,7 @@ export function MCPApplications() {
   });
   const events = (audit.data ?? []).filter((event) => event.action.startsWith('mcp.'));
   return (
-    <Section title={t('mcpApplications.title')} lead={t('mcpApplications.hint')}>
+    <Section anchor="mcp" title={t('mcpApplications.title')} lead={t('mcpApplications.hint')}>
       <div className="ds-stack ds-wide">
         <ErrorText error={apps.error ?? audit.error ?? revoke.error} />
         {apps.isPending && <LoadingNote />}

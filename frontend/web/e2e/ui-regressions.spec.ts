@@ -808,7 +808,7 @@ test('independent API and MCP complete remote OAuth consent, PKCE, read-only cal
   await page.getByRole('button', { name: /, Profile menu$/ }).click();
   await page.getByRole('link', {name:'Account settings',exact:true}).click();
   await expect(page).toHaveURL(/\/settings\/account$/);
-  await expect(page.getByText('Connected MCP applications', {exact:true})).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connected MCP applications', exact: true })).toBeVisible();
   await expect(page.getByRole('main')).toContainText('Codex App E2E');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', {name:'Disconnect application Codex App E2E',exact:true}).click();

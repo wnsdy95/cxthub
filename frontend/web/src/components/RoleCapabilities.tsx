@@ -23,7 +23,7 @@ export function RoleCapabilities() {
               <th scope="col">{t('settings.capabilityColumn')}</th>
               {ROLES.map((role) => (
                 <th scope="col" key={role} title={t(`roles.${role}` as MsgKey)}>
-                  {role}
+                  {t(`roles.${role}_name`)}
                 </th>
               ))}
             </tr>
@@ -39,7 +39,7 @@ export function RoleCapabilities() {
                     return (
                       <td key={role}>
                         {allowed ? <svg className="ds-icon ds-icon-s" viewBox="0 0 12 12" aria-hidden="true"><path d="m2 6 3 3 5-6" /></svg> : <span className="ds-no" aria-hidden="true">−</span>}
-                        <span className="ds-vh">{t(allowed ? 'settings.capabilityAllowed' : 'settings.capabilityDenied', { role, capability: label })}</span>
+                        <span className="ds-vh">{t(allowed ? 'settings.capabilityAllowed' : 'settings.capabilityDenied', { role: t(`roles.${role}_name`), capability: label })}</span>
                       </td>
                     );
                   })}

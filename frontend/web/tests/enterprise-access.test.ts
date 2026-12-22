@@ -47,7 +47,8 @@ test('accepted MFA values are one per line, trimmed and without repeats', () => 
   assert.deepEqual(acceptedValues(''), []);
 });
 
-test('Required SSO is built; MFA and IP enforcement is not yet claimed', () => {
+test('Required SSO and MFA are claimed; the IP allowlist not until the hosted service can use it', () => {
   assert.equal(ENTERPRISE_FEATURES.find((f) => f.key === 'requiredSso')?.ready, true);
-  assert.equal(ENTERPRISE_FEATURES.find((f) => f.key === 'policy')?.ready, false);
+  assert.equal(ENTERPRISE_FEATURES.find((f) => f.key === 'mfa')?.ready, true);
+  assert.equal(ENTERPRISE_FEATURES.find((f) => f.key === 'ipAllowlist')?.ready, false);
 });

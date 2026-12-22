@@ -29,12 +29,12 @@ export function EnterpriseIPAllowlist({ id }: { id: string }) {
  const edit = (patch: Partial<typeof form>) => { setDraft({ ...form, ...patch }); setConfirm({ lockout: false, allowAll: false }); };
  const leaving = useLeaveGuard(draft !== null && (draft.text !== formatAllowlist(data?.entries ?? []) || draft.enabled !== data?.enabled));
  const code = save.error instanceof ApiError ? save.error.code : '';
- if (data && !data.available) return <Section title={t('enterpriseIPAllowlist.title')}><p className="ds-soft">{t('enterpriseIPAllowlist.unavailable')}</p></Section>;
+ if (data && !data.available) return <Section anchor="ip-allowlist" title={t('enterpriseIPAllowlist.title')}><p className="ds-soft">{t('enterpriseIPAllowlist.unavailable')}</p></Section>;
  const entries = parseAllowlist(form.text);
  const address = data?.address_resolved ? data.current_address : '';
  const listed = address !== '' && entries.some((entry) => entry.cidr === address || entry.cidr === singleAddressNetwork(address));
  const busy = save.isPending;
- return <Section title={t('enterpriseIPAllowlist.title')} lead={t('enterpriseIPAllowlist.note')} className="enterprise-ip-allowlist"><div className="ds-stack ds-wide">
+ return <Section anchor="ip-allowlist" title={t('enterpriseIPAllowlist.title')} lead={t('enterpriseIPAllowlist.note')} className="enterprise-ip-allowlist"><div className="ds-stack ds-wide">
   {view.isPending && <LoadingNote />}
   {data && <div className="ds-stack ds-stack-s ds-wide">
    <p className="ds-row"><span className={`ds-b${data.enabled ? ' ds-b-ok' : ''}`}>{t(data.enabled ? 'enterpriseIPAllowlist.on' : 'enterpriseIPAllowlist.off')}</span>{data.enabled && <span>{t('enterpriseIPAllowlist.networks', { count: String(data.entries.length) })}</span>}</p>

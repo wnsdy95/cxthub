@@ -524,10 +524,12 @@ function HeldPart({ entry, index, href, root }: { entry: AnchoredHeldEntry; inde
         <><AppLink href={rest}>{t('anchored.afterLastCommit')}</AppLink> · {extent} {working}</>
       ) : (
         <>
-          <ProviderMark provider={summary.provider} />{' '}
-          <SessionName index={index} summary={summary} href={rest} />
-          {summary.sub && <span className="ds-b">{t('anchored.subSession')}</span>}
-          {working}
+          <div className="anchor-card-head">
+            <ProviderMark provider={summary.provider} />
+            <SessionName index={index} summary={summary} href={rest} />
+            {summary.sub && <span className="ds-b">{t('anchored.subSession')}</span>}
+            {working}
+          </div>
           <p className="anchor-card-meta">{t('anchored.afterLastCommit')} · {extent}</p>
         </>
       )}

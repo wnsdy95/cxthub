@@ -46,7 +46,7 @@ export function UploadTokens() {
   const list = tokens.data ?? [];
   const nameField = useRef<HTMLInputElement>(null);
   return (
-    <Section title={t('uploadTokens.title')} lead={t('uploadTokens.hint')}>
+    <Section anchor="upload-tokens" title={t('uploadTokens.title')} lead={t('uploadTokens.hint')}>
       <div className="ds-stack ds-wide">
         <form onSubmit={submit}>
           <Field label={t('uploadTokens.name')}>{(control) => (
