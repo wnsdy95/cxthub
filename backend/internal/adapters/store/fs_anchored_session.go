@@ -19,7 +19,7 @@ import (
 
 var _ outbound.AnchoredSessionStore = (*FSStore)(nil)
 
-var fsAnchoredSessionLocks sync.Map
+var fsAnchoredSessionLocks fsKeyedLocks
 
 // errAnchoredSessionBodyHash says that a report's body does not hash to the
 // hash recorded with it. A stored report fails so when a newer server stored
@@ -92,8 +92,7 @@ func validateAnchoredSession(session domain.AnchoredSession) error {
 }
 
 func (s *FSStore) anchoredSessionLock(repo domain.ContentHash) *sync.Mutex {
-	lock, _ := fsAnchoredSessionLocks.LoadOrStore(s.dataDir+"\x00"+string(repo), &sync.Mutex{})
-	return lock.(*sync.Mutex)
+	return fsAnchoredSessionLocks.lock(s.dataDir+"\x00"+string(repo))
 }
 
 func (s *FSStore) anchoredSessionDir(repo domain.ContentHash, provider domain.ProviderKind) string {

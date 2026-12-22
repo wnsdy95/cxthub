@@ -18,11 +18,10 @@ import (
 
 var _ outbound.RemoteGitStore = (*FSStore)(nil)
 
-var fsRemoteGitLocks sync.Map
+var fsRemoteGitLocks fsKeyedLocks
 
 func (s *FSStore) remoteGitLock(repo domain.ContentHash) *sync.Mutex {
-	lock, _ := fsRemoteGitLocks.LoadOrStore(s.dataDir+"\x00"+string(repo), &sync.Mutex{})
-	return lock.(*sync.Mutex)
+	return fsRemoteGitLocks.lock(s.dataDir+"\x00"+string(repo))
 }
 
 // fsRemoteGitListeners holds, for each data directory, what listens for

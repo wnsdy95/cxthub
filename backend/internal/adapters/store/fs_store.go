@@ -317,14 +317,13 @@ func regularObjectExists(path string) (bool, error) {
 
 // --- Repository lock ---
 
-var fsRepoLocks sync.Map
+var fsRepoLocks fsKeyedLocks
 
 // repoLock serializes every read-modify-write of one repository's metadata
 // files, whichever store value in this process opened the data directory.
 func (s *FSStore) repoLock(repoID domain.ContentHash) *sync.Mutex {
 	key := s.dataDir + "\x00" + string(repoID)
-	lock, _ := fsRepoLocks.LoadOrStore(key, &sync.Mutex{})
-	return lock.(*sync.Mutex)
+	return fsRepoLocks.lock(key)
 }
 
 // --- BlobStore ---

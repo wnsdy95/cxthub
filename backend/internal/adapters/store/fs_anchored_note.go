@@ -20,11 +20,10 @@ var (
 	_ outbound.ReportedWorktreeStore = (*FSStore)(nil)
 )
 
-var fsAnchoredNoteLocks sync.Map
+var fsAnchoredNoteLocks fsKeyedLocks
 
 func (s *FSStore) anchoredNoteLock(repo domain.ContentHash) *sync.Mutex {
-	lock, _ := fsAnchoredNoteLocks.LoadOrStore(s.dataDir+"\x00"+string(repo), &sync.Mutex{})
-	return lock.(*sync.Mutex)
+	return fsAnchoredNoteLocks.lock(s.dataDir+"\x00"+string(repo))
 }
 
 // readRepoJSON reads one of a repository's whole-file lists. A file that is
