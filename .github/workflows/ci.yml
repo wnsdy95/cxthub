@@ -826,7 +826,7 @@ jobs:
           ls -l "$packages"
       - name: Browser UI E2E
         working-directory: frontend/web
-        run: npm run test:e2e -- --shard=${{ matrix.shard }}/2 --workers=1
+        run: npm run test:e2e -- --shard=${{ matrix.shard }}/2
         env:
           CXT_E2E_FULLSTACK: "1"
           CXT_E2E_DSN: postgres://cxt:cxt@localhost:5432/cxthub_browser_test?sslmode=disable
