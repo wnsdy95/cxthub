@@ -27,12 +27,8 @@ func (s *IdentityService) ChangeSAMLSigning(ctx context.Context, actor, id strin
 	if err != nil {
 		return SAMLView{}, err
 	}
-	owner := func(ctx context.Context) bool {
-		r, ok := s.EnterpriseRoleOf(ctx, id, actor)
-		return ok && r == domain.EnterpriseOwner
-	}
-	if !owner(ctx) {
-		return SAMLView{}, domain.ErrForbidden
+	if err := s.requireEnterpriseOwner(ctx, actor, id); err != nil {
+		return SAMLView{}, err
 	}
 	// A new signing key replaces a credential of the same identity
 	// provider (its issuer is checked below), which a lapsed enterprise may
@@ -61,8 +57,8 @@ func (s *IdentityService) ChangeSAMLSigning(ctx context.Context, actor, id strin
 		}
 	}
 	err = s.withIdentity(ctx, func(ctx context.Context) error {
-		if !owner(ctx) {
-			return domain.ErrForbidden
+		if err := s.requireEnterpriseOwner(ctx, actor, id); err != nil {
+			return err
 		}
 		c, err := st.GetSAMLConnection(ctx, id)
 		if err != nil {

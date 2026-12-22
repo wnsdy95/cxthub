@@ -240,7 +240,7 @@ func (s *IdentityService) recoverableOwners(ctx context.Context, rs outbound.Own
 // (a redeemed owner recovery code) for the Enterprise, or zero. Only an
 // explicit identity repair command may use it.
 func (s *IdentityService) ownerRepairUntil(ctx context.Context, rs outbound.OwnerRecoveryStore, ep, actor, token string) (time.Time, error) {
-	if role, ok := s.EnterpriseRoleOf(ctx, ep, actor); !ok || role != domain.EnterpriseOwner || !strings.HasPrefix(token, "sess_") {
+	if !s.ownsEnterprise(ctx, actor, ep) || !strings.HasPrefix(token, "sess_") {
 		return time.Time{}, nil
 	}
 	sess, err := s.repositories.GetSession(ctx, domain.HashToken(token))
@@ -298,8 +298,8 @@ func (s *IdentityService) UpdateEnterpriseAccessPolicy(ctx context.Context, acto
 		return EnterpriseAccessPolicyView{}, err
 	}
 	return identityResult(ctx, s, func(ctx context.Context) (EnterpriseAccessPolicyView, error) {
-		if role, ok := s.EnterpriseRoleOf(ctx, ep, actor); !ok || role != domain.EnterpriseOwner {
-			return EnterpriseAccessPolicyView{}, domain.ErrForbidden
+		if err := s.requireEnterpriseOwner(ctx, actor, ep); err != nil {
+			return EnterpriseAccessPolicyView{}, err
 		}
 		current, err := st.GetEnterpriseAccessPolicy(ctx, ep)
 		if err != nil {

@@ -133,8 +133,8 @@ func (s *IdentityService) ConfigureOIDC(ctx context.Context, actor, id string, i
 	if err != nil {
 		return OIDCView{}, err
 	}
-	if role, ok := s.EnterpriseRoleOf(ctx, id, actor); !ok || role != domain.EnterpriseOwner {
-		return OIDCView{}, domain.ErrForbidden
+	if err := s.requireEnterpriseOwner(ctx, actor, id); err != nil {
+		return OIDCView{}, err
 	}
 	// While the plan has lapsed, only a new client secret of the same
 	// identity provider is taken: same domain, issuer, client and method.
@@ -173,8 +173,8 @@ func (s *IdentityService) ConfigureOIDC(ctx context.Context, actor, id string, i
 		return OIDCView{}, domain.ErrFederationUnavailable
 	}
 	err = s.withIdentity(ctx, func(ctx context.Context) error {
-		if role, ok := s.EnterpriseRoleOf(ctx, id, actor); !ok || role != domain.EnterpriseOwner {
-			return domain.ErrForbidden
+		if err := s.requireEnterpriseOwner(ctx, actor, id); err != nil {
+			return err
 		}
 		if err := s.verifiedConnectionDomain(ctx, c); err != nil {
 			return err
@@ -202,8 +202,8 @@ func (s *IdentityService) DisableOIDC(ctx context.Context, actor, id, revision s
 		if err != nil {
 			return err
 		}
-		if role, ok := s.EnterpriseRoleOf(ctx, id, actor); !ok || role != domain.EnterpriseOwner {
-			return domain.ErrForbidden
+		if err := s.requireEnterpriseOwner(ctx, actor, id); err != nil {
+			return err
 		}
 		c, err := st.GetOIDCConnection(ctx, id)
 		if err != nil {

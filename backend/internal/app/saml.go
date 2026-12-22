@@ -138,8 +138,8 @@ func (s *IdentityService) ConfigureSAML(ctx context.Context, actor, id string, i
 	if err != nil {
 		return SAMLView{}, err
 	}
-	if role, ok := s.EnterpriseRoleOf(ctx, id, actor); !ok || role != domain.EnterpriseOwner {
-		return SAMLView{}, domain.ErrForbidden
+	if err := s.requireEnterpriseOwner(ctx, actor, id); err != nil {
+		return SAMLView{}, err
 	}
 	// While the plan has lapsed, only new metadata of the same identity
 	// provider (its certificate replaced) is taken: same domain and issuer.
@@ -191,8 +191,8 @@ func (s *IdentityService) ConfigureSAML(ctx context.Context, actor, id string, i
 		return SAMLView{}, domain.ErrFederationUnavailable
 	}
 	err = s.withIdentity(ctx, func(ctx context.Context) error {
-		if role, ok := s.EnterpriseRoleOf(ctx, id, actor); !ok || role != domain.EnterpriseOwner {
-			return domain.ErrForbidden
+		if err := s.requireEnterpriseOwner(ctx, actor, id); err != nil {
+			return err
 		}
 		if err := s.verifiedSAMLDomain(ctx, c); err != nil {
 			return err
@@ -228,8 +228,8 @@ func (s *IdentityService) DisableSAML(ctx context.Context, actor, id, revision s
 		if err != nil {
 			return err
 		}
-		if role, ok := s.EnterpriseRoleOf(ctx, id, actor); !ok || role != domain.EnterpriseOwner {
-			return domain.ErrForbidden
+		if err := s.requireEnterpriseOwner(ctx, actor, id); err != nil {
+			return err
 		}
 		c, err := st.GetSAMLConnection(ctx, id)
 		if err != nil {
