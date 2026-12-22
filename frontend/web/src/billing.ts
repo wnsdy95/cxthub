@@ -177,10 +177,10 @@ export const DEFAULT_CATALOG: BillingCatalog = {
 
 /**
  * What Enterprise gives, in the order the pricing page lists it. ready: false
- * is shown as coming: the server does not enforce it yet, and the page claims
+ * is shown as coming: it cannot be used on the hosted service yet, and the page claims
  * nothing that only a setting would say.
  */
-export type EnterpriseFeature = 'domains' | 'sso' | 'signing' | 'approval' | 'recovery' | 'requiredSso' | 'scim' | 'policy' | 'retention' | 'auditExport';
+export type EnterpriseFeature = 'domains' | 'sso' | 'signing' | 'approval' | 'recovery' | 'requiredSso' | 'scim' | 'mfa' | 'ipAllowlist' | 'retention' | 'auditExport';
 export const ENTERPRISE_FEATURES: { key: EnterpriseFeature; ready: boolean }[] = [
   { key: 'domains', ready: true },
   { key: 'sso', ready: true },
@@ -189,7 +189,9 @@ export const ENTERPRISE_FEATURES: { key: EnterpriseFeature; ready: boolean }[] =
   { key: 'recovery', ready: true },
   { key: 'requiredSso', ready: true },
   { key: 'scim', ready: true },
-  { key: 'policy', ready: false },
+  { key: 'mfa', ready: true },
+  // Until the operator's proxy settings are in place (deploy/RENDER.md) no list can be turned on at cxthub.io.
+  { key: 'ipAllowlist', ready: false },
   { key: 'retention', ready: true },
   { key: 'auditExport', ready: true },
 ];

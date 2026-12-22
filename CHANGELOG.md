@@ -155,6 +155,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   names. The reason of a failed audit log delivery is a sentence as well.
 - In Korean, the roles of a repository have Korean names, with the English word
   beside them where a role is chosen.
+- The pricing page lists MFA enforcement as included in Enterprise, and the IP
+  allowlist on a line of its own as coming.
 - The web app asks before a member is removed, an invitation cancelled, an
   invite link revoked, a repository's visibility handed over to GitHub, a note
   deleted, or an identity connection, a domain or a recovery code given up. An

@@ -234,8 +234,8 @@ changing or turning off one in place does not). Required SSO is
 built, and so are retention periods (saving one that deletes more needs the
 plan; removing or lengthening one, and legal holds, do not; a period in place
 keeps deleting while the plan has lapsed). MFA enforcement is built as well:
-Require MFA is enforced under Require SSO. The pricing page's "MFA and IP policy
-enforcement" line stays marked as coming until the IP allowlist can be used on
+Require MFA is enforced under Require SSO. The pricing page's "MFA enforcement" line
+says so. Its "IP allowlist" line stays marked as coming until the list can be used on
 the hosted service, which needs the operator's proxy settings (see [Which
 address counts](ENTERPRISE_IDENTITY.md#which-address-counts)). SCIM provisioning is built: creating a SCIM token needs
 the subscription; tokens in place keep provisioning and deprovisioning while
