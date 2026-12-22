@@ -25,6 +25,33 @@ type SpaceDeletionStore interface {
 	// taken meanwhile and an organization or enterprise without an owner
 	// are domain.ErrConflict. The caller decided the authority.
 	RestoreDeletion(ctx context.Context, id string, names map[string]string, without []string, at time.Time) (map[string]int64, error)
+	// DeletionAccounts answers what accounts hold over the deletions that
+	// are not over: of one deletion and one account, or of all with "".
+	DeletionAccounts(ctx context.Context, deletionID, userID string) ([]domain.DeletionAccount, error)
+	ReadDeletion(ctx context.Context, id string) (domain.DeletionDetail, error)
+	// DeletionParents answers the organization and the enterprise a deletion
+	// belongs to, deleted or not, each "" when there is none.
+	DeletionParents(ctx context.Context, id string) (organization, enterprise string, err error)
+	ListWaitingDeletions(ctx context.Context, after string, limit int) ([]domain.WaitingDeletion, error)
+	// FinalizeDeletion decides that a waiting deletion is deleted for good,
+	// with those inside it. domain.ErrDeletionHeld: a legal hold keeps it.
+	FinalizeDeletion(ctx context.Context, id string, cause domain.DeletionCause, actor string, at time.Time) error
+	// ReleaseDeletionHolds releases the legal holds of enterprises actor
+	// owns or owned; every one with actor "" (the operator).
+	ReleaseDeletionHolds(ctx context.Context, id, actor string) ([]domain.DeletionHold, error)
+	// WaiveDeletionStorage leaves a waiting deletion's content out of the
+	// storage count or counts it again, and answers the spaces to recount
+	// (RecountSpaceStorage, outside the identity transaction).
+	WaiveDeletionStorage(ctx context.Context, id string, waived bool) ([]string, error)
+	RecountSpaceStorage(ctx context.Context, namespaceID, deletionID string) error
+	// QueueDeletionEmails replaces the e-mails of one kind about a deletion.
+	QueueDeletionEmails(ctx context.Context, emails []domain.DeletionEmail, at time.Time) error
+	DeletionMail(ctx context.Context, id string, kind domain.DeletionMailKind) (domain.DeletionMailState, error)
+	// ClaimDeletionEmail takes the next due e-mail for a short time;
+	// domain.ErrNotFound when none is due. SettleDeletionEmail records what
+	// became of it: accepted, tried again at retry, or given up.
+	ClaimDeletionEmail(ctx context.Context) (domain.DeletionEmail, error)
+	SettleDeletionEmail(ctx context.Context, email domain.DeletionEmail, accepted bool, retry *time.Duration) error
 	// DeleteRepositoryRecord deletes a repository and what grants anything
 	// on it. Its content goes once its grace has ended
 	// (domain.DeletionGraceEnds, PurgeNextDeletedRepository).
@@ -44,5 +71,8 @@ type SpaceDeletionStore interface {
 // deleted enterprises once their outbox is delivered.
 type DeletedRepositoryPurgeStore interface {
 	PurgeNextDeletedRepository(ctx context.Context, after string) (domain.DeletedRepositoryPurge, error)
+	// FinishDeletion ends one deletion whose repositories hold nothing any
+	// more; "" when none is ready.
+	FinishDeletion(ctx context.Context) (string, error)
 	DropDeletedEnterpriseAuditSinks(ctx context.Context, now time.Time) (int, error)
 }

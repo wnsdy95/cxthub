@@ -895,6 +895,18 @@ func mapError(err error) (code string, status int) {
 		return "subscription_exists", http.StatusConflict
 	case errors.Is(err, domain.ErrConfirmationMismatch):
 		return "confirmation_mismatch", http.StatusBadRequest
+	case errors.Is(err, domain.ErrDeletionTooEarly):
+		return "deletion_too_early", http.StatusConflict
+	case errors.Is(err, domain.ErrDeletionHeld):
+		return "deletion_held", http.StatusConflict
+	case errors.Is(err, domain.ErrDeletionDecided):
+		return "deletion_decided", http.StatusConflict
+	case errors.Is(err, domain.ErrDeletionParent):
+		return "deletion_parent", http.StatusConflict
+	case errors.Is(err, domain.ErrDeletionNameTaken):
+		return "deletion_name_taken", http.StatusConflict
+	case errors.Is(err, domain.ErrDeletionNoOwner):
+		return "deletion_no_owner", http.StatusBadRequest
 	case errors.Is(err, domain.ErrEmailUnavailable):
 		return "email_unavailable", http.StatusServiceUnavailable
 	case errors.Is(err, domain.ErrManagedByGroup):

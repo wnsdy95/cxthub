@@ -81,6 +81,12 @@ CREATE TABLE deletion_emails (
 );
 CREATE INDEX deletion_emails_due ON deletion_emails (next_attempt) WHERE state IN ('queued', 'retrying', 'sending');
 
+-- A deletion for good at the end of the year, or by the operator, is
+-- recorded in the organization's audit log too, and no account did it.
+-- enterprise_audit_events never asked for one.
+ALTER TABLE organization_audit_events DROP CONSTRAINT IF EXISTS enterprise_audit_events_actor_id_fkey;
+ALTER TABLE organization_audit_events DROP CONSTRAINT IF EXISTS organization_audit_events_actor_id_fkey;
+
 ALTER TABLE repositories ADD COLUMN storage_waived BOOLEAN NOT NULL DEFAULT false;
 
 CREATE TABLE deletion_records (
@@ -326,6 +332,21 @@ BEGIN
 END
 $$;
 
+-- The organization and the enterprise a deletion belongs to: an enterprise
+-- as the archive has it, or, for a repository or a restored organization, as
+-- it is now.
+CREATE FUNCTION cxt_deletion_parents(child text) RETURNS TABLE (organization_id text, enterprise_id text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+  SELECT o.id, CASE d.kind WHEN 'enterprise' THEN d.subject_id ELSE coalesce(
+           (SELECT r.record ->> 'enterprise_id' FROM deletion_records r WHERE r.deletion_id = d.id AND r.table_name = 'enterprise_organizations' LIMIT 1),
+           (SELECT eo.enterprise_id FROM enterprise_organizations eo WHERE eo.organization_id = o.id)) END
+    FROM deletions d
+    LEFT JOIN repositories w ON d.kind = 'repository' AND w.id = d.subject_id
+    LEFT JOIN namespaces n ON n.id = w.owner_namespace_id
+    CROSS JOIN LATERAL (SELECT CASE d.kind WHEN 'repository' THEN n.organization_id WHEN 'organization' THEN d.subject_id END AS id) o
+   WHERE d.id = child
+$$;
+
 -- The roles that decide who may restore a deletion or delete it for good:
 -- those in what stays are the live ones, those in what was deleted the
 -- archived ones. With only_deletion or only_account NULL, those of all.
@@ -333,12 +354,8 @@ CREATE FUNCTION cxt_deletion_roles(only_deletion text, only_account text)
 RETURNS TABLE (deletion_id text, user_id text, organization_role text, enterprise_role text, repository_role text, personal boolean, in_enterprise boolean, deleted_it boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
   WITH d AS (
-    SELECT x.id, x.kind, x.subject_id, x.bare, x.deleted_by, n.user_id AS space_user,
-           CASE x.kind WHEN 'repository' THEN n.organization_id WHEN 'organization' THEN x.subject_id END AS organization_id,
-           CASE x.kind WHEN 'enterprise' THEN x.subject_id
-             WHEN 'organization' THEN (SELECT r.record ->> 'enterprise_id' FROM deletion_records r WHERE r.deletion_id = x.id AND r.table_name = 'enterprise_organizations' LIMIT 1)
-             ELSE (SELECT eo.enterprise_id FROM enterprise_organizations eo WHERE eo.organization_id = n.organization_id) END AS enterprise_id
-      FROM deletions x
+    SELECT x.id, x.kind, x.bare, x.deleted_by, n.user_id AS space_user, p.organization_id, p.enterprise_id
+      FROM deletions x CROSS JOIN LATERAL cxt_deletion_parents(x.id) p
       LEFT JOIN repositories w ON x.kind = 'repository' AND w.id = x.subject_id
       LEFT JOIN namespaces n ON n.id = w.owner_namespace_id
      WHERE x.state IN ('waiting', 'finalizing') AND (only_deletion IS NULL OR x.id = only_deletion)
@@ -630,7 +647,7 @@ END $function$;
 DO $revoke$
 DECLARE name text;
 BEGIN
-  FOREACH name IN ARRAY ARRAY['cxt_deletion_roles(text, text)', 'cxt_read_deletion(text)', 'cxt_deletion_family(text)', 'cxt_deletion_repositories(text)', 'cxt_waiting_deletions(text, integer)',
+  FOREACH name IN ARRAY ARRAY['cxt_deletion_parents(text)', 'cxt_deletion_roles(text, text)', 'cxt_read_deletion(text)', 'cxt_deletion_family(text)', 'cxt_deletion_repositories(text)', 'cxt_waiting_deletions(text, integer)',
     'cxt_waive_deletion_storage(text, boolean)', 'cxt_finalize_deletion(text, text, text, timestamptz)', 'cxt_release_deletion_holds(text, text)', 'cxt_next_final_repository(text)',
     'cxt_finish_deletion()', 'cxt_drop_final_audit_sinks(timestamptz)', 'cxt_archived_secrets()', 'cxt_reseal_archived(text, bigint, text, text, text)'] LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION public.%s FROM PUBLIC', name);
@@ -689,7 +706,7 @@ BEGIN
     INSERT INTO deletion_records (deletion_id, table_name, record)
       SELECT deletion, 'repositories', to_jsonb(w) || jsonb_build_object('slug', coalesce(
                (SELECT nullif(split_part(a.reason, '/', 2), '') FROM organization_audit_events a WHERE a.action = 'repository.deleted' AND a.target_id = w.id ORDER BY a.created_at DESC LIMIT 1),
-               nullif(trim(both '-' from lower(regexp_replace(w.name, '[^A-Za-z0-9]+', '-', 'g'))), ''), 'restored-' || left(md5(w.id), 12)))
+               nullif(trim(both '-' from lower(regexp_replace(w.name, '[^A-Za-z0-9_]+', '-', 'g'))), ''), 'restored-' || left(md5(w.id), 12)))
         FROM repositories w WHERE w.id = ANY (repos_in);
     INSERT INTO deletion_records (deletion_id, table_name, record)
       SELECT deletion, held, jsonb_build_object(key, id, 'user_id', one.actor, 'role', 'owner', 'created_at', one.deleted_at)

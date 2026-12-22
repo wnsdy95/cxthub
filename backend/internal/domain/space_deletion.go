@@ -42,6 +42,148 @@ type SpaceDeletion struct {
 	DeletedAt time.Time
 }
 
+// DeletionAccount is what an account holds over a deletion: live roles in
+// what stays, and the roles it had in what was deleted.
+type DeletionAccount struct {
+	DeletionID       string
+	UserID           string
+	OrganizationRole OrganizationRole
+	EnterpriseRole   EnterpriseRole
+	RepositoryRole   MemberRole
+	// Personal is the user of the personal space of a repository.
+	Personal bool
+	// InEnterprise is a deletion that belongs to an enterprise.
+	InEnterprise bool
+}
+
+// MayDecideDeletion says whether an account may restore a deletion and
+// delete it for good: whoever could have deleted it.
+func (a DeletionAccount) MayDecideDeletion(kind SpaceKind) bool {
+	switch kind {
+	case SpaceRepository:
+		return a.Personal || CanDeleteRepository(RepositoryDeletionAuthority{
+			RepositoryOwner:  a.RepositoryRole == RoleOwner || a.OrganizationRole == OrganizationOwner,
+			OrganizationRole: a.OrganizationRole, EnterpriseRole: a.EnterpriseRole, RepositoryMember: a.RepositoryRole != "",
+		})
+	case SpaceOrganization:
+		return CanDeleteOrganization(a.OrganizationRole, a.InEnterprise, a.EnterpriseRole)
+	case SpaceEnterprise:
+		return CanDeleteEnterprise(a.EnterpriseRole)
+	}
+	return false
+}
+
+// Owns says whether the account is told about a deletion by e-mail: of those
+// who may decide, the owners.
+func (a DeletionAccount) Owns(kind SpaceKind) bool {
+	return a.MayDecideDeletion(kind) && (a.Personal || a.RepositoryRole == RoleOwner || a.OrganizationRole == OrganizationOwner || a.EnterpriseRole == EnterpriseOwner)
+}
+
+// DeletionName is one name a restore needs, and whether another took it.
+type DeletionName struct {
+	ID    string    `json:"id"`
+	Kind  SpaceKind `json:"kind"`
+	Name  string    `json:"name"`
+	Taken bool      `json:"taken"`
+}
+
+// DeletionPerson is an account a restore brings back.
+type DeletionPerson struct {
+	UserID   string `json:"user_id"`
+	Username string `json:"username"`
+	Name     string `json:"name"`
+	Role     string `json:"role"`
+}
+
+// DeletionHold is a legal hold that keeps a deletion.
+type DeletionHold struct {
+	RepositoryID string `json:"repository_id"`
+	EnterpriseID string `json:"enterprise_id"`
+}
+
+// DeletionDetail is a deletion with what it holds.
+type DeletionDetail struct {
+	ID            string           `json:"id"`
+	Kind          SpaceKind        `json:"kind"`
+	SubjectID     string           `json:"subject_id"`
+	Name          string           `json:"name"`
+	DeletedBy     string           `json:"deleted_by"`
+	DeletedAt     time.Time        `json:"deleted_at"`
+	State         string           `json:"state"`
+	Bare          bool             `json:"bare"`
+	ParentDeleted bool             `json:"parent_deleted"`
+	Names         []DeletionName   `json:"names"`
+	People        []DeletionPerson `json:"people"`
+	Holds         []DeletionHold   `json:"holds"`
+}
+
+// WaitingDeletion is a deletion nobody decided about yet. Waived is content
+// left out of the storage count, Held a legal hold on it.
+type WaitingDeletion struct {
+	SpaceDeletion
+	Waived bool
+	Held   bool
+}
+
+// DeletionCause is why a deletion is deleted for good.
+type DeletionCause string
+
+const (
+	DeletionRequested  DeletionCause = "request"
+	DeletionByOperator DeletionCause = "operator"
+	DeletionExpired    DeletionCause = "expired"
+)
+
+// DeletionMailKind is what an e-mail about a deletion says: that it was
+// deleted, that it can be deleted for good, that this happens by itself in a
+// month, or that it happens now.
+type DeletionMailKind string
+
+const (
+	DeletionMailDeleted DeletionMailKind = "deleted"
+	DeletionMailReady   DeletionMailKind = "ready"
+	DeletionMailLast    DeletionMailKind = "last"
+	DeletionMailFinal   DeletionMailKind = "final"
+)
+
+// DeletionEmail is one of them to one owner. Its message is frozen when it
+// is queued.
+type DeletionEmail struct {
+	DeletionID  string
+	Kind        DeletionMailKind
+	RecipientID string
+	Message     EmailMessage
+	Attempts    int
+}
+
+// DeletionMailState is what became of the e-mails of one kind: how many were
+// queued, when the last was, how many may still go out, and when the first
+// was accepted by the provider.
+type DeletionMailState struct {
+	Queued     int
+	QueuedAt   time.Time
+	Open       int
+	AcceptedAt *time.Time
+}
+
+// ErrDeletionTooEarly is a final deletion before the grace ends.
+var ErrDeletionTooEarly = errors.New("this cannot be deleted for good yet")
+
+// ErrDeletionHeld is a final deletion a legal hold refuses.
+var ErrDeletionHeld = errors.New("a legal hold keeps this; release it first")
+
+// ErrDeletionDecided is a deletion restored or deleted for good already.
+var ErrDeletionDecided = errors.New("this was restored or is being deleted for good already")
+
+// ErrDeletionNameTaken is a restore under a name another took.
+var ErrDeletionNameTaken = errors.New("another repository, organization, enterprise or user took a name; choose others")
+
+// ErrDeletionNoOwner is a restore that brings no owner back.
+var ErrDeletionNoOwner = errors.New("at least one owner must come back")
+
+// ErrDeletionParent is a restore into a space that is deleted itself.
+var ErrDeletionParent = errors.New("the organization or enterprise this belongs to is deleted; restore that first")
+
 // RepositoryDeletionAuthority is what a user holds that decides whether they
 // may delete a repository.
 type RepositoryDeletionAuthority struct {
