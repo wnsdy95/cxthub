@@ -152,6 +152,65 @@ test('what only the other end needs is closed under the text for everybody, and 
   }
 });
 
+for (const [locale, words] of [['en', en], ['ko', ko]] as const) {
+  test.describe(`the head of a page on a phone, in ${locale}`, () => {
+    test.use({ locale, viewport: { width: 375, height: 812 } });
+
+    test('the list of the account pages is closed, opens in place, and closes when another page is there', async ({ page }) => {
+      await open(page);
+      await settled(page, '/settings/account');
+      const list = page.getByRole('navigation', { name: words.accountNav.navigation, exact: true });
+      const button = list.getByRole('button');
+      await expect(button).toHaveText(words.accountNav.allPages);
+      await expect(button).toHaveAttribute('aria-expanded', 'false');
+      await expect(list.getByRole('link')).toHaveCount(0);
+      await button.click();
+      await expect(list.getByRole('link')).toHaveCount(7);
+      await expect(list.locator('[aria-current="page"]')).toHaveText(words.settings.account);
+      await expectNoAxeViolations(page, 'the open list of the account pages');
+      await page.keyboard.press('Escape');
+      await expect(list.getByRole('link')).toHaveCount(0);
+      await expect(button).toBeFocused();
+      await page.keyboard.press('Enter');
+      await list.getByRole('link', { name: words.accountNav.organizations, exact: true }).click();
+      await expect(page).toHaveURL(/\/settings\/organizations$/);
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.accountNav.organizations);
+      await expect(button).toBeFocused();
+      await expect(list.getByRole('link')).toHaveCount(0);
+      await page.goBack();
+      await expect(page).toHaveURL(/\/settings\/account$/);
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.settings.account);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await expect(button).toHaveCount(0);
+      await expect(list.getByRole('link')).toHaveCount(7);
+    });
+
+    test('an organization shows its whole head on the first tab and one line on the others', async ({ page }) => {
+      await open(page);
+      await settled(page, '/acme-labs');
+      const head = page.getByRole('complementary', { name: 'Acme Labs', exact: true });
+      await expect(head.getByText('acme-labs', { exact: true })).toBeVisible();
+      await page.getByRole('link', { name: words.teams.title, exact: true }).click();
+      await expect(page.getByRole('link', { name: words.teams.title, exact: true })).toBeFocused();
+      await expect(head.getByRole('heading', { level: 1 })).toHaveText('Acme Labs');
+      await expect(head.getByText('acme-labs', { exact: true })).toBeHidden();
+      await expect(head.getByText(words.accountRoles.owner, { exact: true })).toBeVisible();
+      expect((await head.boundingBox())!.height).toBeLessThan(60);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await expect(head.getByText('acme-labs', { exact: true })).toBeVisible();
+      await expect(head.getByText(words.accountRoles.owner, { exact: true })).toBeHidden();
+    });
+
+    test('the first section begins above 300 px on every page but the first tab', async ({ page }) => {
+      await open(page);
+      for (const path of ['/settings/account', '/connect/github', '/acme-labs?tab=people', '/acme-labs?tab=settings', enterprise('settings')]) {
+        await settled(page, path);
+        expect((await page.locator('main section').first().boundingBox())!.y, path).toBeLessThan(300);
+      }
+    });
+  });
+}
+
 for (const [locale, role, words] of [['en', 'owner', en], ['ko', ko.accountRoles.owner, ko]] as const) {
   test.describe(`what a deactivated person still holds, in ${locale}`, () => {
     test.use({ locale });

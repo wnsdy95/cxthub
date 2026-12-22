@@ -7,20 +7,24 @@ import { AvatarSpace } from './Avatar';
 
 export interface SpaceTab<T extends string> { id: T; label: string; href: string }
 
-export function SpaceShell<T extends string>({ space, kind, facts, tabs, tabsLabel, tab, onTab, children }: {
+export function SpaceShell<T extends string>({ space, kind, facts, role, tabs, tabsLabel, tab, onTab, children }: {
   space: { name: string; slug: string; logo?: string };
   kind: string;
   /** What is said under the name. */
   facts?: ReactNode;
+  /** The role of the person looking, for the short head. */
+  role?: string;
   tabs: SpaceTab<T>[];
   tabsLabel: string;
   tab: T;
   onTab: (tab: T) => void;
   children: ReactNode;
 }) {
+  // Above the page and not beside it, the whole head stands on the first tab only; on the others it is one line.
+  const short = tabs.length > 1 && tab !== tabs[0]!.id;
   return (
     <div className="ds-wrap acct-cols">
-      <aside className="ds-stack" aria-label={space.name}>
+      <aside className={`ds-stack${short ? ' is-short' : ''}`} aria-label={space.name}>
         <AvatarSpace size="l" name={space.name || space.slug} logo={space.logo} />
         <div className="ds-stack ds-stack-s">
           <h1 className="ds-any">{space.name}</h1>
@@ -28,6 +32,7 @@ export function SpaceShell<T extends string>({ space, kind, facts, tabs, tabsLab
         </div>
         <p><span className="ds-b">{kind}</span></p>
         {facts}
+        {short && role && <p className="acct-role"><span className="ds-b">{role}</span></p>}
       </aside>
       <main className="ds-stack ds-stack-l">
         {tabs.length > 1 && <nav className="ds-wide" aria-label={tabsLabel}><ul className="ds-page-tabs">

@@ -96,7 +96,7 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
   const shown = TAB_ORDER.filter((item) => item === 'repositories' || (joinedId && (MEMBER_TABS as readonly string[]).includes(item)) || (canAdmin && (ADMIN_TABS as readonly string[]).includes(item)));
 
   return (
-    <SpaceShell space={organization} kind={t('organization.label')} tab={tab} onTab={select} tabsLabel={t('organization.tabsAria')}
+    <SpaceShell space={organization} kind={t('organization.label')} role={role && spaceRoleLabel(t, role)} tab={tab} onTab={select} tabsLabel={t('organization.tabsAria')}
       tabs={shown.map((id) => ({ id, label: labels[id], href: organizationTabAddress(location.pathname, location.search, id) }))}
       facts={<p className="ds-meta">{joinedId ? t('organization.roleLabel', { role: role ? spaceRoleLabel(t, role) : t('organization.roleLoading') }) : t('organization.publicProfile')}</p>}>
       {tab === 'repositories' && (
