@@ -17,14 +17,24 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   secret, or Vercel's headers without one, leaves the address undetermined, which
   a list refuses. `CXT_PROXY_PROBE_TOKEN` lets the operator measure both counts.
   Unset, nothing changes. The steps are in `deploy/RENDER.md`.
+- Groups give access: an owner of an Enterprise and of one of its
+  organizations maps a SCIM group to that organization, and to a team if they
+  choose. The people in it become members, never more, until no mapped group
+  gives it. Memberships given or changed by hand stay, and whoever stays
+  behind is listed. What a change ended can be restored for 30 days, and
+  owners and admins get an e-mail when one change ends the access of 20
+  people or more. API only (`/api/v1/enterprises/{id}/groups`,
+  `/group-mappings`, `/group-changes`, `/group-stays`); the settings page
+  follows. Apply migration 0207 and run
+  `schemas/db/runtime_rights/0207.sql` with those of 0206, before starting the
+  API.
 - SCIM Groups (RFC 7643 §4.2): an Enterprise's identity provider can send its
   groups and who is in them to `/api/v1/scim/v2/enterprises/{id}/Groups` (list
   with `displayName`, `externalId` or `id eq` filters, create, get, replace,
   PATCH, delete), with the token, errors and ETags of SCIM Users,
   `excludedAttributes=members`, up to 1,000 groups of 5,000 members and
-  bodies up to 1 MiB. `ResourceTypes` and `Schemas` list Group. **A group
-  gives nobody access**; mapping groups to organizations and teams comes
-  next. Changes are audited. Deleting a provisioned identity takes it out of
+  bodies up to 1 MiB. `ResourceTypes` and `Schemas` list Group. A group gives
+  access only where an owner maps it. Changes are audited. Deleting a provisioned identity takes it out of
   its groups. Checked with local fixtures of Okta's and Entra's requests, not
   with a real tenant. Apply migration 0206 and run
   `schemas/db/runtime_rights/0206.sql` right after it, before starting the

@@ -13,9 +13,9 @@ import (
 )
 
 // SCIM Groups of an enterprise. The identity provider says which groups it
-// has and which provisioned identities are in them. A group gives nobody
-// access: an identity's access is what it has without the group. Every
-// change commits with its audit event in the identity transaction.
+// has and which provisioned identities are in them. A group gives access only
+// where an owner mapped it (identity_group_access.go). Every change commits
+// with its audit event in the identity transaction.
 
 func (s *IdentityService) scimGroupStore() (outbound.EnterpriseSCIMStore, outbound.IdentityGroupStore, error) {
 	st, err := s.scimStore()
@@ -94,7 +94,8 @@ func (s *IdentityService) changeSCIMGroup(ctx context.Context, token domain.SCIM
 	if err != nil {
 		return domain.IdentityGroup{}, err
 	}
-	return identityResult(ctx, s, func(ctx context.Context) (domain.IdentityGroup, error) {
+	more := false
+	out, err := identityResult(ctx, s, func(ctx context.Context) (domain.IdentityGroup, error) {
 		if err := s.scimToken(ctx, st, token); err != nil {
 			return domain.IdentityGroup{}, err
 		}
@@ -129,9 +130,40 @@ func (s *IdentityService) changeSCIMGroup(ctx context.Context, token domain.SCIM
 			if err := s.enterpriseAudit(ctx, token.EnterpriseID, token.Actor(), "enterprise.scim.group_members_changed", target); err != nil {
 				return domain.IdentityGroup{}, err
 			}
+			if more, err = s.changedSCIMGroupMembers(ctx, token, next, added, removed); err != nil {
+				return domain.IdentityGroup{}, err
+			}
 		}
 		return next, nil
 	})
+	if err == nil && more {
+		s.finishIdentityGroups(ctx, token.EnterpriseID)
+	}
+	return out, err
+}
+
+// changedSCIMGroupMembers gives and ends the access of who joined and left a
+// mapped group, and says whether some still wait.
+func (s *IdentityService) changedSCIMGroupMembers(ctx context.Context, token domain.SCIMToken, g domain.IdentityGroup, added, removed []string) (bool, error) {
+	st, err := s.groupAccessStore()
+	if err != nil {
+		return false, err
+	}
+	c, queued := newGroupChange(g, domain.IdentityGroupMembersChanged, scimActorOf(token)), 0
+	for _, people := range []struct {
+		subjects []string
+		ends     bool
+	}{{removed, true}, {added, false}} {
+		if len(people.subjects) == 0 {
+			continue
+		}
+		some, err := st.QueueIdentityGroupChange(ctx, c, people.subjects, people.ends)
+		if err != nil {
+			return false, err
+		}
+		queued += some
+	}
+	return s.startIdentityGroups(ctx, st, token.EnterpriseID, queued)
 }
 
 // putSCIMGroup stores a group whose new members are all provisioned
@@ -156,13 +188,19 @@ func putSCIMGroup(ctx context.Context, groups outbound.IdentityGroupStore, g dom
 	return err
 }
 
-// DeleteSCIMGroup deletes a group. The people in it stay as they are.
+// DeleteSCIMGroup deletes a group with its mappings, and ends the access
+// that only it gave.
 func (s *IdentityService) DeleteSCIMGroup(ctx context.Context, token domain.SCIMToken, id, ifMatch string) error {
 	st, groups, err := s.scimGroupStore()
 	if err != nil {
 		return err
 	}
-	return s.withIdentity(ctx, func(ctx context.Context) error {
+	access, err := s.groupAccessStore()
+	if err != nil {
+		return err
+	}
+	more := false
+	err = s.withIdentity(ctx, func(ctx context.Context) error {
 		if err := s.scimToken(ctx, st, token); err != nil {
 			return err
 		}
@@ -173,9 +211,21 @@ func (s *IdentityService) DeleteSCIMGroup(ctx context.Context, token domain.SCIM
 		if !old.MatchesETag(ifMatch) {
 			return domain.ErrSCIMPrecondition
 		}
+		queued, err := access.QueueIdentityGroupChange(ctx, newGroupChange(old, domain.IdentityGroupDeleted, scimActorOf(token)), nil, true)
+		if err != nil {
+			return err
+		}
 		if err := groups.DeleteIdentityGroup(ctx, token.EnterpriseID, domain.IdentityGroupSCIM, id); err != nil {
 			return err
 		}
-		return s.enterpriseAudit(ctx, token.EnterpriseID, token.Actor(), "enterprise.scim.group_deleted", id)
+		if err := s.enterpriseAudit(ctx, token.EnterpriseID, token.Actor(), "enterprise.scim.group_deleted", id); err != nil {
+			return err
+		}
+		more, err = s.startIdentityGroups(ctx, access, token.EnterpriseID, queued)
+		return err
 	})
+	if err == nil && more {
+		s.finishIdentityGroups(ctx, token.EnterpriseID)
+	}
+	return err
 }

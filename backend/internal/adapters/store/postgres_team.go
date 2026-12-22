@@ -102,6 +102,11 @@ func (s *PostgresStore) PutTeamMember(ctx context.Context, m domain.TeamMembersh
 		return err
 	}
 	_, err := s.db(ctx).Exec(ctx, `INSERT INTO team_memberships(team_id,organization_id,user_id,role,created_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(team_id,user_id) DO UPDATE SET role=EXCLUDED.role`, m.TeamID, m.OrganizationID, m.UserID, m.Role, m.CreatedAt)
+	if err != nil {
+		return mapPGConstraint(err)
+	}
+	// What someone sets by hand is no longer a group's to end.
+	_, err = s.db(ctx).Exec(ctx, `UPDATE identity_group_grants SET manual_at=$3 WHERE team_id=$1 AND user_id=$2 AND manual_at IS NULL`, m.TeamID, m.UserID, m.CreatedAt)
 	return mapPGConstraint(err)
 }
 func (s *PostgresStore) RemoveTeamMember(ctx context.Context, team, user string) error {

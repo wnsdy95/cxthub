@@ -387,6 +387,13 @@ func (s *IdentityService) RemoveEnterpriseOrganization(ctx context.Context, acto
 		if err := s.endSpaceCoveredPlans(ctx, org.NamespaceID); err != nil {
 			return err
 		}
+		// The enterprise's groups end here. The people they brought stay, as
+		// if added by hand: from now on the organization decides.
+		if st, err := s.groupAccessStore(); err == nil {
+			if err := st.DropIdentityGroupMappingsOf(ctx, organizationID); err != nil {
+				return err
+			}
+		}
 		if err := est.SetOrganizationEnterprise(ctx, organizationID, ""); err != nil {
 			return err
 		}
@@ -532,6 +539,9 @@ func (s *IdentityService) AssignEnterpriseMember(ctx context.Context, actor, ent
 		case role != domain.OrganizationMember:
 			return fmt.Errorf("%w: the organization's owners and admins are changed by the organization", domain.ErrConflict)
 		default:
+			if err := s.refuseManagedByGroup(ctx, organizationID, "", target); err != nil {
+				return err
+			}
 			audit := organizationAudit(ctx, organizationID, actor, "organization.member.removed", "user", target, "unassigned by enterprise "+enterpriseID, now)
 			if err := s.organization.RemoveOrganizationMemberWithAudit(ctx, organizationID, target, audit); err != nil {
 				return err

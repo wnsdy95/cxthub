@@ -278,6 +278,11 @@ func serve(ctx context.Context, args []string) error {
 	if auditSinks, ok := idSvc.AuditSinkWorker(); ok {
 		lifecycle.start(auditSinks.Run)
 	}
+	// What a large change of a group left to do is short database work: it
+	// runs in this process, with or without external workers.
+	if groups, ok := idSvc.IdentityGroupWorker(); ok {
+		lifecycle.start(groups.Run)
+	}
 	return serverruntime.Serve(ctx, addr, runtime.HealthHandler(handler))
 }
 
@@ -377,8 +382,9 @@ func requireSCIMRights(ctx context.Context, st any) error {
 }
 
 // requireIdentityGroupRights refuses to start the API while its database
-// account lacks the rights of migration 0206's script: deleting a
-// provisioned identity takes it out of its groups.
+// account lacks the rights of the scripts of migrations 0206 and 0207:
+// deleting a provisioned identity takes it out of its groups, and a change of
+// an organization's or a team's members marks what a group gave.
 func requireIdentityGroupRights(ctx context.Context, st any) error {
 	groups, ok := st.(interface {
 		IdentityGroupRightsMissing(context.Context) ([]string, error)
@@ -391,7 +397,7 @@ func requireIdentityGroupRights(ctx context.Context, st any) error {
 		return fmt.Errorf("check the identity group rights: %w", err)
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0206.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0206)", strings.Join(missing, ", "))
+		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0206.sql and 0207.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0207)", strings.Join(missing, ", "))
 	}
 	return nil
 }

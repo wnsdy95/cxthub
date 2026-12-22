@@ -168,20 +168,33 @@ func (s *PostgresStore) RemoveIdentityGroupSubject(ctx context.Context, enterpri
 }
 
 func (s *PostgresStore) UnknownSCIMUsers(ctx context.Context, enterpriseID string, ids []string, limit int) ([]string, error) {
-	rows, err := s.db(ctx).Query(ctx, `SELECT id FROM unnest($2::text[]) AS asked(id)
-		WHERE NOT EXISTS (SELECT 1 FROM enterprise_scim_users u WHERE u.enterprise_id=$1 AND u.id=asked.id) LIMIT $3`, enterpriseID, ids, limit)
+	// Compared here: joined with a list of thousands, PostgreSQL may choose
+	// to compare every pair.
+	rows, err := s.db(ctx).Query(ctx, `SELECT id FROM enterprise_scim_users WHERE enterprise_id=$1 AND id=ANY($2::text[])`, enterpriseID, ids)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	known := make(map[string]bool, len(ids))
+	var id string
+	if _, err := pgx.ForEachRow(rows, []any{&id}, func() error { known[id] = true; return nil }); err != nil {
+		return nil, err
+	}
+	var unknown []string
+	for _, id := range ids {
+		if !known[id] && len(unknown) < limit {
+			unknown = append(unknown, id)
+		}
+	}
+	return unknown, nil
 }
 
 // IdentityGroupRightsMissing checks the rights that SCIM Groups, deleting a
-// provisioned identity (which leaves its groups) and deleting an enterprise
-// need.
+// provisioned identity (which leaves its groups), deleting an enterprise and
+// every change of an organization's or a team's members (which marks the
+// membership as given by hand) need: the tables of 0206 and of 0207.
 func (s *PostgresStore) IdentityGroupRightsMissing(ctx context.Context) ([]string, error) {
 	var missing []string
-	for _, table := range []string{"identity_groups", "identity_group_members"} {
+	for _, table := range []string{"identity_groups", "identity_group_members", "identity_group_mappings", "identity_group_grants", "identity_group_changes", "identity_group_ended", "identity_group_pending"} {
 		for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
 			held, err := s.holdsTablePrivilege(ctx, table, privilege)
 			if err != nil {

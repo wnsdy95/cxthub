@@ -352,6 +352,10 @@ func (s *PostgresStore) AddOrganizationMemberWithAudit(ctx context.Context, memb
 		member.OrganizationID, member.UserID, string(member.Role), member.CreatedAt); err != nil {
 		return mapPGConstraint(err)
 	}
+	// What someone sets by hand is no longer a group's to end.
+	if _, err := tx.Exec(ctx, `UPDATE identity_group_grants SET manual_at=$3 WHERE organization_id=$1 AND user_id=$2 AND team_id IS NULL AND manual_at IS NULL`, member.OrganizationID, member.UserID, member.CreatedAt); err != nil {
+		return err
+	}
 	if err := insertOrganizationAuditTx(ctx, tx, event); err != nil {
 		return mapPGConstraint(err)
 	}

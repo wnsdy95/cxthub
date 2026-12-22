@@ -1,0 +1,641 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"log"
+	"net/url"
+	"time"
+
+	"github.com/wnsdy95/cxthub/backend/internal/domain"
+	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
+	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
+)
+
+// What the groups of an enterprise's identity provider give access to. A
+// change of a group or a mapping queues its people in its own transaction,
+// which also gives and ends their access when they are few. More people
+// follow in further short transactions (domain.IdentityGroupStep), those who
+// lose access first, because each holds the lock on all identity changes.
+// Until a person's turn, they have the access they had.
+
+// identityGroupRequest is how long a request goes on with the queue before
+// it leaves the rest to the worker.
+const identityGroupRequest = 5 * time.Second
+
+// identityGroupStepTime is how long one step should hold the lock at most.
+const identityGroupStepTime = 600 * time.Millisecond
+
+func (s *IdentityService) groupAccessStore() (outbound.IdentityGroupAccessStore, error) {
+	st, ok := s.repositories.(outbound.IdentityGroupAccessStore)
+	if !ok || s.organization == nil {
+		return nil, domain.ErrSCIMUnavailable
+	}
+	return st, nil
+}
+
+func newGroupChange(g domain.IdentityGroup, cause domain.IdentityGroupCause, by scimActor) domain.IdentityGroupChange {
+	return domain.IdentityGroupChange{ID: domain.NewID("idgchg_"), EnterpriseID: g.EnterpriseID, GroupID: g.ID, GroupName: g.DisplayName, Cause: cause,
+		Actor: by.audit, Account: by.account, CreatedAt: time.Now().UTC().Truncate(time.Microsecond)}
+}
+
+// stepIdentityGroups works off one step of the enterprise's queue in the
+// caller's identity transaction, with its audit events: one for each person
+// and organization in the organization's log, naming the group, and one for
+// the step in the enterprise's.
+func (s *IdentityService) stepIdentityGroups(ctx context.Context, st outbound.IdentityGroupAccessStore, enterpriseID string, people int) (bool, error) {
+	now := time.Now().UTC()
+	step, err := st.StepIdentityGroups(ctx, enterpriseID, people, now)
+	if err != nil {
+		return false, err
+	}
+	changes := map[string]domain.IdentityGroupChange{}
+	var order []string
+	type total struct{ given, ended int }
+	totals := map[string]*total{}
+	note := func(a domain.IdentityGroupAccess) (domain.IdentityGroupChange, error) {
+		if c, ok := changes[a.ChangeID]; ok {
+			return c, nil
+		}
+		c, err := st.GetIdentityGroupChange(ctx, enterpriseID, a.ChangeID)
+		if err != nil {
+			return c, err
+		}
+		changes[c.ID], totals[c.ID] = c, &total{}
+		order = append(order, c.ID)
+		return c, nil
+	}
+	var events []domain.OrganizationAuditEvent
+	for _, a := range step.Ended {
+		c, err := note(a)
+		if err != nil {
+			return false, err
+		}
+		totals[c.ID].ended++
+		events = append(events, groupAccessAudit(ctx, a, c, false, now))
+	}
+	for _, a := range step.Given {
+		c, err := note(a)
+		if err != nil {
+			return false, err
+		}
+		totals[c.ID].given++
+		events = append(events, groupAccessAudit(ctx, a, c, true, now))
+	}
+	if len(events) > 0 {
+		if err := st.AppendOrganizationAudits(ctx, events); err != nil {
+			return false, err
+		}
+	}
+	for _, id := range order {
+		target := fmt.Sprintf("%s:%s:given=%d:ended=%d", changes[id].GroupID, id, totals[id].given, totals[id].ended)
+		if err := s.enterpriseAudit(ctx, enterpriseID, changes[id].Actor, "enterprise.group.access_changed", target); err != nil {
+			return false, err
+		}
+	}
+	return step.More, nil
+}
+
+// groupAccessAudit is the event of one membership: who, which organization
+// or team, by which group, mapping and change.
+func groupAccessAudit(ctx context.Context, a domain.IdentityGroupAccess, c domain.IdentityGroupChange, given bool, now time.Time) domain.OrganizationAuditEvent {
+	verb, action := "ended", "removed"
+	if given {
+		verb, action = "given", "updated"
+	}
+	reason := fmt.Sprintf("%s by group %q (%s", verb, a.GroupName, a.GroupID)
+	if a.MappingID != "" {
+		reason += ", mapping " + a.MappingID
+	}
+	reason += ", change " + a.ChangeID + ", " + string(c.Cause) + ")"
+	if a.ByHand {
+		reason += "; the team membership was given by hand and ended with the organization's"
+	}
+	if a.TeamID == "" {
+		return organizationAudit(ctx, a.OrganizationID, c.Account, "organization.member."+action, "user", a.UserID, reason, now)
+	}
+	return organizationAudit(ctx, a.OrganizationID, c.Account, "team.member."+action, "team", a.TeamID, a.UserID+": "+reason, now)
+}
+
+// finishIdentityGroups goes on with the enterprise's queue after the
+// change's own transaction, for a bounded time. What it leaves, or cannot
+// do, the worker does within a minute: the change itself is stored.
+func (s *IdentityService) finishIdentityGroups(ctx context.Context, enterpriseID string) {
+	st, err := s.groupAccessStore()
+	if err != nil {
+		return
+	}
+	people := domain.IdentityGroupStep / 2
+	for until := time.Now().Add(identityGroupRequest); time.Now().Before(until) && ctx.Err() == nil; {
+		var took time.Duration
+		more, err := identityResult(ctx, s, func(ctx context.Context) (bool, error) {
+			started := time.Now()
+			defer func() { took = time.Since(started) }()
+			return s.stepIdentityGroups(ctx, st, enterpriseID, people)
+		})
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("identity groups: enterprise %s: %v; the worker goes on with it", enterpriseID, err)
+			}
+			return
+		}
+		if !more {
+			return
+		}
+		people = nextIdentityGroupStep(people, took)
+	}
+}
+
+// nextIdentityGroupStep fits the next step to how long this one took: a
+// person in many mapped groups costs more, and so does a busy database.
+func nextIdentityGroupStep(people int, took time.Duration) int {
+	switch {
+	case took > identityGroupStepTime:
+		return max(people/2, 5)
+	case took < identityGroupStepTime/3:
+		return min(people*2, domain.IdentityGroupStep)
+	}
+	return people
+}
+
+// changeGroupAccess queues what a change of a group means for its people
+// and works off the first step. subjects nil means everyone in the group.
+func (s *IdentityService) changeGroupAccess(ctx context.Context, c domain.IdentityGroupChange, subjects []string, ends bool) (bool, error) {
+	st, err := s.groupAccessStore()
+	if err != nil {
+		return false, err
+	}
+	queued, err := st.QueueIdentityGroupChange(ctx, c, subjects, ends)
+	if err != nil {
+		return false, err
+	}
+	return s.startIdentityGroups(ctx, st, c.EnterpriseID, queued)
+}
+
+// startIdentityGroups gives and ends the access of the people a change
+// queued in the change's own transaction, unless they are more than a step:
+// storing such a change takes long enough. It says whether some wait.
+func (s *IdentityService) startIdentityGroups(ctx context.Context, st outbound.IdentityGroupAccessStore, enterpriseID string, queued int) (bool, error) {
+	if queued == 0 || queued > domain.IdentityGroupStep {
+		return queued > 0, nil
+	}
+	return s.stepIdentityGroups(ctx, st, enterpriseID, domain.IdentityGroupStep)
+}
+
+// personGroupAccess gives an account the access of the groups its identity
+// is in, when it is linked or activated.
+func (s *IdentityService) personGroupAccess(ctx context.Context, enterpriseID string, by scimActor, user string) error {
+	st, err := s.groupAccessStore()
+	if errors.Is(err, domain.ErrSCIMUnavailable) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	queued, err := st.QueueIdentityGroupPerson(ctx, newGroupChange(domain.IdentityGroup{EnterpriseID: enterpriseID}, domain.IdentityGroupIdentity, by), user)
+	if err != nil {
+		return err
+	}
+	_, err = s.startIdentityGroups(ctx, st, enterpriseID, queued)
+	return err
+}
+
+// refuseManagedByGroup refuses to end by hand what a mapped group gives.
+// teamID "" is the organization's own membership.
+func (s *IdentityService) refuseManagedByGroup(ctx context.Context, organizationID, teamID, userID string) error {
+	st, err := s.groupAccessStore()
+	if err != nil {
+		return nil
+	}
+	group, err := st.GroupManaging(ctx, organizationID, teamID, userID)
+	if err != nil {
+		return err
+	}
+	if group != "" {
+		return fmt.Errorf("%w (%s)", domain.ErrManagedByGroup, group)
+	}
+	return nil
+}
+
+// IdentityGroupView is a group as an enterprise's settings show it.
+type IdentityGroupView struct {
+	ID          string                        `json:"id"`
+	DisplayName string                        `json:"display_name"`
+	Source      domain.IdentityGroupSource    `json:"source"`
+	UpdatedAt   time.Time                     `json:"updated_at"`
+	Mappings    []domain.IdentityGroupMapping `json:"mappings"`
+}
+
+// IdentityGroupsView is the groups of an enterprise, the changes of the last
+// 30 days that gave or ended access, and who stayed behind.
+type IdentityGroupsView struct {
+	Available bool                         `json:"available"`
+	Groups    []IdentityGroupView          `json:"groups"`
+	Changes   []domain.IdentityGroupChange `json:"changes"`
+	Stays     []domain.IdentityGroupStay   `json:"stays"`
+}
+
+// GetIdentityGroups answers an enterprise's owners and admins.
+func (s *IdentityService) GetIdentityGroups(ctx context.Context, actor, enterpriseID string) (IdentityGroupsView, error) {
+	view := IdentityGroupsView{Groups: []IdentityGroupView{}, Changes: []domain.IdentityGroupChange{}, Stays: []domain.IdentityGroupStay{}}
+	if err := s.requireEnterpriseAdmin(ctx, actor, enterpriseID); err != nil {
+		return view, err
+	}
+	st, err := s.groupAccessStore()
+	if err != nil || s.scim == nil {
+		return view, nil
+	}
+	view.Available = true
+	groups, _, err := st.ListIdentityGroups(ctx, enterpriseID, domain.IdentityGroupSCIM, domain.SCIMFilter{}, 0, domain.SCIMMaxGroups, false)
+	if err != nil {
+		return view, err
+	}
+	mappings, err := st.ListIdentityGroupMappings(ctx, enterpriseID)
+	if err != nil {
+		return view, err
+	}
+	of := map[string][]domain.IdentityGroupMapping{}
+	for _, m := range mappings {
+		of[m.GroupID] = append(of[m.GroupID], m)
+	}
+	for _, g := range groups {
+		view.Groups = append(view.Groups, IdentityGroupView{ID: g.ID, DisplayName: g.DisplayName, Source: g.Source, UpdatedAt: g.UpdatedAt, Mappings: append([]domain.IdentityGroupMapping{}, of[g.ID]...)})
+	}
+	changes, err := st.ListIdentityGroupChanges(ctx, enterpriseID, domain.IdentityGroupChangesShown)
+	if err != nil {
+		return view, err
+	}
+	view.Changes = append(view.Changes, changes...)
+	stays, err := st.ListIdentityGroupStays(ctx, enterpriseID, domain.IdentityGroupStaysShown)
+	if err != nil {
+		return view, err
+	}
+	for _, stay := range stays {
+		if user, err := s.repositories.GetUser(ctx, stay.UserID); err == nil {
+			user.Email = ""
+			stay.User = &user
+		}
+		view.Stays = append(view.Stays, stay)
+	}
+	return view, nil
+}
+
+// groupMappingFor checks who maps what: an owner of the enterprise who also
+// owns the organization, an organization of that enterprise, a team of that
+// organization and a group of the enterprise.
+func (s *IdentityService) groupMappingFor(ctx context.Context, st outbound.IdentityGroupAccessStore, actor, enterpriseID, groupID, organizationID, teamID string) (domain.IdentityGroup, domain.IdentityGroupMapping, error) {
+	m := domain.IdentityGroupMapping{ID: domain.NewID("idgmap_"), EnterpriseID: enterpriseID, GroupID: groupID, OrganizationID: organizationID, TeamID: teamID, CreatedBy: actor, CreatedAt: time.Now().UTC()}
+	if !s.ownsEnterprise(ctx, actor, enterpriseID) || !s.ownsOrganization(ctx, actor, organizationID) {
+		return domain.IdentityGroup{}, m, domain.ErrForbidden
+	}
+	enterprises, err := s.enterpriseStore()
+	if err != nil {
+		return domain.IdentityGroup{}, m, err
+	}
+	if in, err := enterprises.OrganizationEnterprise(ctx, organizationID); err != nil || in.ID != enterpriseID {
+		return domain.IdentityGroup{}, m, domain.ErrNotFound
+	}
+	if teamID != "" {
+		if _, err := s.teamForActor(ctx, actor, organizationID, teamID, true); err != nil {
+			return domain.IdentityGroup{}, m, err
+		}
+	}
+	g, err := st.GetIdentityGroup(ctx, enterpriseID, domain.IdentityGroupSCIM, groupID, false)
+	return g, m, err
+}
+
+// PreviewIdentityGroupMapping says how many people a mapping would add.
+func (s *IdentityService) PreviewIdentityGroupMapping(ctx context.Context, actor, enterpriseID, groupID, organizationID, teamID string) (domain.IdentityGroupPreview, error) {
+	st, err := s.groupAccessStore()
+	if err != nil {
+		return domain.IdentityGroupPreview{}, err
+	}
+	_, m, err := s.groupMappingFor(ctx, st, actor, enterpriseID, groupID, organizationID, teamID)
+	if err != nil {
+		return domain.IdentityGroupPreview{}, err
+	}
+	return st.PreviewIdentityGroupMapping(ctx, m)
+}
+
+// MapIdentityGroup maps a group, while the enterprise has the Enterprise
+// subscription. Groups go on changing access after a lapse.
+func (s *IdentityService) MapIdentityGroup(ctx context.Context, actor, enterpriseID, groupID, organizationID, teamID string) (domain.IdentityGroupMapping, error) {
+	st, err := s.groupAccessStore()
+	if err != nil {
+		return domain.IdentityGroupMapping{}, err
+	}
+	m, err := identityResult(ctx, s, func(ctx context.Context) (domain.IdentityGroupMapping, error) {
+		g, m, err := s.groupMappingFor(ctx, st, actor, enterpriseID, groupID, organizationID, teamID)
+		if err != nil {
+			return m, err
+		}
+		if err := s.requireEnterpriseSettings(ctx, enterpriseID); err != nil {
+			return m, err
+		}
+		if err := s.checkOrganizationDocumentIdentities(ctx, organizationID); err != nil {
+			return m, err
+		}
+		mappings, err := st.ListIdentityGroupMappings(ctx, enterpriseID)
+		if err != nil {
+			return m, err
+		}
+		held := 0
+		for _, other := range mappings {
+			if other.GroupID != groupID {
+				continue
+			}
+			held++
+			if other.OrganizationID == organizationID && other.TeamID == teamID {
+				return m, fmt.Errorf("%w: the group is mapped to this already", domain.ErrConflict)
+			}
+		}
+		if held >= domain.IdentityGroupMappings {
+			return m, fmt.Errorf("%w: a group is mapped to at most %d organizations and teams", domain.ErrConflict, domain.IdentityGroupMappings)
+		}
+		if err := st.CreateIdentityGroupMapping(ctx, m); err != nil {
+			return m, err
+		}
+		if err := s.auditGroupMapping(ctx, actor, "created", m); err != nil {
+			return m, err
+		}
+		c := newGroupChange(g, domain.IdentityGroupMappingCreated, scimActor{audit: actor, account: actor})
+		c.MappingID = m.ID
+		_, err = s.changeGroupAccess(ctx, c, nil, false)
+		return m, err
+	})
+	if err == nil {
+		s.finishIdentityGroups(ctx, enterpriseID)
+	}
+	return m, err
+}
+
+func (s *IdentityService) auditGroupMapping(ctx context.Context, actor, what string, m domain.IdentityGroupMapping) error {
+	target := m.ID + ":" + m.GroupID + ":" + m.OrganizationID
+	if m.TeamID != "" {
+		target += ":" + m.TeamID
+	}
+	if err := s.enterpriseAudit(ctx, m.EnterpriseID, actor, "enterprise.group.mapping_"+what, target); err != nil {
+		return err
+	}
+	return s.organization.AppendOrganizationAudit(ctx, organizationAudit(ctx, m.OrganizationID, actor, "organization.group_mapping."+what, "organization", m.OrganizationID, target, time.Now().UTC()))
+}
+
+func (s *IdentityService) ownedGroupMapping(ctx context.Context, st outbound.IdentityGroupAccessStore, actor, enterpriseID, id string) (domain.IdentityGroupMapping, error) {
+	if !s.ownsEnterprise(ctx, actor, enterpriseID) {
+		return domain.IdentityGroupMapping{}, domain.ErrForbidden
+	}
+	mappings, err := st.ListIdentityGroupMappings(ctx, enterpriseID)
+	if err != nil {
+		return domain.IdentityGroupMapping{}, err
+	}
+	for _, m := range mappings {
+		if m.ID == id {
+			if !s.ownsOrganization(ctx, actor, m.OrganizationID) {
+				return m, domain.ErrForbidden
+			}
+			return m, nil
+		}
+	}
+	return domain.IdentityGroupMapping{}, domain.ErrNotFound
+}
+
+// PreviewIdentityGroupUnmapping says who would lose access.
+func (s *IdentityService) PreviewIdentityGroupUnmapping(ctx context.Context, actor, enterpriseID, id string) (domain.IdentityGroupPreview, error) {
+	st, err := s.groupAccessStore()
+	if err != nil {
+		return domain.IdentityGroupPreview{}, err
+	}
+	m, err := s.ownedGroupMapping(ctx, st, actor, enterpriseID, id)
+	if err != nil {
+		return domain.IdentityGroupPreview{}, err
+	}
+	return st.PreviewIdentityGroupUnmapping(ctx, m)
+}
+
+// UnmapIdentityGroup removes a mapping and the access only it gave.
+func (s *IdentityService) UnmapIdentityGroup(ctx context.Context, actor, enterpriseID, id string) error {
+	st, err := s.groupAccessStore()
+	if err != nil {
+		return err
+	}
+	err = s.withIdentity(ctx, func(ctx context.Context) error {
+		m, err := s.ownedGroupMapping(ctx, st, actor, enterpriseID, id)
+		if err != nil {
+			return err
+		}
+		g, err := st.GetIdentityGroup(ctx, enterpriseID, domain.IdentityGroupSCIM, m.GroupID, false)
+		if err != nil {
+			return err
+		}
+		c := newGroupChange(g, domain.IdentityGroupMappingRemoved, scimActor{audit: actor, account: actor})
+		c.MappingID = m.ID
+		queued, err := st.QueueIdentityGroupChange(ctx, c, nil, true)
+		if err != nil {
+			return err
+		}
+		if err := st.DeleteIdentityGroupMapping(ctx, enterpriseID, id); err != nil {
+			return err
+		}
+		if err := s.auditGroupMapping(ctx, actor, "removed", m); err != nil {
+			return err
+		}
+		_, err = s.startIdentityGroups(ctx, st, enterpriseID, queued)
+		return err
+	})
+	if err == nil {
+		s.finishIdentityGroups(ctx, enterpriseID)
+	}
+	return err
+}
+
+// RestoreIdentityGroupChange gives back the memberships that a change ended
+// in the last 30 days, in the organizations the owner owns, as given by hand:
+// a later synchronization does not end them. Who the company deactivated,
+// who is a member already and whose team is gone are skipped and counted.
+func (s *IdentityService) RestoreIdentityGroupChange(ctx context.Context, actor, enterpriseID, changeID string) (domain.IdentityGroupRestored, error) {
+	var total domain.IdentityGroupRestored
+	st, err := s.groupAccessStore()
+	if err != nil {
+		return total, err
+	}
+	if domain.ValidateIdentityGroupChangeID(changeID) != nil {
+		return total, domain.ErrNotFound
+	}
+	memberships := domain.IdentityGroupStep / 2
+	for until := time.Now().Add(identityGroupRequest); ; {
+		var took time.Duration
+		step, err := identityResult(ctx, s, func(ctx context.Context) (domain.IdentityGroupRestored, error) {
+			started := time.Now()
+			defer func() { took = time.Since(started) }()
+			if !s.ownsEnterprise(ctx, actor, enterpriseID) {
+				return domain.IdentityGroupRestored{}, domain.ErrForbidden
+			}
+			c, err := st.GetIdentityGroupChange(ctx, enterpriseID, changeID)
+			if err != nil {
+				return domain.IdentityGroupRestored{}, err
+			}
+			now := time.Now().UTC()
+			if c.UndoneAt != nil || now.Sub(c.CreatedAt) > domain.IdentityGroupUndo {
+				return domain.IdentityGroupRestored{}, fmt.Errorf("%w: the change was undone already, or is older than 30 days", domain.ErrConflict)
+			}
+			out, restored, err := st.RestoreIdentityGroupChange(ctx, c, actor, memberships, now)
+			if err != nil {
+				return out, err
+			}
+			events := make([]domain.OrganizationAuditEvent, 0, len(restored))
+			for _, a := range restored {
+				reason := fmt.Sprintf("restored by hand after group %q (%s, change %s)", a.GroupName, a.GroupID, a.ChangeID)
+				if a.TeamID == "" {
+					events = append(events, organizationAudit(ctx, a.OrganizationID, actor, "organization.member.updated", "user", a.UserID, reason, now))
+				} else {
+					events = append(events, organizationAudit(ctx, a.OrganizationID, actor, "team.member.updated", "team", a.TeamID, a.UserID+": "+reason, now))
+				}
+			}
+			if len(events) > 0 {
+				if err := st.AppendOrganizationAudits(ctx, events); err != nil {
+					return out, err
+				}
+			}
+			return out, s.enterpriseAudit(ctx, enterpriseID, actor, "enterprise.group.access_restored", fmt.Sprintf("%s:%s:organizations=%d:teams=%d", c.GroupID, c.ID, out.Organizations, out.Teams))
+		})
+		if err != nil {
+			return total, err
+		}
+		total.Organizations, total.Teams, total.Already = total.Organizations+step.Organizations, total.Teams+step.Teams, total.Already+step.Already
+		total.Deactivated, total.Gone = total.Deactivated+step.Deactivated, total.Gone+step.Gone
+		total.NotOwned, total.More = step.NotOwned, step.More
+		memberships = nextIdentityGroupStep(memberships, took)
+		if !step.More || time.Now().After(until) || ctx.Err() != nil {
+			return total, nil
+		}
+	}
+}
+
+// SettleIdentityGroupStay keeps a person who stayed behind, or ends the
+// membership, for an owner of the enterprise and of the organization.
+func (s *IdentityService) SettleIdentityGroupStay(ctx context.Context, actor, enterpriseID, organizationID, teamID, userID string, keep bool) error {
+	st, err := s.groupAccessStore()
+	if err != nil {
+		return err
+	}
+	return s.withIdentity(ctx, func(ctx context.Context) error {
+		if !s.ownsEnterprise(ctx, actor, enterpriseID) || !s.ownsOrganization(ctx, actor, organizationID) {
+			return domain.ErrForbidden
+		}
+		if err := st.KeepIdentityGroupStay(ctx, enterpriseID, organizationID, teamID, userID); err != nil {
+			return err
+		}
+		target := organizationID + ":" + userID
+		if teamID != "" {
+			target += ":" + teamID
+		}
+		if keep {
+			return s.enterpriseAudit(ctx, enterpriseID, actor, "enterprise.group.stay_kept", target)
+		}
+		if teamID != "" {
+			err = s.RemoveTeamMember(ctx, actor, organizationID, teamID, userID)
+		} else {
+			err = s.OffboardOrganizationMember(ctx, actor, organizationID, userID, "retain")
+		}
+		if err != nil {
+			return err
+		}
+		return s.enterpriseAudit(ctx, enterpriseID, actor, "enterprise.group.stay_removed", target)
+	})
+}
+
+// IdentityGroupWorker goes on with what a request left, tells owners about
+// large losses and forgets changes after 30 days.
+type IdentityGroupWorker struct {
+	service *IdentityService
+	store   outbound.IdentityGroupAccessStore
+}
+
+// IdentityGroupWorker answers false when the store holds no groups.
+func (s *IdentityService) IdentityGroupWorker() (*IdentityGroupWorker, bool) {
+	st, err := s.groupAccessStore()
+	return &IdentityGroupWorker{service: s, store: st}, err == nil
+}
+
+// Process does one pass.
+func (w *IdentityGroupWorker) Process(ctx context.Context) error {
+	enterprises, err := w.store.PendingIdentityGroupEnterprises(ctx, 50)
+	if err != nil {
+		return err
+	}
+	for _, id := range enterprises {
+		w.service.finishIdentityGroups(ctx, id)
+	}
+	for range 20 {
+		c, found, err := w.store.ClaimIdentityGroupNotice(ctx, domain.IdentityGroupNotice, time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		if !found {
+			break
+		}
+		w.service.notifyGroupLoss(ctx, c)
+	}
+	_, err = w.store.PruneIdentityGroupChanges(ctx, time.Now().UTC().Add(-domain.IdentityGroupUndo))
+	return err
+}
+
+// Run does a pass every ten seconds until ctx ends.
+func (w *IdentityGroupWorker) Run(ctx context.Context) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := w.Process(inbound.WithCorrelation(ctx, domain.NewID("cor_"))); err != nil && ctx.Err() == nil {
+				log.Printf("identity groups: %v", err)
+			}
+		}
+	}
+}
+
+// notifyGroupLoss tells the enterprise's owners and admins that one change
+// ended the access of many people. A failure is only logged.
+func (s *IdentityService) notifyGroupLoss(ctx context.Context, c domain.IdentityGroupChange) {
+	if s.invitationEmail == nil {
+		return
+	}
+	enterprises, err := s.enterpriseStore()
+	if err != nil {
+		return
+	}
+	e, err := enterprises.GetEnterprise(ctx, c.EnterpriseID)
+	if err != nil {
+		log.Printf("identity groups: enterprise %s: the e-mail about change %s was not sent: %v", c.EnterpriseID, c.ID, err)
+		return
+	}
+	recipients, err := s.auditSinkRecipients(ctx, c.EnterpriseID)
+	if err != nil {
+		log.Printf("identity groups: enterprise %s: the e-mail about change %s was not sent: %v", c.EnterpriseID, c.ID, err)
+		return
+	}
+	for _, to := range recipients {
+		if !s.auditSinkMail.allow(to.ID, time.Now()) {
+			continue
+		}
+		sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_, err := s.invitationEmail.sender.Send(sendCtx, "identity-group-loss/"+c.ID+"/"+domain.HashToken(to.ID), s.groupLossMessage(e, c, to.Email))
+		cancel()
+		if err != nil {
+			log.Printf("identity groups: enterprise %s: the e-mail about change %s to one owner or admin failed", c.EnterpriseID, c.ID)
+		}
+	}
+}
+
+func (s *IdentityService) groupLossMessage(e domain.Enterprise, c domain.IdentityGroupChange, to string) domain.EmailMessage {
+	when, link := c.CreatedAt.UTC().Format(time.RFC3339), s.invitationEmail.baseURL+"/enterprises/"+url.PathEscape(e.Slug)+"?tab=settings"
+	text := fmt.Sprintf("%d people lost access in the enterprise %s through its identity provider's group \"%s\" (change %s, started %s).\n\nIf this was a mistake, an enterprise owner can restore the access within 30 days in the enterprise settings: %s",
+		c.Ended, e.Name, c.GroupName, c.ID, when, link)
+	body := fmt.Sprintf(`<h1>People lost access in CXTHub</h1><p>%d people lost access in the enterprise <strong>%s</strong> through its identity provider's group <strong>%s</strong> (change <code>%s</code>, started %s).</p><p>If this was a mistake, an enterprise owner can restore the access within 30 days in the <a href="%s">enterprise settings</a>.</p>`,
+		c.Ended, html.EscapeString(e.Name), html.EscapeString(c.GroupName), html.EscapeString(c.ID), html.EscapeString(when), html.EscapeString(link))
+	return domain.EmailMessage{From: s.invitationEmail.from, To: []string{to}, Subject: "CXTHub: people lost access through a group", Text: text, HTML: body}
+}

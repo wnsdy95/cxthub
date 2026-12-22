@@ -309,13 +309,17 @@ func TestPGSCIMGroupLimits(t *testing.T) {
 	wantSCIMError(t, err, 403, "", "1000 groups")
 }
 
-// A deleted enterprise keeps its groups with their members. Its token ends, so
-// that a request that was authenticated before adds none.
+// A deleted enterprise keeps its groups, with their members and what they
+// were mapped to, in case it is restored. They give nobody anything: neither
+// the SCIM address nor the worker acts on them.
 func TestPGDeletedEnterpriseKeepsItsGroupsUnused(t *testing.T) {
 	f := newSCIMFixture(t)
 	s, ctx, ep := f.s, systemTestContext(), f.enterprise.ID
 	g, err := s.CreateSCIMGroup(ctx, f.token, scimGroupIn(t, "Engineering", f.person(t, "subject-a")))
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MapIdentityGroup(ctx, f.team.owner.ID, ep, g.ID, f.team.organization.ID, f.team.team.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteOrganization(ctx, f.team.owner.ID, f.team.organization.ID, f.team.organization.Slug); err != nil {
@@ -327,10 +331,18 @@ func TestPGDeletedEnterpriseKeepsItsGroupsUnused(t *testing.T) {
 	if _, err := s.CreateSCIMGroup(ctx, f.token, scimGroupIn(t, "Late")); !errors.Is(err, domain.ErrUnauthorized) {
 		t.Fatalf("a group of a request authenticated before the deletion: %v", err)
 	}
+	worker, ok := s.IdentityGroupWorker()
+	if !ok {
+		t.Fatal("no worker")
+	}
+	if err := worker.Process(ctx); err != nil {
+		t.Fatal(err)
+	}
 	var kept string
-	if err := f.db(t).QueryRow(ctx, `SELECT concat_ws(',', (SELECT count(*) FROM identity_groups WHERE enterprise_id=$1), (SELECT count(*) FROM identity_group_members WHERE group_id=$2))`,
-		ep, g.ID).Scan(&kept); err != nil || kept != "1,1" {
-		t.Fatalf("groups and members kept: %s %v", kept, err)
+	if err := f.db(t).QueryRow(ctx, `SELECT concat_ws(',', (SELECT count(*) FROM identity_groups WHERE enterprise_id=$1), (SELECT count(*) FROM identity_group_members WHERE group_id=$2),
+		(SELECT count(*) FROM identity_group_mappings WHERE group_id=$2 AND team_id=$4), (SELECT count(*) FROM organization_memberships WHERE organization_id=$3))`,
+		ep, g.ID, f.team.organization.ID, f.team.team.ID).Scan(&kept); err != nil || kept != "1,1,1,0" {
+		t.Fatalf("groups, members, mappings and organization members kept: %s %v", kept, err)
 	}
 	if _, err := s.AuthenticateSCIM(ctx, ep, f.raw); !errors.Is(err, domain.ErrUnauthorized) {
 		t.Fatalf("the deleted enterprise's token: %v", err)
