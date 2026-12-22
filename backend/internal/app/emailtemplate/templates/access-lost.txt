@@ -1,0 +1,23 @@
+At least {{count}} people lost access
+
+They had access in {{enterprise}} through the group {{group}} of your identity provider, and a change ended it.
+
+If this was a mistake, an enterprise owner can give the access back within 30 days.
+
+Group: {{group}}
+People: at least {{count}}
+Started: {{started}}
+Change: {{change}}
+
+Review the change:
+https://cxthub.io/enterprises/{{slug}}?tab=settings#group-changes
+
+If more people follow, that is another change with its own e-mail.
+
+You receive this because you are an owner or admin of {{enterprise}}.
+
+This address does not receive replies. Write to {{contact}}.
+
+CXTHub: https://cxthub.io
+Terms: https://cxthub.io/legal/terms
+Refunds: https://cxthub.io/legal/refund

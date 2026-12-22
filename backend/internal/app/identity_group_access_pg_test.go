@@ -629,7 +629,7 @@ func TestPGGroupLossOfManyIsTold(t *testing.T) {
 			}
 		}
 		for _, m := range mail.sent {
-			if strings.Contains(m.Text, f.enterprise.Name) && strings.Contains(m.Text, `At least 20 people lost access`) && strings.Contains(m.Text, `"Sales"`) && strings.Contains(m.Text, link) && strings.Contains(m.HTML, `href="`+link+`"`) {
+			if strings.Contains(m.Text, f.enterprise.Name) && strings.Contains(m.Text, `At least 20 people lost access`) && strings.Contains(m.Text, "\nGroup: Sales\n") && strings.Contains(m.Text, link) && strings.Contains(m.HTML, `href="`+link+`"`) {
 				n++
 			}
 		}

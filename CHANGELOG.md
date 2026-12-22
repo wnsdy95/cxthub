@@ -177,8 +177,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   invitation is made without an e-mail, and the inviter copies its link.
 - The default sender of e-mail is `noreply@notification.cxthub.io`. A server
   that sends from another address without `RESEND_FROM` must set it now.
-- The e-mails about invitations, setting change requests, deletions and a
-  stopped audit log delivery have the design of the web app, in a light and a
+- The e-mails about invitations, setting change requests, deletions, people who
+  lost access through a group and a stopped audit log delivery have the design of the web app, in a light and a
   dark form, and write dates as "December 29, 2026". An invitation says who sent
   it, by the username. `CXT_CONTACT_EMAIL` sets the address they name for
   answers. The logo is served by the web app: deploy it before the server.

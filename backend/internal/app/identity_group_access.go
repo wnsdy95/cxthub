@@ -4,9 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"log"
-	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -641,20 +640,22 @@ func (s *IdentityService) notifyGroupLoss(ctx context.Context, c domain.Identity
 		if !s.auditSinkMail.allow(to.ID, time.Now()) {
 			continue
 		}
-		if err := s.queueNotice(ctx, "identity-group-loss/"+c.ID+"/"+domain.HashToken(to.ID), s.groupLossMessage(e, c, to.Email)); err != nil {
+		message, err := s.groupLossMessage(e, c, to.Email)
+		if err == nil {
+			err = s.queueNotice(ctx, "identity-group-loss/"+c.ID+"/"+domain.HashToken(to.ID), message)
+		}
+		if err != nil {
 			log.Printf("identity groups: enterprise %s: the e-mail about change %s to one owner or admin was not queued: %v", c.EnterpriseID, c.ID, err)
 		}
 	}
 }
 
 // groupLossMessage leads to the changes in the enterprise's settings, where one
-// button undoes this one (CHANGES_ID in EnterpriseGroups.tsx).
-func (s *IdentityService) groupLossMessage(e domain.Enterprise, c domain.IdentityGroupChange, to string) domain.EmailMessage {
-	when := c.CreatedAt.UTC().Format(time.RFC3339)
-	link := s.invitationEmail.baseURL + "/enterprises/" + url.PathEscape(e.Slug) + "?tab=settings#group-changes"
-	text := fmt.Sprintf("At least %d people lost access in the enterprise %s through its identity provider's group \"%s\" (change %s, started %s). If more follow, that is another change.\n\nIf this was a mistake, an enterprise owner can undo the change within 30 days in the enterprise settings: %s",
-		c.Ended, e.Name, c.GroupName, c.ID, when, link)
-	body := fmt.Sprintf(`<h1>People lost access in CXTHub</h1><p>At least %d people lost access in the enterprise <strong>%s</strong> through its identity provider's group <strong>%s</strong> (change <code>%s</code>, started %s). If more follow, that is another change.</p><p>If this was a mistake, an enterprise owner can undo the change within 30 days in the <a href="%s">enterprise settings</a>.</p>`,
-		c.Ended, html.EscapeString(e.Name), html.EscapeString(c.GroupName), html.EscapeString(c.ID), html.EscapeString(when), html.EscapeString(link))
-	return domain.EmailMessage{From: s.invitationEmail.from, To: []string{to}, Subject: "CXTHub: people lost access through a group", Text: text, HTML: body}
+// button undoes this one (CHANGES_ID in EnterpriseGroups.tsx). What
+// ends after it is another change, so the e-mail says "at least".
+func (s *IdentityService) groupLossMessage(e domain.Enterprise, c domain.IdentityGroupChange, to string) (domain.EmailMessage, error) {
+	return s.emailMessage("access-lost", to, map[string]string{
+		"count": strconv.Itoa(c.Ended), "enterprise": e.Name, "group": c.GroupName,
+		"started": emailTime(c.CreatedAt), "change": c.ID, "slug": e.Slug,
+	})
 }

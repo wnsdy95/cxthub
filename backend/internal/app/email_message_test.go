@@ -65,6 +65,28 @@ func TestEmailWords(t *testing.T) {
 	}
 }
 
+// The e-mail about lost access opens the changes, and a group's name, which the
+// identity provider chooses, is text.
+func TestGroupLossMessage(t *testing.T) {
+	c := domain.IdentityGroupChange{ID: "idgchg_1", GroupName: "R&D <all>", Ended: 24, CreatedAt: time.Date(2026, time.December, 22, 16, 43, 0, 0, time.UTC)}
+	m, err := emailService(t).groupLossMessage(domain.Enterprise{Name: "Acme Group", Slug: "acme-group"}, c, "owner@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := "http://localhost:5173/enterprises/acme-group?tab=settings#group-changes"
+	if m.Subject != "People lost access in your enterprise" || len(m.To) != 1 || m.To[0] != "owner@example.test" {
+		t.Errorf("subject %q to %v", m.Subject, m.To)
+	}
+	for _, want := range []string{"At least 24 people lost access\n", "in Acme Group through the group R&D <all> of", "Started: December 22, 2026, 4:43 PM UTC\nChange: idgchg_1\n", link + "\n"} {
+		if !strings.Contains(m.Text, want) {
+			t.Errorf("the text lacks %q:\n%s", want, m.Text)
+		}
+	}
+	if !strings.Contains(m.HTML, `href="`+link+`"`) || !strings.Contains(m.HTML, "R&amp;D &lt;all&gt;") || strings.Contains(m.HTML, "<all>") {
+		t.Errorf("the page:\n%s", m.HTML)
+	}
+}
+
 // The words for a setting are those of the web app, and the default contact
 // address is the one its terms show.
 func TestEmailWordsAreTheWebApps(t *testing.T) {
