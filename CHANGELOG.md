@@ -176,6 +176,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On a phone the list of the account pages is one closed line that opens it, and an
   organization or enterprise shows its whole head on the first tab only, so that a
   page begins with its own content.
+- A person can unlink the GitHub account they verified for collaboration, under
+  GitHub connections. The page says first which teams they leave with it. It
+  also asks whether an organization's GitHub teams may, in a later release,
+  make them a member without an invitation; an account verified before counts
+  only once its owner agrees. The API is `DELETE /api/v1/github/identity` and
+  `POST /api/v1/github/identity/team-access`. No migration is needed.
 - The web app asks before a member is removed, an invitation cancelled, an
   invite link revoked, a repository's visibility handed over to GitHub, a note
   deleted, or an identity connection, a domain or a recovery code given up. An

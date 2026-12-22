@@ -9,13 +9,16 @@ interface GitHubConnection {
  mappings: GitHubTeamMapping[]; unresolved_members: number;
 }
 export interface GitHubOwner { namespace: { id: string; slug: string; kind: 'user' | 'organization' }; connection: GitHubConnection | null; repositories: Repository[]; context_repos: (Repo & { repository_id: string })[]; teams: Team[] }
-export interface GitHubOverview { enabled: boolean; identity: { external_id: number; login: string } | null; owners: GitHubOwner[] }
+/** The GitHub account a person verified with the App; `team_access_at` is when they agreed to what its teams may give. */
+export interface GitHubIdentity { external_id: number; login: string; team_access_at?: string }
+export interface GitHubGivenTeam { organization_id: string; organization_name: string; team_id: string; team_name: string }
+export interface GitHubOverview { enabled: boolean; identity: GitHubIdentity | null; /** The teams the person is in only through that account; a server from before unlinking sends none. */ identity_teams?: GitHubGivenTeam[]; owners: GitHubOwner[] }
 export interface GitHubEdit { generation: number; action: 'refresh' | 'disconnect' | 'bind' | 'unbind' | 'map-team' | 'unmap-team'; binding?: GitHubBinding; mapping?: GitHubTeamMapping }
 /** Why a connection did not complete, as the server sends the browser back with it (`reason=`). */
 const failureKeys = {
  state: 'github.failedState', cancelled: 'github.failedCancelled', code_refused: 'github.failedCode',
  app_auth: 'github.failedAppAuth', github_unavailable: 'github.failedUnavailable', installation: 'github.failedInstallation',
- permission: 'github.failedPermission', changed: 'github.failedChanged', other: 'github.callbackFailed',
+ permission: 'github.failedPermission', changed: 'github.failedChanged', account_taken: 'github.failedTaken', another_account: 'github.failedAnother', other: 'github.callbackFailed',
 } as const;
 /**
  * The message key of the result the connections page was sent back with, or null when there is none. `installed`

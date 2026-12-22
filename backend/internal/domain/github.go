@@ -8,6 +8,18 @@ type GitHubIdentity struct {
 	UserID     string `json:"user_id"`
 	ExternalID int64  `json:"external_id"`
 	Login      string `json:"login"`
+	// TeamAccessAt is when the person agreed that their GitHub teams may make
+	// them a member of an organization without an invitation. Until then the
+	// account only matches team members who are in the organization already.
+	TeamAccessAt *time.Time `json:"team_access_at,omitempty"`
+}
+
+// GitHubGivenTeam is a team a person is in only because of a GitHub team.
+type GitHubGivenTeam struct {
+	OrganizationID   string `json:"organization_id"`
+	OrganizationName string `json:"organization_name"`
+	TeamID           string `json:"team_id"`
+	TeamName         string `json:"team_name"`
 }
 type GitHubInstallation struct {
 	ID        int64  `json:"id"`
@@ -104,6 +116,9 @@ type GitHubConnectRequest struct {
 	Generation     int64
 	ExpiresAt      time.Time
 	Consumed       bool
+	// TeamAccess: the page said what GitHub teams may give when the person
+	// started to verify their account.
+	TeamAccess bool `json:",omitempty"`
 }
 type GitHubDelivery struct {
 	BodyHash    string

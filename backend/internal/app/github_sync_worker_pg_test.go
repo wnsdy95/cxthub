@@ -139,7 +139,7 @@ func (fixture *githubSyncPGFixture) count(test *testing.T, table string, expecte
 
 func TestPGGitHubWorkerReconciliationCurrentAuthorityAndLease(test *testing.T) {
 	wave40IsolatedPG(test)
-	for _, scenario := range []string{"current", "organization_revoked", "team_deleted", "generation_changed", "lease_replaced"} {
+	for _, scenario := range []string{"current", "organization_revoked", "team_deleted", "account_unlinked", "account_replaced", "generation_changed", "lease_replaced"} {
 		test.Run(scenario, func(test *testing.T) {
 			fixture := newGitHubSyncPGFixture(test)
 			if err := fixture.team.identity.SetTeamRepository(fixture.ctx, fixture.team.owner.ID, fixture.team.organization.ID, fixture.team.team.ID, fixture.team.repository.ID, domain.RolePuller); err != nil {
@@ -181,6 +181,15 @@ func TestPGGitHubWorkerReconciliationCurrentAuthorityAndLease(test *testing.T) {
 				case "team_deleted":
 					commands := NewIdentityService(nil, fixture.peer)
 					if err := commands.DeleteTeam(fixture.ctx, fixture.team.owner.ID, fixture.team.organization.ID, fixture.team.team.ID); err != nil {
+						test.Fatal(err)
+					}
+				case "account_unlinked", "account_replaced":
+					if err := fixture.peer.WithinIdentity(fixture.ctx, func(bound context.Context) error {
+						if err := fixture.peer.DeleteGitHubIdentity(bound, fixture.team.member.ID); err != nil || scenario == "account_unlinked" {
+							return err
+						}
+						return fixture.peer.PutGitHubIdentity(bound, domain.GitHubIdentity{UserID: fixture.team.member.ID, ExternalID: memberID + 2, Login: "other"})
+					}); err != nil {
 						test.Fatal(err)
 					}
 				case "generation_changed", "lease_replaced":

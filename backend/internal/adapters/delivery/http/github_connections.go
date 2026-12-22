@@ -17,9 +17,11 @@ import (
 
 type GitHubConnections interface {
 	Overview(context.Context, string) (app.GitHubOverview, error)
-	Start(context.Context, string, string, int64) (app.GitHubStart, error)
+	Start(context.Context, string, string, int64, bool) (app.GitHubStart, error)
 	Setup(context.Context, string, string, int64) (app.GitHubStart, error)
 	Complete(context.Context, string, string, string) (string, error)
+	AllowTeamAccess(context.Context, string) error
+	Unlink(context.Context, string) error
 	Edit(context.Context, string, string, int64, string, domain.GitHubBinding, domain.GitHubTeamMapping) error
 	Enterprise(context.Context, string, string) ([]app.GitHubEnterpriseConnection, error)
 	Receive(context.Context, string, string, []byte) error
@@ -34,6 +36,8 @@ func (s *Server) SetGitHubConnections(g GitHubConnections, secret, returnURL str
 func (s *Server) registerGitHubRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/github/connections", s.requireUser(s.githubConnectionsView))
 	mux.HandleFunc("POST /api/v1/github/requests", s.requireUser(s.githubConnectStart))
+	mux.HandleFunc("POST /api/v1/github/identity/team-access", s.requireUser(s.githubAllowTeamAccess))
+	mux.HandleFunc("DELETE /api/v1/github/identity", s.requireUser(s.githubUnlink))
 	mux.HandleFunc("GET /api/v1/github/setup", s.githubSetupURL)
 	mux.HandleFunc("GET /api/v1/github/callback", s.requireUser(s.githubConnectCallback))
 	mux.HandleFunc("POST /api/v1/github/connections/{namespaceID}", s.requireUser(s.githubConnectionEdit))
@@ -51,7 +55,7 @@ func (s *Server) githubAvailable(w http.ResponseWriter) bool {
 func (s *Server) githubConnectionsView(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if s.githubConnections == nil {
-		s.respond(w, app.GitHubOverview{Owners: []app.GitHubOwnerView{}}, nil)
+		s.respond(w, app.GitHubOverview{IdentityTeams: []domain.GitHubGivenTeam{}, Owners: []app.GitHubOwnerView{}}, nil)
 		return
 	}
 	u, _ := userFrom(r.Context())
@@ -86,13 +90,30 @@ func (s *Server) githubConnectStart(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		NamespaceID    string `json:"namespace_id"`
 		InstallationID int64  `json:"installation_id"`
+		TeamAccess     bool   `json:"team_access"`
 	}
 	if !s.decodeLimited(w, r, &body, 4096) {
 		return
 	}
 	u, _ := userFrom(r.Context())
-	out, err := s.githubConnections.Start(r.Context(), u.ID, body.NamespaceID, body.InstallationID)
+	out, err := s.githubConnections.Start(r.Context(), u.ID, body.NamespaceID, body.InstallationID, body.TeamAccess)
 	s.respond(w, out, err)
+}
+func (s *Server) githubAllowTeamAccess(w http.ResponseWriter, r *http.Request) {
+	if !s.githubAvailable(w) {
+		return
+	}
+	u, _ := userFrom(r.Context())
+	err := s.githubConnections.AllowTeamAccess(r.Context(), u.ID)
+	s.respond(w, map[string]bool{"saved": err == nil}, err)
+}
+func (s *Server) githubUnlink(w http.ResponseWriter, r *http.Request) {
+	if !s.githubAvailable(w) {
+		return
+	}
+	u, _ := userFrom(r.Context())
+	err := s.githubConnections.Unlink(r.Context(), u.ID)
+	s.respond(w, map[string]bool{"unlinked": err == nil}, err)
 }
 
 // githubSetupURL is the App's setup URL. GitHub sends the browser here after

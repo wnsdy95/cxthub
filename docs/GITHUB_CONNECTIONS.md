@@ -71,6 +71,14 @@ provider verification are reported separately from code completion.
 - Only match users through verified external identity; unresolved members do not
   silently become active CXTHub accounts.
 - Removing a GitHub-derived grant does not remove an independent manual grant.
+- A person unlinks their verified account themselves. That ends the grants
+  derived from it at once, and a synchronization under way does not write them
+  again. Manual grants, installations they connected and signing in with GitHub
+  stay. The GitHub account can then be verified by another CXTHub account.
+- `team_access_at` of a verified account is when the person agreed that GitHub
+  teams may make them a member of an organization without an invitation. No
+  release does that yet. Connecting an installation verifies the account too,
+  but does not agree to this.
 - Validate offboarding, nested teams, missing external identities, manual grants,
   permission changes and synchronization failures.
 

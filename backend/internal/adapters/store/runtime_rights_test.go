@@ -11,6 +11,7 @@ import (
 )
 
 const (
+	runtimeRights0062 = "../../../../schemas/db/runtime_rights/0062.sql"
 	runtimeRights0161 = "../../../../schemas/db/runtime_rights/0161_0170.sql"
 	runtimeRights0172 = "../../../../schemas/db/runtime_rights/0172.sql"
 	runtimeRights0173 = "../../../../schemas/db/runtime_rights/0173.sql"

@@ -63,7 +63,11 @@ type GitHubStart struct {
 	URL string `json:"url"`
 }
 
-func (g *GitHubConnections) Start(ctx context.Context, actor, ns string, installationID int64) (out GitHubStart, err error) {
+// Start begins an authorization on GitHub: of an installation for the owner
+// space ns, or, without ns, of the person's own account. teamAccess says that
+// the page told them what their GitHub teams may give; it is for their own
+// account only.
+func (g *GitHubConnections) Start(ctx context.Context, actor, ns string, installationID int64, teamAccess bool) (out GitHubStart, err error) {
 	state, verifier := opaqueGitHub(), opaqueGitHub()
 	err = g.id.withIdentity(ctx, func(tx context.Context) error {
 		var gen int64
@@ -78,10 +82,10 @@ func (g *GitHubConnections) Start(ctx context.Context, actor, ns string, install
 				return e
 			}
 		}
-		if installationID < 0 || ns == "" && installationID != 0 {
+		if installationID < 0 || ns == "" && installationID != 0 || ns != "" && teamAccess {
 			return domain.ErrValidation
 		}
-		return g.store.PutGitHubRequest(tx, domain.GitHubConnectRequest{Hash: githubHash(state), ActorID: actor, NamespaceID: ns, InstallationID: installationID, Verifier: verifier, Generation: gen, ExpiresAt: time.Now().Add(10 * time.Minute)})
+		return g.store.PutGitHubRequest(tx, domain.GitHubConnectRequest{Hash: githubHash(state), ActorID: actor, NamespaceID: ns, InstallationID: installationID, Verifier: verifier, Generation: gen, TeamAccess: teamAccess, ExpiresAt: time.Now().Add(10 * time.Minute)})
 	})
 	if err != nil {
 		return
@@ -173,7 +177,32 @@ func (g *GitHubConnections) Complete(ctx context.Context, actor, state, code str
 		return "", domain.ErrIntegrity
 	}
 	err = g.id.withIdentity(ctx, func(tx context.Context) error {
+		all, e := g.store.ListGitHubIdentities(tx)
+		if e != nil {
+			return e
+		}
+		var old domain.GitHubIdentity
+		taken := false
+		for _, i := range all {
+			if i.UserID == actor {
+				old = i
+			} else if i.ExternalID == proof.Identity.ExternalID {
+				taken = true
+			}
+		}
+		// Which account to sign in to on GitHub comes first: it solves both.
+		if old.ExternalID != 0 && old.ExternalID != proof.Identity.ExternalID {
+			return &domain.GitHubError{Reason: domain.GitHubFailureAnotherAccount, Err: domain.ErrConflict}
+		}
+		if taken {
+			return &domain.GitHubError{Reason: domain.GitHubFailureTaken, Err: domain.ErrConflict}
+		}
+		proof.Identity.TeamAccessAt = old.TeamAccessAt
 		if p.NamespaceID == "" {
+			if p.TeamAccess && old.TeamAccessAt == nil {
+				now := time.Now().UTC().Truncate(time.Second)
+				proof.Identity.TeamAccessAt = &now
+			}
 			return g.store.PutGitHubIdentity(tx, proof.Identity)
 		}
 		ns, e := g.owner(tx, actor, p.NamespaceID)
@@ -224,6 +253,56 @@ func (g *GitHubConnections) Complete(ctx context.Context, actor, state, code str
 	return p.NamespaceID, err
 }
 
+// identity is the GitHub account a person verified with the App.
+func (g *GitHubConnections) identity(ctx context.Context, actor string) (domain.GitHubIdentity, error) {
+	all, err := g.store.ListGitHubIdentities(ctx)
+	if err != nil {
+		return domain.GitHubIdentity{}, err
+	}
+	for _, i := range all {
+		if i.UserID == actor {
+			return i, nil
+		}
+	}
+	return domain.GitHubIdentity{}, domain.ErrNotFound
+}
+
+// AllowTeamAccess records that a person whose account was verified before
+// agrees to what their GitHub teams may give.
+func (g *GitHubConnections) AllowTeamAccess(ctx context.Context, actor string) error {
+	return g.id.withIdentity(ctx, func(tx context.Context) error {
+		i, err := g.identity(tx, actor)
+		if err != nil || i.TeamAccessAt != nil {
+			return err
+		}
+		now := time.Now().UTC().Truncate(time.Second)
+		i.TeamAccessAt = &now
+		return g.store.PutGitHubIdentity(tx, i)
+	})
+}
+
+// Unlink forgets the GitHub account a person verified. They leave the teams
+// they are in only through GitHub, at once; memberships given by hand stay,
+// and so do installations they connected, which belong to the owner space.
+func (g *GitHubConnections) Unlink(ctx context.Context, actor string) error {
+	return g.id.withIdentity(ctx, func(tx context.Context) error {
+		teams, err := g.store.ListGitHubGivenTeams(tx, actor)
+		if err != nil {
+			return err
+		}
+		if err = g.store.DeleteGitHubIdentity(tx, actor); err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		for _, t := range teams {
+			if err = g.id.organization.AppendOrganizationAudit(tx, organizationAudit(tx, t.OrganizationID, actor, "team.member.removed", "team", t.TeamID, actor+": unlinked their GitHub account", now)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 type GitHubOwnerView struct {
 	Namespace    domain.Namespace         `json:"namespace"`
 	Connection   *domain.GitHubConnection `json:"connection"`
@@ -234,11 +313,13 @@ type GitHubOwnerView struct {
 type GitHubOverview struct {
 	Enabled  bool                   `json:"enabled"`
 	Identity *domain.GitHubIdentity `json:"identity"`
-	Owners   []GitHubOwnerView      `json:"owners"`
+	// IdentityTeams is the teams the person is in only through that account.
+	IdentityTeams []domain.GitHubGivenTeam `json:"identity_teams"`
+	Owners        []GitHubOwnerView        `json:"owners"`
 }
 
 func (g *GitHubConnections) Overview(ctx context.Context, actor string) (out GitHubOverview, err error) {
-	out = GitHubOverview{Enabled: true, Owners: []GitHubOwnerView{}}
+	out = GitHubOverview{Enabled: true, IdentityTeams: []domain.GitHubGivenTeam{}, Owners: []GitHubOwnerView{}}
 	u, err := g.id.repositories.GetUser(ctx, actor)
 	if err != nil {
 		return out, err
@@ -260,15 +341,13 @@ func (g *GitHubConnections) Overview(ctx context.Context, actor string) (out Git
 			return out, e
 		}
 	}
-	ids, err := g.store.ListGitHubIdentities(ctx)
-	if err != nil {
-		return out, err
-	}
-	for _, i := range ids {
-		if i.UserID == actor {
-			v := i
-			out.Identity = &v
+	if i, err := g.identity(ctx, actor); err == nil {
+		out.Identity = &i
+		if out.IdentityTeams, err = g.store.ListGitHubGivenTeams(ctx, actor); err != nil {
+			return out, err
 		}
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return out, err
 	}
 	all, err := g.core.meta.ListRepos(ctx, "default")
 	if err != nil {

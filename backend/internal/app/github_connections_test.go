@@ -51,7 +51,7 @@ func githubFixture(t *testing.T) (*GitHubConnections, *store.FSStore, teamFixtur
 }
 func startGitHub(t *testing.T, g *GitHubConnections, actor, ns string) string {
 	t.Helper()
-	out, err := g.Start(context.Background(), actor, ns, 789)
+	out, err := g.Start(context.Background(), actor, ns, 789, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func runGitHubSyncContract(t *testing.T, g *GitHubConnections, f teamFixture, re
 	t.Helper()
 	ctx := context.Background()
 	ns := f.organization.NamespaceID
-	start, err := g.Start(ctx, f.owner.ID, ns, remote.proof.Installation.ID)
+	start, err := g.Start(ctx, f.owner.ID, ns, remote.proof.Installation.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +466,7 @@ func TestGitHubEnterpriseVisibilityDoesNotGrantOrganizationManagement(t *testing
 	if err != nil || len(view) != 1 || view[0].CanManage {
 		t.Fatalf("Enterprise authority crossed Organization boundary: %+v %v", view, err)
 	}
-	if _, err = g.Start(ctx, f.outsider.ID, f.organization.NamespaceID, 789); !errors.Is(err, domain.ErrForbidden) {
+	if _, err = g.Start(ctx, f.outsider.ID, f.organization.NamespaceID, 789, false); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("Enterprise owner started Organization installation: %v", err)
 	}
 	view, err = g.Enterprise(ctx, f.owner.ID, ent.ID)

@@ -623,11 +623,49 @@ func TestPGRuntimeRights0179CountStorageByRepository(t *testing.T) {
 	}
 }
 
+// The script of 0062 lets only the account that writes repos delete from
+// github_identities, and grants nothing else, also when it runs again.
+func TestPGRuntimeRights0062LetWritersUnlinkGitHubAccounts(t *testing.T) {
+	fixture, storage := migrationVerificationStorePG(t)
+	if _, err := storage.ApplyPublicMigrations(fixture.ctx, migrationVerificationBundlePG); err != nil {
+		t.Fatal(err)
+	}
+	writer := runtimeRightsAccount(t, fixture, "cxt_rights_writer_")
+	reader := runtimeRightsAccount(t, fixture, "cxt_rights_reader_")
+	for _, statement := range []string{
+		"GRANT SELECT, INSERT, UPDATE ON public.repos TO " + pgx.Identifier{writer}.Sanitize(),
+		"GRANT SELECT ON public.repos TO " + pgx.Identifier{reader}.Sanitize(),
+	} {
+		if _, err := fixture.observer.Exec(fixture.ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script, err := os.ReadFile(runtimeRights0062)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for run := 0; run <= 2; run++ {
+		if run > 0 {
+			if _, err := fixture.observer.Exec(fixture.ctx, string(script)); err != nil {
+				t.Fatalf("run %d: %v", run, err)
+			}
+		}
+		for _, right := range []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"} {
+			if got := runtimeRight(t, fixture, writer, "github_identities", right); got != (run > 0 && right == "DELETE") {
+				t.Fatalf("run %d: the writer may %s: %v", run, right, got)
+			}
+			if runtimeRight(t, fixture, reader, "github_identities", right) {
+				t.Fatalf("run %d: the reader may %s", run, right)
+			}
+		}
+	}
+}
+
 // The scripts stop, and grant nothing, where the migrations were not applied
 // or no account but the owner may use repos.
 func TestPGRuntimeRightsRefuseWhatTheyCannotDo(t *testing.T) {
 	fixture, storage := migrationVerificationStorePG(t)
-	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0179: "apply migration 0179 first", runtimeRights0180: "apply migration 0180 first", runtimeRights0181: "apply migration 0181 first", runtimeRights0182: "apply migration 0182 first", runtimeRights0196: "apply migration 0196 first", runtimeRights0197: "apply migration 0197 first", runtimeRights0198: "apply migration 0198 first", runtimeRights0199: "apply migration 0199 first", runtimeRights0200: "apply migration 0200 first", runtimeRights0201: "apply migration 0201 first", runtimeRights0202: "apply migration 0202 first", runtimeRights0206: "apply migration 0206 first", runtimeRights0207: "apply migration 0207 first", runtimeRights0208: "apply migration 0208 first", runtimeRights0209: "apply migration 0209 first"}
+	scripts := map[string]string{runtimeRights0062: "apply migration 0062 first", runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0179: "apply migration 0179 first", runtimeRights0180: "apply migration 0180 first", runtimeRights0181: "apply migration 0181 first", runtimeRights0182: "apply migration 0182 first", runtimeRights0196: "apply migration 0196 first", runtimeRights0197: "apply migration 0197 first", runtimeRights0198: "apply migration 0198 first", runtimeRights0199: "apply migration 0199 first", runtimeRights0200: "apply migration 0200 first", runtimeRights0201: "apply migration 0201 first", runtimeRights0202: "apply migration 0202 first", runtimeRights0206: "apply migration 0206 first", runtimeRights0207: "apply migration 0207 first", runtimeRights0208: "apply migration 0208 first", runtimeRights0209: "apply migration 0209 first"}
 	for path, missing := range scripts {
 		script, err := os.ReadFile(path)
 		if err != nil {

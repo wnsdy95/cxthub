@@ -156,6 +156,7 @@ func (g *GitHubWorker) reconcile(ctx context.Context, ns string) error {
 	teams := []domain.GitHubTeam{}
 	grants := []domain.GitHubTeamMember{}
 	unresolved := 0
+	matched := map[string]int64{}
 	if workErr == nil {
 		repos, workErr = g.remote.Repositories(ctx, inst.ID)
 	}
@@ -184,6 +185,7 @@ func (g *GitHubWorker) reconcile(ctx context.Context, ns string) error {
 		byID := map[int64]string{}
 		for _, i := range identities {
 			byID[i.ExternalID] = i.UserID
+			matched[i.UserID] = i.ExternalID
 		}
 		owner, e := g.organizations.GetNamespace(ctx, ns)
 		if e != nil {
@@ -260,13 +262,27 @@ func (g *GitHubWorker) reconcile(ctx context.Context, ns string) error {
 			current.Status = "team_access_required"
 			grants = nil
 		}
-		// Membership may have been revoked while GitHub was responding.
+		// Membership may have been revoked, or the GitHub account unlinked,
+		// while GitHub was responding.
+		linked := map[string]int64{}
+		if len(grants) > 0 {
+			now, e := g.store.ListGitHubIdentities(tx)
+			if e != nil {
+				return e
+			}
+			for _, i := range now {
+				linked[i.UserID] = i.ExternalID
+			}
+		}
 		owner, e := g.organizations.GetNamespace(tx, ns)
 		if e != nil {
 			return e
 		}
 		valid := []domain.GitHubTeamMember{}
 		for _, grant := range grants {
+			if linked[grant.UserID] != matched[grant.UserID] {
+				continue
+			}
 			team, e := g.teams.GetTeam(tx, grant.TeamID)
 			if e != nil {
 				if errors.Is(e, domain.ErrNotFound) {

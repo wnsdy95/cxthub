@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
@@ -105,6 +107,31 @@ func (s *PostgresStore) PutGitHubIdentity(ctx context.Context, v domain.GitHubId
 		return domain.ErrConflict
 	}
 	return nil
+}
+func (s *PostgresStore) DeleteGitHubIdentity(ctx context.Context, userID string) error {
+	if err := s.requireIdentityTx(ctx); err != nil {
+		return err
+	}
+	if _, err := s.db(ctx).Exec(ctx, `DELETE FROM github_team_members WHERE user_id=$1`, userID); err != nil {
+		return err
+	}
+	tag, err := s.db(ctx).Exec(ctx, `DELETE FROM github_identities WHERE id=$1`, userID)
+	if err == nil && tag.RowsAffected() != 1 {
+		return domain.ErrNotFound
+	}
+	return err
+}
+func (s *PostgresStore) ListGitHubGivenTeams(ctx context.Context, userID string) ([]domain.GitHubGivenTeam, error) {
+	rows, err := s.db(ctx).Query(ctx, `SELECT o.id,o.name,t.id,t.name FROM effective_team_memberships m
+		JOIN teams t ON t.id=m.team_id JOIN organizations o ON o.id=m.organization_id AND o.deleted_at IS NULL
+		WHERE m.user_id=$1 AND m.source='github' ORDER BY lower(o.name),o.id,lower(t.name),t.id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (g domain.GitHubGivenTeam, err error) {
+		err = row.Scan(&g.OrganizationID, &g.OrganizationName, &g.TeamID, &g.TeamName)
+		return g, err
+	})
 }
 func (s *PostgresStore) ReplaceGitHubTeamMembers(ctx context.Context, ns string, v []domain.GitHubTeamMember) error {
 	if domain.ValidateNamespaceID(ns) != nil {
