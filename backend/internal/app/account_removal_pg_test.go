@@ -117,6 +117,31 @@ func TestPGAccountRemoval(t *testing.T) {
 		f.exec(`INSERT INTO anchored_sessions(repo_id,provider,session_id,uploader,body,body_hash,revision,created_at,updated_at)
 			VALUES ($1,'claude','s',$2,'{}'::jsonb,'sha256:'||repeat('0',64),1,now(),now())`, store, person.ID)
 	}
+	// Reports that name the person's computers: the newest of a session, one
+	// that a later one replaced, and one in a deleted repository that waits.
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	named := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Machine: laptop, Records: 2,
+		Segments: []domain.AnchoredSegment{{AnchoredRange: domain.AnchoredRange{First: "r0", Last: "r0"}, Origin: &domain.AnchoredOrigin{Kind: domain.AnchoredOriginLocal, Computer: laptop},
+			Commits: []domain.AnchoredCommit{{SHA: strings.Repeat("a", 40), Rule: domain.AnchoredLinkPrintedNumber}}}},
+		Uncommitted: &domain.AnchoredUncommitted{Unplaced: true, AnchoredRange: domain.AnchoredRange{First: "r1", Last: "r1", FirstOrdinal: 1, LastOrdinal: 1},
+			Origin: &domain.AnchoredOrigin{Kind: domain.AnchoredOriginCodex, Computer: laptop}}}
+	hash, err := named.Hash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	createdStore := f.store(created)
+	report := domain.AnchoredSession{RepoID: domain.ContentHash(theirStore), Provider: domain.ProviderClaude, SessionID: "named", Uploader: person.ID, Body: named, BodyHash: hash, Revision: 4, CreatedAt: at, UpdatedAt: at}
+	if err := f.st.PutAnchoredSession(ctx, report); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`INSERT INTO anchored_session_replaced_reports(repo_id,provider,session_id,revision,uploader,body,body_hash,created_at,updated_at,replaced_at,replaced_by)
+		SELECT repo_id,provider,session_id,3,uploader,body,body_hash,created_at,updated_at,now(),4 FROM anchored_sessions WHERE repo_id=$1 AND session_id='named'`, theirStore)
+	waiting := report
+	waiting.RepoID = domain.ContentHash(createdStore)
+	if err := f.st.PutAnchoredSession(ctx, waiting); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`INSERT INTO anchored_notes(repo_id,id,author,target_kind,created_at,body) VALUES($1,$2,$3,'worktree',now(),jsonb_build_object('machine',$4::text))`, theirStore, domain.NewAnchoredNoteID(), person.ID, laptop)
 	namespace := f.text(`SELECT id FROM namespaces WHERE user_id=$1`, person.ID)
 	mail := func(id string) string {
 		return `{"id":"` + id + `","message":{"to":["` + strings.ToUpper(person.Email) + `"],"subject":"s"}}`
@@ -230,6 +255,14 @@ func TestPGAccountRemoval(t *testing.T) {
 		if found := f.holding(text); len(found) != 0 {
 			t.Errorf("%q is still in %v", text, found)
 		}
+	}
+	// The reports are read as before, without the computer.
+	read, err := f.st.GetAnchoredSession(ctx, report.RepoID, report.Provider, report.SessionID)
+	if err != nil || read.Revision != 5 || read.Body.Records != 2 || read.Body.Segments[0].Origin.Kind != domain.AnchoredOriginLocal || read.Body.Machine != "" {
+		t.Fatalf("the report: %+v, %v", read, err)
+	}
+	if kept, err := f.st.GetReplacedAnchoredReport(ctx, report.RepoID, report.Provider, report.SessionID, 3); err != nil || kept.Session.BodyHash != read.BodyHash {
+		t.Fatalf("the replaced report: %+v, %v", kept, err)
 	}
 	if got := f.text(`SELECT count(*)::text FROM organization_audit_events t WHERE strpos(t::text,'2026-12-20')>0`); got != "0" {
 		t.Fatalf("an audit log tells the day of the meeting %s times", got)

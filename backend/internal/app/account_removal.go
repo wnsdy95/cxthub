@@ -211,6 +211,13 @@ func (s *IdentityService) RemoveAccount(ctx context.Context, request AccountRemo
 	if err := s.endAccountSubscriptions(ctx, plan.Subscriptions, environment, now); err != nil {
 		return "", err
 	}
+	// Signed out first, so that no upload names a computer again.
+	if err := s.withIdentity(ctx, func(ctx context.Context) error { return removals.SignOutAccount(ctx, request.UserID) }); err != nil {
+		return "", err
+	}
+	if _, err := removals.ForgetAccountComputers(ctx, request.UserID); err != nil {
+		return "", err
+	}
 	// Owners of organizations read it: the day of the meeting is not theirs
 	// to know.
 	reason := "account deleted on request"
