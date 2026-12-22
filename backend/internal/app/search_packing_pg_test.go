@@ -587,3 +587,105 @@ func TestPGStoredSearchReports(t *testing.T) {
 		t.Fatal("the repository is looked at for ever")
 	}
 }
+
+// packRows says how many packs and stored states the fixture's repository has.
+func (f *pgSearchFixture) packRows(t *testing.T) string {
+	t.Helper()
+	db, err := pgxpool.New(context.Background(), collaborationDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var rows string
+	if err := db.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM search_packs WHERE repo_id=$1)||' '||(SELECT count(*) FROM search_repositories WHERE repo_id=$1)`, string(f.repo)).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// A deleted repository has no packs and is given none while it can still be
+// restored; a restored one is packed again and found in as before.
+func TestPGSearchPacksOfARestoredRepository(t *testing.T) {
+	fixture := newPGSearchFixture(t)
+	storage, repo, ctx := fixture.storage, fixture.repo, systemTestContext()
+	alice := anchoredActor(fixture.users["member-a"])
+	for number := range 3 {
+		name := fmt.Sprintf("session-%d", number)
+		if _, err := fixture.service.PutAnchoredSession(alice, repo, domain.ProviderClaude, name, fixture.report(t, name, 9)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	worker := fixture.packing(t)
+	process := func() {
+		t.Helper()
+		for range 100 {
+			if more, err := worker.Process(ctx); err != nil {
+				t.Fatal(err)
+			} else if !more {
+				return
+			}
+		}
+		t.Fatal("the worker is never done")
+	}
+	// found is the whole answer of a server that has just started, which
+	// looks only in packs when all is packed.
+	found := func(packed int) string {
+		t.Helper()
+		server := NewService(storage, storage, storage)
+		got, err := server.SearchAnchored(alice, repo, "lexer")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if directory := server.searchDirectories.get(repo); directory == nil || (directory.packs == nil) != (packed == 0) || directory.packs != nil && len(directory.packs.docs) != packed {
+			t.Fatalf("a search did not look in %d packed documents", packed)
+		}
+		raw, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	process()
+	before := found(3)
+	if rows := fixture.packRows(t); rows != "1 1" || !strings.Contains(before, "session-2") {
+		t.Fatal("before the deletion:", rows, before)
+	}
+
+	current, err := storage.GetRepo(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository, err := storage.GetRepository(ctx, current.RepositoryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, owner := NewIdentityService(nil, storage), fixture.users["owner"]
+	if err := identity.DeleteRepository(ctx, owner, repository.ID, identity.repositoryDeletionName(ctx, repository)); err != nil {
+		t.Fatal(err)
+	}
+	if rows := fixture.packRows(t); rows != "0 0" {
+		t.Fatal("the deletion left", rows)
+	}
+	process()
+	if rows := fixture.packRows(t); rows != "0 0" {
+		t.Fatal("a deleted repository was packed:", rows)
+	}
+
+	waiting, err := identity.ListDeletions(ctx, owner)
+	if err != nil || len(waiting) != 1 {
+		t.Fatal(waiting, err)
+	}
+	if _, err := identity.RestoreDeletion(ctx, owner, waiting[0].ID, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if after := found(0); after != before {
+		t.Fatalf("restored and not packed yet:\n got %s\nwant %s", after, before)
+	}
+	process()
+	if rows := fixture.packRows(t); rows != "1 1" {
+		t.Fatal("after the restore:", rows)
+	}
+	if after := found(3); after != before {
+		t.Fatalf("restored and packed:\n got %s\nwant %s", after, before)
+	}
+}
