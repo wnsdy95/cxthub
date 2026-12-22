@@ -18,6 +18,12 @@ type GitHubStore interface {
 	PutGitHubConnection(context.Context, domain.GitHubConnection) error
 	PutGitHubIdentity(context.Context, domain.GitHubIdentity) error
 	ListGitHubIdentities(context.Context) ([]domain.GitHubIdentity, error)
+	// DeleteGitHubIdentity forgets a person's GitHub account and every team
+	// membership that was synchronized for it.
+	DeleteGitHubIdentity(ctx context.Context, userID string) error
+	// ListGitHubGivenTeams is the teams a person is in now only through
+	// GitHub, by organization and team name.
+	ListGitHubGivenTeams(ctx context.Context, userID string) ([]domain.GitHubGivenTeam, error)
 	GetGitHubRequest(context.Context, string) (domain.GitHubConnectRequest, error)
 	PutGitHubRequest(context.Context, domain.GitHubConnectRequest) error
 	GetGitHubDelivery(context.Context, string) (domain.GitHubDelivery, error)

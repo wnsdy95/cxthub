@@ -117,6 +117,59 @@ func (s *FSStore) PutGitHubIdentity(ctx context.Context, v domain.GitHubIdentity
 	}
 	return s.githubWrite("identities", v.UserID, v)
 }
+func (s *FSStore) DeleteGitHubIdentity(ctx context.Context, userID string) error {
+	connections, err := s.ListGitHubConnections(ctx)
+	if err != nil {
+		return err
+	}
+	for _, c := range connections {
+		if err := s.dropGitHubTeamMember(ctx, c.NamespaceID, userID); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(s.githubPath("identities", userID)); errors.Is(err, os.ErrNotExist) {
+		return domain.ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+func (s *FSStore) ListGitHubGivenTeams(ctx context.Context, userID string) ([]domain.GitHubGivenTeam, error) {
+	connections, err := s.ListGitHubConnections(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []domain.GitHubGivenTeam{}
+	for _, c := range connections {
+		ns, err := s.GetNamespace(ctx, c.NamespaceID)
+		if err != nil {
+			return nil, err
+		}
+		if ns.OrganizationID == "" {
+			continue
+		}
+		org, err := s.GetOrganization(ctx, ns.OrganizationID)
+		if err != nil {
+			return nil, err
+		}
+		teams, err := s.ListTeams(ctx, org.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, team := range teams {
+			members, err := s.ListTeamMembers(ctx, team.ID)
+			if err != nil {
+				return nil, err
+			}
+			for _, m := range members {
+				if m.UserID == userID && m.Source == "github" {
+					out = append(out, domain.GitHubGivenTeam{OrganizationID: org.ID, OrganizationName: org.Name, TeamID: team.ID, TeamName: team.Name})
+				}
+			}
+		}
+	}
+	return out, nil
+}
 func (s *FSStore) ReplaceGitHubTeamMembers(_ context.Context, ns string, v []domain.GitHubTeamMember) error {
 	return s.githubWrite("members", ns, v)
 }
@@ -128,8 +181,12 @@ func (s *FSStore) removeGitHubOrganizationMember(ctx context.Context, orgID, use
 	if err != nil {
 		return err
 	}
+	return s.dropGitHubTeamMember(ctx, org.NamespaceID, userID)
+}
+
+func (s *FSStore) dropGitHubTeamMember(ctx context.Context, namespaceID, userID string) error {
 	var grants []domain.GitHubTeamMember
-	if err = readJSON(s.githubPath("members", org.NamespaceID), &grants); errors.Is(err, domain.ErrNotFound) {
+	if err := readJSON(s.githubPath("members", namespaceID), &grants); errors.Is(err, domain.ErrNotFound) {
 		return nil
 	} else if err != nil {
 		return err
@@ -140,7 +197,7 @@ func (s *FSStore) removeGitHubOrganizationMember(ctx context.Context, orgID, use
 			next = append(next, grant)
 		}
 	}
-	return s.ReplaceGitHubTeamMembers(ctx, org.NamespaceID, next)
+	return s.ReplaceGitHubTeamMembers(ctx, namespaceID, next)
 }
 
 func (s *FSStore) ListTeamMembers(ctx context.Context, teamID string) ([]domain.TeamMembership, error) {

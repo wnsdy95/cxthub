@@ -17,6 +17,7 @@ func TestPGGitHubSyncContract(t *testing.T) {
 	f := makeTeamFixture(t, st)
 	remote := &githubFake{proof: outbound.GitHubAuthorization{Identity: domain.GitHubIdentity{ExternalID: time.Now().UnixMicro(), Login: "operator"}, Installation: domain.GitHubInstallation{ID: time.Now().UnixMicro(), AccountID: 456, Kind: "Organization", Login: "acme"}}}
 	g := NewGitHubConnections(f.identity, core, st, remote)
+	runGitHubUnlinkContract(t, g, f, remote)
 	runGitHubSyncContract(t, g, f, remote)
 	// Every write shares the identity transaction; aborted mappings never leak.
 	ctx := context.Background()

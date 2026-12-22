@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { GitHubRepositoryPicker } from './GitHubRepositoryPicker';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
-import { connectionsPollInterval, githubInstalled, githubResultKey, watchConnectionsPage, installationSettingsURL, repositoriesToAdd, suggestedPairings, type GitHubOwner, type GitHubEdit } from '../github';
+import { connectionsPollInterval, githubInstalled, githubResultKey, watchConnectionsPage, installationSettingsURL, repositoriesToAdd, suggestedPairings, type GitHubOwner, type GitHubEdit, type GitHubOverview } from '../github';
 import { navigate } from '../route';
 import { useT } from '../i18n';
 import { AppBar } from './AppBar';
@@ -85,7 +85,6 @@ export function GitHubConnectionsPage() {
   return () => { watching.stop(); if (watch.current === watching) watch.current = null; };
  }, [refetch]);
  const onOpenGitHub = () => watch.current?.openedGitHub();
- const identity = useMutation({ mutationFn: () => api.githubStart(), onSuccess: v => { track('github_connect_started', { surface: 'identity' }); location.assign(v.url); } });
  // GitHub sends the browser back here with the result of a connection: counted once per return.
  const counted = useRef(false);
  useEffect(() => {
@@ -113,16 +112,43 @@ export function GitHubConnectionsPage() {
     <ErrorText error={query.error} />
     {query.data && !query.data.enabled && <Note word={t('common.noteWord')} role="status"><p>{t('github.notConfigured')}</p></Note>}
    </div>
-   {query.data?.enabled && <Section title={t('github.identity')} lead={t('github.identityHint')}>
-    <div className="ds-stack">
-     {query.data.identity ? <p className="ds-name">@{query.data.identity.login}</p> : <button type="button" className="ds-btn" disabled={identity.isPending} onClick={() => identity.mutate()}>{t('github.verifyIdentity')}</button>}
-     <ErrorText error={identity.error} />
-    </div>
-   </Section>}
+   {query.data?.enabled && <GitHubIdentitySection overview={query.data} />}
    {query.data?.owners.filter(o => !selected || o.namespace.id === selected).map(owner => <OwnerConnection key={owner.namespace.id} owner={owner} personal={personal} repository={repository} me={me?.username} paired={paired} onOpenGitHub={onOpenGitHub} />)}
    {selected && <p><button type="button" className="ds-btn" onClick={() => navigate('/connect/github')}>{t('github.allOwners')}</button></p>}
   </main>;
  return me ? <AccountShell user={me} page="github">{page}</AccountShell> : <div className="app ds acct"><AppBar home="/" /><div className="ds-wrap">{page}</div></div>;
+}
+/**
+ * The GitHub account a person verified with the App: what it is for, what its teams may give, and the way out. A
+ * server from before unlinking sends no `identity_teams`; there the account is only verified, as before.
+ */
+function GitHubIdentitySection({ overview }: { overview: GitHubOverview }) {
+ const t = useT(), qc = useQueryClient();
+ const [ask, sheet] = useAsk();
+ const done = useRef<HTMLParagraphElement>(null);
+ const { identity, identity_teams: teams } = overview;
+ const refresh = () => qc.invalidateQueries({ queryKey: ['github-connections'] });
+ const verify = useMutation({ mutationFn: () => teams ? api.githubVerify() : api.githubStart(), onSuccess: v => { track('github_connect_started', { surface: 'identity' }); location.assign(v.url); } });
+ const agree = useMutation({ mutationFn: api.githubAllowTeamAccess, onSuccess: refresh });
+ const unlink = useMutation({ mutationFn: api.githubUnlink, onSuccess: refresh });
+ // The button that was pressed is gone with what it did: the words that say so take the focus.
+ const said = unlink.isSuccess && !identity ? t('github.identityUnlinked') : agree.isSuccess && identity?.team_access_at ? t('github.identityAgreed') : '';
+ useEffect(() => { if (said) done.current?.focus(); }, [said]);
+ const busy = verify.isPending || agree.isPending || unlink.isPending;
+ const leaving = teams?.map(team => `${team.team_name} (${team.organization_name})`).join(', ');
+ return <Section title={t('github.identity')} lead={t('github.identityHint')}>
+  <div className="ds-stack">
+   {said && <p ref={done} tabIndex={-1} className="ds-small ds-focus-quiet" role="status">{said}</p>}
+   {identity && <div className="ds-row"><p className="ds-name">@{identity.login}</p>{teams && <button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => ask({
+     text: `${t('github.identityUnlinkConfirm', { login: identity.login })} ${leaving ? t('github.identityUnlinkTeams', { teams: leaving }) : t('github.identityUnlinkNoTeams')} ${t('github.identityUnlinkKeeps')}`,
+     action: t('github.identityUnlink'), run: () => unlink.mutate() })}>{t('github.identityUnlink')}<span className="ds-vh"> @{identity.login}</span></button>}</div>}
+   {teams && !identity?.team_access_at && <p className="ds-read">{t(identity ? 'github.identityAgreeLater' : 'github.identityTeams')}</p>}
+   {!identity && <button type="button" className="ds-btn" disabled={busy} onClick={() => verify.mutate()}>{t('github.verifyIdentity')}</button>}
+   {teams && identity && !identity.team_access_at && <button type="button" className="ds-btn" disabled={busy} onClick={() => agree.mutate()}>{t('github.identityAgree')}</button>}
+   <ErrorText error={verify.error ?? agree.error ?? unlink.error} />
+  </div>
+  {sheet}
+ </Section>;
 }
 /**
  * The page GitHub sends a tab to after the App's installation settings were saved there ("Redirect on update"). That

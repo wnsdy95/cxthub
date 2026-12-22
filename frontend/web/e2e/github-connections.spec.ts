@@ -222,3 +222,66 @@ test('the tab GitHub sends back after saving says it can be closed, signed in or
  await expect(page.getByRole('heading', { name: 'Saved on GitHub' })).toBeVisible();
  expect(unexpected).toEqual([]); expect(errors).toEqual([]);
 });
+
+test('a person agrees to what GitHub teams may give, and unlinks after being told what they lose', async ({ page }, testInfo) => {
+ const errors = capturePageErrors(page), calls: { method: string; pathname: string; body?: unknown }[] = [];
+ let identity: { external_id: number; login: string; team_access_at?: string } | null = { external_id: 99, login: 'jane-gh' };
+ let teams = [{ organization_id: 'org', organization_name: 'Acme', team_id: 'team', team_name: 'Platform' }];
+ const unexpected = await installApiFixture(page, ({ method, pathname, body }) => {
+  if (pathname === '/api/v1/me') return { body: { id: 'jane', email: 'jane@example.test', name: 'Jane', username: 'jane', locale: 'en' } };
+  if (pathname === '/api/v1/github/connections') return { body: { enabled: true, identity, identity_teams: teams, owners: [] } };
+  if (!pathname.startsWith('/api/v1/github/')) return undefined;
+  calls.push({ method, pathname, body });
+  if (pathname === '/api/v1/github/identity/team-access') { identity = { ...identity!, team_access_at: '2026-12-22T00:00:00Z' }; return { body: { saved: true } }; }
+  if (pathname === '/api/v1/github/identity' && method === 'DELETE') { identity = null; teams = []; return { body: { unlinked: true } }; }
+  if (pathname === '/api/v1/github/requests') return { body: { url: '/connect/github?result=cancelled' } };
+  return undefined;
+ });
+ await page.goto('/connect/github');
+ const section = page.getByRole('region', { name: 'GitHub identity for collaboration' });
+ await expect(section.getByText('This applies to you only if you agree.')).toBeVisible();
+ await section.screenshot({ path: testInfo.outputPath('identity-verified-before.png') });
+ await section.getByRole('button', { name: 'Agree' }).click();
+ await expect(section.getByText('Saved. You agreed.')).toBeFocused();
+ await expect(section.getByRole('button', { name: 'Agree' })).toHaveCount(0);
+
+ // What is lost is said before anything is sent, and "Cancel" sends nothing.
+ await section.getByRole('button', { name: 'Unlink @jane-gh' }).click();
+ const sheet = page.getByRole('dialog', { name: 'Unlink @jane-gh?' });
+ await expect(sheet).toContainText('you leave the teams you are in only through GitHub, and lose the repositories they gave you: Platform (Acme).');
+ await expect(sheet).toContainText('your organizations, your sessions, your GitHub connections and signing in with GitHub stay.');
+ for (const [name, width, height] of [['desktop', 1280, 900], ['phone', 390, 844]] as const) {
+  await page.setViewportSize({ width, height });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+  await page.screenshot({ path: testInfo.outputPath(`unlink-${name}.png`) });
+ }
+ await sheet.getByRole('button', { name: 'Cancel' }).click();
+ expect(calls.map(c => c.method)).toEqual(['POST']);
+ await section.getByRole('button', { name: 'Unlink @jane-gh' }).click();
+ await sheet.getByRole('button', { name: 'Unlink' }).click();
+ await expect(section.getByText('The GitHub account is unlinked.')).toBeFocused();
+ await expect(section.getByText('By verifying, you also agree to this')).toBeVisible();
+ await section.screenshot({ path: testInfo.outputPath('identity-unlinked.png') });
+ await section.getByRole('button', { name: 'Verify GitHub account' }).click();
+ await expect(page).toHaveURL(/result=cancelled/);
+ expect(calls).toMatchObject([{ method: 'POST', pathname: '/api/v1/github/identity/team-access' }, { method: 'DELETE', pathname: '/api/v1/github/identity' }, { method: 'POST', pathname: '/api/v1/github/requests', body: { team_access: true } }]);
+ expect(unexpected).toEqual([]); expect(errors).toEqual([]);
+});
+
+test('a server from before unlinking verifies the account as before', async ({ page }) => {
+ const started: unknown[] = [];
+ let identity: { external_id: number; login: string } | null = null;
+ await installApiFixture(page, ({ pathname, body }) => {
+  if (pathname === '/api/v1/me') return { body: { id: 'jane', email: 'jane@example.test', name: 'Jane', username: 'jane', locale: 'en' } };
+  if (pathname === '/api/v1/github/connections') return { body: { enabled: true, identity, owners: [] } };
+  if (pathname === '/api/v1/github/requests') { started.push(body); identity = { external_id: 99, login: 'jane-gh' }; return { body: { url: '/connect/github?result=connected' } }; }
+  return undefined;
+ });
+ await page.goto('/connect/github');
+ const section = page.getByRole('region', { name: 'GitHub identity for collaboration' });
+ await expect(section.getByText('By verifying, you also agree')).toHaveCount(0);
+ await section.getByRole('button', { name: 'Verify GitHub account' }).click();
+ await expect(section.getByText('@jane-gh')).toBeVisible();
+ await expect(section.getByRole('button')).toHaveCount(0);
+ expect(started).toEqual([{ namespace_id: '', installation_id: 0 }]);
+});

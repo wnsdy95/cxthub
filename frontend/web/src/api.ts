@@ -187,6 +187,10 @@ function anchoredSessionPath(repoId: string, provider: string, sessionId: string
 export const api = {
   githubOverview: () => call<import('./github').GitHubOverview>('GET', '/github/connections'),
   githubStart: (namespace_id = '', installation_id = 0) => call<{ url: string }>('POST', '/github/requests', { namespace_id, installation_id }),
+  /** Verifies the person's own account on GitHub, after the page said what its teams may give. */
+  githubVerify: () => call<{ url: string }>('POST', '/github/requests', { team_access: true }),
+  githubAllowTeamAccess: () => call<{ saved: boolean }>('POST', '/github/identity/team-access', {}),
+  githubUnlink: () => call<{ unlinked: boolean }>('DELETE', '/github/identity'),
   githubEdit: (namespace: string, edit: import('./github').GitHubEdit) => call<{ saved: boolean }>('POST', `/github/connections/${encodeURIComponent(namespace)}`, edit),
   githubEnterprise: (id: string) => call<import('./github').EnterpriseGitHubConnection[]>('GET', `/enterprises/${encodeURIComponent(id)}/github-connections`),
 
