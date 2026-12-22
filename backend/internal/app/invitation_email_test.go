@@ -79,6 +79,9 @@ func runInvitationEmailLifecycle(t *testing.T, st emailTestStore) {
 			if kind == "enterprise" && (strings.Contains(job.Message.HTML, "<b>Company</b>") || !strings.Contains(job.Message.HTML, "&lt;b&gt;Company&lt;/b&gt;")) {
 				t.Fatal("unescaped name")
 			}
+			if !strings.Contains(job.Message.Text, "@"+f.owner.Username+" invited you to ") || !strings.Contains(job.Message.Text, "Invited as: Member\nFor: "+f.outsider.Email) || strings.Contains(job.Message.Subject, "Company") {
+				t.Fatalf("the invitation: %s\n%s", job.Message.Subject, job.Message.Text)
+			}
 			// Simulate restart, a due retry and changed configuration: frozen payload/key survive.
 			job.NextAttempt = time.Now().Add(-time.Second)
 			if err := st.PutInvitationEmail(ctx, job); err != nil {

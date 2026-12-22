@@ -1,0 +1,13 @@
+{{name}} was deleted for good
+
+The {{kind}} {{name}} was deleted for good, because {{reason}}. It cannot be restored.
+
+Backups may hold it for up to 30 more days.
+
+You receive this because you were an owner of {{name}}.
+
+This address does not receive replies. Write to {{contact}}.
+
+CXTHub: https://cxthub.io
+Terms: https://cxthub.io/legal/terms
+Refunds: https://cxthub.io/legal/refund

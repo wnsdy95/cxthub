@@ -17,7 +17,7 @@ func configureInvitationEmail(s *app.IdentityService, addr, publicURL string) er
 	}
 	from := strings.TrimSpace(os.Getenv("RESEND_FROM"))
 	if from == "" {
-		from = "CXTHub <noreply@mail.cxthub.io>"
+		from = "CXTHub <noreply@notification.cxthub.io>"
 	}
 	origin := strings.TrimSpace(os.Getenv("CXT_WEB_URL"))
 	if origin == "" {
@@ -26,7 +26,13 @@ func configureInvitationEmail(s *app.IdentityService, addr, publicURL string) er
 			origin = "http://localhost:5173"
 		}
 	}
-	return s.ConfigureInvitationEmail(resend.New(key), from, origin)
+	if err := s.ConfigureInvitationEmail(resend.New(key), from, origin); err != nil {
+		return err
+	}
+	if contact := strings.TrimSpace(os.Getenv("CXT_CONTACT_EMAIL")); contact != "" {
+		return s.ConfigureEmailContact(contact)
+	}
+	return nil
 }
 
 // configureEmailEvents takes the signing secret of Resend's webhook. Without

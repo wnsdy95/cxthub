@@ -1,0 +1,16 @@
+{{date}}: {{name}} will be deleted for good
+
+The {{kind}} {{name}} was deleted on {{deleted}}. Until {{date}} you can still restore it.
+
+After that, everything in it is gone and cannot be restored.
+
+Restore the {{kind}}:
+https://cxthub.io/settings/deletions
+
+You receive this because you are an owner of {{name}}.
+
+This address does not receive replies. Write to {{contact}}.
+
+CXTHub: https://cxthub.io
+Terms: https://cxthub.io/legal/terms
+Refunds: https://cxthub.io/legal/refund

@@ -135,7 +135,7 @@ func runSettingChangeRequests(t *testing.T, st settingChangeTestStore) {
 		got = append(got, message.To[0])
 		// Nothing the requester typed: the handle, the address, the setting
 		// and value from the closed list, the time, and a link to sign in.
-		if !strings.Contains(message.Text, "@"+maintainer.Username+" asked to change the setting visibility of the repository "+f.repository.OwnerUsername+"/"+f.repository.Slug+" to public, at "+request.CreatedAt.UTC().Format(time.RFC3339)) ||
+		if !strings.Contains(message.Text, "@"+maintainer.Username+" asked for a change in the repository "+f.repository.OwnerUsername+"/"+f.repository.Slug+".\n\nSetting: Visibility\nAsked value: public\nAsked: "+request.CreatedAt.UTC().Format("January 2, 2006, 3:04 PM UTC")) ||
 			!strings.Contains(message.Text, "https://example.test/settings/requests/"+request.ID) {
 			t.Fatalf("text:\n%s", message.Text)
 		}
@@ -144,7 +144,7 @@ func runSettingChangeRequests(t *testing.T, st settingChangeTestStore) {
 				t.Fatalf("the e-mail carries %q:\n%s\n%s", typed, message.Text, message.HTML)
 			}
 		}
-		if message.Subject != "CXTHub setting change request" {
+		if message.Subject != "Someone asked you to change a setting on CXTHub" {
 			t.Fatal(message.Subject)
 		}
 	}
@@ -188,7 +188,7 @@ func runSettingChangeRequests(t *testing.T, st settingChangeTestStore) {
 	got = got[:0]
 	for _, message := range sentFor(request.ID) {
 		got = append(got, message.To[0])
-		if !strings.Contains(message.Text, "of the organization "+f.organization.Slug+" to members") {
+		if !strings.Contains(message.Text, "in the organization "+f.organization.Slug+".\n\nSetting: Who can create repositories\nAsked value: members") {
 			t.Fatalf("text:\n%s", message.Text)
 		}
 	}

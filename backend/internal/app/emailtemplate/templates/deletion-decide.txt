@@ -1,0 +1,16 @@
+Decide about {{name}}
+
+The three months since {{name}} was deleted are over. You can now delete it for good, or restore it.
+
+If nobody decides, it is deleted for good on {{date}}.
+
+Restore or delete for good:
+https://cxthub.io/settings/deletions
+
+You receive this because you are an owner of {{name}}.
+
+This address does not receive replies. Write to {{contact}}.
+
+CXTHub: https://cxthub.io
+Terms: https://cxthub.io/legal/terms
+Refunds: https://cxthub.io/legal/refund

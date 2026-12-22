@@ -19,6 +19,8 @@
 !backend/internal/
 !backend/internal/**/
 !backend/internal/**/*.go
+!backend/internal/app/emailtemplate/templates/*.html
+!backend/internal/app/emailtemplate/templates/*.txt
 !backend/internal/domain/legacy_native_float64/NOTICE.md
 !backend/internal/domain/legacy_native_float64/SOURCE.json
 

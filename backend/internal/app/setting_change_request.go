@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"net/url"
 	"slices"
 	"time"
@@ -132,10 +131,14 @@ func (s *IdentityService) RequestSettingChange(ctx context.Context, requester do
 			return domain.SettingChangeRequest{}, err
 		}
 		for _, recipient := range recipients {
+			message, err := s.settingChangeMessage(requester, request, target, recipient.Email)
+			if err != nil {
+				return domain.SettingChangeRequest{}, err
+			}
 			email := domain.SettingChangeEmail{
 				RequestID: request.ID, RecipientID: recipient.ID,
 				EmailDelivery: domain.EmailDelivery{State: "queued", NextAttempt: request.CreatedAt},
-				Message:       s.settingChangeMessage(requester, request, target, recipient.Email),
+				Message:       message,
 			}
 			sent, err := queue.CountSettingChangeEmailsTo(ctx, recipient.ID, since)
 			if err != nil {
@@ -335,15 +338,11 @@ func (s *IdentityService) repositoryOrganizationID(ctx context.Context, reposito
 // typed: the requester is named by their handle, the target by its address,
 // the setting and value come from a closed list, and the note is read in the
 // app after signing in. The subject is fixed.
-func (s *IdentityService) settingChangeMessage(requester domain.User, request domain.SettingChangeRequest, target settingChangeTarget, to string) domain.EmailMessage {
-	who := "@" + requester.Username
-	when := request.CreatedAt.UTC().Format(time.RFC3339)
-	link := s.invitationEmail.baseURL + "/settings/requests/" + request.ID
-	text := fmt.Sprintf("%s asked to change the setting %s of the %s %s to %s, at %s.\n\nSign in to CXTHub to read the request: %s\n\nYou receive this because you may change this setting. Nothing changes unless you change it.",
-		who, request.Setting, request.Kind, target.name, request.Value, when, link)
-	body := fmt.Sprintf(`<h1>CXTHub setting change request</h1><p>%s asked to change the setting <code>%s</code> of the %s <strong>%s</strong> to <code>%s</code>, at %s.</p><p><a href="%s">Sign in to read the request</a></p><p>You receive this because you may change this setting. Nothing changes unless you change it.</p>`,
-		html.EscapeString(who), html.EscapeString(request.Setting), request.Kind, html.EscapeString(target.name), html.EscapeString(request.Value), when, html.EscapeString(link))
-	return domain.EmailMessage{From: s.invitationEmail.from, To: []string{to}, Subject: "CXTHub setting change request", Text: text, HTML: body}
+func (s *IdentityService) settingChangeMessage(requester domain.User, request domain.SettingChangeRequest, target settingChangeTarget, to string) (domain.EmailMessage, error) {
+	return s.emailMessage("setting-change-request", to, map[string]string{
+		"requester": requester.Username, "kind": request.Kind, "target": target.name, "setting": settingName(request.Kind, request.Setting),
+		"value": request.Value, "asked": emailTime(request.CreatedAt), "id": request.ID,
+	})
 }
 
 // SettingChangeRequestView answers a request to the person who made it and to

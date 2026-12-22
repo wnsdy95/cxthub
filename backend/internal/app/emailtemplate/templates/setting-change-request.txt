@@ -1,0 +1,18 @@
+Setting change request
+
+@{{requester}} asked for a change in the {{kind}} {{target}}.
+
+Setting: {{setting}}
+Asked value: {{value}}
+Asked: {{asked}}
+
+Read the request:
+https://cxthub.io/settings/requests/{{id}}
+
+They may have left a message. You can read it after signing in. You receive this because you may change this setting.
+
+This address does not receive replies. Write to {{contact}}.
+
+CXTHub: https://cxthub.io
+Terms: https://cxthub.io/legal/terms
+Refunds: https://cxthub.io/legal/refund

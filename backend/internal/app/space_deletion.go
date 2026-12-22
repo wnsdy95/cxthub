@@ -564,7 +564,7 @@ func (s *IdentityService) archiveDeletion(ctx context.Context, store outbound.Sp
 	if err := store.ArchiveDeletion(ctx, deletion, repositories, organizations); err != nil {
 		return err
 	}
-	_, err := s.queueDeletionMail(ctx, store, deletion, domain.DeletionMailDeleted, "", now, time.Time{})
+	_, err := s.queueDeletionMail(ctx, store, deletion, domain.DeletionMailDeleted, "", now, domain.DeletionYearEnds(deletion.DeletedAt))
 	return err
 }
 

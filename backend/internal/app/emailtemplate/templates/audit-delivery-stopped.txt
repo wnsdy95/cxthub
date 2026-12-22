@@ -1,0 +1,20 @@
+Audit log delivery stopped
+
+We could not deliver the audit log of {{enterprise}} for a week, so we stopped trying. The events stay in the audit log and in its export.
+
+Endpoint: {{host}}
+Last error: {{error}}
+Stopped: {{stopped}}
+
+Open enterprise settings:
+https://cxthub.io/enterprises/{{slug}}?tab=settings
+
+To start again, an enterprise owner saves the audit log endpoint once more in the settings.
+
+You receive this because you are an owner or admin of {{enterprise}}.
+
+This address does not receive replies. Write to {{contact}}.
+
+CXTHub: https://cxthub.io
+Terms: https://cxthub.io/legal/terms
+Refunds: https://cxthub.io/legal/refund

@@ -66,6 +66,8 @@ expected = [
     "!deploy/Dockerfile",
     "!deploy/Dockerfile.mcp",
     "!deploy/Dockerfile.migrate",
+    "!deploy/runtime-rights.Dockerfile",
+    "!deploy/runtime-rights.sh",
     "!backend/",
     "!backend/go.mod",
     "!backend/go.sum",
@@ -75,12 +77,16 @@ expected = [
     "!backend/internal/",
     "!backend/internal/**/",
     "!backend/internal/**/*.go",
+    "!backend/internal/app/emailtemplate/templates/*.html",
+    "!backend/internal/app/emailtemplate/templates/*.txt",
     "!backend/internal/domain/legacy_native_float64/NOTICE.md",
     "!backend/internal/domain/legacy_native_float64/SOURCE.json",
     "!schemas/",
     "!schemas/db/",
     "!schemas/db/migrations/",
     "!schemas/db/migrations/*.sql",
+    "!schemas/db/runtime_rights/",
+    "!schemas/db/runtime_rights/*.sql",
 ]
 if actual != expected:
     raise SystemExit(f"Docker context allowlist drift: {actual!r}")

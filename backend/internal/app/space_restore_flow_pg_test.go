@@ -189,7 +189,7 @@ func TestPGDeletingForGood(t *testing.T) {
 	f := newDeletionFlow(t)
 	d := f.deleteOrganization()
 	f.pass()
-	if got := f.mail.take(f.owner.Email); got != "CXTHub: organization deleted" {
+	if got := f.mail.take(f.owner.Email); got != "An organization was deleted on CXTHub" {
 		t.Errorf("the owner's e-mails: %q", got)
 	}
 	if views, err := f.s.ListDeletions(f.ctx, f.other.ID); err != nil || len(views) != 0 {
@@ -224,7 +224,7 @@ func TestPGDeletingForGood(t *testing.T) {
 		t.Errorf("%s archived rows are left", got)
 	}
 	f.pass()
-	if got := f.mail.take(f.owner.Email); got != "CXTHub: organization deleted for good" {
+	if got := f.mail.take(f.owner.Email); got != "An organization was deleted for good" {
 		t.Errorf("the owner's e-mails: %q", got)
 	}
 	if got := f.text(`SELECT string_agg(action||'/'||actor_id, ',') FROM organization_audit_events WHERE organization_id=$1 AND action LIKE '%for_good'`, f.org.ID); got != "organization.deleted_for_good/"+f.owner.ID {
@@ -250,7 +250,7 @@ func TestPGDeletionAfterAYear(t *testing.T) {
 	f.mail.down = false
 	f.exec(`UPDATE deletion_emails SET queued_at=now()-interval '31 days' WHERE deletion_id=$1`, d.ID)
 	f.pass()
-	if got := f.mail.take(f.owner.Email); got != "CXTHub: a deleted organization is deleted for good soon" {
+	if got := f.mail.take(f.owner.Email); got != "Last notice: a deleted organization will be deleted for good" {
 		t.Fatalf("the notice after the provider came back: %q", got)
 	}
 	f.pass()
@@ -277,7 +277,7 @@ func TestPGDeletionWaitsForANoticeThatArrives(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const notice = "CXTHub: a deleted organization is deleted for good soon"
+	const notice = "Last notice: a deleted organization will be deleted for good"
 	d := f.deleteOrganization()
 	f.pass()
 	f.age(d.ID, 11, 5)
@@ -427,7 +427,7 @@ func TestPGDeletionWaitsWithTheSpaceAbove(t *testing.T) {
 	inner := f.waiting()
 	f.age(inner.ID, 11, 20)
 	f.pass()
-	if got := f.mail.take(f.owner.Email); !strings.HasSuffix(got, "is deleted for good soon") {
+	if got := f.mail.take(f.owner.Email); !strings.Contains(got, "Last notice: ") {
 		t.Fatalf("the last notice: %q", got)
 	}
 	if err := f.s.DeleteOrganization(f.ctx, f.owner.ID, f.org.ID, f.org.Slug); err != nil {
@@ -450,7 +450,7 @@ func TestPGDeletionWaitsWithTheSpaceAbove(t *testing.T) {
 	}
 	f.pass()
 	f.pass()
-	if got, mail := f.state(inner.ID), f.mail.take(f.owner.Email); got != "waiting:" || !strings.HasSuffix(mail, "is deleted for good soon") {
+	if got, mail := f.state(inner.ID), f.mail.take(f.owner.Email); got != "waiting:" || !strings.Contains(mail, "Last notice: ") {
 		t.Fatalf("after the organization is back: %s, %q", got, mail)
 	}
 	if ends := f.waiting().FinalBy; ends.Before(time.Now().AddDate(0, 0, 27)) {
@@ -814,7 +814,7 @@ func TestPGDeletionUnderALegalHold(t *testing.T) {
 			}
 		}
 		for _, message := range mail.sent {
-			if message.To[0] == f.team.owner.Email && strings.HasSuffix(message.Subject, "is deleted for good soon") {
+			if message.To[0] == f.team.owner.Email && strings.HasPrefix(message.Subject, "Last notice: ") {
 				notices++
 			}
 		}
