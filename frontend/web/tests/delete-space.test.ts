@@ -50,7 +50,9 @@ test('the repository control is there when allowed, disabled until the name is t
   const opened = render(box('repository', repositoryDeleteName(repository)));
   assert.match(opened, /Type &quot;acme\/app&quot; to confirm/);
   assert.match(shown, /sessions, notes, members and settings/);
-  assert.match(shown, /cannot restore it yourself yet\. Its content is kept for at least three months and up to a year, and counts toward storage only after the first three\./);
+  assert.match(shown, /can be restored under Settings &gt; Deleted until it is deleted for good\./);
+  assert.match(shown, /For the first three months it does not count toward storage/);
+  assert.match(opened, /After three months an owner can delete it for good\. If nobody decides, that happens after a year/);
   assert.match(opened, /cancelled at once, and the rest of the paid period is not refunded/);
   assert.match(opened, /name can be used again right away/);
   assert.match(opened, /<button type="button" class="ds-btn" disabled="">Delete<\/button>/, 'nothing typed yet');

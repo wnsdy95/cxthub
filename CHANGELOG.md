@@ -22,8 +22,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   deleted for good. That is possible for its owners from three calendar
   months after the deletion, and happens by itself after a year, a month after the owners were
   told by e-mail; a legal hold stops it. The storage of a deleted repository
-  does not count for the three months. API only (`/api/v1/deletions`); the
-  pages follow. `cxt-admin deletion` lets the operator delete one earlier, on
+  does not count for the three months. Settings > Deleted in the web app
+  (`/settings/deletions`) lists them, restores them without the people taken
+  out, and deletes for good; the API is `/api/v1/deletions`. `cxt-admin deletion` lets the operator delete one earlier, on
   request after an online meeting, and `cxt-admin identity-keys` also reseals
   the secrets of deleted enterprises. Apply migration 0208 and run
   `schemas/db/runtime_rights/0208.sql` before starting the API.

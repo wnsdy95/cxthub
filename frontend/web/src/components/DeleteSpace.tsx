@@ -48,6 +48,7 @@ export function DeleteBox({ kind, name, remove, children, close }: DeleteProps &
   } });
   const ready = deleteReady(name, confirm);
   return <>
+    <p className="ds-small">{t('deletions.wait')}</p>
     {children}
     {kind === 'enterprise' && <p className="ds-small">{t('namespace.deleteKeepOrganization')}</p>}
     <p className="ds-small">{t('namespace.deleteBilling')} {t('namespace.deleteReuse')}</p>

@@ -8,7 +8,7 @@ type RepositoryAddress = Pick<Repository, 'id' | 'owner_username' | 'slug'>;
 const RESERVED = new Set(['invite', 'w', 'login', 'settings', 'pricing', 'legal', 'api', 'assets', 'public', 'admin', 'static', 'cxt', 'connect', 'oauth', 'mcp', 'enterprises', 'install', 'landing']);
 /** The tabs of a repository. An address that names none shows the sessions tab. */
 type RepositoryTab = 'members' | 'connections' | 'sessions' | 'settings';
-export type AccountSection = 'organizations' | 'enterprises' | 'account' | 'billing';
+export type AccountSection = 'organizations' | 'enterprises' | 'account' | 'billing' | 'deletions';
 const TABS = new Set<RepositoryTab>(['members', 'connections', 'sessions', 'settings']);
 /** What the sessions tab shows. It is the only selection below a tab that the address holds. */
 export type AnchoredSelection =
@@ -148,7 +148,7 @@ export function parseRoute(pathname: string = location.pathname, search: string 
   const section = segments[1];
   if (segments.length === 3 && section === 'repositories' && segments[2] === 'new') return { kind: 'repositoryCreate' };
   if (segments.length === 3 && section === 'requests') return { kind: 'settingRequest', id: segments[2] };
-  if (segments.length === 2 && (section === 'account' || section === 'organizations' || section === 'enterprises' || section === 'billing')) return { kind: 'account', section };
+  if (segments.length === 2 && (section === 'account' || section === 'organizations' || section === 'enterprises' || section === 'billing' || section === 'deletions')) return { kind: 'account', section };
   if (segments.length === 3 && segments[2] === 'new' && (section === 'organizations' || section === 'enterprises')) return { kind: 'account', section, create: true };
   return { kind: 'notFound' };
  }

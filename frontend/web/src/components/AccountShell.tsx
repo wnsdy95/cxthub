@@ -8,7 +8,7 @@ import { AppLink } from './AppLink';
 import { HeaderActions } from './HeaderActions';
 
 /** The pages of the area and their names, in the order of the list. */
-export const ACCOUNT_PAGES = { organizations: 'accountNav.organizations', enterprises: 'accountNav.enterprises', billing: 'billing.title', github: 'github.title', account: 'settings.account' } as const;
+export const ACCOUNT_PAGES = { organizations: 'accountNav.organizations', enterprises: 'accountNav.enterprises', billing: 'billing.title', github: 'github.title', account: 'settings.account', deletions: 'deletions.title' } as const;
 export type AccountPageName = keyof typeof ACCOUNT_PAGES;
 
 /** `children` is the page's own `<main>`. */
