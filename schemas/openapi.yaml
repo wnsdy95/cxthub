@@ -965,7 +965,7 @@ components:
         held_from:
           type: string
           format: date-time
-          description: Given with held_turns: when the first of those turns began.
+          description: "Given with held_turns: when the first of those turns began."
         opens_unstored:
           type: string
           enum: [whole, partial]
@@ -3809,7 +3809,7 @@ paths:
                   properties:
                     provider: { type: string, enum: [claude] }
                     id: { type: string, pattern: '^cse_[A-Za-z0-9]{1,64}$', description: The session's identifier in its environment. }
-                    transcript: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$', description: The identifier the session's conversation is uploaded under in `/repos/{repoID}/anchored-sessions/claude/{sessionID}`. }
+                    transcript: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$', description: "The identifier the session's conversation is uploaded under in `/repos/{repoID}/anchored-sessions/claude/{sessionID}`." }
                 short_lived: { type: boolean, description: The computer goes away with its session. }
                 pushes:
                   type: array
@@ -7364,7 +7364,7 @@ paths:
   /scim/v2/enterprises/{enterpriseID}/ResourceTypes:
     get:
       operationId: listSCIMResourceTypes
-      summary: SCIM resource types: User only
+      summary: "SCIM resource types: User only"
       tags: [SCIM]
       security: [{ scimBearer: [] }]
       parameters:
@@ -7390,7 +7390,7 @@ paths:
   /scim/v2/enterprises/{enterpriseID}/Schemas:
     get:
       operationId: listSCIMSchemas
-      summary: SCIM schemas: the core User schema, with the attributes kept
+      summary: "SCIM schemas: the core User schema, with the attributes kept"
       tags: [SCIM]
       security: [{ scimBearer: [] }]
       parameters:
