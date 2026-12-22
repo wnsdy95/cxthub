@@ -28,6 +28,14 @@ type anchoredSearchFound struct {
 	blocks map[domain.ContentHash][]domain.ConversationBlock
 }
 
+// anchoredSearchTimes says where the time of one search in the conversations
+// went: the block texts read from the store and how many, the text index, the
+// hits themselves, and who spoke in them.
+type anchoredSearchTimes struct {
+	reading, matching, events, marks time.Duration
+	blocks                           int
+}
+
 // SearchAnchored looks for one query in everything the sessions tab shows
 // and the caller may read: pull request titles, branch names, commit
 // subjects, the conversations of sessions and manual notes. A part of
@@ -61,13 +69,15 @@ func (s *Service) SearchAnchored(ctx context.Context, repo domain.ContentHash, r
 	}
 	listed := time.Now()
 	result := found.result
-	segments, truncated, err := s.searchAnchoredConversations(ctx, repo, query, found)
+	var took anchoredSearchTimes
+	segments, truncated, err := s.searchAnchoredConversations(ctx, repo, query, found, &took)
 	if err != nil {
 		return domain.AnchoredSearchResult{}, err
 	}
 	result.Hits = append(result.Hits, segments...)
 	result.Truncated = result.Truncated || truncated
-	log.Printf("session search: %d ms (%d ms for the repository), %d sessions, %d hits", time.Since(began).Milliseconds(), listed.Sub(began).Milliseconds(), len(found.sessions), len(result.Hits))
+	log.Printf("session search: %d ms (repository %d, %d texts read %d, index %d, hits %d, speakers %d), %d sessions, %d hits", time.Since(began).Milliseconds(), listed.Sub(began).Milliseconds(),
+		took.blocks, took.reading.Milliseconds(), took.matching.Milliseconds(), took.events.Milliseconds(), took.marks.Milliseconds(), len(found.sessions), len(result.Hits))
 	return result, nil
 }
 

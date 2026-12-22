@@ -228,28 +228,29 @@ func (s *Service) anchoredSearchReports(ctx context.Context, repo domain.Content
 // seedAnchoredSearch keeps what the list of the sessions read, when nothing is
 // kept of the repository yet: the first search after a start would read all of
 // it again, and it is mostly asked from the page that shows the list. ctx is
-// the read the sessions and publications come from.
-func (s *Service) seedAnchoredSearch(ctx context.Context, repo domain.ContentHash, sessions []domain.AnchoredSession, publications []domain.AnchoredPublication) error {
+// the read the sessions and publications come from. It answers whether it
+// kept them.
+func (s *Service) seedAnchoredSearch(ctx context.Context, repo domain.ContentHash, sessions []domain.AnchoredSession, publications []domain.AnchoredPublication) (bool, error) {
 	marked, err := s.anchoredSearchStore(ctx)
 	revisions, counts := s.meta.(outbound.RepositoryRevisions)
 	if err != nil || marked == nil || !counts || s.searchDirectories.get(repo) != nil {
-		return err
+		return false, err
 	}
 	revision, err := revisions.RepositoryRevision(ctx, repo)
 	if err != nil {
-		return err
+		return false, err
 	}
 	marks, err := marked.ListAnchoredSessionMarks(ctx, repo)
 	if err != nil {
-		return err
+		return false, err
 	}
 	directory, err := newAnchoredSearchDirectory(ctx, nil, marks, sessions, publications)
 	if err != nil {
-		return err
+		return false, err
 	}
 	directory.revision, directory.checked = revision, time.Now()
 	s.searchDirectories.put(repo, directory)
-	return nil
+	return true, nil
 }
 
 // newAnchoredSearchDirectory makes a directory of the reports that are the
@@ -358,6 +359,27 @@ func (d *anchoredSearchDirectory) listBlocks(ctx context.Context, texts outbound
 		d.size += 160 + 112*len(blocks)
 	}
 	return nil
+}
+
+// newestBlocks lists the first blocks of the newest conversations, as many as
+// asked for.
+func (d *anchoredSearchDirectory) newestBlocks(count int) []string {
+	var blocks []string
+	for _, report := range d.reports {
+		content := report.session.Body.Content
+		if report.missing || report.session.Archived() || content == nil {
+			continue
+		}
+		for _, part := range content.Parts {
+			for _, block := range d.blocks[part.Doc] {
+				if len(blocks) == count {
+					return blocks
+				}
+				blocks = append(blocks, block.Hash)
+			}
+		}
+	}
+	return blocks
 }
 
 // bytes is about how much memory the report takes.

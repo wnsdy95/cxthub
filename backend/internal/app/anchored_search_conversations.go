@@ -37,7 +37,7 @@ type anchoredTextHit struct {
 // newest first, until a page of hits is found. The documents are read by the
 // server for a reader whose access was already decided: a matching event is a
 // hit only when it lies in a part of the view that reader is given.
-func (s *Service) searchAnchoredConversations(ctx context.Context, repo domain.ContentHash, query string, found anchoredSearchFound) ([]domain.AnchoredSearchHit, bool, error) {
+func (s *Service) searchAnchoredConversations(ctx context.Context, repo domain.ContentHash, query string, found anchoredSearchFound, took *anchoredSearchTimes) ([]domain.AnchoredSearchHit, bool, error) {
 	if len(found.sessions) == 0 {
 		return nil, false, nil
 	}
@@ -64,11 +64,17 @@ func (s *Service) searchAnchoredConversations(ctx context.Context, repo domain.C
 	}
 	if page.texts != nil {
 		defer page.texts.finish()
+		took.reading, took.matching, took.blocks = page.texts.reading, page.texts.matching, page.texts.reads
+		began := time.Now()
 		if err := page.readEvents(reads, store); err != nil {
 			return nil, false, err
 		}
+		took.events = time.Since(began)
 	}
-	return page.answer(reads), page.truncated, nil
+	began := time.Now()
+	hits := page.answer(reads)
+	took.marks = time.Since(began)
+	return hits, page.truncated, nil
 }
 
 // anchoredTextPage collects the conversation hits of one search.

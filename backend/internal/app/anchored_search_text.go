@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
+	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
@@ -184,6 +185,9 @@ type conversationSearch struct {
 	// broad says that the query matches too much for it.
 	indexed map[string][]int
 	broad   bool
+	// reading and matching are how long the store took for the texts and for
+	// the index.
+	reading, matching time.Duration
 }
 
 // matches lists the events of a block that hold the query.
@@ -196,7 +200,9 @@ func (c *conversationSearch) matches(ctx context.Context, block string) ([]int, 
 	}
 	text := c.kept(block)
 	if text == nil && !c.broad && (c.reads >= conversationBlocksPerSearch || c.bytes >= conversationReadFirst) {
+		began := time.Now()
 		found, err := c.store.MatchConversationBlocks(ctx, c.query)
+		c.matching = time.Since(began)
 		if err != nil && !errors.Is(err, domain.ErrSearchTooBroad) {
 			return nil, err
 		}
@@ -270,7 +276,9 @@ func (c *conversationSearch) read(ctx context.Context) error {
 		clear(c.texts)
 	}
 	c.reads += len(missing)
+	began := time.Now()
 	read, err := c.store.ReadConversationBlocks(ctx, missing)
+	c.reading += time.Since(began)
 	if err != nil {
 		return err
 	}
@@ -298,8 +306,7 @@ func (c *conversationSearch) finish() {
 
 // warmConversations reads the blocks not kept yet, the newest conversations
 // first and as many as fit, so that the next search finds them in memory. One
-// runs at a time, and it takes a fifth of the time for itself, so that it
-// does not hold up what people wait for.
+// runs at a time.
 func (s *Service) warmConversations(store outbound.ConversationTextStore, blocks []string) {
 	if !s.searchWarming.TryLock() {
 		return
@@ -308,21 +315,52 @@ func (s *Service) warmConversations(store outbound.ConversationTextStore, blocks
 		defer s.searchWarming.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), conversationWarmLimit)
 		defer cancel()
-		search := &conversationSearch{service: s, store: store, ahead: blocks}
-		defer func() { s.searchTexts.keep(search.used) }()
-		for ; search.next < len(blocks) && search.bytes < conversationSearchBytes; search.next++ {
-			if search.kept(blocks[search.next]) != nil {
-				continue
-			}
-			began := time.Now()
-			if err := search.read(ctx); err != nil {
-				return
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(4 * time.Since(began)):
-			}
+		s.readConversations(ctx, store, blocks)
+	}()
+}
+
+// readConversations reads blocks and keeps them. It takes a fifth of the time
+// for itself, so that it does not hold up what people wait for.
+func (s *Service) readConversations(ctx context.Context, store outbound.ConversationTextStore, blocks []string) {
+	search := &conversationSearch{service: s, store: store, ahead: blocks}
+	defer func() { s.searchTexts.keep(search.used) }()
+	for ; search.next < len(blocks) && search.bytes < conversationSearchBytes; search.next++ {
+		if search.kept(blocks[search.next]) != nil {
+			continue
 		}
+		began := time.Now()
+		if err := search.read(ctx); err != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(4 * time.Since(began)):
+		}
+	}
+}
+
+// prepareAnchoredSearch reads what the first search of a repository needs
+// before one is asked: where the texts are, and the newest of them. The list
+// of the sessions asks for it once, when nothing was kept of the repository.
+func (s *Service) prepareAnchoredSearch(repo domain.ContentHash) {
+	if !s.searchWarming.TryLock() {
+		return
+	}
+	go func() {
+		defer s.searchWarming.Unlock()
+		ctx, cancel := context.WithTimeout(inbound.WithSystemActor(context.Background()), conversationWarmLimit)
+		defer cancel()
+		store, err := s.anchoredSearchStore(ctx)
+		if err != nil || store == nil {
+			return
+		}
+		directory, err := repositoryRead(ctx, s, func(bound context.Context) (*anchoredSearchDirectory, error) {
+			return s.anchoredSearchReports(bound, repo)
+		})
+		if err != nil {
+			return
+		}
+		s.readConversations(ctx, store, directory.newestBlocks(conversationBlocksPerSearch))
 	}()
 }

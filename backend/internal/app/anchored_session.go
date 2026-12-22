@@ -442,6 +442,7 @@ func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 	if err := validateHashes(repo); err != nil {
 		return nil, err
 	}
+	seeded := false
 	summaries, err := repositoryRead(ctx, s, func(bound context.Context) ([]domain.AnchoredSessionSummary, error) {
 		reader, err := s.anchoredReader(bound)
 		if err != nil {
@@ -455,7 +456,7 @@ func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 		if err != nil {
 			return nil, err
 		}
-		if err := s.seedAnchoredSearch(bound, repo, sessions, publications); err != nil {
+		if seeded, err = s.seedAnchoredSearch(bound, repo, sessions, publications); err != nil {
 			return nil, err
 		}
 		stored := make(map[anchoredKey][]domain.AnchoredPublishedRange, len(publications))
@@ -552,6 +553,9 @@ func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 	})
 	if err != nil {
 		return nil, err
+	}
+	if seeded {
+		s.prepareAnchoredSearch(repo)
 	}
 	accounts := map[string]struct{}{}
 	for _, summary := range summaries {

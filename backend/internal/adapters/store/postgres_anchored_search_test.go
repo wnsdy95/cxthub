@@ -4,7 +4,9 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -108,5 +110,47 @@ func TestPGConversationTexts(t *testing.T) {
 	}
 	if hidden, err := storage.ReadConversationEvents(ctx, other, refs); err != nil || hidden[0] != nil || hidden[1] != nil {
 		t.Fatal("events of a document another repository holds", hidden, err)
+	}
+}
+
+// Earlier versions of the conversations stay in the table of the blocks,
+// hundreds of rows for each of the current ones. The blocks of many documents
+// are still looked up by document, never by reading the whole table.
+func TestPGConversationBlocksPassOverEarlierVersions(t *testing.T) {
+	ctx := context.Background()
+	storage, _ := chunkReusePG(t)
+	repo := domain.HashContent([]byte(t.Name()))
+	docs := make([]domain.ContentHash, 1500)
+	for index := range docs {
+		docs[index] = domain.HashContent(fmt.Appendf(nil, "%s %d", t.Name(), index))
+	}
+	tx, err := storage.db(ctx).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackPG(tx)
+	// Only the size of the table matters here, not what its rows name.
+	for _, statement := range []string{`SET LOCAL session_replication_role = replica`,
+		`INSERT INTO doc_read_block_locations_v3(doc_hash,first_event,byte_offset,block_hash)
+ SELECT 'sha256:'||encode(sha256(('earlier '||d)::bytea),'hex'), e*128, e, 'sha256:'||encode(sha256(('block '||e)::bytea),'hex') FROM generate_series(1,400) d, generate_series(0,179) e`,
+		`ANALYZE doc_read_block_locations_v3`} {
+		if _, err := tx.Exec(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := tx.Query(ctx, `EXPLAIN `+conversationBlocksQuery, string(repo), docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, line)
+	}
+	if text := strings.Join(plan, "\n"); rows.Err() != nil || strings.Contains(text, "Seq Scan on doc_read_block_locations_v3") || !strings.Contains(text, "doc_read_block_locations_v3_pkey") {
+		t.Fatalf("the plan reads the whole table: %v\n%s", rows.Err(), text)
 	}
 }

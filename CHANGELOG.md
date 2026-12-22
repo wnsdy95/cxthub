@@ -95,6 +95,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rest with the database's text index. A search no longer takes the one place
   that uploads and conversation reads share. Two people reading conversations
   at once wait for each other instead of one being refused after a second.
+- The first search after a server started read the whole table of where
+  conversation texts are, with the rows of every earlier version of each
+  conversation: over a minute on the hosted server. The current documents are
+  now looked up one by one. Opening the Sessions tab also has the first search
+  prepared, and the log line of a search says where its time went.
 - Two visitors who were not signed in and searched at the same time counted as
   one person, and the second was refused (429). A person's second search now
   waits for the first instead of being refused at once, and visitors share
