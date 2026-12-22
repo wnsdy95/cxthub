@@ -56,8 +56,9 @@ type DeletionAccount struct {
 	InEnterprise bool
 }
 
-// MayDecideDeletion says whether an account may restore a deletion and
-// delete it for good: whoever could have deleted it.
+// MayDecideDeletion says whether an account may see a deletion and restore
+// it: whoever could have deleted it. Only its owners (Owns) may delete it for
+// good.
 func (a DeletionAccount) MayDecideDeletion(kind SpaceKind) bool {
 	switch kind {
 	case SpaceRepository:
@@ -73,8 +74,8 @@ func (a DeletionAccount) MayDecideDeletion(kind SpaceKind) bool {
 	return false
 }
 
-// Owns says whether the account is told about a deletion by e-mail: of those
-// who may decide, the owners.
+// Owns says whether the account may delete a deletion for good, and is told
+// about it by e-mail: of those who may restore it, the owners.
 func (a DeletionAccount) Owns(kind SpaceKind) bool {
 	return a.MayDecideDeletion(kind) && (a.Personal || a.RepositoryRole == RoleOwner || a.OrganizationRole == OrganizationOwner || a.EnterpriseRole == EnterpriseOwner)
 }
@@ -123,7 +124,18 @@ type WaitingDeletion struct {
 	SpaceDeletion
 	Waived bool
 	Held   bool
+	// Above is what became of the space it belongs to.
+	Above DeletionAbove
 }
+
+// DeletionAbove is what became of the space a deletion belongs to: nothing,
+// or it is deleted and waits itself, or it is deleted for good.
+type DeletionAbove string
+
+const (
+	DeletionAboveWaits DeletionAbove = "waiting"
+	DeletionAboveGone  DeletionAbove = "gone"
+)
 
 // DeletionCause is why a deletion is deleted for good.
 type DeletionCause string
@@ -132,6 +144,8 @@ const (
 	DeletionRequested  DeletionCause = "request"
 	DeletionByOperator DeletionCause = "operator"
 	DeletionExpired    DeletionCause = "expired"
+	// DeletionWithParent is one inside a space that is deleted for good.
+	DeletionWithParent DeletionCause = "parent"
 )
 
 // DeletionMailKind is what an e-mail about a deletion says: that it was

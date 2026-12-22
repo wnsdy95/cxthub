@@ -553,6 +553,19 @@ func (s *IdentityService) deprovisionSCIMAccount(ctx context.Context, enterprise
 			return err
 		}
 	}
+	// What was deleted in the enterprise and may be restored forgets the
+	// account too.
+	if store, err := s.deletionStore(); err == nil {
+		kept, err := store.ForgetArchivedAccount(ctx, enterpriseID, user)
+		if err != nil {
+			return err
+		}
+		for _, what := range kept {
+			if err := s.enterpriseAudit(ctx, enterpriseID, actor, "enterprise.scim.deprovision_kept", what+":"+user); err != nil {
+				return err
+			}
+		}
+	}
 	if role, member := s.EnterpriseRoleOf(ctx, enterpriseID, user); member {
 		kept := false
 		if role == domain.EnterpriseOwner {

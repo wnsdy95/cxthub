@@ -11,8 +11,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Deleted repositories, organizations and enterprises can be restored, with
   everybody who had access, by whoever could delete them, until they are
-  deleted for good. That is possible from three calendar months after the
-  deletion, and happens by itself after a year, a month after the owners were
+  deleted for good. That is possible for its owners from three calendar
+  months after the deletion, and happens by itself after a year, a month after the owners were
   told by e-mail; a legal hold stops it. The storage of a deleted repository
   does not count for the three months. API only (`/api/v1/deletions`); the
   pages follow. `cxt-admin deletion` lets the operator delete one earlier, on

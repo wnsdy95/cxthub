@@ -610,7 +610,19 @@ func (s *IdentityService) OffboardOrganizationMember(ctx context.Context, actor,
 				return err
 			}
 		}
-		audit := organizationAudit(ctx, org, actor, "organization.member.removed", "user", target, "repository_access="+access, time.Now().UTC())
+		reason := "repository_access=" + access
+		if store, err := s.deletionStore(); err == nil && access == "revoke" {
+			// A deleted repository cannot be transferred, so one they created
+			// does not keep them in the organization; the record says so.
+			created, err := store.ForgetArchivedAccess(ctx, org, target)
+			if err != nil {
+				return err
+			}
+			if len(created) > 0 {
+				reason += fmt.Sprintf("; still the creator of deleted repositories: %d", len(created))
+			}
+		}
+		audit := organizationAudit(ctx, org, actor, "organization.member.removed", "user", target, reason, time.Now().UTC())
 		return s.organization.RemoveOrganizationMemberWithAudit(ctx, org, target, audit)
 	})
 }

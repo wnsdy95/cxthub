@@ -413,6 +413,8 @@ func TestPGRuntimeRights0208GiveTheRestoreFunctionsToWriters(t *testing.T) {
 		"public.cxt_restore_deletion(text, jsonb, text[], timestamptz)",
 		"public.cxt_deletion_parents(text)",
 		"public.cxt_deletion_roles(text, text)",
+		"public.cxt_forget_archived_access(text, text)",
+		"public.cxt_forget_archived_account(text, text)",
 		"public.cxt_read_deletion(text)",
 		"public.cxt_waiting_deletions(text, integer)",
 		"public.cxt_waive_deletion_storage(text, boolean)",
@@ -468,7 +470,7 @@ func TestPGRuntimeRights0208KeepTheArchiveClosed(t *testing.T) {
 		}
 	}
 	var open string
-	if err := fixture.observer.QueryRow(fixture.ctx, `SELECT coalesce(string_agg(p.proname, ','), '') FROM pg_proc p WHERE p.proname IN ('cxt_archived_secrets','cxt_reseal_archived','cxt_archive_rows','cxt_restore_rows','cxt_deletion_family','cxt_deletion_repositories')
+	if err := fixture.observer.QueryRow(fixture.ctx, `SELECT coalesce(string_agg(p.proname, ','), '') FROM pg_proc p WHERE p.proname IN ('cxt_archived_secrets','cxt_reseal_archived','cxt_archive_rows','cxt_restore_rows','cxt_deletion_family','cxt_deletion_above','cxt_deletion_repositories')
 		AND has_function_privilege($1, p.oid, 'EXECUTE')`, writer).Scan(&open); err != nil || open != "" {
 		t.Fatalf("the writer executes %s, %v", open, err)
 	}

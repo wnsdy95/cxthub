@@ -53,14 +53,33 @@ func (s *PostgresStore) DeletionParents(ctx context.Context, id string) (organiz
 	return organization, enterprise, mapNoRows(err)
 }
 
+func (s *PostgresStore) ForgetArchivedAccess(ctx context.Context, organizationID, userID string) ([]string, error) {
+	return s.forgetArchived(ctx, `SELECT cxt_forget_archived_access($1,$2)`, organizationID, userID)
+}
+
+func (s *PostgresStore) ForgetArchivedAccount(ctx context.Context, enterpriseID, userID string) ([]string, error) {
+	return s.forgetArchived(ctx, `SELECT cxt_forget_archived_account($1,$2)`, enterpriseID, userID)
+}
+
+func (s *PostgresStore) forgetArchived(ctx context.Context, query, space, userID string) ([]string, error) {
+	if err := s.requireIdentityTransaction(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := s.db(ctx).Query(ctx, query, space, userID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 func (s *PostgresStore) ListWaitingDeletions(ctx context.Context, after string, limit int) ([]domain.WaitingDeletion, error) {
-	rows, err := s.db(ctx).Query(ctx, `SELECT id, kind, subject_id, name, deleted_by, deleted_at, waived, held FROM cxt_waiting_deletions($1,$2)`, after, limit)
+	rows, err := s.db(ctx).Query(ctx, `SELECT id, kind, subject_id, name, deleted_by, deleted_at, waived, held, above FROM cxt_waiting_deletions($1,$2)`, after, limit)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.WaitingDeletion, error) {
 		var d domain.WaitingDeletion
-		err := row.Scan(&d.ID, &d.Kind, &d.SubjectID, &d.Name, &d.DeletedBy, &d.DeletedAt, &d.Waived, &d.Held)
+		err := row.Scan(&d.ID, &d.Kind, &d.SubjectID, &d.Name, &d.DeletedBy, &d.DeletedAt, &d.Waived, &d.Held, &d.Above)
 		d.DeletedAt = d.DeletedAt.UTC()
 		return d, err
 	})
@@ -133,6 +152,11 @@ func (s *PostgresStore) QueueDeletionEmails(ctx context.Context, emails []domain
 	return nil
 }
 
+func (s *PostgresStore) DropDeletionEmails(ctx context.Context, id string, kind domain.DeletionMailKind) error {
+	_, err := s.db(ctx).Exec(ctx, `DELETE FROM deletion_emails WHERE deletion_id=$1 AND kind=$2`, id, string(kind))
+	return err
+}
+
 func (s *PostgresStore) DeletionMail(ctx context.Context, id string, kind domain.DeletionMailKind) (domain.DeletionMailState, error) {
 	var state domain.DeletionMailState
 	err := s.db(ctx).QueryRow(ctx, `SELECT count(*), coalesce(max(queued_at),'epoch'), count(*) FILTER (WHERE state IN ('queued','sending','retrying')), min(accepted_at)
@@ -155,6 +179,11 @@ func (s *PostgresStore) SettleDeletionEmail(ctx context.Context, e domain.Deleti
 		state = "accepted"
 	} else if retry != nil {
 		state, wait = "retrying", *retry
+	}
+	if e.Kind == domain.DeletionMailFinal && state != "retrying" {
+		// Nothing names what is deleted for good any more.
+		_, err := s.db(ctx).Exec(ctx, `DELETE FROM deletion_emails WHERE deletion_id=$1 AND kind=$2 AND recipient_id=$3 AND state='sending' AND attempts=$4`, e.DeletionID, string(e.Kind), e.RecipientID, e.Attempts)
+		return err
 	}
 	_, err := s.db(ctx).Exec(ctx, `UPDATE deletion_emails SET state=$5, accepted_at=CASE WHEN $5='accepted' THEN clock_timestamp() END, next_attempt=clock_timestamp()+make_interval(secs=>$6)
 		WHERE deletion_id=$1 AND kind=$2 AND recipient_id=$3 AND state='sending' AND attempts=$4`,
@@ -179,6 +208,8 @@ func (s *PostgresStore) DeletionRightsMissing(ctx context.Context) ([]string, er
 		"cxt_restore_deletion(text, jsonb, text[], timestamptz)",
 		"cxt_deletion_parents(text)",
 		"cxt_deletion_roles(text, text)",
+		"cxt_forget_archived_access(text, text)",
+		"cxt_forget_archived_account(text, text)",
 		"cxt_read_deletion(text)",
 		"cxt_waiting_deletions(text, integer)",
 		"cxt_waive_deletion_storage(text, boolean)",

@@ -2165,7 +2165,7 @@ components:
     Deletion:
       type: object
       description: "A deleted repository, organization or enterprise, with everything that went with it."
-      required: [id, kind, subject_id, name, deleted_by, deleted_at, state, bare, parent_deleted, names, people, holds, final_from, final_by, storage_counted, can_release_holds]
+      required: [id, kind, subject_id, name, deleted_by, deleted_at, state, bare, parent_deleted, names, people, holds, final_from, final_by, storage_counted, can_delete_for_good, access_refused, can_release_holds]
       properties:
         id: { type: string }
         kind: { type: string, enum: [repository, organization, enterprise] }
@@ -2174,7 +2174,7 @@ components:
         deleted_by: { type: string }
         deleted_at: { type: string, format: date-time }
         state: { type: string, enum: [waiting, finalizing] }
-        bare: { type: boolean, description: "Deleted before its members and settings were kept: only the content comes back, to the account that deleted it." }
+        bare: { type: boolean, description: "Deleted before its members and settings were kept: only the content comes back, to the account that deleted it and the creator of a repository." }
         parent_deleted: { type: boolean, description: "What it belongs to is deleted too; that must be restored first." }
         names:
           type: array
@@ -2206,8 +2206,10 @@ components:
               repository_id: { type: string }
               enterprise_id: { type: string }
         final_from: { type: string, format: date-time, description: "From when it can be deleted for good." }
-        final_by: { type: string, format: date-time, description: "When it is deleted for good if nobody decides. A legal hold keeps it longer." }
+        final_by: { type: string, format: date-time, description: "When it is deleted for good if nobody decides. A legal hold, or what it belongs to being deleted too, keeps it longer." }
         storage_counted: { type: boolean, description: "Its content counts toward the storage of its space now." }
+        can_delete_for_good: { type: boolean, description: "The caller is an owner. Only an owner may delete it for good, from final_from on; an admin may restore it." }
+        access_refused: { type: boolean, description: "The access policy or IP allowlist of the repository's enterprise refuses this credential: `people` is empty, and restoring, deleting for good and releasing holds answer 403." }
         can_release_holds: { type: boolean }
 
     EnterpriseMembership:
@@ -5793,6 +5795,7 @@ paths:
                   left_out: { type: object, additionalProperties: { type: integer }, description: "How many rows of which table did not come back." }
         "400": { description: "deletion_no_owner: nobody who comes back is an owner" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: "enterprise_sso_required, enterprise_mfa_required or enterprise_ip_not_allowed: the policy of the repository's enterprise refuses this credential" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: "deletion_name_taken: choose another name; deletion_parent: what it belongs to is deleted, restore that first; deletion_decided: it is being deleted for good already" }
         "422": { description: "validation: an invalid name, or a name the deletion does not have" }
@@ -5803,7 +5806,7 @@ paths:
       operationId: deleteForGood
       summary: "Delete for good what was deleted"
       description: |
-        From final_from on, three calendar months after the deletion. It cannot be undone; the content is deleted in
+        For an owner, from final_from on, three calendar months after the deletion. It cannot be undone; the content is deleted in
         the background. Its owners get an e-mail. What nobody decided about is deleted for good one year after the
         deletion, not before its owners were told a month earlier.
       tags: [deletions]
@@ -5816,8 +5819,9 @@ paths:
         "202": { description: "Decided. It cannot be restored any more." }
         "400": { description: "confirmation_mismatch: confirm is not the deletion's name" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: "enterprise_sso_required, enterprise_mfa_required or enterprise_ip_not_allowed: the policy of the repository's enterprise refuses this credential; or the caller may restore it but is no owner" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: "deletion_too_early: the message names the time from which it works; deletion_held: a legal hold keeps it; deletion_decided: it is being deleted for good already" }
+        "409": { description: "deletion_too_early: the message names the time from which it works; deletion_held: a legal hold keeps it; deletion_parent: what it belongs to is deleted too and is decided about first; deletion_decided: it is being deleted for good already" }
 
   /deletions/{deletionID}/legal-holds:
     parameters: *deletionIDParam
