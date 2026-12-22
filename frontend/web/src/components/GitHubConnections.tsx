@@ -1,3 +1,4 @@
+import { leave } from '../leaving';
 import { useEffect, useRef, useState } from 'react';
 import { GitHubRepositoryPicker } from './GitHubRepositoryPicker';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -54,7 +55,7 @@ export function GitHubPairingSteps({ repository }: { repository?: string | null 
 }
 export function GitHubConnectionsLink({ namespace }: { namespace?: string }) {
  const t = useT();
- return <button type="button" className="ds-btn ds-btn-s" onClick={() => navigate(githubConnectionsPath({ namespace }))}>{t('github.title')}</button>;
+ return <button type="button" className="ds-btn ds-btn-s" onClick={() => leave(() => navigate(githubConnectionsPath({ namespace })))}>{t('github.title')}</button>;
 }
 /** The category of a failed GitHub callback, by the reason the server gave (github.ts names them). */
 export function githubFailureCategory(result: string, reason: string | null): ErrorCategory {

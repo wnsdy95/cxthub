@@ -134,6 +134,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The web app asks before unsaved changes of a settings form are dropped by a
+  link, a tab, Back or Forward; before, only closing the page asked.
+- The web app asks before a member is removed, an invitation cancelled, an
+  invite link revoked, or a repository's visibility handed over to GitHub.
+- An empty repository says how to install `cxt` before it says how to connect a
+  clone, search hits are links as a whole, and roles and policies are explained
+  in plain words. On a phone the theme is in the account menu.
 - The e-mails that an audit sink was suspended, and that a group's change ended
   many people's access, are queued and tried again; each was sent once.
 - E-mails that Resend refuses because the day's or the month's quota is used up
@@ -189,6 +196,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Cancelling an invitation that was accepted a moment before says so instead of
+  naming an error, and a cancelled one no longer says to copy its link.
 - `cxt doctor` names the commands that connect a clone to a repository that was
   deleted and created again, instead of `cxt segments push`.
 - Deleting a repository no longer makes the MCP tools fail for every account

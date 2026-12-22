@@ -24,7 +24,7 @@ import { gitWebUrl } from '../urls';
 import { when } from '../timeFormat';
 import { NARROW_REPOSITORY, useMediaQuery } from '../mediaQuery';
 import { Rich, useT } from '../i18n';
-import { copiedCommand, copiedSetup, track, type SESSIONS_VIEWS } from '../telemetry/events';
+import { track, type SESSIONS_VIEWS } from '../telemetry/events';
 import { AnchoredCommitPane } from './AnchoredCommitPane';
 import { AnchoredCommits } from './AnchoredGraph';
 import { ProviderMark } from './ProviderMark';
@@ -33,19 +33,14 @@ import { CommitRefs, Member, Notes, OriginNote, PullLink, SessionCard, SessionLi
 import { AnchoredSessionView } from './AnchoredSessionView';
 import { AppLink } from './AppLink';
 import { CollectorNaming, WaitingSection, type CollectorContext } from './CollectorWaiting';
-import { CopyCommand } from './CopyCommand';
 import { Failure } from './Failure';
+import { SetupSteps } from './SetupSteps';
 import { WithSideMenu } from './SideMenu';
 import { Skeleton } from './Skeleton';
 import { SplitPanes } from './SplitPanes';
 
 /** How many commits the list draws at first, and how many more each time they are asked for. */
 const COMMIT_STEP = 100;
-/** How cxt is installed, as the README and the landing page give it. */
-const CXT_INSTALL = 'curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh';
-/** The same on Windows, in PowerShell. */
-const CXT_INSTALL_WINDOWS = 'irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex';
-
 export function AnchoredView({ repo, title, member = true, manage = false, archived = false, selection, href, setupAddress, strip, details }: {
   /** The repository's name, for the page's heading. */
   title: string;
@@ -166,13 +161,7 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
       <h2 className="ds-h1">{t('anchored.emptyTitle')}</h2>
       <p>{t('anchored.lead')}</p>
       <p>{t('anchored.emptySetupLead')}</p>
-      <ol className="ds-steps">
-        <li>
-          <p>{t('anchored.emptySetupInstall')}</p> <CopyCommand text={CXT_INSTALL} onCopy={copiedCommand('install_unix')} />
-          <p>{t('anchored.emptySetupInstallWindows')}</p> <CopyCommand text={CXT_INSTALL_WINDOWS} onCopy={copiedCommand('install_windows')} />
-        </li>
-        <li><p>{t('anchored.emptySetupRun')}</p> <CopyCommand text={`cxt setup ${setupAddress ?? '<address>'}`} onCopy={copiedSetup('setup_guide')} /></li>
-      </ol>
+      <SetupSteps address={setupAddress ?? '<address>'} place="setup_guide" />
       <p><Rich>{t('anchored.emptyPushHint')}</Rich></p>
     </div>
   ) : <p className="anchor-empty">{t('anchored.emptyOpen')}</p>);
@@ -334,11 +323,12 @@ function SearchResults({ repo, query, href, index }: { repo: Repo; query: string
             : hit.title === 'summary' ? t('anchored.summaryRole') : hit.title === 'user' ? t('anchored.roleUser') : hit.title;
           // A part of a session is named in words; a pull request, commit, branch or worktree by its code name.
           const label = hit.kind === 'segment' && session ? <span className="anchor-hit-name">{where}</span> : <code>{where || title}</code>;
+          // The words are part of the link: they are what is read, and what is pressed.
+          const words = where && title && <> <span>{title}</span></>;
           return (
             <li key={`${hit.kind}:${at}`} data-hit={hit.kind}>
               <span className={`ds-b hit-${hit.kind}`}>{t(`anchored.hit_${hit.kind}`)}</span>{' '}
-              {selection ? <AppLink href={href(selection)} title={hit.session_id}>{label}</AppLink> : label}{' '}
-              {where && title && <span>{title}</span>}
+              {selection ? <AppLink href={href(selection)} title={hit.session_id}>{label}{words}</AppLink> : <>{label}{words}</>}
               {hit.at && <span className="anchor-hit-time"> · <time dateTime={hit.at}>{when(hit.at, true)}</time></span>}
               {hit.snippet && (
                 <p className="anchor-card-meta">

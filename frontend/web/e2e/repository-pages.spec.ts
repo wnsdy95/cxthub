@@ -37,7 +37,7 @@ for (const [name, path] of Object.entries(PAGES)) {
   });
 }
 
-test('on a phone the bar gives the name of the repository its room, and the theme takes the row below', async ({ page }) => {
+test('on a phone the bar gives the name of the repository its room in one row, and the theme is in the account menu', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const done = await open(page, PAGES.members);
   for (const path of [PAGES.members, PAGES.code, PAGES.settings]) {
@@ -45,9 +45,17 @@ test('on a phone the bar gives the name of the repository its room, and the them
     const name = page.locator('.app-crumb-name');
     await expect(name).toHaveText('checkout-service');
     expect(await name.evaluate((el) => el.scrollWidth - el.clientWidth), path).toBeLessThanOrEqual(0);
-    const [crumb, theme] = await Promise.all([name.boundingBox(), page.locator('.app-bar .ds-theme').boundingBox()]);
-    expect(theme!.y).toBeGreaterThan(crumb!.y + crumb!.height);
+    await expect(page.locator('.app-bar-row > .ds-theme')).toBeHidden();
+    const [crumb, account] = await Promise.all([name.boundingBox(), page.locator('.app-account').boundingBox()]);
+    expect(account!.y).toBeLessThan(crumb!.y + crumb!.height);
   }
+  await page.locator('.app-account > button').press('Enter');
+  const themes = page.getByRole('group', { name: 'Theme' });
+  await themes.getByRole('radio', { name: 'Light' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(themes.getByRole('radio', { name: 'Dark' })).toBeChecked();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expectAccessible(page, 'the account menu with the theme');
   done();
 });
 
@@ -183,6 +191,99 @@ for (const [width, height] of [[1440, 900], [375, 812]] as const) {
   });
 }
 
+test('turning on the GitHub sync says first that the repository may become public', async ({ page }) => {
+  const patches: unknown[] = [];
+  const done = await open(page, PAGES.settings);
+  await page.route('**/api/v1/repositories/r1', async (route) => {
+    patches.push(route.request().postDataJSON());
+    await route.fulfill({ contentType: 'application/json', body: '{}' });
+  });
+  const visibility = page.getByRole('region', { name: 'Visibility', exact: true });
+  await visibility.getByRole('checkbox', { name: /^Sync with GitHub/ }).check();
+  await visibility.getByRole('button', { name: 'Save', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: 'Let GitHub decide who can read this repository?', exact: true });
+  await expect(sheet.getByRole('button', { name: 'Decide here', exact: true })).toBeFocused();
+  expect(patches).toEqual([]);
+  await sheet.getByRole('button', { name: 'Follow GitHub', exact: true }).click();
+  await expect.poll(() => patches).toEqual([{ gh_visibility_sync: true }]);
+  done();
+});
+
+test('a change that is not saved is not lost by a link, Back or Forward without a question', async ({ page }) => {
+  const done = await open(page, PAGES.members);
+  const tabs = page.locator('.app-tabs');
+  const link = (name: RegExp) => tabs.getByRole('link', { name });
+  const webhook = page.getByLabel('Notification webhook', { exact: true });
+  const sheet = page.getByRole('dialog', { name: 'Leave without saving?', exact: true });
+  const stay = sheet.getByRole('button', { name: 'Stay here', exact: true });
+  await link(/^Settings/).click();
+  // Nothing was changed, so nothing is asked.
+  await link(/^Code repositories/).click();
+  await expect(page).toHaveURL(/tab=connections/);
+  await page.goBack();
+  await expect(webhook).toBeVisible();
+  await webhook.fill('https://hooks.example.com/1');
+  // A link, then Forward, then Back: each asks, and staying keeps the address and what was typed.
+  for (const move of [() => link(/^Members/).click(), () => page.goForward({ waitUntil: 'commit' }), () => page.goBack({ waitUntil: 'commit' })]) {
+    await move();
+    await expect(stay).toBeFocused();
+    await stay.click();
+    await expect(sheet).toHaveCount(0);
+    await expect(page).toHaveURL(/tab=settings/);
+    await expect(webhook).toHaveValue('https://hooks.example.com/1');
+  }
+  await expectAccessible(page, 'settings after staying');
+  // Back again, and yes: the page that Back leads to, in one step.
+  await page.goBack({ waitUntil: 'commit' });
+  await sheet.getByRole('button', { name: 'Leave without saving', exact: true }).click();
+  await expect(webhook).toHaveCount(0);
+  await expect(page).not.toHaveURL(/tab=settings/);
+  await expect(sheet).toHaveCount(0);
+  done();
+});
+
+test('after a save nothing is asked', async ({ page }) => {
+  const saved: Record<string, unknown> = {};
+  const done = await open(page, PAGES.settings, { repository: saved as never });
+  await page.route('**/api/v1/repositories/r1', async (route) => {
+    Object.assign(saved, route.request().postDataJSON());
+    await route.fulfill({ contentType: 'application/json', body: '{}' });
+  });
+  const permissions = page.getByRole('region', { name: 'Permissions', exact: true });
+  await permissions.getByLabel('Notification webhook', { exact: true }).fill('https://hooks.example.com/1');
+  await permissions.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(permissions.getByRole('status')).toHaveText('Saved');
+  await page.locator('.app-tabs').getByRole('link', { name: /^Members/ }).click();
+  await expect(page).toHaveURL(/tab=members/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  done();
+});
+
+test('removing a member and revoking an invite link each ask first', async ({ page }) => {
+  const writes: string[] = [];
+  const done = await open(page, PAGES.members);
+  await page.route('**/api/v1/repositories/r1/**', async (route) => {
+    if (route.request().method() === 'GET') return route.fallback();
+    writes.push(`${route.request().method()} ${new URL(route.request().url()).pathname.split('/r1/')[1].split('/')[0]}`);
+    await route.fulfill({ contentType: 'application/json', body: '{}' });
+  });
+  await page.locator('.members').getByRole('button', { name: /^Remove/ }).first().click();
+  const remove = page.getByRole('dialog', { name: /^Remove .*\?$/ });
+  await remove.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.locator('.invites').getByRole('button', { name: /^Revoke/ }).first().click();
+  const revoke = page.getByRole('dialog', { name: 'Revoke this link?', exact: true });
+  await expect(revoke).toContainText('It stops working for everybody who has it.');
+  await revoke.getByRole('button', { name: 'Keep the link', exact: true }).click();
+  expect(writes).toEqual([]);
+  await page.locator('.members').getByRole('button', { name: /^Remove/ }).first().click();
+  await remove.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  await page.locator('.invites').getByRole('button', { name: /^Revoke/ }).first().click();
+  await revoke.getByRole('button', { name: 'Revoke', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(2);
+  done();
+});
+
 test('two settings forms are saved apart: a change in one does not wait in the other', async ({ page }) => {
   const done = await open(page, PAGES.settings);
   const permissions = page.getByRole('region', { name: 'Permissions', exact: true });
@@ -205,7 +306,13 @@ test('a maintainer invites people but does not change roles', async ({ page }) =
 
 test('a repository with no connected clone says what to run', async ({ page }) => {
   const done = await open(page, PAGES.code, { empty: true });
-  await expect(page.getByRole('main').getByText('cxt setup', { exact: false }).first()).toBeVisible();
+  const steps = page.getByRole('main').locator('.ds-steps');
+  await expect(steps).toContainText('distrib/install | sh');
+  await expect(steps).toContainText('distrib/install.ps1 | iex');
+  await expect(steps).toContainText('cxt setup ');
+  await page.setViewportSize({ width: 375, height: 812 });
+  // Each command stands beside the number and not in its narrow column.
+  for (const command of await steps.locator('code').all()) expect((await command.boundingBox())!.width).toBeGreaterThan(150);
   await expectAccessible(page, 'code repositories, empty');
   done();
 });

@@ -38,7 +38,10 @@ export function InvitationManager({ kind, spaceId, owner }: { kind: 'organizatio
  const [recipient,setRecipient] = useState(''); const [role,setRole] = useState<OrganizationRole>('member');
  const create = useMutation({mutationFn:()=>api.createCollaborationInvitation(kind,spaceId,recipient,role),...trackedOutcome('invitation_changed',{scope:kind,action:'created'}),onSuccess:async()=>{setRecipient('');await qc.invalidateQueries({queryKey:['invitations',kind,spaceId]});}});
  const action = useInvitationAction();
- const error = query.error ?? create.error ?? action.error;
+ const [ask, sheet] = useAsk();
+ // A 409: it was answered or cancelled a moment before. The list has been read again, so what became of it can be said.
+ const closed = isClosed(action.error) ? query.data?.find(invite => invite.id === action.variables?.id) : undefined;
+ const error = query.error ?? create.error ?? (closed ? null : action.error);
  return <section className="ds-stack ds-wide" aria-labelledby={`${kind}-invitations`}><h3 id={`${kind}-invitations`}>{t('invitations.title')}</h3>
   <p className="ds-meta ds-read">{t('invitations.note')}</p>
   <form className="ds-form" onSubmit={event=>{event.preventDefault();create.mutate();}}>
@@ -47,6 +50,7 @@ export function InvitationManager({ kind, spaceId, owner }: { kind: 'organizatio
    <button className="ds-btn ds-btn-1" disabled={create.isPending || !recipient.trim()}>{t('invitations.create')}</button>
   </form>
   <ErrorText error={error} />
+  {closed && <Failure message={closed.status === 'accepted' ? t('invitations.alreadyJoined', { email: closed.email }) : t('invitations.notOpen')} error={action.error} />}
   <p><button type="button" className="ds-btn ds-btn-s" onClick={()=>void Promise.all([query.refetch(), qc.invalidateQueries({queryKey: [kind === 'organization' ? 'organization-members' : 'enterpriseMembers', spaceId]})])} disabled={query.isFetching}>{t('invitations.refresh')}</button></p>
   {Boolean(query.data?.length) && <ul className="ds-rows">{query.data!.map(invite=><li key={invite.id}>
    <InvitationDescription invite={invite} audience="inviter" />
@@ -54,10 +58,11 @@ export function InvitationManager({ kind, spaceId, owner }: { kind: 'organizatio
     {invite.status === 'pending' && <CopyInvitation invite={invite} />}
     {(invite.status === 'pending' || invite.status === 'expired') && (owner || invite.role === 'member') && <>
      <button type="button" className="ds-btn ds-btn-s" disabled={action.isPending} onClick={()=>action.mutate({id:invite.id,action:'resend',scope:kind})}>{t('invitations.resend')}<span className="ds-vh"> {invite.email}</span></button>
-     <button type="button" className="ds-btn ds-btn-s" disabled={action.isPending} onClick={()=>action.mutate({id:invite.id,action:'revoke',scope:kind})}>{t('invitations.revoke')}<span className="ds-vh"> {invite.email}</span></button>
+     <button type="button" className="ds-btn ds-btn-s" disabled={action.isPending} onClick={()=>ask({text:t('invitations.revokeConfirm',{email:invite.email}),action:t('invitations.revoke'),keep:t('invitations.revokeKeep'),run:()=>action.mutate({id:invite.id,action:'revoke',scope:kind})})}>{t('invitations.revoke')}<span className="ds-vh"> {invite.email}</span></button>
     </>}
    </div>
   </li>)}</ul>}
+  {sheet}
  </section>;
 }
 
@@ -83,7 +88,8 @@ function InvitationDescription({invite, audience}:{invite:CollaborationInvitatio
  }
  return <div><p className="ds-row"><span className="ds-name">{invite.email}</span>{badge}</p>
   <p className="ds-meta">{role}{expires && <> · {expires}</>}</p>
-  {invite.email_status && <p className="ds-meta invitation-email-status" title={invite.email_status === 'attention' ? invite.email_reason : undefined}>{emailStatus(t, invite)}</p>}</div>;
+  {/* Once it is closed there is no link to copy and nothing to send. */}
+  {invite.status === 'pending' && invite.email_status && <p className="ds-meta invitation-email-status" title={invite.email_status === 'attention' ? invite.email_reason : undefined}>{emailStatus(t, invite)}</p>}</div>;
 }
 /** How an invitation's state is colored; the word is always there. */
 const STATUS_LEVEL: Record<string, string> = { pending: ' ds-b-info', accepted: ' ds-b-ok', expired: ' ds-b-warn' };

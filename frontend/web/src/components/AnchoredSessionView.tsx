@@ -172,7 +172,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
       <section className="anchor-parts" aria-label={t('anchored.parts')}>
         <h3 className="ds-lbl">{t('anchored.parts')}</h3>
         <p className="anchor-lead">{t('anchored.partsLead')}</p>
-        {place.origin && <p className="anchor-card-meta anchor-parts-place">{t('anchored.workedWhere')}: <WorkedIn origin={place.origin} title={title} /></p>}
+        {place.origin && place.origin.kind !== 'unknown' && <p className="anchor-card-meta anchor-parts-place">{t('anchored.workedWhere')}: <WorkedIn origin={place.origin} title={title} /></p>}
         <ol>
           {shownParts.map(({ part, position }) => {
             const spawned = children.filter(child => (part.kind === 'segment' ? child.spawned_in?.segment_no === part.no : child.spawned_in?.uncommitted));

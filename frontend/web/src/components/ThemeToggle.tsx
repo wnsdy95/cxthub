@@ -10,7 +10,7 @@ const ICONS: Record<(typeof THEMES)[number], ReactNode> = {
 };
 
 /** Auto, Light or Dark: three radio buttons on the app bar, each drawn as an icon and named by its word. */
-export function ThemeToggle() {
+export function ThemeToggle({ words = false }: { /** The words beside the icons, where there is room for them. */ words?: boolean }) {
   const t = useT();
   const name = useId();
   const { theme, setTheme } = useTheme();
@@ -21,7 +21,7 @@ export function ThemeToggle() {
         <label key={value} title={t(`theme.${value}`)}>
           <input type="radio" name={name} value={value} checked={theme === value} onChange={() => setTheme(value)} />
           <svg className="ds-icon" viewBox="0 0 16 16" aria-hidden="true">{ICONS[value]}</svg>
-          <span className="ds-vh">{t(`theme.${value}`)}</span>
+          <span className={words ? undefined : 'ds-vh'}>{t(`theme.${value}`)}</span>
         </label>
       ))}
     </fieldset>

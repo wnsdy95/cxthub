@@ -503,15 +503,15 @@ assert.match(box('parser'), /role="search".*?<input[^>]*type="search"[^>]*name="
 assert.match(searched, /Found for &quot;parser&quot;/);
 assert.deepEqual([...searched.matchAll(/data-hit="([a-z]+)"><span class="ds-b hit-[a-z]+">([^<]+)</g)].map(match => `${match[1]}:${match[2]}`),
   ['pull:PR', 'branch:Branch', 'commit:Commit', 'segment:Segment', 'segment:Segment', 'note:Note', 'note:Note'], 'every hit begins with what it is');
-assert.match(searched, /href="\/alice\/app\?tab=sessions&amp;pull=7"><code>#7<\/code><\/a> <span>Fix the parser<\/span>/);
+assert.match(searched, /href="\/alice\/app\?tab=sessions&amp;pull=7"><code>#7<\/code> <span>Fix the parser<\/span><\/a>/);
 assert.match(searched, /href="\/alice\/app\?tab=sessions&amp;branch=parser-notes"><code>parser-notes<\/code>/);
-assert.match(searched, /href="\/alice\/app\?tab=sessions&amp;commit=a{40}"><code>a{10}<\/code><\/a> <span>Add the parser<\/span>/);
+assert.match(searched, /href="\/alice\/app\?tab=sessions&amp;commit=a{40}"><code>a{10}<\/code> <span>Add the parser<\/span><\/a>/);
 // A conversation hit leads to its message, not only to the top of its segment.
-assert.match(searched, /title="parent-session" href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session&amp;segment=2&amp;event=1"><span class="anchor-hit-name">Fix the parser tests · Segment 2<\/span><\/a> <span>Claude<\/span>.*?<span>Committed the <\/span><mark>parser<\/mark><span>\.<\/span>/s,
+assert.match(searched, /title="parent-session" href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session&amp;segment=2&amp;event=1"><span class="anchor-hit-name">Fix the parser tests · Segment 2<\/span> <span>Claude<\/span><\/a>.*?<span>Committed the <\/span><mark>parser<\/mark><span>\.<\/span>/s,
   'a part of a session is named by its session and part, by who said it as its rows say it (the agent by its tool), with the query marked');
-assert.match(searched, /session=claude%3Aparent-session&amp;segment=rest&amp;event=3"><span class="anchor-hit-name">Fix the parser tests · After the last commit<\/span><\/a> <span>user<\/span>/, 'the person is the user, as the row says');
-assert.match(searched, /<code>a{10}<\/code><\/a> <span>Add the parser<\/span><span class="anchor-hit-time"> · <time/, 'the time is set apart from the title');
-assert.match(searched, /commit=d{40}"><code>d{10}<\/code><\/a> <span>bob<\/span>.*?applied by hand/s, 'a note leads to what it was written about');
+assert.match(searched, /session=claude%3Aparent-session&amp;segment=rest&amp;event=3"><span class="anchor-hit-name">Fix the parser tests · After the last commit<\/span> <span>user<\/span><\/a>/, 'the person is the user, as the row says');
+assert.match(searched, /<code>a{10}<\/code> <span>Add the parser<\/span><\/a><span class="anchor-hit-time"> · <time/, 'the time is set apart from the title');
+assert.match(searched, /commit=d{40}"><code>d{10}<\/code> <span>bob<\/span><\/a>.*?applied by hand/s, 'a note leads to what it was written about');
 assert.match(searched, /worktree=app&amp;machine=laptop"><code>app<\/code>/);
 assert.match(searched, /More was found than is listed\./);
 assert.doesNotMatch(searched, /class="anchor-commits"/, 'the results stand in place of the commit graph');
@@ -789,7 +789,7 @@ const agentHits = renderSearch('lexer', { truncated: false, hits: [
   { kind: 'segment', title: 'summary', snippet: 'The lexer was split.', provider: 'claude', session_id: 'parent-session', segment_no: 1, event: 6 },
   { kind: 'segment', title: 'assistant', snippet: 'The lexer reads tabs now.', provider: 'codex', session_id: 'parent-session', segment_no: 1, event: 7 },
 ] });
-assert.deepEqual([...agentHits.matchAll(/<\/(?:code|span)><\/a> <span>([^<]+)<\/span>/g)].map(match => match[1]), ['agent', 'notice', 'notice', 'context summary', 'Codex']);
+assert.deepEqual([...agentHits.matchAll(/<\/(?:code|span)> <span>([^<]+)<\/span><\/a>/g)].map(match => match[1]), ['agent', 'notice', 'notice', 'context summary', 'Codex']);
 assert.equal(translate('ko', 'anchored.agentRole'), '\uC5D0\uC774\uC804\uD2B8');
 assert.equal(translate('ko', 'anchored.summaryRole'), '\uCEE8\uD14D\uC2A4\uD2B8 \uC694\uC57D');
 assert.equal(translate('ko', 'anchored.agentRelayedRequest'), '\uC6CC\uD06C\uD50C\uB85C\uAC00 \uC804\uB2EC\uD55C \uC0AC\uC6A9\uC790 \uC694\uCCAD');

@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
  * through the links as through any others. The arrow keys, Home and End move among them too, and Escape closes the list
  * and returns to the button. A pointer elsewhere, focus elsewhere and a change of page close it.
  */
-export function BarMenu({ label, name, icon = false, trigger, children }: { label: string; /** What the button shows, said before what it opens. */ name?: string; icon?: boolean; trigger: ReactNode; children: ReactNode }) {
+export function BarMenu({ label, name, icon = false, account = false, trigger, children }: { /** The account's menu, which holds the theme on a phone. */ account?: boolean; label: string; /** What the button shows, said before what it opens. */ name?: string; icon?: boolean; trigger: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const container = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -37,6 +37,8 @@ export function BarMenu({ label, name, icon = false, trigger, children }: { labe
       return;
     }
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    // The arrow keys belong to a row of choices that has the focus.
+    if (event.target instanceof HTMLInputElement) return;
     const onButton = event.target === button.current;
     if (onButton && !event.key.startsWith('Arrow')) return;
     event.preventDefault();
@@ -54,7 +56,7 @@ export function BarMenu({ label, name, icon = false, trigger, children }: { labe
   };
 
   return (
-    <div className="app-menu" ref={container} onKeyDown={onKeyDown} onBlur={(event) => {
+    <div className={`app-menu${account ? ' app-account' : ''}`} ref={container} onKeyDown={onKeyDown} onBlur={(event) => {
       if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
     }}>
       <button type="button" ref={button} className={`app-menu-btn${icon ? ' is-icon' : ''}`} aria-label={name ? undefined : label} title={icon ? label : undefined} aria-expanded={open}

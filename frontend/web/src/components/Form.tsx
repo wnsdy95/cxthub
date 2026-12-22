@@ -1,7 +1,9 @@
 // The parts every form and settings page is made of, as SPEC.md draws them (sections 8, 9, 37, 38, 40, 41, 52, 56).
 import { useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 import { useT } from '../i18n';
+import { askBeforeLeaving } from '../leaving';
 import { CopyButton } from './CopyCommand';
+import { useAsk } from './Sheet';
 
 export function Chevron() {
   return <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2 4 4 4 4-4" /></svg>;
@@ -66,20 +68,20 @@ export function Switch({ label, hint, error, checked, busy, disabled, onChange }
   );
 }
 
-/** The last row of a settings form: how it stands, and Save. Leaving the page with changes asks first, in the browser's words. */
+/** The last row of a settings form: how it stands, and Save. Leaving the page with changes asks first: a link of the app here, closing the tab in the browser's words. */
 export function SaveBar({ dirty, saving, disabled, idle, children }: { dirty: boolean; saving: boolean; disabled?: boolean; /** Said while nothing has changed; "Saved" when not given. */ idle?: string; children?: ReactNode }) {
   const t = useT();
+  const [ask, sheet] = useAsk();
   useEffect(() => {
     if (!dirty) return;
-    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', ask);
-    return () => window.removeEventListener('beforeunload', ask);
-  }, [dirty]);
+    return askBeforeLeaving((go) => ask({ text: t('settings.leaveConfirm'), action: t('settings.leaveDo'), keep: t('settings.leaveStay'), run: go }));
+  }, [dirty, ask, t]);
   return (
     <div className={`ds-savebar${dirty ? ' is-dirty' : ''}`}>
       <span role="status">{dirty ? t('settings.unsaved') : idle ?? t('settings.saved')}</span>
       {children}
       <button type="submit" className="ds-btn ds-btn-1" aria-busy={saving || undefined} disabled={!dirty || saving || disabled}>{saving ? t('common.saving') : t('common.save')}</button>
+      {sheet}
     </div>
   );
 }

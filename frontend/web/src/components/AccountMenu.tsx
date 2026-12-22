@@ -6,6 +6,7 @@ import type { User } from '../types';
 import { AvatarSquare } from './Avatar';
 import { AppLink } from './AppLink';
 import { BarMenu } from './BarMenu';
+import { ThemeToggle } from './ThemeToggle';
 
 /** The signed-in reader's own pages, and signing out. */
 export function AccountMenu({ user }: { user: User }) {
@@ -13,7 +14,7 @@ export function AccountMenu({ user }: { user: User }) {
   const logout = useLogout();
   const name = user.nickname || user.name || user.username;
   return (
-    <BarMenu label={t('accountNav.menu')} name={name} trigger={<AvatarSquare user={user} />}>
+    <BarMenu account label={t('accountNav.menu')} name={name} trigger={<AvatarSquare user={user} />}>
       <span className="app-menu-who">@{user.username}</span>
       <ul>
         <li><AppLink href={`/${encodeURIComponent(user.username)}`}>{t('accountNav.profile')}</AppLink></li>
@@ -24,6 +25,8 @@ export function AccountMenu({ user }: { user: User }) {
         <li><AppLink href={accountPath('account')}>{t('settings.account')}</AppLink></li>
         <li><button type="button" disabled={logout.isPending} onClick={() => logout.mutate()}>{t('common.logout')}</button></li>
       </ul>
+      {/* On a phone the theme is here and not on the bar (shell.css). */}
+      <div className="app-menu-theme"><ThemeToggle words /></div>
       {logout.error && <p className="app-menu-who" role="alert">{errorText(t, logout.error)}</p>}
     </BarMenu>
   );
