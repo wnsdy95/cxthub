@@ -54,7 +54,8 @@ export function MaintenancePage() {
   );
 }
 
-export function MaintenanceBand() {
+/** `own`: above a page the web holds itself, which is complete without the server. */
+export function MaintenanceBand({ own }: { own: boolean }) {
   const t = useT();
   const outage = useOutage();
   const band = useRef<HTMLDivElement>(null);
@@ -67,7 +68,7 @@ export function MaintenanceBand() {
   }, []);
   return (
     <div ref={band} className="maintenance-band">
-      <p role="status"><strong>{t(outage.kind === 'unplanned' ? 'maintenance.unplannedTitle' : 'maintenance.title')}.</strong> <Words outage={outage} /> {t('maintenance.stays')}</p>
+      <p role="status"><strong>{t(outage.kind === 'unplanned' ? 'maintenance.unplannedTitle' : 'maintenance.title')}.</strong> <Words outage={outage} /> {t(own ? 'maintenance.readable' : 'maintenance.stays')}</p>
       <TimeLeft outage={outage} />
     </div>
   );

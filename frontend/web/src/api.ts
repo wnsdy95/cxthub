@@ -7,7 +7,7 @@
 import type { StorageUsageReport, User, Repository, PublicRepository, RepositoryPatch, Membership, Invite, Repo, SettingsUpload, Organization, PublicOrganization, OrganizationMembership, OrganizationPolicy, OrganizationAuditEvent, OrganizationRole } from './types';
 import type { DocFragmentPage, GitHubRepositoryConnection, PublicNamespace, PublicProfile, PushOriginView, TokenActivity } from './types';
 import { DOCUMENT_DETAIL_BYTES, DOCUMENT_FRAGMENT_BYTES, DOCUMENT_FRAGMENT_RESPONSE_BYTES, DOCUMENT_PAGE_BYTES, readDocumentResponse, scheduleDocumentRead } from './documentReads';
-import { isServerError, outageAt } from './maintenance';
+import { isServerAnswer, outageAt } from './maintenance';
 import { confirmDown, serverBack, serverStatus, serverTime } from './serverStatus';
 import { translate } from './i18n';
 import { DOCUMENT_VISIBLE_MESSAGES, validateAnchoredEventPage, validateDocFragment, type AnchoredEventPage } from './documentPaging';
@@ -64,7 +64,7 @@ export class ServerDownError extends ApiError {
     super(translate(locale, sent ? 'maintenance.cutOff' : planned ? 'maintenance.notSentPlanned' : 'maintenance.notSent'), 'server_down', 503);
   }
 }
-/** The 5xx answers that are not our server's: they raise the question whether it is down. */
+/** The failures that are not an answer of our server: they raise the question whether it is down. */
 const notOurs = new WeakSet<Error>();
 
 export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
@@ -128,10 +128,10 @@ async function send<T>(method: string, path: string, body?: unknown, idpToken?: 
     let detail = `${res.status} ${res.statusText}`;
     let code = '';
     let details: Record<string, unknown> | undefined;
-    let ours = false;
+    let answer: unknown;
     try {
       const e = (maxBytes === undefined ? await res.json() : JSON.parse(await readDocumentResponse(res, maxBytes))) as { error?: { message?: string; code?: string; details?: unknown } };
-      ours = isServerError(e);
+      answer = e;
       code = e?.error?.code ?? '';
       if (e?.error?.message) detail = e.error.message;
       if (e?.error?.details && typeof e.error.details === 'object' && !Array.isArray(e.error.details)) details = e.error.details as Record<string, unknown>;
@@ -139,7 +139,7 @@ async function send<T>(method: string, path: string, body?: unknown, idpToken?: 
       /* non-JSON error body */
     }
     const failure = new ApiError(detail, code, res.status, parseRetryAfter(res.headers.get('Retry-After')), details);
-    if (res.status >= 500 && !ours) notOurs.add(failure);
+    if (!isServerAnswer(res, answer)) notOurs.add(failure);
     throw failure;
   }
   const text = maxBytes === undefined ? await readTransport(() => res.text()) : await readDocumentResponse(res, maxBytes);

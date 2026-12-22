@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { endText } from '../src/components/Maintenance';
-import { countdown, isServerError, nextCheck, outageAt, plannedWindows, windowAt } from '../src/maintenance';
+import { countdown, isHealthy, isServerAnswer, isServerError, nextCheck, outageAt, plannedWindows, windowAt } from '../src/maintenance';
 
 const at = (text: string) => Date.parse(text);
 const file = { windows: [{ start: '2031-01-02T13:00:00Z', end: '2031-01-02T13:30:00Z' }] };
@@ -59,6 +59,23 @@ test('an error in our own form is an answer; a proxy\'s page is not', () => {
   assert.ok(isServerError({ error: { code: 'billing_unavailable', message: 'billing is not available on this server' } }));
   assert.ok(isServerError({ error: { message: 'internal server error' } }));
   for (const other of [undefined, null, '', 'Service Suspended', {}, { error: 'bad gateway' }, { error: {} }, { status: 502 }]) assert.equal(isServerError(other), false);
+});
+
+test('an error of the web host is no answer of ours, also when it has the form of one', () => {
+  const answer = (status: number, headers: Record<string, string> = {}) => ({ status, headers: new Headers(headers) });
+  const error = { error: { code: '502', message: 'An error occurred with your deployment' } };
+  const host = { 'x-vercel-error': 'ROUTER_EXTERNAL_TARGET_ERROR' };
+  assert.equal(isServerAnswer(answer(502, host), error), false);
+  assert.equal(isServerAnswer(answer(404, host), error), false);
+  assert.equal(isHealthy(answer(502, host), error), false);
+  assert.equal(isHealthy(answer(200, host), { status: 'ok' }), false);
+  // The same without the header is our server's.
+  assert.ok(isServerAnswer(answer(502), error));
+  assert.ok(isHealthy(answer(401), error));
+  assert.ok(isHealthy(answer(200), { status: 'ok' }));
+  assert.ok(isServerAnswer(answer(404), undefined));
+  assert.equal(isServerAnswer(answer(503), undefined), false);
+  assert.equal(isHealthy(answer(200), undefined), false, 'a page of somebody else');
 });
 
 test('readers ask at different times, less often in a hidden tab, and once soon after the planned end', () => {

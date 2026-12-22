@@ -166,15 +166,44 @@ test('signing out while it is down is refused, and says why', async ({ page }) =
   expect(state.writes).toHaveLength(1);
 });
 
-test('the pages the web holds itself open without the server', async ({ page }) => {
-  await setUp(page, { down: true });
-  for (const address of ['/', '/pricing', '/legal/terms']) {
-    await page.goto(address);
-    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-    await pass(page, 12);
-    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-    await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
-  }
+for (const width of [1440, 375]) {
+  test(`at ${width} px the pages the web holds itself open without the server, and say that it is down`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await setUp(page, { down: true });
+    for (const address of ['/', '/pricing', '/legal/terms']) {
+      await page.goto(address);
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      await untilDown(page, BAND);
+      await expect(page.locator(BAND)).toContainText('You can read this page meanwhile.');
+      await expect(page.locator(BAND).getByRole('timer')).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      await expect(page.locator(PAGE)).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      // The band stays in sight.
+      await page.mouse.wheel(0, 500);
+      await expect.poll(() => page.locator(BAND).evaluate((band) => band.getBoundingClientRect().top)).toBe(0);
+    }
+    await expectAccessible(page, 'the band above a legal page');
+  });
+}
+
+test('the front page of somebody signed in says that the server is down, and knows them again when it is back', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const state = await setUp(page, { down: true });
+  await page.goto('/');
+  await untilDown(page, BAND);
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  // To sign in needs the server.
+  await page.getByRole('button', { name: 'Sign in', exact: true }).first().click();
+  await expect(page.locator(PAGE)).toBeVisible();
+  await page.goto('/');
+  await untilDown(page, BAND);
+  state.down = false;
+  await nextAsk(page);
+  // The front page is the same for everybody; signed in, it has the reader's menu.
+  await expect(page.locator('.account-menu-trigger')).toBeVisible();
+  await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
+  expect(errors).toEqual([]);
 });
 
 test('an open page stays under a band: what is typed stays, nothing is sent, another screen is the page, and back shows what was open', async ({ page }) => {

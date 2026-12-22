@@ -1,7 +1,7 @@
 // Whether our server answers. A request that got no answer of ours raises the question (api.ts); it is settled here by
 // asking the health endpoint, so one failed request, an error of our own or the reader's own network never count as an
 // outage. While the server is down it is asked again now and then, and whoever waits for it is told when it is back.
-import { nextCheck, isServerError, plannedWindows, type PlannedWindow } from './maintenance';
+import { isHealthy, nextCheck, plannedWindows, type PlannedWindow } from './maintenance';
 
 export interface ServerStatus {
   /** `checking`: a request got no answer of ours, and it is not known yet why. */
@@ -67,11 +67,10 @@ async function ask(address: string): Promise<{ response: Response; body: unknown
   }
 }
 
-/** Any JSON of ours is an answer, a refusal too. */
 async function answers(): Promise<boolean> {
   const got = await ask(HEALTH);
   checkedAt = performance.now();
-  const up = Boolean(got && (isServerError(got.body) || (got.response.ok && (got.body as { status?: unknown } | undefined)?.status === 'ok')));
+  const up = got !== undefined && isHealthy(got.response, got.body);
   if (up) answeredAt = checkedAt;
   return up;
 }

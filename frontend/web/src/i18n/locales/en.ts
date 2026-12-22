@@ -1885,6 +1885,7 @@ export const en: Messages = {
     left: "Time left:",
     returns: "You do not need to reload. The page you wanted opens by itself when the server is back.",
     stays: "This page stays as it is and goes on by itself when the server is back.",
+    readable: "You can read this page meanwhile. What needs the server works again by itself when it is back.",
     recorded: "What cxt records on your computer stays there. cxt sends it the next time it runs after the server is back, for example at your next commit.",
     cloud: "A cloud session that ends before then may not be sent.",
     notSentPlanned: "CXTHub is down for maintenance. Nothing was sent.",

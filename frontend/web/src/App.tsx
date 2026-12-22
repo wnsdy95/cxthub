@@ -177,13 +177,13 @@ function Root() {
   const own = needsNoServer(route) && !forceLogin;
   const tab = route?.kind === 'repository' || route?.kind === 'repositoryId' ? route.tab ?? 'sessions' : '';
   const { phase, open } = useMaintenance(`${location.pathname}?${tab}${forceLogin ? '#sign-in' : ''}`, me.isFetched);
-  const down = phase === 'down' && !own;
-  if (down && !open) return <MaintenancePage />;
+  const down = phase === 'down';
+  if (down && !own && !open) return <MaintenancePage />;
   if (me.isLoading && !me.isFetched && route?.kind !== 'user' && !(own && phase !== 'up')) return <div className="loading">…</div>;
   const content = routedContent();
   return (
     <>
-      {down && <MaintenanceBand />}
+      {down && <MaintenanceBand own={own} />}
       {content}
       {notice && (
         <div className="toast" role="status" onClick={() => setNotice(null)} title={t('app.dismissToast')}>

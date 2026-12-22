@@ -56,6 +56,22 @@ export function isServerError(body: unknown): boolean {
   return typeof code === 'string' || typeof message === 'string';
 }
 
+interface Answer { status: number; headers: { has(name: string): boolean } }
+
+/** Whether an answer is the web host's own error. It can come as JSON in the same form as ours. */
+export const isHostError = (response: Answer): boolean => response.headers.has('X-Vercel-Error');
+
+/** Whether a failed request was answered by our server. A 5xx is, only in our server's own form. */
+export function isServerAnswer(response: Answer, body: unknown): boolean {
+  return !isHostError(response) && (response.status < 500 || isServerError(body));
+}
+
+/** Whether an answer of the health endpoint says that our server is there. Any JSON of ours does, a refusal too. */
+export function isHealthy(response: Answer, body: unknown): boolean {
+  if (isHostError(response)) return false;
+  return isServerError(body) || (response.status === 200 && (body as { status?: unknown } | undefined)?.status === 'ok');
+}
+
 /** How long to wait before asking again whether the server is back. `random` is from 0 to 1, so that readers do not all ask at once. */
 export function nextCheck({ now, since, windows, hidden, random }: { now: number; since: number; windows: readonly PlannedWindow[]; hidden: boolean; random: number }): number {
   const between = (from: number, to: number) => from + random * (to - from);
