@@ -88,6 +88,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Deleting a repository no longer makes the MCP tools fail for every account
+  until the deleted repository's content is gone, and neither does a repository
+  whose record cannot be read.
 - A conversation continued as a Codex session (`cxt fork … --to codex`, or a
   Codex session without `--to`) opens in Codex. The new session's file had no
   start time, so Codex neither listed nor opened it. A message without a time

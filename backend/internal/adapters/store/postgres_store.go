@@ -173,9 +173,12 @@ func (s *PostgresStore) PutRepo(ctx context.Context, repo domain.Repo) (domain.R
 	return s.GetRepo(ctx, repo.ID)
 }
 
+// ListRepos leaves out the content stores of deleted repositories, which stay
+// until their grace ends and which nobody reads.
 func (s *PostgresStore) ListRepos(ctx context.Context, team string) ([]domain.Repo, error) {
 	rows, err := s.db(ctx).Query(ctx, `SELECT id, remote_url, default_branch, COALESCE(repository_id,''), COALESCE(git_remote_url,''), required_doc_identity,
- COALESCE(description,''), COALESCE(website,''), COALESCE(topics,'null') FROM repos WHERE team=$1`, team)
+ COALESCE(description,''), COALESCE(website,''), COALESCE(topics,'null') FROM repos WHERE team=$1
+ AND NOT EXISTS (SELECT 1 FROM repositories w WHERE w.id=repos.repository_id AND w.deleted_at IS NOT NULL)`, team)
 	if err != nil {
 		return nil, err
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"sort"
 	"strings"
@@ -72,21 +73,23 @@ type listedRepository struct {
 
 func repositoryPath(repo listedRepository) string { return repo.Path }
 
-func (s *Server) canReadRepository(ctx context.Context, user domain.User, repo domain.Repo) (bool, error) {
+// readableRepository answers the record of a repository the user may read.
+func (s *Server) readableRepository(ctx context.Context, user domain.User, repo domain.Repo) (domain.Repository, bool, error) {
 	if repo.RepositoryID == "" {
-		return false, nil
+		return domain.Repository{}, false, nil
 	}
 	repository, err := s.identity.GetRepository(ctx, repo.RepositoryID)
 	if err != nil {
-		return false, err
+		return domain.Repository{}, false, err
 	}
 	if repository.IsPublic() {
-		return true, nil
+		return repository, true, nil
 	}
 	if role, ok := s.identity.RoleOf(ctx, repo.RepositoryID, user.ID); ok && role.AtLeast(domain.RoleViewer) {
-		return true, nil
+		return repository, true, nil
 	}
-	return s.identity.HasBreakGlassAccess(ctx, repo.RepositoryID, user.ID)
+	allowed, err := s.identity.HasBreakGlassAccess(ctx, repo.RepositoryID, user.ID)
+	return repository, allowed, err
 }
 
 func (s *Server) visibleRepositories(ctx context.Context, user domain.User) ([]listedRepository, error) {
@@ -96,15 +99,21 @@ func (s *Server) visibleRepositories(ctx context.Context, user domain.User) ([]l
 	}
 	visible := make([]listedRepository, 0, len(repos))
 	for _, repo := range repos {
-		allowed, accessErr := s.canReadRepository(ctx, user, repo)
-		if accessErr != nil {
-			return nil, accessErr
+		metadata, allowed, err := s.readableRepository(ctx, user, repo)
+		// One repository that was deleted since it was listed, or whose
+		// record cannot be read, is left out: it must not keep anybody from
+		// the others. Any other error is the server's and is answered.
+		if errors.Is(err, domain.ErrNotFound) {
+			continue
+		}
+		if errors.Is(err, domain.ErrIntegrity) {
+			log.Printf("MCP: repository %s is left out of the list: its record is not valid", repo.RepositoryID)
+			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		if allowed {
-			metadata, err := s.identity.GetRepository(ctx, repo.RepositoryID)
-			if err != nil {
-				return nil, err
-			}
 			visible = append(visible, listedRepository{Repo: repo, Path: metadata.OwnerUsername + "/" + metadata.Slug})
 		}
 	}
