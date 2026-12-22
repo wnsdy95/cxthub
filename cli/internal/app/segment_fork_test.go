@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/outbound"
@@ -211,6 +212,10 @@ func TestForkContinuesAConversationUpToACommitAsANewSession(t *testing.T) {
 	if sent.Envelope.SourceProvider != domain.ProviderClaude || sent.Envelope.SessionOriginID != "session-1" || sent.Envelope.Cwd != wantCwd ||
 		sent.Events[0].Blocks[0].Text != "Plan the parser." || sent.Events[3].Blocks[0].Text != "Written and committed." {
 		t.Fatalf("the conversation that was written: %+v", sent)
+	}
+	// The tools show and sort a session by when it started: this one, now.
+	if started, err := time.Parse(time.RFC3339, sent.Envelope.CapturedAt); err != nil || time.Since(started) < -time.Minute || time.Since(started) > time.Hour {
+		t.Fatalf("the new session starts at %q: %v", sent.Envelope.CapturedAt, err)
 	}
 
 	// Without a commit: all of it. With a branch: the branch is made too,

@@ -331,7 +331,7 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 	}
 
 	// 6) Team default settings pull(.claude/.agents/.codex) — only when login and origin exist.
-	connectGitHubAt, githubMissing := "", false
+	connectGitHubAt, githubMissing, refused := "", false, false
 	if hasOrigin && authTokenPresent(cwd) {
 		if conn, cerr := c.Connection.Connect(ctx, cwd); cerr == nil {
 			// The connection with GitHub: the server reads through it what
@@ -365,6 +365,8 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 			} else if mark != "" {
 				ok("%s", line)
 			}
+		} else if refused = accountRefused(cerr); refused {
+			warn("Team default settings not pulled: the server does not register this repository for your account (%v)", cerr)
 		} else {
 			warn("Team setup pull deferred: %v", cerr)
 		}
@@ -373,8 +375,18 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 	if err := setupOutcome(failed, githubMissing, connectGitHubAt); err != nil {
 		return err
 	}
-	fmt.Println("Complete — use Claude Code/Codex as usual; your sessions are read from their own records and shown with your commits once you push them. Check with: cxt doctor")
+	fmt.Println(setupEnding(refused))
 	return nil
+}
+
+// setupEnding is the last line of a cxt setup in which every step was done.
+// Without the server's registration nothing is shown with this account's
+// commits, so that line does not say it is.
+func setupEnding(refused bool) string {
+	if refused {
+		return "Set up for reading only — the server does not register this repository for your account, so your sessions are not shown with it. To upload, fix what the server says above, then run cxt setup again. Check with: cxt doctor"
+	}
+	return "Complete — use Claude Code/Codex as usual; your sessions are read from their own records and shown with your commits once you push them. Check with: cxt doctor"
 }
 
 // setupOutcome is how cxt setup ends: with an error when a step failed, or

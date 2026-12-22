@@ -139,11 +139,35 @@ func (c *CodexCodec) Encode(_ context.Context, doc domain.CIRDocument, _ domain.
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 
+	events := normalizeCIR(doc).Events
+	// Codex takes no line without a time: a file whose first line has none is
+	// not listed and does not open, and any other such line is left out of the
+	// conversation without a word.
+	at := ""
+	for i := 0; at == "" && i < len(events); i++ {
+		at = events[i].Ts
+	}
+	if at == "" {
+		at = doc.Envelope.CapturedAt
+	}
+	captured := doc.Envelope.CapturedAt
+	if captured == "" {
+		captured = at
+	}
+	// lineTime is the event's own time or, for an event without one, the time
+	// of the line before it.
+	lineTime := func(ts string) string {
+		if ts != "" {
+			at = ts
+		}
+		return at
+	}
+
 	// session_meta line — codex resume parser accepts empirical schema (codexSessionMetaOut comment reference).
 	meta := codexSessionMetaOut{
 		SessionID:     doc.Envelope.SessionOriginID,
 		ID:            doc.Envelope.SessionOriginID,
-		Timestamp:     doc.Envelope.CapturedAt,
+		Timestamp:     captured,
 		Cwd:           doc.Envelope.Cwd,
 		Originator:    "cxt",
 		CLIVersion:    "0.0.0-cxt",
@@ -152,7 +176,7 @@ func (c *CodexCodec) Encode(_ context.Context, doc domain.CIRDocument, _ domain.
 		ModelProvider: "openai",
 	}
 	metaPayload, _ := json.Marshal(meta)
-	if err := enc.Encode(codexLine{Timestamp: doc.Envelope.CapturedAt, Type: "session_meta", Payload: metaPayload}); err != nil {
+	if err := enc.Encode(codexLine{Timestamp: captured, Type: "session_meta", Payload: metaPayload}); err != nil {
 		return nil, fmt.Errorf("codex encode meta: %w", err)
 	}
 
@@ -161,17 +185,13 @@ func (c *CodexCodec) Encode(_ context.Context, doc domain.CIRDocument, _ domain.
 	// decode's turn_context last-wins consumption pairs with roundtrip's source_model preservation.
 	if doc.Envelope.SourceModel != "" {
 		tcPayload, _ := json.Marshal(map[string]string{"model": doc.Envelope.SourceModel})
-		if err := enc.Encode(codexLine{Timestamp: doc.Envelope.CapturedAt, Type: "turn_context", Payload: tcPayload}); err != nil {
+		if err := enc.Encode(codexLine{Timestamp: captured, Type: "turn_context", Payload: tcPayload}); err != nil {
 			return nil, fmt.Errorf("codex encode turn_context: %w", err)
 		}
 	}
 
-	events := normalizeCIR(doc).Events
 	if full && needsCodexCompactedWrapper(events) {
-		ts := doc.Envelope.CapturedAt
-		if len(events) > 0 && events[0].Ts != "" {
-			ts = events[0].Ts
-		}
+		ts := at
 		events = []domain.Event{{
 			Kind:                domain.EventCompaction,
 			Ts:                  ts,
@@ -196,7 +216,7 @@ func (c *CodexCodec) Encode(_ context.Context, doc domain.CIRDocument, _ domain.
 			if err != nil {
 				return nil, fmt.Errorf("codex encode compacted: %w", err)
 			}
-			if err := enc.Encode(codexLine{Timestamp: ev.Ts, Type: "compacted", Payload: payload}); err != nil {
+			if err := enc.Encode(codexLine{Timestamp: lineTime(ev.Ts), Type: "compacted", Payload: payload}); err != nil {
 				return nil, fmt.Errorf("codex encode compacted: %w", err)
 			}
 			// A compacted replacement is model-visible but response items nested
@@ -209,7 +229,7 @@ func (c *CodexCodec) Encode(_ context.Context, doc domain.CIRDocument, _ domain.
 				if !ok {
 					return nil, fmt.Errorf("codex encode replacement display: unsupported %s event", replacementEvent.Kind)
 				}
-				if err := emitCodexDisplayCompanion(enc, replacementEvent.Ts, item); err != nil {
+				if err := emitCodexDisplayCompanion(enc, lineTime(replacementEvent.Ts), item); err != nil {
 					return nil, err
 				}
 			}
@@ -223,10 +243,10 @@ func (c *CodexCodec) Encode(_ context.Context, doc domain.CIRDocument, _ domain.
 		if err != nil {
 			return nil, fmt.Errorf("codex encode item: %w", err)
 		}
-		if err := enc.Encode(codexLine{Timestamp: ev.Ts, Type: "response_item", Payload: payload}); err != nil {
+		if err := enc.Encode(codexLine{Timestamp: lineTime(ev.Ts), Type: "response_item", Payload: payload}); err != nil {
 			return nil, fmt.Errorf("codex encode: %w", err)
 		}
-		if err := emitCodexDisplayCompanion(enc, ev.Ts, it); err != nil {
+		if err := emitCodexDisplayCompanion(enc, lineTime(ev.Ts), it); err != nil {
 			return nil, err
 		}
 	}
@@ -238,11 +258,7 @@ func (c *CodexCodec) Encode(_ context.Context, doc domain.CIRDocument, _ domain.
 			LastTokenUsage:  &codexTokenUsage{InputTokens: doc.Envelope.ContextTokens},
 		}
 		payload, _ := json.Marshal(codexEventMsg{Type: "token_count", Info: &info})
-		ts := doc.Envelope.CapturedAt
-		if len(events) > 0 && events[len(events)-1].Ts != "" {
-			ts = events[len(events)-1].Ts
-		}
-		if err := enc.Encode(codexLine{Timestamp: ts, Type: "event_msg", Payload: payload}); err != nil {
+		if err := enc.Encode(codexLine{Timestamp: at, Type: "event_msg", Payload: payload}); err != nil {
 			return nil, fmt.Errorf("codex encode token_count: %w", err)
 		}
 	}

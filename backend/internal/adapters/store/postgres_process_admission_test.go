@@ -74,13 +74,15 @@ func processAdmissionPG(test *testing.T) *processAdmissionPGFixture {
 	}
 	var observer *pgx.Conn
 	test.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		// DROP DATABASE waits for a checkpoint of the whole server, which the
+		// tests running beside this one can hold up for longer than a few seconds.
+		cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stop()
 		if observer != nil {
 			_ = observer.Close(cleanup)
 		}
 		if _, cleanupErr := admin.Exec(cleanup, "DROP DATABASE "+quoted); cleanupErr != nil {
-			test.Error("fresh process-admission database cleanup failed")
+			test.Error("fresh process-admission database cleanup failed:", cleanupErr)
 		}
 		_ = admin.Close(cleanup)
 	})

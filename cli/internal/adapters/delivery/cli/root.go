@@ -730,6 +730,8 @@ func runRemote(ctx context.Context, c *Container, cwd string, rest []string) err
 		if name == "origin" {
 			_ = listSetUpRepository(ctx, cwd)
 			switch {
+			case accountRefused(connectErr):
+				fmt.Printf("⚠ The server did not register this repository for your account (%v)\n  settings saved — from here you can read what your account may read. To upload from here, fix what the server says above, then run cxt setup again.\n", connectErr)
 			case connectErr != nil:
 				fmt.Printf("⚠ Unable to connect to server (%v)\n  settings saved — the repository is registered the next time cxt setup runs with the server up.\n", connectErr)
 			case out.Repo.RepositoryID != "":
@@ -777,6 +779,14 @@ func runRemote(ctx context.Context, c *Container, cwd string, rest []string) err
 	default:
 		return fmt.Errorf("cxt remote %q: unsupported subcommand (add|remove)", sub)
 	}
+}
+
+// accountRefused says whether the server was reached and answered that this
+// account may not do what was asked, as opposed to a server that could not
+// be reached.
+func accountRefused(err error) bool {
+	var he *backendclient.HTTPError
+	return errors.As(err, &he) && (he.Status == http.StatusUnauthorized || he.Status == http.StatusForbidden)
 }
 
 // flagPresent checks if the name flag exists in args (a valueless boolean flag).

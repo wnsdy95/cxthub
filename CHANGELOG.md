@@ -76,6 +76,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A conversation continued as a Codex session (`cxt fork … --to codex`, or a
+  Codex session without `--to`) opens in Codex. The new session's file had no
+  start time, so Codex neither listed nor opened it. A message without a time
+  of its own is no longer left out of the conversation either.
+- `cxt setup` says when the server refused the account, instead of "Unable to
+  connect to server", and then ends as set up for reading only instead of
+  "Complete".
+- A command that needs the server, run in a folder that is not connected to
+  one, says to run `cxt setup <url>` instead of `unsupported protocol scheme`.
 - The GitHub connections page shows a repository added in the installation's
   settings on GitHub also when GitHub opened in a background tab or in a window
   side by side. The page now also reads the connections again when its window

@@ -199,3 +199,54 @@ func TestClaudeNoticesReachACodexForkAsUserMessages(t *testing.T) {
 		t.Fatalf("Codex messages of a Codex conversation = %v", got)
 	}
 }
+
+// Codex takes no line without a time: a first line without one keeps the whole
+// file out of its list, and any other line without one is left out of the
+// conversation. Every line has a time, whatever the document lacks.
+func TestEveryLineOfACodexSessionHasATime(t *testing.T) {
+	message := func(seq int, role, text, ts string) domain.Event {
+		return domain.Event{Kind: domain.EventMessage, Role: role, Seq: seq, Ts: ts, Blocks: []domain.ContentBlock{{Type: "text", Text: text}}}
+	}
+	const asked, answered, captured = "2026-12-20T10:00:00.000Z", "2026-12-20T10:00:05.000Z", "2026-12-22T06:00:00.000Z"
+	conversation := []domain.Event{message(0, "user", "Plan the parser.", ""), message(1, "assistant", "Planned.", asked),
+		message(2, "user", "Write it.", ""), message(3, "assistant", "Written.", answered), message(4, "user", "Thanks.", "")}
+	compacted := []domain.Event{{Kind: domain.EventCompaction, Seq: 0, Replacement: conversation, ReplacementComplete: true}, message(1, "user", "Now the lexer.", "")}
+	untimed := []domain.Event{message(0, "user", "Plan the parser.", ""), message(1, "assistant", "Planned.", "")}
+	for name, test := range map[string]struct {
+		captured string
+		events   []domain.Event
+		first    string
+	}{
+		"a session read from the server": {events: conversation, first: asked},
+		"a session made now":             {captured: captured, events: conversation, first: captured},
+		"events without any time":        {captured: captured, events: untimed, first: captured},
+		"a compacted session":            {captured: captured, events: compacted, first: captured},
+	} {
+		for _, provider := range []domain.ProviderKind{domain.ProviderCodex, domain.ProviderClaude} {
+			doc := domain.CIRDocument{Envelope: domain.Envelope{CIRVersion: domain.CIRVersionV1, SourceProvider: provider, Fidelity: domain.FidelityFull,
+				SessionOriginID: "session-1", CapturedAt: test.captured, SourceModel: "model-1", ContextTokens: 10}, Events: test.events}
+			wire, err := NewCodexCodec().Encode(context.Background(), doc, domain.ProviderCodex)
+			if err != nil {
+				t.Fatalf("%s from %s: %v", name, provider, err)
+			}
+			for number, line := range strings.Split(strings.TrimSpace(string(wire)), "\n") {
+				var got struct {
+					Timestamp string `json:"timestamp"`
+					Type      string `json:"type"`
+					Payload   struct {
+						Timestamp string `json:"timestamp"`
+					} `json:"payload"`
+				}
+				if err := json.Unmarshal([]byte(line), &got); err != nil {
+					t.Fatal(err)
+				}
+				if got.Timestamp == "" {
+					t.Fatalf("%s from %s: line %d has no time: %s", name, provider, number+1, line)
+				}
+				if number == 0 && (got.Type != "session_meta" || got.Timestamp != test.first || got.Payload.Timestamp != test.first) {
+					t.Fatalf("%s from %s: first line %s", name, provider, line)
+				}
+			}
+		}
+	}
+}

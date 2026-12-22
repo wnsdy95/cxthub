@@ -63,6 +63,10 @@ func NewResolvedBackendClient(resolve func() (string, string, error)) *BackendCl
 	return client
 }
 
+// ErrNoServer is the error of a request made from a folder that names no
+// server: nothing was sent.
+var ErrNoServer = errors.New("this folder is not connected to a CXTHub repository; connect it first: cxt setup https://<host>/<owner>/<repository>")
+
 func (c *BackendClient) transport() (string, string, error) {
 	if c.resolveTransport != nil {
 		return c.resolveTransport()
@@ -148,6 +152,9 @@ func (c *BackendClient) request(ctx context.Context, method, path string, body, 
 	endpoint, token, err := c.transport()
 	if err != nil {
 		return err
+	}
+	if endpoint == "" {
+		return ErrNoServer
 	}
 	var rdr io.Reader
 	if body != nil {
