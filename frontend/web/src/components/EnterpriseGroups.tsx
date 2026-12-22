@@ -70,7 +70,7 @@ export function EnterpriseGroups({ id, owner, organizations }: { id: string; own
         t('enterpriseGroups.removeLosing', { count: String(preview.losing) }),
         preview.losing_team > 0 && t('enterpriseGroups.removeLosingTeam', { count: String(preview.losing_team) }),
         preview.teams_by_hand > 0 && t('enterpriseGroups.removeByHand', { count: String(preview.teams_by_hand) })].filter(Boolean).join(' '),
-      action: t('common.remove'), run: () => removal.mutate(mapping),
+      action: t('enterpriseGroups.unmap'), run: () => removal.mutate(mapping),
     }),
   });
   const settle = useMutation({ mutationFn: (of: { stay: GroupStay; action: 'keep' | 'remove' }) => api.settleEnterpriseGroupStay(id, of.stay, of.action), onSettled: refresh });
@@ -84,6 +84,9 @@ export function EnterpriseGroups({ id, owner, organizations }: { id: string; own
     return of.team_id ? t('enterpriseGroups.team', { organization, team: of.team_name || of.team_id }) : organization;
   };
   const owns = (organization: string) => owner && owned.some((each) => each.id === organization);
+  // Why a row has no button. An admin of the enterprise reads it once, above.
+  const whoCan = (organization: string) => owner && mine.isSuccess && !owns(organization)
+    && <p className="ds-meta ds-any">{t('enterpriseGroups.otherOwner', { organization: names.get(organization) ?? organization })}</p>;
   const mapped = data?.groups.filter((group) => group.mappings.length > 0) ?? [];
   const changes = data?.changes ?? [];
   const busy = removal.isPending || askRemoval.isPending || settle.isPending;
@@ -94,8 +97,8 @@ export function EnterpriseGroups({ id, owner, organizations }: { id: string; own
       <h3>{t('enterpriseGroups.mappings')}</h3>
       <p className="ds-meta">{data.groups.length === 0 ? t('enterpriseGroups.noGroups') : t('enterpriseGroups.mapped', { count: String(mapped.length), total: String(data.groups.length) })}</p>
       {mapped.length > 0 && <ul className="ds-rows">{mapped.flatMap((group) => group.mappings.map((mapping) => <li key={mapping.id}>
-        <div><p className="ds-name ds-any">{group.display_name}</p><p className="ds-meta ds-any">{t('enterpriseGroups.gives', { target: target(mapping) })}</p></div>
-        {owns(mapping.organization_id) && <div className="ds-acts"><button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => askRemoval.mutate({ group, mapping })}>{t('common.remove')}<span className="ds-vh"> {group.display_name}: {target(mapping)}</span></button></div>}
+        <div><p className="ds-name ds-any">{group.display_name}</p><p className="ds-meta ds-any">{t('enterpriseGroups.gives', { target: target(mapping) })}</p>{whoCan(mapping.organization_id)}</div>
+        {owns(mapping.organization_id) && <div className="ds-acts"><button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => askRemoval.mutate({ group, mapping })}>{t('enterpriseGroups.unmap')}<span className="ds-vh"> {group.display_name}: {target(mapping)}</span></button></div>}
       </li>))}</ul>}
       {!owner && <p className="ds-meta ds-read">{t('enterpriseGroups.ownerOnly')}</p>}
       {owner && data.groups.length > 0 && !mine.isPending && (owned.length > 0 ? <MapGroup id={id} groups={data.groups} organizations={owned} ask={ask} onDone={refresh} /> : <p className="ds-meta">{t('enterpriseGroups.ownNone')}</p>)}
@@ -107,7 +110,7 @@ export function EnterpriseGroups({ id, owner, organizations }: { id: string; own
         const name = `@${stay.user?.username ?? stay.user_id}`;
         const rowKey = `${stay.organization_id}/${stay.team_id ?? ''}/${stay.user_id}`;
         const about = <div><p className="ds-name ds-any">{name}</p>
-          <p className="ds-meta ds-any">{t('enterpriseGroups.stayRole', { role: stay.role === 'maintainer' ? t('enterpriseGroups.maintainer') : spaceRoleLabel(t, stay.role as 'owner' | 'admin' | 'member'), target: target(stay) })}{' · '}{stay.group_name ? t('enterpriseGroups.stayLeft', { group: stay.group_name }) : t('enterpriseGroups.stayLeftAny')} <time dateTime={stay.left_at}>{dateTime(stay.left_at)}</time></p></div>;
+          <p className="ds-meta ds-any">{t('enterpriseGroups.stayRole', { role: stay.role === 'maintainer' ? t('enterpriseGroups.maintainer') : spaceRoleLabel(t, stay.role as 'owner' | 'admin' | 'member'), target: target(stay) })}{' · '}{stay.group_name ? t('enterpriseGroups.stayLeft', { group: stay.group_name }) : t('enterpriseGroups.stayLeftAny')} <time dateTime={stay.left_at}>{dateTime(stay.left_at)}</time></p>{whoCan(stay.organization_id)}</div>;
         return owns(stay.organization_id)
           ? <AskRow key={rowKey} action={t('common.remove')} name={name} question={t('enterpriseGroups.stayConfirm', { name, target: target(stay) })} busy={busy} onDo={() => settle.mutate({ stay, action: 'remove' })}
             before={<button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => settle.mutate({ stay, action: 'keep' })}>{t('enterpriseGroups.keep')}<span className="ds-vh"> {name}</span></button>}>{about}</AskRow>

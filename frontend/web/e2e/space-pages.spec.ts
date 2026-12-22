@@ -234,13 +234,14 @@ test('an undo goes on by itself, shows how far it is, and can go on after a relo
 });
 
 /** The enterprise's settings with another answer about its groups. */
-async function openGroups(page: Page, change: (body: Record<string, unknown>) => object, role?: 'admin') {
+async function openGroups(page: Page, change: (body: Record<string, unknown>) => object, { role, owns = true }: { role?: 'admin'; owns?: boolean } = {}) {
   await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
   await page.clock.setFixedTime(new Date(NOW));
   await installApiFixture(page, (request) => {
     const answer = spacePagesAnswer(request);
     if (request.method !== 'GET' || !answer) return answer;
     if (request.pathname.endsWith('/ent-group/groups')) return { body: change(structuredClone(answer.body) as Record<string, unknown>) };
+    if (!owns && request.pathname === '/api/v1/organizations') return { body: (answer.body as object[]).map((organization) => ({ ...organization, effective_role: 'member' })) };
     if (role && request.pathname.endsWith('/ent-group/members')) return { body: (answer.body as { user_id: string }[]).map((member) => (member.user_id === 'alex' ? { ...member, role } : member)) };
     return answer;
   });
@@ -266,12 +267,42 @@ test('the link of the e-mail about lost access leads to the changes, however lat
 });
 
 test('an admin sees what groups do, and who can change it', async ({ page }) => {
-  const groups = await openGroups(page, (body) => body, 'admin');
+  const groups = await openGroups(page, (body) => body, { role: 'admin' });
   await settled(page, enterprise('settings'));
   await expect(groups.getByText(en.enterpriseGroups.ownerOnly)).toBeVisible();
   await expect(groups.getByRole('listitem').first()).toBeVisible();
   await expect(groups.getByRole('button')).toHaveCount(0);
   await expect(groups.getByRole('combobox')).toHaveCount(0);
+  await expect(groups.getByText(/can change this/)).toHaveCount(0);
+});
+
+test('an owner of the enterprise is told in each row whose organization it is, and what is missing', async ({ page }) => {
+  const others = (name: string) => en.enterpriseGroups.otherOwner.replace('{organization}', name);
+  const groups = await openGroups(page, (body) => body);
+  await settled(page, enterprise('settings'));
+  // One of the two organizations is the reader's: only the rows of the other one say who can change them.
+  await expect(groups.getByText(others('\ud604\uc7a5 \uae30\ub85d \uc5f0\uad6c\uc18c'))).toHaveCount(2);
+  await expect(groups.getByText(others('Acme Labs'))).toHaveCount(0);
+  await expect(groups.getByRole('button', { name: new RegExp(`^${en.enterpriseGroups.unmap}`) })).toHaveCount(1);
+});
+
+test('an owner of the enterprise who owns none of its organizations sees everything and changes nothing', async ({ page }) => {
+  const groups = await openGroups(page, (body) => body, { owns: false });
+  await settled(page, enterprise('settings'));
+  await expect(groups.getByText(en.enterpriseGroups.ownNone)).toBeVisible();
+  await expect(groups.getByText(/can change this/)).toHaveCount(4);
+  await expect(groups.getByRole('button')).toHaveCount(0);
+  await expect(groups.getByRole('combobox')).toHaveCount(0);
+  await expectNoAxeViolations(page, 'groups, owner of no organization');
+});
+
+test('an undo says how many it skipped and how many another owner must restore', async ({ page }) => {
+  const groups = await openGroups(page, (body) => body);
+  await page.route('**/group-changes/gc1/restore', (route) => route.fulfill({ json: { organizations: 30, teams: 5, already: 3, deactivated: 2, gone: 1, not_owned: 7, total: 48, left: 0, more: false } }));
+  await settled(page, enterprise('settings'));
+  const row = groups.getByRole('listitem').filter({ hasText: 'Who lost it: 41.' });
+  await row.getByRole('button', { name: new RegExp(`^${en.enterpriseGroups.undo}`) }).click();
+  await expect(row.getByRole('status')).toHaveText([en.enterpriseGroups.restored.replace('{organizations}', '30').replace('{teams}', '5'), en.enterpriseGroups.skipped.replace('{count}', '6'), en.enterpriseGroups.notOwned.replace('{count}', '7')].join(' '));
 });
 
 test('without groups the page says where they come from', async ({ page }) => {
