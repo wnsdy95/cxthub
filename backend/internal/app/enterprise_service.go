@@ -73,6 +73,9 @@ func (s *IdentityService) CreateEnterprise(ctx context.Context, user domain.User
 		if err = domain.ValidateEnterprise(e); err != nil {
 			return domain.Enterprise{}, err
 		}
+		if domain.DeletedAccountHandle(slug) {
+			return domain.Enterprise{}, domain.ErrValidation
+		}
 		owner := domain.EnterpriseMembership{EnterpriseID: e.ID, UserID: user.ID, Role: domain.EnterpriseOwner, CreatedAt: e.CreatedAt}
 		if err = st.CreateEnterprise(ctx, e, owner); err != nil {
 			return domain.Enterprise{}, err
