@@ -90,17 +90,8 @@ func (worker *SettingChangeEmailWorker) claim(ctx context.Context) (domain.Setti
 			j.State, j.Reason = "cancelled", "requester_not_member"
 		case !may:
 			j.State, j.Reason = "cancelled", "recipient_not_authorized"
-		case !j.FirstAttempt.IsZero() && !now.Before(j.FirstAttempt.Add(23*time.Hour)):
-			j.State, j.Reason = "attention", "retry_window_expired"
-		case j.Attempts >= 12:
-			j.State, j.Reason = "attention", "attempts_exhausted"
 		default:
-			j.State, j.Reason = "sending", ""
-			j.Attempts++
-			if j.FirstAttempt.IsZero() {
-				j.FirstAttempt = now
-			}
-			j.NextAttempt = now.Add(2 * time.Minute)
+			claimEmailDelivery(&j.EmailDelivery, now)
 		}
 		return j, worker.queue.PutSettingChangeEmail(ctx, j)
 	})
@@ -123,7 +114,7 @@ func (worker *SettingChangeEmailWorker) Process(ctx context.Context) (bool, erro
 	}
 	// Never hold the identity transaction across the provider request. The
 	// idempotency key is the same on every attempt for this recipient.
-	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	sendCtx, cancel := context.WithTimeout(ctx, emailSendTimeout)
 	providerID, sendErr := worker.sender.Send(sendCtx, "setting-change/"+j.RequestID+"/"+domain.HashToken(j.RecipientID), j.Message)
 	cancel()
 	err = withIdentityTransactions(ctx, worker.transactions, func(ctx context.Context) error {
@@ -131,29 +122,8 @@ func (worker *SettingChangeEmailWorker) Process(ctx context.Context) (bool, erro
 		if err != nil {
 			return err
 		}
-		if current.State != "sending" || current.Attempts != j.Attempts {
-			return domain.ErrConflict
-		}
-		current.State, current.Reason, current.ProviderID = "accepted", "", providerID
-		if sendErr != nil {
-			failure := &outbound.EmailDeliveryError{Reason: "transport_failed", Retryable: true}
-			var classified *outbound.EmailDeliveryError
-			if errors.As(sendErr, &classified) {
-				failure = classified
-			}
-			current.State, current.Reason, current.ProviderID = "attention", failure.Reason, ""
-			if failure.Retryable && j.Attempts < 12 {
-				delay := min(time.Duration(1<<min(j.Attempts, 10))*30*time.Second, time.Hour)
-				if failure.RetryAfter > delay {
-					delay = failure.RetryAfter
-				}
-				current.NextAttempt = j.NextAttempt.Add(-2*time.Minute + 10*time.Second + delay)
-				if current.NextAttempt.Before(j.FirstAttempt.Add(23 * time.Hour)) {
-					current.State = "retrying"
-				} else {
-					current.Reason = "retry_window_expired"
-				}
-			}
+		if err := finishEmailDelivery(&current.EmailDelivery, j.EmailDelivery, providerID, sendErr); err != nil {
+			return err
 		}
 		return worker.queue.PutSettingChangeEmail(ctx, current)
 	})

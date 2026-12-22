@@ -228,7 +228,7 @@ func newWave46EmailFixture(test *testing.T, count int) wave46EmailFixture {
 		invitation := domain.CollaborationInvite{ID: identifier, Kind: "organization", SpaceID: "ent_00000000000000000000000000000046",
 			Email: "recipient@example.test", Role: domain.OrganizationMember, Status: "pending", CreatedBy: "issuer-46",
 			CreatedAt: storage.now.Add(-time.Hour), UpdatedAt: storage.now.Add(-time.Hour), ExpiresAt: storage.now.Add(7 * 24 * time.Hour)}
-		job := domain.InvitationEmail{InvitationID: identifier, State: "queued", NextAttempt: storage.now,
+		job := domain.InvitationEmail{InvitationID: identifier, EmailDelivery: domain.EmailDelivery{State: "queued", NextAttempt: storage.now},
 			Message: domain.EmailMessage{From: "CXTHub <from@example.test>", To: []string{invitation.Email}, Subject: "CXTHub invitation",
 				Text: "Frozen invitation https://example.test/invite/" + identifier, HTML: "<p>Frozen invitation</p>"}}
 		if err := domain.ValidateCollaborationInvite(invitation); err != nil {

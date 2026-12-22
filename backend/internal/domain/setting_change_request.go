@@ -142,50 +142,15 @@ func ValidateSettingChangeRequest(r SettingChangeRequest) error {
 // it. Its message is frozen when the request is made: retrying never changes
 // what was written or to whom. Its states are those of InvitationEmail.
 type SettingChangeEmail struct {
-	RequestID    string       `json:"request_id"`
-	RecipientID  string       `json:"recipient_id"`
-	Message      EmailMessage `json:"message"`
-	State        string       `json:"state"`
-	Reason       string       `json:"reason,omitempty"`
-	ProviderID   string       `json:"provider_id,omitempty"`
-	Attempts     int          `json:"attempts"`
-	FirstAttempt time.Time    `json:"first_attempt,omitempty"`
-	NextAttempt  time.Time    `json:"next_attempt"`
-}
-
-func (j SettingChangeEmail) Ready(now time.Time) bool {
-	return (j.State == "queued" || j.State == "retrying" || j.State == "sending") && !j.NextAttempt.After(now)
+	RequestID   string       `json:"request_id"`
+	RecipientID string       `json:"recipient_id"`
+	Message     EmailMessage `json:"message"`
+	EmailDelivery
 }
 
 func ValidateSettingChangeEmail(j SettingChangeEmail) error {
-	if ValidateSettingChangeRequestID(j.RequestID) != nil || ValidateExternalID(j.RecipientID) != nil {
+	if ValidateSettingChangeRequestID(j.RequestID) != nil || ValidateExternalID(j.RecipientID) != nil || j.Message.Subject == "" {
 		return ErrValidation
 	}
-	if j.Attempts < 0 || j.NextAttempt.IsZero() || len(j.Message.To) != 1 || j.Message.From == "" || j.Message.Text == "" || j.Message.Subject == "" {
-		return ErrValidation
-	}
-	if email, err := NormalizeInvitationEmail(j.Message.To[0]); err != nil || email != j.Message.To[0] {
-		return ErrValidation
-	}
-	if (j.Attempts == 0) != j.FirstAttempt.IsZero() {
-		return ErrValidation
-	}
-	switch j.State {
-	case "queued":
-		if j.Attempts != 0 {
-			return ErrValidation
-		}
-	case "sending", "retrying", "attention":
-		if j.Attempts == 0 {
-			return ErrValidation
-		}
-	case "accepted":
-		if j.Attempts == 0 || j.ProviderID == "" {
-			return ErrValidation
-		}
-	case "cancelled":
-	default:
-		return ErrValidation
-	}
-	return nil
+	return validateEmailDelivery(j.EmailDelivery, j.Message)
 }

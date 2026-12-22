@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
-	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
 // claimInvitationEmail checks current invitation authority under the same lock
@@ -35,17 +34,8 @@ func (worker *InvitationEmailWorker) claimInvitationEmail(ctx context.Context) (
 			j.State, j.Reason = "cancelled", "invitation_inactive"
 		case authorityErr != nil:
 			j.State, j.Reason = "cancelled", "issuer_not_authorized"
-		case !j.FirstAttempt.IsZero() && !now.Before(j.FirstAttempt.Add(23*time.Hour)):
-			j.State, j.Reason = "attention", "retry_window_expired"
-		case j.Attempts >= 12:
-			j.State, j.Reason = "attention", "attempts_exhausted"
 		default:
-			j.State, j.Reason = "sending", ""
-			j.Attempts++
-			if j.FirstAttempt.IsZero() {
-				j.FirstAttempt = now
-			}
-			j.NextAttempt = now.Add(2 * time.Minute)
+			claimEmailDelivery(&j.EmailDelivery, now)
 		}
 		if err := st.PutInvitationEmail(ctx, j); err != nil {
 			return j, err
@@ -69,7 +59,7 @@ func (worker *InvitationEmailWorker) ProcessInvitationEmail(ctx context.Context)
 		return true, nil
 	}
 	// Never hold the identity transaction across the provider request.
-	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	sendCtx, cancel := context.WithTimeout(ctx, emailSendTimeout)
 	providerID, sendErr := worker.sender.Send(sendCtx, "collaboration-invite/"+j.InvitationID, j.Message)
 	cancel()
 	err = withIdentityTransactions(ctx, worker.transactions, func(ctx context.Context) error {
@@ -78,31 +68,8 @@ func (worker *InvitationEmailWorker) ProcessInvitationEmail(ctx context.Context)
 		if err != nil {
 			return err
 		}
-		if current.State != "sending" || current.Attempts != j.Attempts {
-			return domain.ErrConflict
-		}
-		current.State, current.Reason, current.ProviderID = "accepted", "", providerID
-		if sendErr != nil {
-			failure := &outbound.EmailDeliveryError{Reason: "transport_failed", Retryable: true}
-			var classified *outbound.EmailDeliveryError
-			if errors.As(sendErr, &classified) {
-				failure = classified
-			}
-			current.State, current.Reason, current.ProviderID = "attention", failure.Reason, ""
-			if failure.Retryable && j.Attempts < 12 {
-				delay := min(time.Duration(1<<min(j.Attempts, 10))*30*time.Second, time.Hour)
-				if failure.RetryAfter > delay {
-					delay = failure.RetryAfter
-				}
-				// The lease's start is the storage clock. Add the bounded request time so
-				// Retry-After is respected even when wall clocks differ between replicas.
-				current.NextAttempt = j.NextAttempt.Add(-2*time.Minute + 10*time.Second + delay)
-				if current.NextAttempt.Before(j.FirstAttempt.Add(23 * time.Hour)) {
-					current.State = "retrying"
-				} else {
-					current.Reason = "retry_window_expired"
-				}
-			}
+		if err := finishEmailDelivery(&current.EmailDelivery, j.EmailDelivery, providerID, sendErr); err != nil {
+			return err
 		}
 		return st.PutInvitationEmail(ctx, current)
 	})

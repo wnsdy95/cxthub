@@ -230,7 +230,7 @@ func invitationEmailPGUTCTimes(email domain.InvitationEmail) domain.InvitationEm
 func TestPGInvitationEmailWorkerTimestampParity(test *testing.T) {
 	stamp := time.Date(2026, time.November, 3, 1, 2, 3, 456789123, time.UTC)
 	emailAt := func(stamp time.Time) domain.InvitationEmail {
-		return domain.InvitationEmail{State: "sending", Attempts: 1, FirstAttempt: stamp, NextAttempt: stamp.Add(time.Minute), Message: domain.EmailMessage{To: []string{"member@example.test"}}}
+		return domain.InvitationEmail{EmailDelivery: domain.EmailDelivery{State: "sending", Attempts: 1, FirstAttempt: stamp, NextAttempt: stamp.Add(time.Minute)}, Message: domain.EmailMessage{To: []string{"member@example.test"}}}
 	}
 	want := emailAt(stamp)
 	for _, location := range []*time.Location{time.FixedZone("local UTC", 0), time.FixedZone("local Seoul", 9*60*60)} {
