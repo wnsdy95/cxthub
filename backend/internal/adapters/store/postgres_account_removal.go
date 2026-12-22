@@ -4,7 +4,10 @@ package store
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -25,16 +28,11 @@ const mailedToAccount = `$2<>'' AND EXISTS (SELECT 1 FROM jsonb_array_elements_t
 // order it is deleted: what refers to a row before the row. A migration that
 // adds a table which names an account decides for it here or in
 // accountKeptRows (TestPGEveryTableThatNamesAnAccountIsDecided).
-var accountDeletedRows = []accountRows{
-	{"connections of approved apps", "oauth_refresh_references", `grant_id IN (SELECT id FROM oauth_grants WHERE user_id=$1)`},
-	{"sign-ins (web, CLI, MCP)", "sessions", `user_id=$1`},
+var accountDeletedRows = slices.Concat(accountSignInRows, []accountRows{
 	{"company sign-ins", "enterprise_federation_sessions", `record->>'UserID'=$1`},
 	{"company sign-ins", "enterprise_owner_repair_sessions", `record->>'UserID'=$1`},
 	{"company sign-ins", "enterprise_credential_assurances", `user_id=$1`},
-	{"connections of approved apps", "oauth_authorization_codes", `user_id=$1`},
 	{"connections of approved apps", "oauth_grants", `user_id=$1`},
-	{"upload tokens", "upload_tokens", `user_id=$1`},
-	{"device sign-ins", "device_pairings", `user_id=$1`},
 	{"the account's own log", "account_audit", `user_id=$1`},
 	{"links to GitHub", "github_requests", `body->>'ActorID'=$1`},
 	{"links to GitHub", "github_team_members", `user_id=$1`},
@@ -67,13 +65,24 @@ var accountDeletedRows = []accountRows{
 	{"old addresses", "repository_path_aliases", `namespace_key=$3 OR namespace_key IN (SELECT 'handle:'||slug FROM namespace_aliases WHERE namespace_id=$3
 		UNION SELECT 'handle:'||username FROM users WHERE id=$1 AND username<>'')`},
 	{"old addresses", "namespace_aliases", `namespace_id=$3`},
+	// Nobody but their author ever saw them, and they name a computer.
+	{"notes on the person's own working folders", "anchored_notes", `author=$1 AND target_kind='worktree'`},
+})
+
+// accountSignInRows is what lets a program act for the account.
+var accountSignInRows = []accountRows{
+	{"connections of approved apps", "oauth_refresh_references", `grant_id IN (SELECT id FROM oauth_grants WHERE user_id=$1)`},
+	{"connections of approved apps", "oauth_authorization_codes", `user_id=$1`},
+	{"sign-ins (web, CLI, MCP)", "sessions", `user_id=$1`},
+	{"upload tokens", "upload_tokens", `user_id=$1`},
+	{"device sign-ins", "device_pairings", `user_id=$1`},
 }
 
 // accountKeptRows stays with the bare account ID: the history of other
 // people's spaces, and the records of payments that the law keeps.
 var accountKeptRows = []accountRows{
 	{"sessions in other people's repositories", "anchored_sessions", `uploader=$1 AND NOT EXISTS (SELECT 1 FROM repos r JOIN repositories w ON w.id=r.repository_id WHERE r.id=t.repo_id AND w.owner_namespace_id=$3)`},
-	{"notes in other people's repositories", "anchored_notes", `author=$1 AND NOT EXISTS (SELECT 1 FROM repos r JOIN repositories w ON w.id=r.repository_id WHERE r.id=t.repo_id AND w.owner_namespace_id=$3)`},
+	{"notes in other people's repositories", "anchored_notes", `author=$1 AND target_kind<>'worktree' AND NOT EXISTS (SELECT 1 FROM repos r JOIN repositories w ON w.id=r.repository_id WHERE r.id=t.repo_id AND w.owner_namespace_id=$3)`},
 	{"subscriptions", "billing_subscriptions", `created_by=$1`},
 	{"events in the audit logs of organizations", "organization_audit_events", `actor_id=$1 OR target_id=$1`},
 	{"events in the audit logs of enterprises", "enterprise_audit_events", `actor_id=$1 OR target_id=$1`},
@@ -194,6 +203,100 @@ func (s *PostgresStore) countAccountRows(ctx context.Context, kinds []accountRow
 	return counted, nil
 }
 
+func (s *PostgresStore) deleteAccountRows(ctx context.Context, kinds []accountRows, account, address, namespace string) error {
+	for _, kind := range kinds {
+		if _, err := s.db(ctx).Exec(ctx, `DELETE FROM `+kind.table+` t WHERE `+accountRowArguments+`(`+kind.where+`)`, account, address, namespace); err != nil {
+			return fmt.Errorf("delete from %s: %w", kind.table, mapPGConstraint(err))
+		}
+	}
+	return nil
+}
+
+func (s *PostgresStore) SignOutAccount(ctx context.Context, userID string) error {
+	if err := s.requireIdentityTransaction(ctx); err != nil {
+		return err
+	}
+	return s.deleteAccountRows(ctx, accountSignInRows, userID, "", "")
+}
+
+// accountReport is a stored report: the newest of a session, or with kept
+// one that a later one replaced.
+type accountReport struct {
+	kept              bool
+	repo              domain.ContentHash
+	provider, session string
+	revision          int64
+}
+
+// accountComputerReports answers the reports of an account that name a
+// computer. Those of the person's own repositories go with them.
+func (s *PostgresStore) accountComputerReports(ctx context.Context, userID string) ([]accountReport, error) {
+	const names = `uploader=$1 AND (coalesce(body->>'machine','')<>'' OR body @? '$.segments[*].origin.computer' OR body @? '$.uncommitted.origin.computer')
+		AND NOT EXISTS (SELECT 1 FROM repos r JOIN repositories w ON w.id=r.repository_id JOIN namespaces n ON n.id=w.owner_namespace_id WHERE r.id=t.repo_id AND n.user_id=$1)`
+	rows, err := s.db(ctx).Query(ctx, `SELECT false, repo_id, provider, session_id, revision FROM anchored_sessions t WHERE `+names+`
+		UNION ALL SELECT true, repo_id, provider, session_id, revision FROM anchored_session_replaced_reports t WHERE `+names+` ORDER BY 2,3,4,5`, userID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (accountReport, error) {
+		var r accountReport
+		err := row.Scan(&r.kept, &r.repo, &r.provider, &r.session, &r.revision)
+		return r, err
+	})
+}
+
+func (s *PostgresStore) ForgetAccountComputers(ctx context.Context, userID string) (int, error) {
+	reports, err := s.accountComputerReports(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
+	changed := 0
+	for _, r := range reports {
+		// Not WithinRepository: a deleted repository that waits is closed,
+		// and can still be restored.
+		if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			table, next := "anchored_sessions", 1
+			if r.kept {
+				// A kept report is found by its revision.
+				table, next = "anchored_session_replaced_reports", 0
+			}
+			const key = ` WHERE repo_id=$1 AND provider=$2 AND session_id=$3 AND revision=$4 AND uploader=$5`
+			var raw []byte
+			var stored domain.ContentHash
+			err := tx.QueryRow(ctx, `SELECT body, body_hash FROM `+table+key+` FOR UPDATE`, r.repo, r.provider, r.session, r.revision, userID).Scan(&raw, &stored)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil // replaced or removed since
+			}
+			if err != nil {
+				return err
+			}
+			var body domain.AnchoredSessionBody
+			if err := json.Unmarshal(raw, &body); err != nil {
+				return domain.ErrIntegrity
+			}
+			if hash, err := body.Hash(); err != nil || hash != stored || body.Validate() != nil {
+				return domain.ErrIntegrity
+			}
+			without, _ := body.WithoutComputer()
+			hash, err := without.Hash()
+			if err != nil {
+				return err
+			}
+			if raw, err = json.Marshal(without.Canonical()); err != nil {
+				return err
+			}
+			if _, err = tx.Exec(ctx, `UPDATE `+table+` SET body=$6, body_hash=$7, revision=revision+$8`+key, r.repo, r.provider, r.session, r.revision, userID, raw, hash, next); err != nil {
+				return err
+			}
+			changed++
+			return nil
+		}); err != nil {
+			return changed, fmt.Errorf("the report of %s session %s, revision %d, in %s: %w", r.provider, r.session, r.revision, r.repo, err)
+		}
+	}
+	return changed, nil
+}
+
 func (s *PostgresStore) EmptyAccount(ctx context.Context, userID, handle string) error {
 	if err := s.requireIdentityTransaction(ctx); err != nil {
 		return err
@@ -218,10 +321,13 @@ func (s *PostgresStore) EmptyAccount(ctx context.Context, userID, handle string)
 	if left > 0 {
 		return fmt.Errorf("%w: %d deleted repositories have nobody else to restore them", domain.ErrConflict, left)
 	}
-	for _, kind := range accountDeletedRows {
-		if _, err := s.db(ctx).Exec(ctx, `DELETE FROM `+kind.table+` t WHERE `+accountRowArguments+`(`+kind.where+`)`, userID, address, namespace); err != nil {
-			return fmt.Errorf("delete from %s: %w", kind.table, mapPGConstraint(err))
-		}
+	if reports, err := s.accountComputerReports(ctx, userID); err != nil {
+		return err
+	} else if len(reports) > 0 {
+		return fmt.Errorf("%w: a report that names a computer arrived meanwhile; run it again", domain.ErrConflict)
+	}
+	if err := s.deleteAccountRows(ctx, accountDeletedRows, userID, address, namespace); err != nil {
+		return err
 	}
 	for _, update := range []struct {
 		query string
