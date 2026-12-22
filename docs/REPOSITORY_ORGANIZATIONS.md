@@ -322,12 +322,32 @@ the e-mails about a deletion link to.
 - **The plan.** A deletion suspends the payments at PayPal: nothing is charged
   while it is deleted, and nothing is refunded. Restored before the period paid
   for ends, the plan goes on until that same day, and the automatic payment
-  with it; the account that pays is told by e-mail. The payments do not go on
-  when that account has no access to it any more: then the plan stays until the
-  period ends and is not renewed, as when it had been cancelled before, or when
-  it is restored less than an hour before the next payment. `plans`
-  in the list says what comes back, until when, and whether it renews. A grant
-  of the operator comes back until its own end.
+  with it, if the account that paid still has access (below). `plans` in the
+  list says what comes back, until when, and whether it renews. A grant of the
+  operator comes back until its own end.
+- **Whose payments go on.** Decided once, at the moment of the restore, about the
+  account that bought the plan, not the name on the PayPal account. It has access
+  when it holds a role, any role, in the restored repository, organization or
+  enterprise, directly, through a team, or through the space above it: as owner of
+  the repository's organization, as a member of one that gives its members a role
+  in every repository, or as a member of the organization's enterprise.
+
+  | The account that paid | Its automatic payment |
+  |---|---|
+  | comes back with the restore, also with a smaller role than before | goes on |
+  | is left out, but holds a role through the space above | goes on |
+  | is left out by the person who restores | stays stopped |
+  | was removed before the deletion, or while it was deleted | stays stopped |
+  | does not exist any more | stays stopped |
+
+  Reading it because it is public is no access. An account its company deactivated
+  at the identity provider lost its roles there, so it has none, unless it kept
+  one as the last owner or as a repository's creator; one that has not passed a
+  required sign-in still holds its role, so it has. If the roles cannot
+  be read, nothing is restored. A payment that stays stopped is cancelled at
+  PayPal, and the plan stays until the period paid for ends; so it is too when it
+  is restored less than an hour before the next payment. The account that paid is
+  told by e-mail in both cases. Whoever leaves later is as before.
 - **Without a plan.** Once the period paid for is over, the subscription is
   cancelled at PayPal, and it comes back as after its plan ended: everything
   can be read, and a space above the limits of Free takes no new uploads until

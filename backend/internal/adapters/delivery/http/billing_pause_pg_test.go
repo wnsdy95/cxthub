@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/adapters/paypal/paypaltest"
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/store"
 	"github.com/wnsdy95/cxthub/backend/internal/app"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
@@ -551,9 +552,132 @@ func TestPGPauseBuyerWithoutAccess(t *testing.T) {
 	f.mustPass()
 	f.expect("not renewed", "done", domain.BillingCancelled, true)
 	mails := f.mails()
-	if len(mails) != 2 || !strings.Contains(mails[1], "is not renewed") || !strings.Contains(mails[1], "nothing more is charged") {
+	if len(mails) != 2 || !strings.Contains(mails[1], "is not renewed") || !strings.Contains(mails[1], "nothing more will be charged") {
 		t.Fatalf("the buyer's e-mails: %v", mails)
 	}
+}
+
+// lostReads fails the reads of roles while it is told to.
+type lostReads struct {
+	*store.PostgresStore
+	lost bool
+}
+
+var errLostRead = errors.New("the database went away")
+
+func (s *lostReads) RepositoryOrganizationAccess(ctx context.Context, id, actor string) (domain.OrganizationRepositoryAccess, error) {
+	if s.lost {
+		return domain.OrganizationRepositoryAccess{}, errLostRead
+	}
+	return s.PostgresStore.RepositoryOrganizationAccess(ctx, id, actor)
+}
+
+func (s *lostReads) GetOrganizationMembership(ctx context.Context, organization, account string) (domain.OrganizationMembership, error) {
+	if s.lost {
+		return domain.OrganizationMembership{}, errLostRead
+	}
+	return s.PostgresStore.GetOrganizationMembership(ctx, organization, account)
+}
+
+// Whether the buyer still has access is never guessed: when it cannot be
+// read, nothing is restored and nothing is cancelled.
+func TestPGPauseAccessCannotBeRead(t *testing.T) {
+	f := newPauseFlow(t)
+	reads := &lostReads{PostgresStore: f.st}
+	ids := app.NewIdentityService(nil, reads)
+	ids.SetSpaceDeletionBilling(f.billing)
+	check := func(id string) {
+		t.Helper()
+		reads.lost = true
+		if _, err := ids.RestoreDeletion(f.ctx, f.owner.ID, id, nil, nil); !errors.Is(err, errLostRead) {
+			t.Fatal("a restore without knowing: ", err)
+		}
+		reads.lost = false
+		f.expect("the failed restore", "paused", domain.BillingSuspended, false)
+		if f.deletion() != id {
+			t.Fatal("restored all the same")
+		}
+		if _, err := ids.RestoreDeletion(f.ctx, f.owner.ID, id, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		f.mustPass()
+		f.expect("restored", "done", domain.BillingActive, true)
+		if f.changes("cancel") != 0 {
+			t.Fatal("cancelled")
+		}
+	}
+	check(f.delete())
+	org, subject := f.organization(f.owner, "Unread Org")
+	f.sub = f.subscribe(f.token, subject, "pro", "monthly", 0)
+	if err := f.ids.DeleteOrganization(f.ctx, f.owner.ID, org.ID, org.Slug); err != nil {
+		t.Fatal(err)
+	}
+	check(f.deletion())
+}
+
+// Any role is access, also one through the space above, and also a smaller
+// one than before. An account that was removed before the deletion has none.
+func TestPGPauseBuyerAccessCriterion(t *testing.T) {
+	f := newPauseFlow(t)
+	org, _ := f.organization(f.owner, "Criterion Org")
+	buyer, buyerToken := f.login("payer")
+	if err := f.ids.UpdateOrganizationMember(f.ctx, f.owner.ID, org.ID, buyer.ID, domain.OrganizationOwner); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := f.ids.CreateOrganizationRepository(f.ctx, f.owner, org.ID, "criterion")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.repo, f.name = repo, org.Slug+"/criterion"
+	f.sub = f.subscribe(buyerToken, repositoryOf(repo.ID), "basic", "monthly", 0)
+	if err := f.ids.UpdateOrganizationMember(f.ctx, f.owner.ID, org.ID, buyer.ID, domain.OrganizationMember); err != nil {
+		t.Fatal(err)
+	}
+	base := func(role string) {
+		t.Helper()
+		f.exec(`UPDATE organization_policies SET default_repository_role=$2 WHERE organization_id=$1`, org.ID, role)
+	}
+	check := func(when string, renews bool, with string) string {
+		t.Helper()
+		id := f.delete()
+		if plans := f.plans(); len(plans) != 1 || plans[0].Renews != renews || plans[0].RenewsWith != with {
+			t.Fatalf("%s: %+v", when, plans)
+		}
+		return id
+	}
+	// Demoted to a member, whom the organization gives a role in every
+	// repository: leaving them out changes nothing about that.
+	base("viewer")
+	if _, err := f.ids.RestoreDeletion(f.ctx, f.owner.ID, check("a member", true, ""), nil, []string{buyer.ID}); err != nil {
+		t.Fatal(err)
+	}
+	f.mustPass()
+	f.expect("a member", "done", domain.BillingActive, true)
+	// The organization stops giving one while the repository is deleted.
+	id := check("a member again", true, "")
+	base("")
+	if plans := f.plans(); len(plans) != 1 || plans[0].Renews {
+		t.Fatalf("a member without a role: %+v", plans)
+	}
+	f.restore(id)
+	f.mustPass()
+	f.expect("a member without a role", "done", domain.BillingCancelled, true)
+	if mails := f.mails(); len(mails) != 2 || !strings.Contains(mails[1], "nothing more will be charged") {
+		t.Fatalf("the buyer's e-mails: %v", mails)
+	}
+	// Removed before the deletion.
+	f.exec(`UPDATE organization_policies SET default_repository_role='viewer' WHERE organization_id=$1`, org.ID)
+	other, err := f.ids.CreateOrganizationRepository(f.ctx, f.owner, org.ID, "left")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.repo, f.name = other, org.Slug+"/left"
+	f.sub = f.subscribe(f.token, repositoryOf(other.ID), "basic", "monthly", 0)
+	f.exec(`UPDATE billing_subscriptions SET created_by=$2 WHERE subscription_id=$1`, f.sub, buyer.ID)
+	f.exec(`DELETE FROM organization_memberships WHERE organization_id=$1 AND user_id=$2`, org.ID, buyer.ID)
+	f.restore(check("removed before", false, ""))
+	f.mustPass()
+	f.expect("removed before", "done", domain.BillingCancelled, true)
 }
 
 // A grant of the operator comes back until its own end, and one that ended

@@ -124,27 +124,30 @@ func (p BillingPause) PaymentTooEarly(next *time.Time) bool {
 	return next != nil && p.PeriodEnd != nil && next.Before(p.PeriodEnd.Add(-billingEarlyPayment))
 }
 
-// BuyerReturns decides whether the payments of a restored plan go on: only
-// when the account that pays has access to what is restored. It is the one
-// place of that rule. account is what the buyer holds over the deletion (nil:
-// nothing, or no account any more), and without who is left out.
-func BuyerReturns(detail DeletionDetail, buyer string, account *DeletionAccount, without []string) bool {
-	if account == nil {
-		return slices.ContainsFunc(detail.People, func(p DeletionPerson) bool { return p.UserID == buyer }) && !slices.Contains(without, buyer)
+// BuyerReturns says before a restore whether the account that paid for a plan
+// will hold a role in what is restored, any role, directly or through the
+// space above it. Only then do its payments go on: docs/REPOSITORY_ORGANIZATIONS.md
+// has the rule, and the role it really holds after the restore must agree.
+// account is what it holds over the deletion (nil: nothing, or no account any
+// more), base says that every member of the organization above gets a role in
+// a restored repository, and without who is left out.
+func BuyerReturns(detail DeletionDetail, buyer string, account *DeletionAccount, base bool, without []string) bool {
+	var held DeletionAccount
+	if account != nil {
+		held = *account
 	}
-	held := *account
-	if !slices.Contains(without, buyer) {
-		return held.MayDecideDeletion(detail.Kind) || held.RepositoryRole != "" || slices.ContainsFunc(detail.People, func(p DeletionPerson) bool { return p.UserID == buyer })
-	}
-	// Left out, only what the account holds over the space above stays.
-	held.RepositoryRole = ""
+	above := false
 	switch detail.Kind {
+	case SpaceRepository:
+		above = held.Personal || held.OrganizationRole == OrganizationOwner || base && held.OrganizationRole != ""
 	case SpaceOrganization:
-		held.OrganizationRole = ""
-	case SpaceEnterprise:
-		held.EnterpriseRole = ""
+		above = held.EnterpriseRole != ""
 	}
-	return held.MayDecideDeletion(detail.Kind)
+	if above || slices.Contains(without, buyer) {
+		return above
+	}
+	return held.RepositoryRole != "" || detail.Kind == SpaceOrganization && held.OrganizationRole != "" || detail.Kind == SpaceEnterprise && held.EnterpriseRole != "" ||
+		slices.ContainsFunc(detail.People, func(p DeletionPerson) bool { return p.UserID == buyer })
 }
 
 // DeletionPlan is a plan a restore brings back, as those see it who may
