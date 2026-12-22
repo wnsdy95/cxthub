@@ -2240,6 +2240,7 @@ components:
               until: { type: [string, 'null'], format: date-time, description: "Restored before this, the plan goes on until it. Null: a grant without an end." }
               renews: { type: boolean, description: "The automatic payment goes on after a restore, the next one at until. False: it was cancelled, it is a grant, or the account that pays no longer has access." }
               renews_with: { type: string, description: "An account ID: left out of the restore (without), the plan is not renewed." }
+              payer_gone: { type: boolean, description: "It is not renewed because the account that pays no longer has access. Omitted when false." }
 
     EnterpriseMembership:
       type: object

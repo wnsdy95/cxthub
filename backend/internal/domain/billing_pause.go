@@ -163,4 +163,6 @@ type DeletionPlan struct {
 	Renews bool `json:"renews"`
 	// RenewsWith is an account without which they do not go on.
 	RenewsWith string `json:"renews_with,omitempty"`
+	// PayerGone says that they would, but the account that pays has no access.
+	PayerGone bool `json:"payer_gone,omitempty"`
 }
