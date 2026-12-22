@@ -39,6 +39,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is sent until the reader sends it again. `frontend/web/public/maintenance.json`
   names planned windows, whose end is counted down to. One failed request, an
   error of the server's own or the reader's lost connection does not bring it up.
+  In a planned window the page comes after the first failed try, and nobody is
+  asked about analytics while it is shown.
 - Enterprise IP allowlists can tell a client's address on both ways into the
   servers. With `CXT_WEB_PROXY_SECRET` set on Vercel and on the API and MCP
   servers, requests through the web prove it with a request header and are read

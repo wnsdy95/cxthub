@@ -1,7 +1,7 @@
 // Whether our server answers. A request that got no answer of ours raises the question (api.ts); it is settled here by
 // asking the health endpoint, so one failed request, an error of our own or the reader's own network never count as an
 // outage. While the server is down it is asked again now and then, and whoever waits for it is told when it is back.
-import { isHealthy, nextCheck, plannedWindows, type PlannedWindow } from './maintenance';
+import { isHealthy, nextCheck, outageAt, plannedWindows, type PlannedWindow } from './maintenance';
 
 export interface ServerStatus {
   /** `checking`: a request got no answer of ours, and it is not known yet why. */
@@ -24,6 +24,8 @@ let since = 0;
 let answeredAt = -Infinity;
 let checkedAt = -Infinity;
 let timer = 0;
+/** What to wait before the next checks, before the usual pace begins. */
+let soon: number[] = [];
 let question: Promise<boolean> | undefined;
 const listeners = new Set<() => void>();
 
@@ -85,19 +87,25 @@ async function readPlanned(): Promise<boolean> {
 
 async function settle(): Promise<boolean> {
   set({ phase: 'checking' });
-  let up = false;
-  for (const delay of TRIES) {
+  for (const [n, delay] of TRIES.entries()) {
     if (delay) await wait(delay);
-    up = await answers();
-    if (up) break;
+    if (await answers()) {
+      set({ phase: 'up' });
+      return false;
+    }
+    // In a planned window one try is enough to say so. The other tries follow while it is shown, should it be wrong.
+    if (n === 0 && await readPlanned() && outageAt(status.windows, serverTime()).kind === 'planned') return goDown(TRIES.slice(1));
   }
-  if (up || !(await readPlanned())) {
-    set({ phase: 'up' });
-    return false;
-  }
+  if (await readPlanned()) return goDown([]);
+  set({ phase: 'up' });
+  return false;
+}
+
+function goDown(first: number[]): true {
   since = serverTime();
+  soon = first;
   set({ phase: 'down' });
-  schedule();
+  schedule(soon.shift());
   return true;
 }
 
@@ -124,7 +132,7 @@ async function check(): Promise<void> {
   }
   // The window may have been moved meanwhile.
   await readPlanned();
-  schedule();
+  schedule(soon.shift());
 }
 
 /** Waits until the server is back, or until the request that waits is given up. */

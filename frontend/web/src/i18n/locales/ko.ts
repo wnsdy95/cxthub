@@ -2010,6 +2010,7 @@ export const ko = {
   },
   maintenance: {
     title: "CXTHub 점검 중입니다",
+    checking: "CXTHub가 응답하지 않아 다시 연결하고 있습니다…",
     unplannedTitle: "지금 CXTHub에 연결할 수 없습니다",
     planned: "{end}까지 마칠 예정입니다.",
     late: "예정보다 조금 더 걸리고 있습니다.",

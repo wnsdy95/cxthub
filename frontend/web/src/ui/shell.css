@@ -180,3 +180,6 @@
   .app-bar.has-crumb .app-crumb-vis { position: absolute; width: var(--border-width-hairline); height: var(--border-width-hairline); padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .app-switch { position: fixed; top: var(--layout-top-bar-height); right: var(--space-4); left: var(--space-4); width: auto; }
 }
+
+/* The page while the server does not answer and is asked again, before that is settled. */
+.app-checking { margin: var(--space-8) auto; padding: 0 var(--space-4); color: var(--color-ink-soft); text-align: center; }
