@@ -1348,6 +1348,7 @@ components:
         promo: { type: boolean }
         activated_at: { type: [string, 'null'], format: date-time }
         shortfall_due_at: { type: [string, 'null'], format: date-time, description: 'The payment by which the seats or bundles should cover the subject''s people. Past it, an enterprise''s settings stop changing until more bundles are approved; a repository on Basic or a space on Pro keeps everything and is asked for the seats.' }
+        next_payment_cents: { type: integer, format: int64, minimum: 1, description: 'GET /billing only: what the next payment (the space''s next_billing_at) charges in US cents, for the plan and quantity the subscription is on now; during the launch promotion, the payment after the promotional period. Left out whenever the server is not certain of it: the plan is not one of its configuration, PayPal did not confirm its prices, a grant, or no payment due (cancelled, suspended). It does not count what PayPal may still collect for an earlier payment that failed.' }
         ended_at: { type: string, format: date-time, description: 'When the subscription stopped entitling before its period ended: an organization''s own plan ends when its enterprise''s Enterprise plan covers it.' }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

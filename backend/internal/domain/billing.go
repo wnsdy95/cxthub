@@ -437,6 +437,11 @@ type BillingSubscription struct {
 	// ended: an organization's own plan ends when its enterprise's plan
 	// covers it. Once set it stays, whatever the provider says afterwards.
 	EndedAt *time.Time `json:"ended_at,omitempty"`
+	// NextPaymentCents is what PayPal charges at CurrentPeriodEnd for the
+	// subscription as it is now, in US cents: the price of its plan's next
+	// cycle for its whole quantity. It is worked out when billing is read,
+	// never stored, and 0 (left out) whenever the server is not certain of it.
+	NextPaymentCents int64 `json:"next_payment_cents,omitempty"`
 	// PayerID is the PayPal account that pays, as PayPal names it: the
 	// launch promotion is once for each. It is never shown or logged.
 	PayerID string `json:"-"`
@@ -450,6 +455,34 @@ type BillingSubscription struct {
 // Key answers the plan key the subscription is on.
 func (s BillingSubscription) Key() BillingPlanKey {
 	return BillingPlanKey{Tier: s.Tier, Interval: s.Interval, Promo: s.Promo}
+}
+
+// NextRegularPayment answers what the subscription's next payment charges, in
+// cents, on a plan whose prices are its key's schedule. It is false when no
+// payment is ahead (an operator's grant, any status but active, one that
+// ended, or no billing time still to come), and on a launch promotion plan
+// until the next billing time shows that the promotional cycle has begun: that
+// cycle comes first and only once, so the payment after it is the regular one.
+func (s BillingSubscription) NextRegularPayment(now time.Time) (int64, bool) {
+	if s.Provider != BillingProviderPayPal || s.Status != BillingActive || !s.Entitles(now) || s.CurrentPeriodEnd == nil || !now.Before(*s.CurrentPeriodEnd) {
+		return 0, false
+	}
+	if s.Promo {
+		if s.ActivatedAt == nil {
+			return 0, false
+		}
+		// Half a cycle after activation: a billing time nearer than that may
+		// be the promotional cycle's own charge.
+		begun := s.ActivatedAt.AddDate(0, 0, 14)
+		if s.Interval == BillingAnnual {
+			begun = s.ActivatedAt.AddDate(0, 6, 0)
+		}
+		if !s.CurrentPeriodEnd.After(begun) {
+			return 0, false
+		}
+	}
+	cents := s.Key().Schedule().Regular.Total(s.Quantity)
+	return cents, cents > 0
 }
 
 // Entitles says whether the subscription grants its tier now: while active,

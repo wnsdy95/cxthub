@@ -295,6 +295,23 @@ func (b *BillingService) planVerified(key domain.BillingPlanKey) bool {
 	return b.verified[key]
 }
 
+// nextPaymentCents answers what a subscription's next payment charges, 0 when
+// the server is not certain: its plan ID is not a configured one (or names
+// another plan than the one it was bought as), the provider did not confirm
+// that plan's prices, or no payment is ahead of it. It asks the provider
+// nothing.
+func (b *BillingService) nextPaymentCents(s domain.BillingSubscription, now time.Time) int64 {
+	key, ok := b.byPlanID[s.PlanID]
+	if !ok || key != s.Key() || !b.planVerified(key) {
+		return 0
+	}
+	cents, ok := s.NextRegularPayment(now)
+	if !ok {
+		return 0
+	}
+	return cents
+}
+
 // Catalog answers the public price list.
 func (b *BillingService) Catalog() domain.BillingCatalog {
 	now := b.now()
@@ -440,6 +457,7 @@ func (b *BillingService) space(ctx context.Context, info outbound.BillingSubject
 	if s := out.Subscription; s != nil && s.Entitles(now) {
 		if s.Status == domain.BillingActive {
 			out.NextBillingAt = s.CurrentPeriodEnd
+			s.NextPaymentCents = b.nextPaymentCents(*s, now)
 		} else {
 			out.EndsAt = s.CurrentPeriodEnd
 		}

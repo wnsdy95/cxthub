@@ -1089,6 +1089,50 @@ func TestPGBillingAnnualPromotionIsActive(t *testing.T) {
 	if s.Entitlement.Tier != domain.BillingTierPro || s.Subscription == nil || !s.Subscription.Promo || s.Subscription.Interval != domain.BillingAnnual || s.NextBillingAt == nil || s.NextBillingAt.Before(time.Now().AddDate(0, 11, 0)) {
 		t.Fatalf("annual space %+v", s)
 	}
+	// The discounted year is the one under way: the next payment is the
+	// regular one, and reading it asks PayPal nothing.
+	asked := func() (n int) {
+		for request, count := range f.fake.Requests {
+			if strings.HasPrefix(request, "GET ") {
+				n += count
+			}
+		}
+		return n
+	}
+	before := asked()
+	if s := f.mustSpace(token, subject); s.Subscription.NextPaymentCents != 8000 || asked() != before {
+		t.Fatalf("next payment %d, %d questions to PayPal", s.Subscription.NextPaymentCents, asked()-before)
+	}
+	// No amount from a price list PayPal did not confirm, nor for a plan that
+	// is no longer the configured one.
+	client, _ := paypal.New(paypal.Config{Environment: paypal.Sandbox, ClientID: paypaltest.ClientID, ClientSecret: paypaltest.ClientSecret, WebhookID: paypaltest.WebhookID, APIBase: f.fake.URL})
+	plans := paypaltest.Plans()
+	for _, verify := range []bool{false, true} {
+		if verify {
+			plans[domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingAnnual, Promo: true}] = "P-ANOTHER"
+		}
+		other, err := app.NewBillingService(client, f.st, app.BillingConfig{Plans: plans, Promotion: domain.BillingPromotion{Until: time.Now().Add(time.Hour)}, ReturnURL: "https://cxthub.test/settings/billing"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if verify {
+			_, _ = other.VerifyPlans(f.ctx)
+		}
+		o, err := other.Overview(f.ctx, owner.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s, ok := space(o, subject); !ok || s.Subscription == nil || s.NextBillingAt == nil || s.Subscription.NextPaymentCents != 0 {
+			t.Fatalf("an amount the server is not certain of (verified %v): %+v", verify, s.Subscription)
+		}
+	}
+	f.fake.SetStatus(id, domain.BillingSuspended)
+	if status, out := f.webhook(paypaltest.Event(domain.NewID("WH-"), "BILLING.SUBSCRIPTION.SUSPENDED", id, true)); status != 200 {
+		t.Fatalf("webhook %d %v", status, out)
+	}
+	if s := f.mustSpace(token, subject); s.Subscription == nil || s.Subscription.NextPaymentCents != 0 {
+		t.Fatalf("a suspended subscription has a next payment %+v", s.Subscription)
+	}
 }
 
 // An operator's grant follows the billing units: a personal space or an
@@ -1131,7 +1175,7 @@ func TestPGBillingOperatorGrant(t *testing.T) {
 		t.Fatalf("granted organization %q %d", plan, included)
 	}
 	s := f.mustSpace(token, subject)
-	if s.Entitlement.Tier != domain.BillingTierPro || s.PayerLeft || s.Subscription == nil || s.Subscription.Provider != domain.BillingProviderOperator {
+	if s.Entitlement.Tier != domain.BillingTierPro || s.PayerLeft || s.Subscription == nil || s.Subscription.Provider != domain.BillingProviderOperator || s.Subscription.NextPaymentCents != 0 {
 		t.Fatalf("granted overview %+v", s)
 	}
 	if status, out := f.checkout(token, subject, "pro", "monthly", 0); status != http.StatusConflict || errorCode(out) != "subscription_exists" {

@@ -321,3 +321,43 @@ func TestBillingKindsBuyOneTierEach(t *testing.T) {
 		}
 	}
 }
+
+func TestBillingNextPayment(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	at := func(years, months, days int) *time.Time { v := now.AddDate(years, months, days); return &v }
+	paypal := func(tier BillingTier, interval BillingInterval, promo bool, quantity int, activated, next *time.Time) BillingSubscription {
+		return BillingSubscription{Provider: BillingProviderPayPal, Tier: tier, Interval: interval, Promo: promo, Quantity: quantity, Status: BillingActive, ActivatedAt: activated, CurrentPeriodEnd: next}
+	}
+	with := func(s BillingSubscription, change func(*BillingSubscription)) BillingSubscription {
+		change(&s)
+		return s
+	}
+	monthly := paypal(BillingTierPro, BillingMonthly, false, 5, at(0, -3, 0), at(0, 0, 9))
+	for _, tc := range []struct {
+		name string
+		sub  BillingSubscription
+		want int64
+	}{
+		{"monthly seats", monthly, 5 * 800},
+		{"annual seats", paypal(BillingTierBasic, BillingAnnual, false, 2, at(0, -3, 0), at(0, 9, 0)), 2 * 6000},
+		{"annual bundles", paypal(BillingTierEnterprise, BillingAnnual, false, 3, at(0, 0, 0), at(1, 0, 0)), 3 * 190000},
+		// The free month and the discounted year were the first cycle: what
+		// comes next is the regular price.
+		{"the free month", paypal(BillingTierPro, BillingMonthly, true, 5, at(0, 0, -20), at(0, 0, 11)), 5 * 800},
+		{"the discounted year", paypal(BillingTierPro, BillingAnnual, true, 5, at(0, -2, 0), at(0, 10, 0)), 5 * 8000},
+		{"long after the promotion", paypal(BillingTierPro, BillingMonthly, true, 5, at(-1, 0, 0), at(0, 0, 1)), 5 * 800},
+		// A billing time at the activation may be the promotional charge.
+		{"the discounted year not charged yet", paypal(BillingTierPro, BillingAnnual, true, 5, at(0, 0, 0), at(0, 0, 1)), 0},
+		{"a promotion without an activation", paypal(BillingTierPro, BillingAnnual, true, 5, nil, at(0, 10, 0)), 0},
+		{"no billing time", with(monthly, func(s *BillingSubscription) { s.CurrentPeriodEnd = nil }), 0},
+		{"a billing time gone by", with(monthly, func(s *BillingSubscription) { s.CurrentPeriodEnd = at(0, 0, -1) }), 0},
+		{"cancelled", with(monthly, func(s *BillingSubscription) { s.Status = BillingCancelled }), 0},
+		{"suspended", with(monthly, func(s *BillingSubscription) { s.Status = BillingSuspended }), 0},
+		{"ended by its enterprise's plan", with(monthly, func(s *BillingSubscription) { s.EndedAt = at(0, 0, -1) }), 0},
+		{"an operator's grant", with(monthly, func(s *BillingSubscription) { s.Provider = BillingProviderOperator }), 0},
+	} {
+		if got, ok := tc.sub.NextRegularPayment(now); got != tc.want || ok != (tc.want > 0) {
+			t.Errorf("%s: %d %v, want %d", tc.name, got, ok, tc.want)
+		}
+	}
+}
