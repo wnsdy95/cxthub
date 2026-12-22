@@ -14,6 +14,7 @@ import (
 )
 
 var _ outbound.InvitationEmailStore = (*FSStore)(nil)
+var _ outbound.InvitationEmailCounter = (*FSStore)(nil)
 
 func (s *FSStore) invitationEmailPath(id string) string {
 	return filepath.Join(s.dataDir, "invitation-emails", id+".json")
@@ -67,4 +68,28 @@ func (s *FSStore) NextInvitationEmail(ctx context.Context) (domain.InvitationEma
 		return next, now, domain.ErrNotFound
 	}
 	return next, now, nil
+}
+
+func (s *FSStore) CountInvitationEmails(ctx context.Context, createdBy string, since time.Time) (int, error) {
+	entries, err := os.ReadDir(filepath.Join(s.dataDir, "invitation-emails"))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		invite, err := s.GetCollaborationInvite(ctx, strings.TrimSuffix(e.Name(), ".json"))
+		if err != nil {
+			return 0, err
+		}
+		if invite.CreatedBy == createdBy && invite.CreatedAt.After(since) {
+			n++
+		}
+	}
+	return n, nil
 }

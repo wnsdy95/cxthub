@@ -113,9 +113,12 @@ func (worker *SettingChangeEmailWorker) Process(ctx context.Context) (bool, erro
 		return true, nil
 	}
 	// Never hold the identity transaction across the provider request. The
-	// idempotency key is the same on every attempt for this recipient.
+	// idempotency key is the same on every attempt for this recipient, unless
+	// a quota refused them all.
+	message := j.Message
+	message.Deferrable = true
 	sendCtx, cancel := context.WithTimeout(ctx, emailSendTimeout)
-	providerID, sendErr := worker.sender.Send(sendCtx, "setting-change/"+j.RequestID+"/"+domain.HashToken(j.RecipientID), j.Message)
+	providerID, sendErr := worker.sender.Send(sendCtx, emailDeliveryKey("setting-change/"+j.RequestID+"/"+domain.HashToken(j.RecipientID), j.EmailDelivery), message)
 	cancel()
 	err = withIdentityTransactions(ctx, worker.transactions, func(ctx context.Context) error {
 		current, err := worker.queue.GetSettingChangeEmail(ctx, j.RequestID, j.RecipientID)

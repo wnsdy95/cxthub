@@ -86,6 +86,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- E-mails that Resend refuses because the day's or the month's quota is used up
+  wait until midnight UTC instead of being given up. When 80 of the Free plan's
+  100 a day are used, the e-mails about requests to change a setting wait too,
+  so that invitations still go.
+- One account causes at most 20 invitation e-mails in 24 hours. Beyond that an
+  invitation is made without an e-mail, and the inviter copies its link.
+- The default sender of e-mail is `noreply@mail.cxthub.io`. A server that sends
+  from `noreply@cxthub.com` without `RESEND_FROM` must set it now.
 - The content of a deleted repository, also one deleted with its organization or
   enterprise, is kept on the server for three calendar months, and longer under a
   legal hold; it was deleted about a minute later. It is out of everybody's reach

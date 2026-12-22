@@ -217,6 +217,11 @@ remain unchanged across restarts and configuration edits. Transport failures,
 respecting Retry-After. Other provider rejections need attention. There are at
 most twelve attempts, and none begin at or after 23 hours from the first claim,
 inside Resend's [24-hour deduplication window](https://resend.com/docs/dashboard/emails/idempotency-keys).
+A 429 for a used-up daily or monthly quota gives the attempt back and waits for
+midnight UTC. If every attempt so far was refused, the e-mail starts anew under
+the key with `/1`, `/2` and so on appended, because the provider may repeat the
+refusal it gave under the old one. If one attempt had no answer, it may have been
+sent, so the key and its 23 hours stay.
 A request with a lost response may already have sent mail; do not claim
 unconditional exactly-once delivery across a provider retention boundary.
 Manual renewal revokes the old invitation and creates a new ID and mail request.

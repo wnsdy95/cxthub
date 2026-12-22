@@ -12,6 +12,7 @@ import (
 )
 
 var _ outbound.InvitationEmailStore = (*PostgresStore)(nil)
+var _ outbound.InvitationEmailCounter = (*PostgresStore)(nil)
 
 func (s *PostgresStore) PutInvitationEmail(ctx context.Context, j domain.InvitationEmail) error {
 	if err := domain.ValidateInvitationEmail(j); err != nil {
@@ -55,4 +56,11 @@ func (s *PostgresStore) NextInvitationEmail(ctx context.Context) (domain.Invitat
 	}
 	j, err := decodeInvitationEmail(raw)
 	return j, now, err
+}
+
+func (s *PostgresStore) CountInvitationEmails(ctx context.Context, createdBy string, since time.Time) (int, error) {
+	var n int
+	err := s.db(ctx).QueryRow(ctx, `SELECT count(*) FROM invitation_emails e JOIN collaboration_invites i ON i.id=e.invitation_id
+ WHERE i.record->>'created_by'=$1 AND (i.record->>'created_at')::timestamptz>$2`, createdBy, since).Scan(&n)
+	return n, err
 }

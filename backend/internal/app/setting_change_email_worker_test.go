@@ -82,6 +82,10 @@ func TestSettingChangeEmailRetriesAsInvitationEmail(t *testing.T) {
 		})
 	}
 
+	if last := mailer.messages[len(mailer.messages)-1]; !last.Deferrable {
+		t.Fatal("it does not wait for the e-mails that cannot")
+	}
+
 	// Past a limit nothing is sent, and the window is looked at first.
 	mailer.err = nil
 	sent := len(mailer.keys)

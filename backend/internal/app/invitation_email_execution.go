@@ -60,7 +60,7 @@ func (worker *InvitationEmailWorker) ProcessInvitationEmail(ctx context.Context)
 	}
 	// Never hold the identity transaction across the provider request.
 	sendCtx, cancel := context.WithTimeout(ctx, emailSendTimeout)
-	providerID, sendErr := worker.sender.Send(sendCtx, "collaboration-invite/"+j.InvitationID, j.Message)
+	providerID, sendErr := worker.sender.Send(sendCtx, emailDeliveryKey("collaboration-invite/"+j.InvitationID, j.EmailDelivery), j.Message)
 	cancel()
 	err = withIdentityTransactions(ctx, worker.transactions, func(ctx context.Context) error {
 		st := worker.queue

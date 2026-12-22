@@ -13,6 +13,9 @@ type EmailMessage struct {
 	Subject string   `json:"subject"`
 	HTML    string   `json:"html"`
 	Text    string   `json:"text"`
+	// Deferrable lets the mailer keep it for the next day when little is left
+	// of the daily quota. The sender sets it; it is not stored or sent.
+	Deferrable bool `json:"-"`
 }
 
 func ValidateInvitationEmail(j InvitationEmail) error {

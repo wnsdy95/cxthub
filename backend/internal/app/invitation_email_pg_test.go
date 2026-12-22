@@ -15,6 +15,10 @@ func TestPGInvitationEmailLifecycle(t *testing.T) {
 	_, st, _ := collaborationPG(t)
 	runInvitationEmailLifecycle(t, st)
 }
+func TestPGInvitationEmailsOfOneAccountADay(t *testing.T) {
+	_, st, _ := collaborationPG(t)
+	runInvitationEmailsOfOneAccountADay(t, st)
+}
 func TestPGInvitationEmailConcurrentClaims(t *testing.T) {
 	_, st, _ := collaborationPG(t)
 	peer, err := store.NewPostgresStore(context.Background(), collaborationDSN(t))
