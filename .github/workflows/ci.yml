@@ -910,6 +910,9 @@ jobs:
         run: |
           python3 -m pip install -r deploy/requirements-preflight.txt
           python3 scripts/check-render-blueprint.py
+      # Here because this job runs on every change and has a YAML parser installed.
+      - name: OpenAPI contract is strict YAML
+        run: python3 scripts/check-openapi.py
       # Provider packages and their checksum files are served from GitHub release assets, and a
       # GitHub 504 there failed this required check. A warm cache leaves init with only the
       # registry.terraform.io version lookups. Terraform still checks each cached package against
