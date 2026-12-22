@@ -1,0 +1,22 @@
+You are now a member of {{organization}}
+
+Your GitHub account is in the GitHub team {{team}}, and that team gives access to {{organization}} on CXTHub. You agreed that GitHub teams may add you without an invitation.
+
+If you do not want this, you can leave. The team does not add you again unless you accept an invitation or choose to come back.
+
+Organization: {{organization}}
+GitHub team: {{team}}
+
+Open your organizations:
+https://cxthub.io/settings/organizations
+
+Leave this organization:
+https://cxthub.io/settings/organizations?leave={{id}}
+
+You receive this because a GitHub team made you a member of {{organization}}.
+
+This address does not receive replies. Write to {{contact}}.
+
+CXTHub: https://cxthub.io
+Terms: https://cxthub.io/legal/terms
+Refunds: https://cxthub.io/legal/refund

@@ -67,8 +67,8 @@ type IdentityGroupAccessStore interface {
 	// PendingIdentityGroupEnterprises names enterprises with queued people.
 	PendingIdentityGroupEnterprises(ctx context.Context, limit int) ([]string, error)
 	// GroupManaging names a mapped group that gives the membership now, or
-	// answers "" when none does.
-	GroupManaging(ctx context.Context, organizationID, teamID, userID string) (string, error)
+	// answers "" when none does. A provider's group comes before a GitHub team.
+	GroupManaging(ctx context.Context, organizationID, teamID, userID string) (string, domain.IdentityGroupSource, error)
 	PreviewIdentityGroupMapping(ctx context.Context, m domain.IdentityGroupMapping) (domain.IdentityGroupPreview, error)
 	PreviewIdentityGroupUnmapping(ctx context.Context, m domain.IdentityGroupMapping) (domain.IdentityGroupPreview, error)
 	ListIdentityGroupChanges(ctx context.Context, enterpriseID string, limit int) ([]domain.IdentityGroupChange, error)
@@ -88,4 +88,43 @@ type IdentityGroupAccessStore interface {
 	PruneIdentityGroupChanges(ctx context.Context, before time.Time) (int, error)
 	// AppendOrganizationAudits writes many events in one statement.
 	AppendOrganizationAudits(ctx context.Context, events []domain.OrganizationAuditEvent) error
+}
+
+// GitHubGroupStore keeps the GitHub teams that are mapped to an organization,
+// what is known of reading them, and who left an organization by themselves.
+// Writes require the identity transaction.
+type GitHubGroupStore interface {
+	IdentityGroupAccessStore
+	// ClaimGitHubGroupSource answers an organization whose mapped GitHub teams
+	// are due to be read, and keeps others from it for lease.
+	ClaimGitHubGroupSource(ctx context.Context, now time.Time, lease time.Duration) (domain.GitHubGroupSource, bool, error)
+	// PutGitHubGroupSource stores what a read found and when the next is due.
+	// Without a row it stores nothing.
+	PutGitHubGroupSource(ctx context.Context, v domain.GitHubGroupSource, next time.Time) error
+	// StartGitHubGroupSource adds the row with an organization's first team.
+	StartGitHubGroupSource(ctx context.Context, v domain.GitHubGroupSource, next time.Time) error
+	// RestartGitHubGroupSource forgets how long the teams of a restored
+	// organization were not read. What ended for that stays ended until a read.
+	RestartGitHubGroupSource(ctx context.Context, organizationID string, now time.Time) error
+	// ListGitHubGroupSources answers the enterprise's organizations with a
+	// mapped GitHub team.
+	ListGitHubGroupSources(ctx context.Context, enterpriseID string) ([]domain.GitHubGroupSource, error)
+	ListGitHubGroups(ctx context.Context, organizationID string, members bool) ([]domain.IdentityGroup, error)
+	// PutGitHubGroup is PutIdentityGroup for a GitHub team.
+	PutGitHubGroup(ctx context.Context, g domain.IdentityGroup, added, removed []string) error
+	// DeleteGitHubGroup forgets a team, and with an organization's last one how
+	// reading them went.
+	DeleteGitHubGroup(ctx context.Context, id string) error
+	// PreviewGitHubTeam says what mapping a team with these accounts gives.
+	PreviewGitHubTeam(ctx context.Context, enterpriseID, organizationID string, accounts []string) (domain.IdentityGroupPreview, error)
+	RecordIdentityGroupLeaver(ctx context.Context, organizationID, userID string, now time.Time) error
+	// ForgetIdentityGroupLeaver says whether the person was listed.
+	ForgetIdentityGroupLeaver(ctx context.Context, organizationID, userID string) (bool, error)
+	// ListLeftOrganizations is the organizations an account left by itself and
+	// that a GitHub team would add it to again if it came back.
+	ListLeftOrganizations(ctx context.Context, userID string) ([]domain.LeftOrganization, error)
+	ListIdentityGroupLeavers(ctx context.Context, enterpriseID string, limit int) ([]domain.IdentityGroupLeaver, error)
+	// ListUnprovisionedGitHubPeople is who has access through GitHub teams and
+	// no provisioned identity, and how many they are in all.
+	ListUnprovisionedGitHubPeople(ctx context.Context, enterpriseID string, limit int) ([]domain.UnprovisionedPerson, int, error)
 }

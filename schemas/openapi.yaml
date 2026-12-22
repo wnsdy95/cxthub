@@ -2296,8 +2296,8 @@ components:
         group_id: { type: string }
         group_name: { type: string }
         mapping_id: { type: string }
-        cause: { type: string, enum: [members, group_deleted, mapping_created, mapping_removed, identity, organization_restored] }
-        actor: { type: string, description: "The user, or scim:<token ID>." }
+        cause: { type: string, enum: [members, group_deleted, mapping_created, mapping_removed, identity, organization_restored, source_lost, account_unlinked] }
+        actor: { type: string, description: "The user, scim:<token ID>, or github." }
         created_at: { type: string, format: date-time }
         given: { type: integer, description: People it gave access. }
         ended: { type: integer, description: People whose access it ended. }
@@ -2334,8 +2334,8 @@ components:
         more: { type: boolean, description: Call again for the rest. }
     IdentityGroupsView:
       type: object
-      description: "The groups of an enterprise's identity provider and what they did."
-      required: [available, groups, changes, stays]
+      description: "The groups of an enterprise's identity provider, its mapped GitHub teams, and what they did."
+      required: [available, groups, changes, stays, sources, leavers, unprovisioned, unprovisioned_total]
       properties:
         available: { type: boolean }
         groups:
@@ -2346,7 +2346,7 @@ components:
             properties:
               id: { type: string }
               display_name: { type: string }
-              source: { type: string, enum: [scim] }
+              source: { type: string, enum: [scim, github] }
               updated_at: { type: string, format: date-time }
               mappings: { type: array, items: { $ref: "#/components/schemas/IdentityGroupMapping" } }
         changes: { type: array, items: { $ref: "#/components/schemas/IdentityGroupChange" } }
@@ -2365,6 +2365,40 @@ components:
               group_name: { type: string }
               left_at: { type: string, format: date-time }
               user: { $ref: "#/components/schemas/User" }
+        sources:
+          type: array
+          description: What is known of reading the mapped GitHub teams of each organization.
+          items:
+            type: object
+            required: [organization_id, read_at]
+            properties:
+              organization_id: { type: string }
+              read_at: { type: string, format: date-time, description: The last complete read. }
+              lost_at: { type: string, format: date-time, description: "Since when they cannot be read; what they gave ends seven days later." }
+              lost_reason: { type: string, enum: [disconnected, suspended, removed, refused, unreachable] }
+              ended_at: { type: string, format: date-time, description: When it ended. }
+        leavers:
+          type: array
+          description: At most 500 people who left an organization by themselves and are no members of it.
+          items:
+            type: object
+            required: [organization_id, user_id, left_at]
+            properties:
+              organization_id: { type: string }
+              user_id: { type: string }
+              left_at: { type: string, format: date-time }
+              user: { $ref: "#/components/schemas/User" }
+        unprovisioned:
+          type: array
+          description: At most 500 people who have access through GitHub teams and whom the identity provider has not named.
+          items:
+            type: object
+            required: [user_id, organization_ids]
+            properties:
+              user_id: { type: string }
+              organization_ids: { type: array, items: { type: string } }
+              user: { $ref: "#/components/schemas/User" }
+        unprovisioned_total: { type: integer, description: How many they are in all. }
     IPAllowlistView:
       type: object
       description: "An enterprise's IP allowlist and how it applies to the request that read it."
@@ -7560,7 +7594,7 @@ paths:
     post:
       operationId: restoreGroupChange
       summary: Give back the access a group's change ended (owner)
-      description: "For 30 days. Restores the organization and team memberships the change ended, teams given by hand included, in the organizations the owner owns. A later synchronization does not end them while no mapped group gives them; a group that gives one again manages it again. Skips and counts people who are members already, whom the company deactivated, and organizations or teams that are gone. When more is true, call again for the rest. Recorded in both audit logs."
+      description: "For 30 days. Restores the organization and team memberships the change ended, teams given by hand included, in the organizations the owner owns. A later synchronization does not end them while no mapped group gives them; a group that gives one again manages it again. Skips and counts people who are members already, whom the company deactivated, who left the organization by themselves or unlinked the GitHub account (for a GitHub team), and organizations or teams that are gone. When more is true, call again for the rest. Recorded in both audit logs."
       parameters:
         - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
         - {"name": "changeID", "in": "path", "required": true, "schema": {"type": "string"}}
@@ -7605,6 +7639,112 @@ paths:
         "409": { description: "The person cannot be removed, for example as the last owner" }
         "422": { description: Unknown action }
         "503": { description: "SCIM unavailable: no PostgreSQL" }
+  /enterprises/{enterpriseID}/github-teams/mapping-preview:
+    post:
+      operationId: previewGitHubTeamMapping
+      summary: Count whom mapping a GitHub team would add (owner of both sides)
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organization_id, github_team_id]
+              properties:
+                organization_id: { type: string, description: "The organization connected to the team's GitHub organization." }
+                github_team_id: { type: integer, format: int64, description: "The team's ID on GitHub." }
+                team_id: { type: string, description: "A team of that organization; empty maps the GitHub team to the organization alone." }
+      responses:
+        "200":
+          description: "joining and members count accounts; waiting counts who is in the team without a verified GitHub account here, did not agree, left the organization, or is not provisioned by the identity provider. Only the number is told. Not cached."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityGroupPreview" }
+        "401": { description: Authentication required }
+        "403": { description: "Current owner of the enterprise and of the organization required, or GitHub refuses to show the team" }
+        "404": { description: "No such organization, team or GitHub team" }
+        "409": { description: "The organization is not connected to a GitHub organization" }
+        "503": { description: "GitHub App not configured, GitHub unavailable, or no PostgreSQL" }
+  /enterprises/{enterpriseID}/github-teams/mappings:
+    post:
+      operationId: mapGitHubTeam
+      summary: Give the people of a GitHub team membership of an organization, and of one of its teams (owner of both sides)
+      description: "Reads the team at GitHub and makes the people in it who verified their GitHub account and agreed to this members, never more, without an invitation; they are told by e-mail and can leave. The server reads the team again every five minutes and after webhooks. While it cannot be read, its access stays for seven days. The mapping is removed like one of a provider's group."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organization_id, github_team_id]
+              properties:
+                organization_id: { type: string, description: "The organization connected to the team's GitHub organization." }
+                github_team_id: { type: integer, format: int64, description: "The team's ID on GitHub." }
+                team_id: { type: string, description: "A team of that organization; empty maps the GitHub team to the organization alone." }
+      responses:
+        "200":
+          description: "The mapping. Not cached."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityGroupMapping" }
+        "401": { description: Authentication required }
+        "402": { description: "enterprise_subscription_required" }
+        "403": { description: "Current owner of the enterprise and of the organization required, or GitHub refuses to show the team" }
+        "404": { description: "No such organization, team or GitHub team" }
+        "409": { description: "The organization is not connected to GitHub, teams of another GitHub organization are still mapped to it, or the team is mapped to this already" }
+        "503": { description: "GitHub App not configured, GitHub unavailable, or no PostgreSQL" }
+  /organizations/left:
+    get:
+      operationId: listLeftOrganizations
+      summary: List the organizations the caller left and can come back to
+      description: "Organizations the caller left by themselves and that a mapped GitHub team would add them to again. Not cached."
+      tags: [organizations]
+      responses:
+        "200":
+          description: The organizations, last left first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, name, slug, left_at]
+                  properties:
+                    id: { type: string }
+                    name: { type: string }
+                    slug: { type: string }
+                    logo: { type: string }
+                    left_at: { type: string, format: date-time }
+        "401": { description: Authentication required }
+  /organizations/{organizationID}/leave:
+    post:
+      operationId: leaveOrganization
+      summary: Leave an organization
+      description: "Ends the caller's own membership and their teams in it; direct access to repositories stays. GitHub teams do not add them again until they accept an invitation or return."
+      tags: [organizations]
+      parameters:
+        - {"name": "organizationID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200": { description: "left" }
+        "401": { description: Authentication required }
+        "404": { description: "The caller is not a member" }
+        "409": { description: "managed_by_group when a group of the identity provider gives the membership, or the caller is the last owner" }
+  /organizations/{organizationID}/return:
+    post:
+      operationId: returnToOrganization
+      summary: Let GitHub teams add the caller to an organization again
+      description: "For who left the organization by themselves. A mapped GitHub team that holds them gives its access at once."
+      tags: [organizations]
+      parameters:
+        - {"name": "organizationID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200": { description: "returned" }
+        "401": { description: Authentication required }
+        "404": { description: "The caller did not leave it by themselves" }
   /enterprises/{enterpriseID}/ip-allowlist:
     get:
       operationId: getEnterpriseIPAllowlist

@@ -233,6 +233,8 @@ export const ko = {
   enterprise_ip_allowlist_denied: 'IP 허용 목록에 의해 거부되었습니다',
   enterprise_group_mapping_created: '그룹을 연결했습니다', enterprise_group_mapping_removed: '그룹 연결을 끊었습니다', enterprise_group_access_changed: '그룹으로 접근 권한이 바뀌었습니다',
   enterprise_group_access_restored: '그룹이 끝낸 접근 권한을 복구했습니다', enterprise_group_stay_kept: '그룹에서 나간 사람을 유지했습니다', enterprise_group_stay_removed: '그룹에서 나간 사람을 내보냈습니다',
+  enterprise_group_github_team_members_changed: 'GitHub 팀의 사람이 바뀌었습니다', enterprise_group_github_team_deleted: '연결된 GitHub 팀이 GitHub에서 삭제되었습니다',
+  enterprise_group_source_lost: 'GitHub 팀을 읽지 못했습니다', enterprise_group_source_ended: '7일 동안 읽지 못해 GitHub 팀으로 받은 접근 권한이 끝났습니다', enterprise_group_source_recovered: 'GitHub 팀을 다시 읽을 수 있습니다',
   organization_deleted: '조직을 삭제했습니다',
   organization_setting_change_requested: '정책 변경을 요청했습니다',
   organization_enterprise_join_requested: '엔터프라이즈 합류 요청이 생겼습니다',

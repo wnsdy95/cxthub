@@ -62,7 +62,7 @@ func TestPGRightsMissingNamesEachRightInOrder(t *testing.T) {
 		tables  []string
 		missing func(*PostgresStore, context.Context) ([]string, error)
 	}{
-		{"identity groups", []string{"identity_groups", "identity_group_members", "identity_group_mappings", "identity_group_grants", "identity_group_changes", "identity_group_ended", "identity_group_pending", "identity_group_leavers"}, (*PostgresStore).IdentityGroupRightsMissing},
+		{"identity groups", []string{"identity_groups", "identity_group_members", "identity_group_mappings", "identity_group_grants", "identity_group_changes", "identity_group_ended", "identity_group_pending", "identity_group_leavers", "identity_group_sources"}, (*PostgresStore).IdentityGroupRightsMissing},
 		{"e-mails", []string{"email_outcomes", "notice_emails"}, (*PostgresStore).EmailRightsMissing},
 		{"deletions", []string{"deletion_emails"}, (*PostgresStore).DeletionRightsMissing},
 	}

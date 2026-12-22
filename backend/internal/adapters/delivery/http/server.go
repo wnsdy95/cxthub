@@ -942,6 +942,8 @@ func mapError(err error) (code string, status int) {
 		return "deletion_no_owner", http.StatusBadRequest
 	case errors.Is(err, domain.ErrEmailUnavailable):
 		return "email_unavailable", http.StatusServiceUnavailable
+	case errors.Is(err, domain.ErrManagedByGitHubTeam):
+		return "managed_by_github_team", http.StatusConflict
 	case errors.Is(err, domain.ErrManagedByGroup):
 		return "managed_by_group", http.StatusConflict
 	case errors.Is(err, domain.ErrInvitationRequired):

@@ -97,7 +97,7 @@ func (s *IdentityService) stepIdentityGroups(ctx context.Context, st outbound.Id
 			return false, err
 		}
 	}
-	return step.More, nil
+	return step.More, s.tellGitHubTeamJoined(ctx, step.Given)
 }
 
 // groupAccessAudit is the event of one membership: who, which organization
@@ -239,8 +239,9 @@ func (s *IdentityService) githubPersonGroupAccess(ctx context.Context, cause dom
 
 // QueueRestoredOrganizationGroups brings the access by groups up to date
 // after a deleted organization of the enterprise was restored with its
-// memberships and records: the groups may have changed meanwhile. It runs in
-// the restore's identity transaction, last; the worker does the rest.
+// memberships and records: the groups may have changed meanwhile. Reading its
+// GitHub teams starts afresh. It runs in the restore's identity transaction,
+// last; the worker does the rest.
 func (s *IdentityService) QueueRestoredOrganizationGroups(ctx context.Context, actor, enterpriseID, organizationID string) error {
 	st, err := s.groupAccessStore()
 	if errors.Is(err, domain.ErrSCIMUnavailable) {
@@ -248,6 +249,11 @@ func (s *IdentityService) QueueRestoredOrganizationGroups(ctx context.Context, a
 	}
 	if err != nil {
 		return err
+	}
+	if github, err := s.githubGroupStore(); err == nil {
+		if err := github.RestartGitHubGroupSource(ctx, organizationID, time.Now()); err != nil {
+			return err
+		}
 	}
 	change := newGroupChange(domain.IdentityGroup{EnterpriseID: enterpriseID}, domain.IdentityGroupOrganizationRestored, scimActor{audit: actor, account: actor})
 	_, err = st.QueueIdentityGroupOrganization(ctx, change, organizationID)
@@ -261,9 +267,12 @@ func (s *IdentityService) refuseManagedByGroup(ctx context.Context, organization
 	if err != nil {
 		return nil
 	}
-	group, err := st.GroupManaging(ctx, organizationID, teamID, userID)
+	group, source, err := st.GroupManaging(ctx, organizationID, teamID, userID)
 	if err != nil {
 		return err
+	}
+	if group != "" && source == domain.IdentityGroupGitHub {
+		return fmt.Errorf("%w (%s)", domain.ErrManagedByGitHubTeam, group)
 	}
 	if group != "" {
 		return fmt.Errorf("%w (%s)", domain.ErrManagedByGroup, group)
@@ -287,11 +296,21 @@ type IdentityGroupsView struct {
 	Groups    []IdentityGroupView          `json:"groups"`
 	Changes   []domain.IdentityGroupChange `json:"changes"`
 	Stays     []domain.IdentityGroupStay   `json:"stays"`
+	// Sources is what is known of reading the mapped GitHub teams of each
+	// organization.
+	Sources []domain.GitHubGroupSource `json:"sources"`
+	// Leavers left an organization by themselves.
+	Leavers []domain.IdentityGroupLeaver `json:"leavers"`
+	// Unprovisioned is who has access through GitHub teams although the
+	// identity provider has not named them; UnprovisionedTotal counts them all.
+	Unprovisioned      []domain.UnprovisionedPerson `json:"unprovisioned"`
+	UnprovisionedTotal int                          `json:"unprovisioned_total"`
 }
 
 // GetIdentityGroups answers an enterprise's owners and admins.
 func (s *IdentityService) GetIdentityGroups(ctx context.Context, actor, enterpriseID string) (IdentityGroupsView, error) {
-	view := IdentityGroupsView{Groups: []IdentityGroupView{}, Changes: []domain.IdentityGroupChange{}, Stays: []domain.IdentityGroupStay{}}
+	view := IdentityGroupsView{Groups: []IdentityGroupView{}, Changes: []domain.IdentityGroupChange{}, Stays: []domain.IdentityGroupStay{},
+		Sources: []domain.GitHubGroupSource{}, Leavers: []domain.IdentityGroupLeaver{}, Unprovisioned: []domain.UnprovisionedPerson{}}
 	if err := s.requireEnterpriseAdmin(ctx, actor, enterpriseID); err != nil {
 		return view, err
 	}
@@ -300,9 +319,25 @@ func (s *IdentityService) GetIdentityGroups(ctx context.Context, actor, enterpri
 		return view, nil
 	}
 	view.Available = true
+	github, err := s.githubGroupStore()
+	if err != nil {
+		return view, err
+	}
 	groups, _, err := st.ListIdentityGroups(ctx, enterpriseID, domain.IdentityGroupSCIM, domain.SCIMFilter{}, 0, domain.SCIMMaxGroups, false)
 	if err != nil {
 		return view, err
+	}
+	sources, err := github.ListGitHubGroupSources(ctx, enterpriseID)
+	if err != nil {
+		return view, err
+	}
+	view.Sources = append(view.Sources, sources...)
+	for _, source := range sources {
+		teams, err := github.ListGitHubGroups(ctx, source.OrganizationID, false)
+		if err != nil {
+			return view, err
+		}
+		groups = append(groups, teams...)
 	}
 	mappings, err := st.ListIdentityGroupMappings(ctx, enterpriseID)
 	if err != nil {
@@ -324,13 +359,35 @@ func (s *IdentityService) GetIdentityGroups(ctx context.Context, actor, enterpri
 	if err != nil {
 		return view, err
 	}
-	for _, stay := range stays {
-		if user, err := s.repositories.GetUser(ctx, stay.UserID); err == nil {
-			user.Email = ""
-			stay.User = &user
+	person := func(id string) *domain.User {
+		user, err := s.repositories.GetUser(ctx, id)
+		if err != nil {
+			return nil
 		}
+		user.Email = ""
+		return &user
+	}
+	for _, stay := range stays {
+		stay.User = person(stay.UserID)
 		view.Stays = append(view.Stays, stay)
 	}
+	leavers, err := github.ListIdentityGroupLeavers(ctx, enterpriseID, domain.IdentityGroupStaysShown)
+	if err != nil {
+		return view, err
+	}
+	for _, leaver := range leavers {
+		leaver.User = person(leaver.UserID)
+		view.Leavers = append(view.Leavers, leaver)
+	}
+	people, total, err := github.ListUnprovisionedGitHubPeople(ctx, enterpriseID, domain.IdentityGroupStaysShown)
+	if err != nil {
+		return view, err
+	}
+	for _, p := range people {
+		p.User = person(p.UserID)
+		view.Unprovisioned = append(view.Unprovisioned, p)
+	}
+	view.UnprovisionedTotal = total
 	return view, nil
 }
 
@@ -338,24 +395,32 @@ func (s *IdentityService) GetIdentityGroups(ctx context.Context, actor, enterpri
 // owns the organization, an organization of that enterprise, a team of that
 // organization and a group of the enterprise.
 func (s *IdentityService) groupMappingFor(ctx context.Context, st outbound.IdentityGroupAccessStore, actor, enterpriseID, groupID, organizationID, teamID string) (domain.IdentityGroup, domain.IdentityGroupMapping, error) {
-	m := domain.IdentityGroupMapping{ID: domain.NewID("idgmap_"), EnterpriseID: enterpriseID, GroupID: groupID, OrganizationID: organizationID, TeamID: teamID, CreatedBy: actor, CreatedAt: time.Now().UTC()}
-	if !s.ownsEnterprise(ctx, actor, enterpriseID) || !s.ownsOrganization(ctx, actor, organizationID) {
-		return domain.IdentityGroup{}, m, domain.ErrForbidden
-	}
-	enterprises, err := s.enterpriseStore()
+	m, err := s.authorizeGroupMapping(ctx, actor, enterpriseID, groupID, organizationID, teamID)
 	if err != nil {
 		return domain.IdentityGroup{}, m, err
 	}
+	g, err := st.GetIdentityGroup(ctx, enterpriseID, domain.IdentityGroupSCIM, groupID, false)
+	return g, m, err
+}
+
+func (s *IdentityService) authorizeGroupMapping(ctx context.Context, actor, enterpriseID, groupID, organizationID, teamID string) (domain.IdentityGroupMapping, error) {
+	m := domain.IdentityGroupMapping{ID: domain.NewID("idgmap_"), EnterpriseID: enterpriseID, GroupID: groupID, OrganizationID: organizationID, TeamID: teamID, CreatedBy: actor, CreatedAt: time.Now().UTC()}
+	if !s.ownsEnterprise(ctx, actor, enterpriseID) || !s.ownsOrganization(ctx, actor, organizationID) {
+		return m, domain.ErrForbidden
+	}
+	enterprises, err := s.enterpriseStore()
+	if err != nil {
+		return m, err
+	}
 	if in, err := enterprises.OrganizationEnterprise(ctx, organizationID); err != nil || in.ID != enterpriseID {
-		return domain.IdentityGroup{}, m, domain.ErrNotFound
+		return m, domain.ErrNotFound
 	}
 	if teamID != "" {
 		if _, err := s.teamForActor(ctx, actor, organizationID, teamID, true); err != nil {
-			return domain.IdentityGroup{}, m, err
+			return m, err
 		}
 	}
-	g, err := st.GetIdentityGroup(ctx, enterpriseID, domain.IdentityGroupSCIM, groupID, false)
-	return g, m, err
+	return m, nil
 }
 
 // PreviewIdentityGroupMapping says how many people a mapping would add.
@@ -383,44 +448,50 @@ func (s *IdentityService) MapIdentityGroup(ctx context.Context, actor, enterpris
 		if err != nil {
 			return m, err
 		}
-		if err := s.requireEnterpriseSettings(ctx, enterpriseID); err != nil {
-			return m, err
-		}
-		if err := s.checkOrganizationDocumentIdentities(ctx, organizationID); err != nil {
-			return m, err
-		}
-		mappings, err := st.ListIdentityGroupMappings(ctx, enterpriseID)
-		if err != nil {
-			return m, err
-		}
-		held := 0
-		for _, other := range mappings {
-			if other.GroupID != groupID {
-				continue
-			}
-			held++
-			if other.OrganizationID == organizationID && other.TeamID == teamID {
-				return m, fmt.Errorf("%w: the group is mapped to this already", domain.ErrConflict)
-			}
-		}
-		if held >= domain.IdentityGroupMappings {
-			return m, fmt.Errorf("%w: a group is mapped to at most %d organizations and teams", domain.ErrConflict, domain.IdentityGroupMappings)
-		}
-		if err := st.CreateIdentityGroupMapping(ctx, m); err != nil {
-			return m, err
-		}
-		if err := s.auditGroupMapping(ctx, actor, "created", m); err != nil {
-			return m, err
-		}
-		c := newGroupChange(g, domain.IdentityGroupMappingCreated, scimActor{audit: actor, account: actor})
-		c.MappingID = m.ID
-		_, err = s.changeGroupAccess(ctx, c, nil, false)
-		return m, err
+		return m, s.mapGroup(ctx, st, actor, g, m)
 	})
 	if err == nil {
 		s.finishIdentityGroups(ctx, enterpriseID)
 	}
 	return m, err
+}
+
+// mapGroup stores an authorized mapping of g and gives its people access, in
+// the caller's identity transaction.
+func (s *IdentityService) mapGroup(ctx context.Context, st outbound.IdentityGroupAccessStore, actor string, g domain.IdentityGroup, m domain.IdentityGroupMapping) error {
+	if err := s.requireEnterpriseSettings(ctx, m.EnterpriseID); err != nil {
+		return err
+	}
+	if err := s.checkOrganizationDocumentIdentities(ctx, m.OrganizationID); err != nil {
+		return err
+	}
+	mappings, err := st.ListIdentityGroupMappings(ctx, m.EnterpriseID)
+	if err != nil {
+		return err
+	}
+	held := 0
+	for _, other := range mappings {
+		if other.GroupID != m.GroupID {
+			continue
+		}
+		held++
+		if other.OrganizationID == m.OrganizationID && other.TeamID == m.TeamID {
+			return fmt.Errorf("%w: the group is mapped to this already", domain.ErrConflict)
+		}
+	}
+	if held >= domain.IdentityGroupMappings {
+		return fmt.Errorf("%w: a group is mapped to at most %d organizations and teams", domain.ErrConflict, domain.IdentityGroupMappings)
+	}
+	if err := st.CreateIdentityGroupMapping(ctx, m); err != nil {
+		return err
+	}
+	if err := s.auditGroupMapping(ctx, actor, "created", m); err != nil {
+		return err
+	}
+	c := newGroupChange(g, domain.IdentityGroupMappingCreated, scimActor{audit: actor, account: actor})
+	c.MappingID = m.ID
+	_, err = s.changeGroupAccess(ctx, c, nil, false)
+	return err
 }
 
 func (s *IdentityService) auditGroupMapping(ctx context.Context, actor, what string, m domain.IdentityGroupMapping) error {
@@ -466,6 +537,48 @@ func (s *IdentityService) PreviewIdentityGroupUnmapping(ctx context.Context, act
 	return st.PreviewIdentityGroupUnmapping(ctx, m)
 }
 
+// mappedGroup is the group of a mapping, whichever source names it.
+func (s *IdentityService) mappedGroup(ctx context.Context, st outbound.IdentityGroupAccessStore, m domain.IdentityGroupMapping) (domain.IdentityGroup, error) {
+	g, err := st.GetIdentityGroup(ctx, m.EnterpriseID, domain.IdentityGroupSCIM, m.GroupID, false)
+	if !errors.Is(err, domain.ErrNotFound) {
+		return g, err
+	}
+	github, err := s.githubGroupStore()
+	if err != nil {
+		return g, err
+	}
+	teams, err := github.ListGitHubGroups(ctx, m.OrganizationID, false)
+	if err != nil {
+		return g, err
+	}
+	for _, t := range teams {
+		if t.ID == m.GroupID {
+			t.EnterpriseID = m.EnterpriseID
+			return t, nil
+		}
+	}
+	return g, domain.ErrNotFound
+}
+
+// forgetUnmappedGitHubTeam deletes a GitHub team that no mapping names any
+// more: it is read for its mappings alone.
+func (s *IdentityService) forgetUnmappedGitHubTeam(ctx context.Context, g domain.IdentityGroup) error {
+	st, err := s.githubGroupStore()
+	if err != nil {
+		return err
+	}
+	mappings, err := st.ListIdentityGroupMappings(ctx, g.EnterpriseID)
+	if err != nil {
+		return err
+	}
+	for _, m := range mappings {
+		if m.GroupID == g.ID {
+			return nil
+		}
+	}
+	return st.DeleteGitHubGroup(ctx, g.ID)
+}
+
 // UnmapIdentityGroup removes a mapping and the access only it gave.
 func (s *IdentityService) UnmapIdentityGroup(ctx context.Context, actor, enterpriseID, id string) error {
 	st, err := s.groupAccessStore()
@@ -477,7 +590,7 @@ func (s *IdentityService) UnmapIdentityGroup(ctx context.Context, actor, enterpr
 		if err != nil {
 			return err
 		}
-		g, err := st.GetIdentityGroup(ctx, enterpriseID, domain.IdentityGroupSCIM, m.GroupID, false)
+		g, err := s.mappedGroup(ctx, st, m)
 		if err != nil {
 			return err
 		}
@@ -492,6 +605,11 @@ func (s *IdentityService) UnmapIdentityGroup(ctx context.Context, actor, enterpr
 		}
 		if err := s.auditGroupMapping(ctx, actor, "removed", m); err != nil {
 			return err
+		}
+		if g.Source == domain.IdentityGroupGitHub {
+			if err := s.forgetUnmappedGitHubTeam(ctx, g); err != nil {
+				return err
+			}
 		}
 		_, err = s.startIdentityGroups(ctx, st, enterpriseID, queued)
 		return err
@@ -689,8 +807,12 @@ func (s *IdentityService) notifyGroupLoss(ctx context.Context, c domain.Identity
 // button undoes this one (CHANGES_ID in EnterpriseGroups.tsx). What
 // ends after it is another change, so the e-mail says "at least".
 func (s *IdentityService) groupLossMessage(e domain.Enterprise, c domain.IdentityGroupChange, to string) (domain.EmailMessage, error) {
-	return s.emailMessage("access-lost", to, map[string]string{
-		"count": strconv.Itoa(c.Ended), "enterprise": e.Name, "group": c.GroupName,
+	template, group := "access-lost", "group"
+	if c.Source == domain.IdentityGroupGitHub {
+		template, group = "access-lost-github", "team"
+	}
+	return s.emailMessage(template, to, map[string]string{
+		"count": strconv.Itoa(c.Ended), "enterprise": e.Name, group: c.GroupName,
 		"started": emailTime(c.CreatedAt), "change": c.ID, "slug": e.Slug,
 	})
 }

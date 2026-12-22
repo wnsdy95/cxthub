@@ -36,8 +36,12 @@ const identityGroupPerson = `(u.active AND u.linked_user_id IS NOT NULL AND EXIS
 // group gave them before it got one: a new token must not take access from
 // everybody the provider has not named yet.
 func githubGroupPerson(enterprise, organization string) string {
+	return `(NOT EXISTS (SELECT 1 FROM identity_group_leavers l WHERE l.organization_id=` + organization + ` AND l.user_id=i.id) AND ` + githubGroupAccount(enterprise, organization) + `)`
+}
+
+// githubGroupAccount is githubGroupPerson for who may have left.
+func githubGroupAccount(enterprise, organization string) string {
 	return `(i.body->>'team_access_at' IS NOT NULL
-		AND NOT EXISTS (SELECT 1 FROM identity_group_leavers l WHERE l.organization_id=` + organization + ` AND l.user_id=i.id)
 		AND CASE WHEN EXISTS (SELECT 1 FROM enterprise_scim_users u WHERE u.enterprise_id=` + enterprise + ` AND u.linked_user_id=i.id)
 			THEN EXISTS (SELECT 1 FROM enterprise_scim_users u WHERE u.enterprise_id=` + enterprise + ` AND u.linked_user_id=i.id AND ` + identityGroupPerson + `)
 			ELSE NOT EXISTS (SELECT 1 FROM enterprise_scim_tokens k WHERE k.enterprise_id=` + enterprise + ` AND k.revoked_at IS NULL)
@@ -121,7 +125,14 @@ func (s *PostgresStore) DropIdentityGroupMappingsOf(ctx context.Context, organiz
 		WHERE o.organization_id=$1 AND c.enterprise_id=o.enterprise_id AND e.change_id=c.id AND e.organization_id=$1`, organizationID); err != nil {
 		return 0, err
 	}
-	_, err := s.db(ctx).Exec(ctx, `DELETE FROM identity_group_mappings WHERE organization_id=$1`, organizationID)
+	if _, err := s.db(ctx).Exec(ctx, `DELETE FROM identity_group_mappings WHERE organization_id=$1`, organizationID); err != nil {
+		return 0, err
+	}
+	// Its GitHub teams are read for the mappings alone.
+	if _, err := s.db(ctx).Exec(ctx, `DELETE FROM identity_groups WHERE organization_id=$1 AND source='github'`, organizationID); err != nil {
+		return 0, err
+	}
+	_, err := s.db(ctx).Exec(ctx, `DELETE FROM identity_group_sources WHERE organization_id=$1`, organizationID)
 	return people, err
 }
 
@@ -276,7 +287,7 @@ func groupKey(a domain.IdentityGroupAccess) identityGroupKey {
 // now: the organization of each mapping, and its team, each by the first
 // mapping that gives it, for whom identityGroupPerson and githubGroupPerson say.
 func (s *PostgresStore) desiredIdentityGroupAccess(ctx context.Context, enterpriseID string, users []string) (map[identityGroupKey]domain.IdentityGroupAccess, error) {
-	type mapped struct{ mapping, organization, team, name string }
+	type mapped struct{ mapping, organization, team, name, source string }
 	of := map[string][]mapped{}
 	rows, err := s.db(ctx).Query(ctx, `SELECT m.group_id, m.id, m.organization_id, coalesce(m.team_id,''), g.display_name, g.source
 		FROM `+identityGroupMappingsInUse+` JOIN identity_groups g ON g.id=m.group_id WHERE m.enterprise_id=$1 ORDER BY m.created_at, m.id`, enterpriseID)
@@ -285,12 +296,11 @@ func (s *PostgresStore) desiredIdentityGroupAccess(ctx context.Context, enterpri
 	}
 	var group string
 	var groups, github []string
-	var source string
 	var m mapped
-	if _, err = pgx.ForEachRow(rows, []any{&group, &m.mapping, &m.organization, &m.team, &m.name, &source}, func() error {
+	if _, err = pgx.ForEachRow(rows, []any{&group, &m.mapping, &m.organization, &m.team, &m.name, &m.source}, func() error {
 		if of[group] == nil {
 			groups = append(groups, group)
-			if source == string(domain.IdentityGroupGitHub) {
+			if m.source == string(domain.IdentityGroupGitHub) {
 				github = append(github, group)
 			}
 		}
@@ -341,7 +351,7 @@ func (s *PostgresStore) desiredIdentityGroupAccess(ctx context.Context, enterpri
 	for _, group := range groups {
 		for _, m := range of[group] {
 			for _, user := range in[group] {
-				a := domain.IdentityGroupAccess{UserID: user, OrganizationID: m.organization, GroupID: group, GroupName: m.name, MappingID: m.mapping}
+				a := domain.IdentityGroupAccess{UserID: user, OrganizationID: m.organization, GroupID: group, GroupName: m.name, Source: domain.IdentityGroupSource(m.source), MappingID: m.mapping}
 				for _, team := range []string{"", m.team} {
 					a.TeamID = team
 					if _, held := desired[groupKey(a)]; !held {
@@ -596,15 +606,16 @@ func (s *PostgresStore) PendingIdentityGroupEnterprises(ctx context.Context, lim
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-func (s *PostgresStore) GroupManaging(ctx context.Context, organizationID, teamID, userID string) (string, error) {
+func (s *PostgresStore) GroupManaging(ctx context.Context, organizationID, teamID, userID string) (string, domain.IdentityGroupSource, error) {
 	var name string
-	err := s.db(ctx).QueryRow(ctx, `SELECT g.display_name FROM identity_group_mappings m JOIN identity_groups g ON g.id=m.group_id
+	var source domain.IdentityGroupSource
+	err := s.db(ctx).QueryRow(ctx, `SELECT g.display_name, g.source FROM identity_group_mappings m JOIN identity_groups g ON g.id=m.group_id
 		JOIN LATERAL `+identityGroupPeople("m.enterprise_id")+` p ON p.group_id=g.id
-		WHERE m.organization_id=$1 AND ($2='' OR m.team_id=$2) AND p.user_id=$3 ORDER BY m.created_at, m.id LIMIT 1`, organizationID, teamID, userID).Scan(&name)
+		WHERE m.organization_id=$1 AND ($2='' OR m.team_id=$2) AND p.user_id=$3 ORDER BY g.source='github', m.created_at, m.id LIMIT 1`, organizationID, teamID, userID).Scan(&name, &source)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+		return "", "", nil
 	}
-	return name, err
+	return name, source, err
 }
 
 func (s *PostgresStore) PreviewIdentityGroupMapping(ctx context.Context, m domain.IdentityGroupMapping) (domain.IdentityGroupPreview, error) {

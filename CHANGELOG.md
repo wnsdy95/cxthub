@@ -9,6 +9,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Server only, without a page yet: an owner of an Enterprise and of its
+  organization can give the people of a GitHub team access to the organization
+  without inviting each of them. Only people who verified their GitHub account
+  and agreed to this are added; they are told by e-mail. When the teams can no
+  longer be read, owners and admins are told at once and the access ends after
+  seven days, with an undo. Anyone can now leave an organization by themselves
+  (`POST /api/v1/organizations/{id}/leave`); GitHub teams do not add them again
+  until they accept an invitation or return. Apply migrations 0212 and 0213 and
+  run `schemas/db/runtime_rights/0212.sql` and `0213.sql` before starting the API.
 - The web app announces a planned maintenance: from a week before it, every page
   says at its top when it is, in the reader's time zone, until the reader closes
   it. `frontend/web/public/maintenance.json` names the site it is for in

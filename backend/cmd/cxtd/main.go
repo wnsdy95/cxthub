@@ -302,6 +302,13 @@ func serve(ctx context.Context, args []string) error {
 	if groups, ok := idSvc.IdentityGroupWorker(); ok {
 		lifecycle.start(groups.Run)
 	}
+	// The mapped GitHub teams are read here too: a few requests for each
+	// organization that has one.
+	if githubConnections != nil {
+		if teams, ok := githubConnections.GroupWorker(); ok {
+			lifecycle.start(teams.Run)
+		}
+	}
 	// What waits after a deletion is short database work and a few e-mails.
 	if deletions, ok := idSvc.DeletionWorker(); ok {
 		lifecycle.start(deletions.Run)
@@ -468,7 +475,7 @@ func requireBillingPauseRights(ctx context.Context, st any) error {
 }
 
 // requireIdentityGroupRights refuses to start the API while its database
-// account lacks the rights of the scripts of migrations 0206, 0207 and 0212:
+// account lacks the rights of the scripts of migrations 0206, 0207, 0212 and 0213:
 // deleting a provisioned identity takes it out of its groups, and a change of
 // an organization's or a team's members marks what a group gave.
 func requireIdentityGroupRights(ctx context.Context, st any) error {
@@ -483,7 +490,7 @@ func requireIdentityGroupRights(ctx context.Context, st any) error {
 		return fmt.Errorf("check the identity group rights: %w", err)
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0206.sql, 0207.sql and 0212.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0212)", strings.Join(missing, ", "))
+		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0206.sql, 0207.sql, 0212.sql and 0213.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0213)", strings.Join(missing, ", "))
 	}
 	return nil
 }

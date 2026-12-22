@@ -230,6 +230,8 @@ export const en: Messages = {
   enterprise_ip_allowlist_denied: 'Was refused by the IP allowlist',
   enterprise_group_mapping_created: 'Mapped a group', enterprise_group_mapping_removed: 'Removed a group\'s mapping', enterprise_group_access_changed: 'Access changed through a group',
   enterprise_group_access_restored: 'Restored access a group had ended', enterprise_group_stay_kept: 'Kept a person who left a group', enterprise_group_stay_removed: 'Removed a person who left a group',
+  enterprise_group_github_team_members_changed: 'The people of a GitHub team changed', enterprise_group_github_team_deleted: 'A mapped GitHub team was deleted on GitHub',
+  enterprise_group_source_lost: 'GitHub teams could not be read', enterprise_group_source_ended: 'Access through GitHub teams ended: not readable for seven days', enterprise_group_source_recovered: 'GitHub teams can be read again',
   organization_deleted: 'Deleted an organization',
   organization_setting_change_requested: 'Asked for a policy change',
   organization_enterprise_join_requested: 'Asked to join an enterprise, or was asked to',

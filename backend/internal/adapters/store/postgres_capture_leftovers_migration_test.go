@@ -40,7 +40,7 @@ var captureLeftoverChanged = []string{
 // and the columns they add to tables that stay, are left out of the image and
 // checked on their own.
 var (
-	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "storage_repository_accounts", "storage_repository_objects", "storage_repository_ledger", "enterprise_join_requests", "billing_coverage_refunds", "anchored_session_replaced_reports", "setting_change_requests", "setting_change_emails", "collector_names", "upload_tokens", "billing_contracts", "billing_contract_invoices", "billing_contract_events", "enterprise_audit_sinks", "enterprise_audit_outbox", "storage_kept_blobs", "blob_remote_bodies", "blob_remote_deletions", "enterprise_access_policies", "enterprise_access_denials", "enterprise_ip_policies", "enterprise_ip_denials", "enterprise_scim_tokens", "enterprise_scim_users", "enterprise_retention_policies", "repository_legal_holds", "blob_rewrites", "identity_groups", "identity_group_members", "identity_group_mappings", "identity_group_grants", "identity_group_changes", "identity_group_ended", "identity_group_pending", "deletions", "deletion_subjects", "deletion_records", "deletion_emails", "email_outcomes", "notice_emails", "search_packs", "search_pack_groups", "search_repositories", "billing_pauses", "identity_group_leavers"}
+	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "storage_repository_accounts", "storage_repository_objects", "storage_repository_ledger", "enterprise_join_requests", "billing_coverage_refunds", "anchored_session_replaced_reports", "setting_change_requests", "setting_change_emails", "collector_names", "upload_tokens", "billing_contracts", "billing_contract_invoices", "billing_contract_events", "enterprise_audit_sinks", "enterprise_audit_outbox", "storage_kept_blobs", "blob_remote_bodies", "blob_remote_deletions", "enterprise_access_policies", "enterprise_access_denials", "enterprise_ip_policies", "enterprise_ip_denials", "enterprise_scim_tokens", "enterprise_scim_users", "enterprise_retention_policies", "repository_legal_holds", "blob_rewrites", "identity_groups", "identity_group_members", "identity_group_mappings", "identity_group_grants", "identity_group_changes", "identity_group_ended", "identity_group_pending", "deletions", "deletion_subjects", "deletion_records", "deletion_emails", "email_outcomes", "notice_emails", "search_packs", "search_pack_groups", "search_repositories", "billing_pauses", "identity_group_leavers", "identity_group_sources"}
 	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity", "show_computer_name", "computer_key", "computer_numbers"}, "repositories": {"replaced_report_retention_days", "deleted_at", "deleted_by", "purged_at", "storage_waived"}, "repos": {"push_origin_wait_days"}, "repo_blobs": {"change_xid"},
 		"namespaces": {"deleted_at"}, "organizations": {"deleted_at"}, "enterprises": {"deleted_at"},
 		"reported_collectors": {"short_lived", "cloud_provider", "cloud_session", "cloud_transcript", "stopped_at", "stopped_by"}}
@@ -196,8 +196,8 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 41 {
-		test.Fatal("apply 0171 to 0212 with the operator path", n, err)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 42 {
+		test.Fatal("apply 0171 to 0213 with the operator path", n, err)
 	}
 	// 0184 adds a column no repository has a value in: no retention period.
 	if set := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE replaced_report_retention_days IS NOT NULL`); set != "0" {
@@ -292,6 +292,10 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	// 0212 adds an empty table: nobody left an organization of GitHub teams.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM identity_group_leavers`); added != "0" {
 		test.Fatal("what 0212 added", added)
+	}
+	// 0213 adds an empty table: no GitHub team is mapped.
+	if added := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM identity_group_sources`); added != "0" {
+		test.Fatal("what 0213 added", added)
 	}
 	// 0177 gives a repository without a space its user's personal space;
 	// every repository of the fixture has one already.

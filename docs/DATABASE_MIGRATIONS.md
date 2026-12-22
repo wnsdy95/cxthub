@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 211-file SQL bundle, from
-`0001_init.sql` through `0212_github_groups.sql` (0186 is not used).
+This source release requires the complete 212-file SQL bundle, from
+`0001_init.sql` through `0213_github_group_sources.sql` (0186 is not used).
 Its catalog digest is
-`6acd2da5b5d36948ca165f2c5b2e5f789086bbb19ecca3a1da1e0986d37285c9`, matching
+`728ea4758236e9a015f70c629df257a9e1576922c49f6fabf9265948b201ee31`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -289,6 +289,12 @@ empty table, `identity_group_leavers`, adds the column `source` to
 function of 0208. The API of this release does not start without
 `schemas/db/runtime_rights/0212.sql`. Follow [Upgrading to
 0212](#upgrading-to-0212).
+
+**`0213_github_group_sources.sql` only adds; it destroys nothing.** It creates
+one empty table, `identity_group_sources`, and replaces one function of 0208.
+The API of this release does not start without
+`schemas/db/runtime_rights/0213.sql`. Follow [Upgrading to
+0213](#upgrading-to-0213).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -809,6 +815,15 @@ nothing. The API checks these rights at start.
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0212.sql
 ```
 
+Migration 0213 creates one table: how reading the GitHub teams of an
+organization goes. Its script gives a principal that writes `repos` read,
+insert, update and delete rights on it, and a principal that only reads `repos`
+nothing. The API checks these rights at start.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0213.sql
+```
+
 One script comes without a migration: `schemas/db/runtime_rights/0062.sql` lets
 a principal that writes `repos` delete from `github_identities`. Run it before
 the release in which a person can unlink their GitHub account; without it only
@@ -1027,6 +1042,41 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0213
+
+With it an owner can map a [GitHub team](GITHUB_CONNECTIONS.md#4-team-connections--implemented)
+to an organization. It creates one empty table, `identity_group_sources`: for
+each organization with a mapped GitHub team, when its teams were read, when
+they are read next, and since when they cannot be read. It replaces
+`cxt_finish_deletion` once more, so that this row goes with an organization
+deleted for good. It reads no table; the foreign key takes a `SHARE ROW
+EXCLUSIVE` lock on `organizations` for milliseconds. `lock_timeout` is 5 s,
+after which it stops and changes nothing.
+
+A database that holds 0211 applies 0212 and 0213 in one window. After
+`--apply`, run `schemas/db/runtime_rights/0212.sql` and then
+`schemas/db/runtime_rights/0213.sql` as the migration principal, check without
+`--apply`, and start this release's API, MCP and workers. **Without the rights
+step the API does not start** and names the scripts. MCP needs no new right. A
+server of the previous release refuses to start once 0213 is applied (`schema
+mismatch`); prefer to fix forward.
+
+Nobody's access changes until an owner maps a GitHub team. That needs the
+GitHub App, with the organization permission **Members: read** and its events
+([setup](GITHUB_CONNECTIONS.md)); without the App nothing is read. The API then
+reads the mapped teams of each organization every five minutes, a few requests
+each time, and at once after a webhook. Watch its log for `GitHub teams:`.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0213_github_group_sources.sql';
+SELECT count(*) FROM identity_group_sources;  -- 0
+SELECT r.rolname, has_table_privilege(r.oid, 'public.identity_group_sources', 'DELETE')  -- true for the API's account, false for MCP's
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
 
 ### Upgrading to 0212
 
