@@ -74,8 +74,9 @@ export function EnterpriseGroups({ id, owner, organizations, reading }: { id: st
     }),
   });
   const settle = useMutation({ mutationFn: (of: { stay: GroupStay; action: 'keep' | 'remove' }) => api.settleEnterpriseGroupStay(id, of.stay, of.action), onSettled: refresh });
-  // A row says the name of its organization, and has a button for its owner: it waits for both.
-  const pending = view.isPending || reading || (owner && mine.isPending);
+  // A row says the name of its organization, and has a button for its owner. Which forms there are comes with GitHub, and
+  // whether people are missing at the provider with SCIM: one part, which waits for all of them.
+  const pending = view.isPending || reading || (owner && mine.isPending) || github.reading || (Boolean(view.data?.unprovisioned?.length) && scim.isPending);
   const data = pending ? undefined : view.data;
   const arrival = useArrival(Boolean(data?.available));
   // The section about SCIM says why there are none.

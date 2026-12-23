@@ -57,6 +57,7 @@ export function EnterpriseSCIM({ id, owner }: { id: string; owner: boolean }) {
     : <li key={token.id}>{about}</li>;
   })}</ul>}</Read>
   {secret && <ShownOnce title={t('enterpriseSCIM.secret')} note={t('enterpriseSCIM.secretOnce')} done={t('enterpriseSCIM.secretSaved')} onDone={() => setSecret('')}><CopyField label={t('enterpriseSCIM.secret')} value={secret} /></ShownOnce>}
+  {owner && data && groups.isPending && scimActiveTokens(data) === 0 && <Read pending shape={<p className="ds-small ds-read"><Line>{t('enterpriseSCIM.beforeToken')}</Line></p>} />}
   {owner && data && groups.data?.sources && scimActiveTokens(data) === 0 && <p className="ds-small ds-read">{groups.data.unprovisioned_total ? t('enterpriseSCIM.beforeTokenPeople', { count: String(groups.data.unprovisioned_total) }) : t('enterpriseSCIM.beforeToken')}</p>}
   {owner && <form className="ds-wide" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
    <Field label={t('enterpriseSCIM.tokenName')} hint={full && t('enterpriseSCIM.full', { count: String(SCIM_ACTIVE_TOKENS) })}>{control => <div className="ds-with-btn">

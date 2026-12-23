@@ -22,13 +22,14 @@ function useRefresh() {
   return () => Promise.all([['organizations'], ['publicNamespace'], ['repositories'], ['github-connections'], ['enterprises']].map((queryKey) => qc.invalidateQueries({ queryKey })));
 }
 
-/** Asks and leaves. Returns the function that asks, what to draw (the question, or why it was refused), and whether it runs or cannot. */
-export function useLeaveOrganization(): { leave: (organization: Leaving) => void; parts: ReactNode; busy: boolean; offered: boolean } {
+/** Asks and leaves. Returns the function that asks, what to draw (the question, or why it was refused), whether it runs, and whether it can: undefined while that is read. */
+export function useLeaveOrganization(): { leave: (organization: Leaving) => void; parts: ReactNode; busy: boolean; offered: boolean | undefined } {
   const t = useT();
   const refresh = useRefresh();
   const [ask, sheet] = useAsk();
   // A server from before leaving does not know what a person left either.
-  const offered = useLeft().isSuccess;
+  const left = useLeft();
+  const offered = left.isPending ? undefined : left.isSuccess;
   const run = useMutation({
     mutationFn: (organization: Leaving) => api.leaveOrganization(organization.id),
     ...trackedOutcome('member_changed', { scope: 'organization', action: 'removed' }),
@@ -44,11 +45,18 @@ export function useLeaveOrganization(): { leave: (organization: Leaving) => void
   };
 }
 
+/** The room of the button while it is read whether this server knows leaving. */
+function LeaveShape({ small }: { small?: boolean }) {
+  const t = useT();
+  return <span className={`ds-sk ds-sk-box ds-btn${small ? ' ds-btn-s' : ''}`} aria-hidden="true">{t('organization.leave')}</span>;
+}
+
 /** For a member: under the role on the organization's page. */
 export function LeaveOrganization({ organization }: { organization: Leaving }) {
   const t = useT();
   const { leave, parts, busy, offered } = useLeaveOrganization();
-  if (!offered) return null;
+  if (offered === false) return null;
+  if (!offered) return <p><LeaveShape small /></p>;
   return <><p><button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => leave(organization)}>{t('organization.leave')}</button></p>{parts}</>;
 }
 
@@ -56,10 +64,10 @@ export function LeaveOrganization({ organization }: { organization: Leaving }) {
 export function LeaveOrganizationRow({ organization }: { organization: Leaving }) {
   const t = useT();
   const { leave, parts, busy, offered } = useLeaveOrganization();
-  if (!offered) return null;
+  if (offered === false) return null;
   return <li>
     <div><p className="ds-name">{t('organization.leave')}</p><div className="ds-meta ds-read">{t('organization.leaveRow')}</div>{parts}</div>
-    <div className="ds-acts"><button type="button" className="ds-btn" aria-haspopup="dialog" disabled={busy} onClick={() => leave(organization)}>{t('organization.leave')}</button></div>
+    <div className="ds-acts">{offered ? <button type="button" className="ds-btn" aria-haspopup="dialog" disabled={busy} onClick={() => leave(organization)}>{t('organization.leave')}</button> : <LeaveShape />}</div>
   </li>;
 }
 

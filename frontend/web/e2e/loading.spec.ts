@@ -193,7 +193,7 @@ test('a shape says nothing that is not known: its likely dates, names and number
   }
 });
 
-for (const [late, path] of [['the organizations of the reader', /\/v1\/organizations$/], ['the organizations of the enterprise', /\/enterprises\/[^/]+\/organizations$/]] as const) {
+for (const [late, path] of [['the organizations of the reader', /\/v1\/organizations$/], ['the organizations of the enterprise', /\/enterprises\/[^/]+\/organizations$/], ['GitHub', /\/github\/connections$/]] as const) {
   test(`the mapped groups wait for ${late}: a row has its name and its button from the start`, async ({ page }) => {
     const release = await slow(page, (pathname) => path.test(pathname));
     await page.goto('/enterprises/acme-group?tab=settings');
@@ -206,3 +206,24 @@ for (const [late, path] of [['the organizations of the reader', /\/v1\/organizat
     await expect(groups.getByRole('listitem').first().getByRole('button')).toBeVisible();
   });
 }
+
+test('the button to leave an organization has its room before it is there, and nothing moves when it comes', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 }); // Here it stands above the rest of the page.
+  let go = () => {};
+  const held = new Promise<void>((resolve) => { go = resolve; });
+  await installApiFixture(page, (request) => {
+    const own = spacePagesAnswer(request);
+    return /\/public\/namespaces\/acme-labs$/.test(request.pathname) ? { body: { ...(own!.body as object), viewer_role: 'member' } } : own;
+  });
+  await page.route('**/api/v1/organizations/left', async (route) => { await held; await route.fallback(); });
+  await page.route('**/api/v1/organizations/*/members', () => {}); // The role is the one the name came with.
+  await page.goto('/acme-labs');
+  const tabs = page.getByRole('main').getByRole('link', { name: en.teams.title });
+  const top = async () => Math.round((await tabs.boundingBox())!.y);
+  await expect(page.getByRole('complementary').locator('.ds-sk-box')).toBeVisible();
+  await expect(page.getByRole('button', { name: en.organization.leave })).toHaveCount(0);
+  const before = await top();
+  go();
+  await expect(page.getByRole('button', { name: en.organization.leave })).toBeVisible();
+  expect(await top()).toBe(before);
+});
