@@ -716,7 +716,7 @@ with `cxt-admin account`. The person must be told what became of the request
 | E-mails at Resend (address, subject and text) | not deleted by the command; gone when Resend's own period for sent e-mails ends |
 | Error reports at Sentry | nothing to delete: they carry no account ID, name, address or IP address ([Telemetry](TELEMETRY.md)) |
 | Analytics at PostHog | nothing to find the person by: only a random ID of the browser, never linked to the account; they can clear it under **Analytics choice** |
-| The request and the answers in the mailbox | kept for three years, then deleted by the operator (step 8) |
+| The request and the answers in the mailbox | kept for three years after the last answer, then deleted by the operator (step 8) |
 
 The row in `users` stays, emptied. Its ID is Firebase's and leads to nobody
 once the account is deleted there.
@@ -800,8 +800,8 @@ the backup, and close it again right after.
 7. **By day 10.** Tell the person that it is done. Say what still runs after
    that: backups hold the data for at most 30 more days, and a plan of another
    space ends with the period that was paid.
-8. **Three years later**, delete the request and the answers from the mailbox.
-   Until then they stay there, as the privacy policy says.
+8. **Three years after the last answer**, delete the request and the answers
+   from the mailbox. Until then they stay there, as the privacy policy says.
 
 The person hears the result within 10 days of the request. When the account is
 not deleted by then, because an organization has not been handed over for
