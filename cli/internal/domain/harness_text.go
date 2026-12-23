@@ -44,6 +44,29 @@ func HarnessText(text string) bool {
 	return startsWithAny(leftTrimmedText(text), harnessTextPrefixes)
 }
 
+// SlashCommandText gives a slash command as the person typed it from the
+// tagged text Claude Code records for one ("<command-name>/review</command-name>
+// … <command-args>the diff</command-args>"), or false for any other text.
+func SlashCommandText(text string) (string, bool) {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "<command-name>") && !strings.HasPrefix(text, "<command-message>") {
+		return "", false
+	}
+	tagged := func(tag string) string {
+		_, rest, _ := strings.Cut(text, "<"+tag+">")
+		value, _, closed := strings.Cut(rest, "</"+tag+">")
+		if !closed {
+			return ""
+		}
+		return strings.TrimSpace(value)
+	}
+	name := tagged("command-name")
+	if name == "" {
+		return "", false
+	}
+	return strings.TrimSpace(name + " " + tagged("command-args")), true
+}
+
 const (
 	forwardedEnvelope       = "Another Claude session sent a message:"
 	agentMessageOpen        = `<agent-message from="`

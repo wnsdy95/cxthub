@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -260,7 +261,9 @@ type segmentsTestServer struct {
 	usageAnswer func(session string) (int, string)
 	// held is the last report taken of each session, which the server lists
 	// and gives back to its uploader.
-	held   map[string]string
+	held map[string]string
+	// tools names the tool of each held session that is not Claude Code's.
+	tools  map[string]string
 	answer func(session string) (int, string)
 	token  string
 	// reads names each session whose report was read back.
@@ -348,11 +351,11 @@ func (s *segmentsTestServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			results = append(results, domain.BranchRegistrationResult{Name: branch.Name, LocalID: branch.LocalID, LedgerID: branch.LocalID, Outcome: "opened"})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"branches": results})
-	case r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/anchored-sessions/claude/") && strings.Contains(r.URL.Path, "/summaries/"):
+	case r.Method == http.MethodPut && segmentsTestSession.MatchString(r.URL.Path) && strings.Contains(r.URL.Path, "/summaries/"):
 		// A summary of a session at a commit, sent after the session's report.
 		s.summaries = append(s.summaries, segmentsTestRequest{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(raw)})
 		_, _ = w.Write([]byte(`{"body_hash":"sha256:` + strings.Repeat("0", 64) + `","changed":true}`))
-	case r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/anchored-sessions/claude/") && strings.HasSuffix(r.URL.Path, "/usage"):
+	case r.Method == http.MethodPut && segmentsTestSession.MatchString(r.URL.Path) && strings.HasSuffix(r.URL.Path, "/usage"):
 		// A session's token usage, sent after its report.
 		s.usage = append(s.usage, segmentsTestRequest{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(raw)})
 		if s.usageAnswer != nil {
@@ -372,7 +375,7 @@ func (s *segmentsTestServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var usage domain.AnchoredSessionUsage
 		_ = json.Unmarshal(raw, &usage)
 		_, _ = fmt.Fprintf(w, `{"stored":%d}`, len(usage.Slots))
-	case r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/anchored-sessions/claude/"):
+	case r.Method == http.MethodPut && segmentsTestSession.MatchString(r.URL.Path):
 		s.puts = append(s.puts, segmentsTestRequest{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(raw)})
 		session := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 		status, body := s.answer(session)
@@ -381,6 +384,12 @@ func (s *segmentsTestServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				s.held = map[string]string{}
 			}
 			s.held[session] = string(raw)
+			if strings.Contains(r.URL.Path, "/anchored-sessions/codex/") {
+				if s.tools == nil {
+					s.tools = map[string]string{}
+				}
+				s.tools[session] = "codex"
+			}
 		}
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
@@ -390,11 +399,33 @@ func (s *segmentsTestServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for session, raw := range s.held {
 			var body domain.AnchoredSessionBody
 			_ = json.Unmarshal([]byte(raw), &body)
-			listed = append(listed, map[string]any{"provider": "claude", "session_id": session, "revision": 1, "body_hash": segmentsTestBodyHash,
+			tool := s.tools[session]
+			if tool == "" {
+				tool = "claude"
+			}
+			listed = append(listed, map[string]any{"provider": tool, "session_id": session, "revision": 1, "body_hash": segmentsTestBodyHash,
 				"records": body.Records, "segments": len(body.Segments), "commits": []any{}})
 		}
 		_ = json.NewEncoder(w).Encode(listed)
-	case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/anchored-sessions/claude/"):
+	case r.Method == http.MethodGet && segmentsTestSession.MatchString(r.URL.Path) && strings.HasSuffix(r.URL.Path, "/content"):
+		// The whole conversation, in one page.
+		session := strings.TrimSuffix(r.URL.Path, "/content")
+		var body domain.AnchoredSessionBody
+		_ = json.Unmarshal([]byte(s.held[session[strings.LastIndex(session, "/")+1:]]), &body)
+		fragments := []map[string]any{}
+		for _, part := range body.Content.Parts {
+			var stream strings.Builder
+			for _, chunk := range s.manifests[string(part.Doc)].Chunks {
+				stream.Write(s.chunks[chunk])
+			}
+			var events []json.RawMessage
+			_ = json.Unmarshal([]byte("["+stream.String()+"]"), &events)
+			for _, event := range events {
+				fragments = append(fragments, map[string]any{"event_index": len(fragments), "byte_offset": 0, "event_complete": true, "json_fragment": string(event)})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"fragments": fragments, "total_events": len(fragments), "open_events": [][2]int{{0, len(fragments)}}, "next_index": -1, "next_offset": -1})
+	case r.Method == http.MethodGet && segmentsTestSession.MatchString(r.URL.Path):
 		s.reads = append(s.reads, r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:])
 		raw, ok := s.held[r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]]
 		if !ok {
@@ -408,6 +439,9 @@ func (s *segmentsTestServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"not found"}}`))
 	}
 }
+
+// segmentsTestSession is the path of one session, or of something under it.
+var segmentsTestSession = regexp.MustCompile("/anchored-sessions/(claude|codex)/")
 
 // segmentsTestBodyHash is the hash the tests' receipts name for every report.
 var segmentsTestBodyHash = "sha256:" + strings.Repeat("0", 64)

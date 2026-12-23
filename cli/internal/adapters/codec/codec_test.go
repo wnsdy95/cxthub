@@ -200,6 +200,52 @@ func TestClaudeNoticesReachACodexForkAsUserMessages(t *testing.T) {
 	}
 }
 
+// Of another tool's conversation, a Codex session shows as the person's words
+// what the person wrote: not the lines of the tool or of another agent, which
+// only the model is given, and a slash command as it was typed.
+func TestACodexForkShowsOnlyThePersonsWords(t *testing.T) {
+	user := func(text string) domain.Event {
+		return domain.Event{Kind: domain.EventMessage, Role: "user", Ts: "2026-12-20T10:00:00.000Z", Blocks: []domain.ContentBlock{{Type: "text", Text: text}}}
+	}
+	note := user("cxt left out the beginning")
+	note.CompactSummary = true
+	other := user("from another agent")
+	other.AgentMessage = true
+	events := []domain.Event{user("<local-command-caveat>Caveat: x</local-command-caveat>"), user("<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>"),
+		user("<local-command-stdout></local-command-stdout>"), user("<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>the parser</command-args>"),
+		note, other, user("why does <command-name> show up?")}
+	// A message of another agent has a kind of its own in a Codex conversation.
+	for provider, shows := range map[domain.ProviderKind]int{domain.ProviderClaude: 3, domain.ProviderCodex: 6} {
+		doc := domain.CIRDocument{Envelope: domain.Envelope{CIRVersion: domain.CIRVersionV2, SourceProvider: provider, Fidelity: domain.FidelityFull, SessionOriginID: "s1"}, Events: events}
+		wire, err := NewCodexCodec().Encode(context.Background(), doc, domain.ProviderCodex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var shown []string
+		given := 0
+		for _, rawLine := range strings.Split(strings.TrimSpace(string(wire)), "\n") {
+			var line struct {
+				Payload struct {
+					Type    string `json:"type"`
+					Message string `json:"message"`
+				} `json:"payload"`
+			}
+			if err := json.Unmarshal([]byte(rawLine), &line); err != nil {
+				t.Fatal(err)
+			}
+			switch line.Payload.Type {
+			case "message":
+				given++
+			case "user_message":
+				shown = append(shown, line.Payload.Message)
+			}
+		}
+		if len(shown) != shows || (provider == domain.ProviderClaude && (given != len(events) || strings.Join(shown, "|") != "/review the parser|cxt left out the beginning|why does <command-name> show up?")) {
+			t.Errorf("%s: %d messages given, shown %q", provider, given, shown)
+		}
+	}
+}
+
 // Codex takes no line without a time: a first line without one keeps the whole
 // file out of its list, and any other line without one is left out of the
 // conversation. Every line has a time, whatever the document lacks.

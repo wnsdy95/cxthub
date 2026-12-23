@@ -439,8 +439,9 @@ What is read:
 - **Codex:** the newest `state_<n>.sqlite` and `thread_history_<n>.sqlite` in
   `~/.codex`, through the `sqlite3` program, opened read-only. Items still in a
   write-ahead log are read. A database with nothing in its log is opened as
-  immutable, so that SQLite creates no lock file beside it. Older Codex rollout
-  files are not read.
+  immutable, so that SQLite creates no lock file beside it. A thread Codex
+  keeps in the older way, in its session (rollout) file alone, is not read,
+  unless cxt wrote that file for a fork: see [`cxt segments fork`](#cxt-segments-fork).
 
   These databases are Codex's own and their layout is not a published
   interface. cxt names only the tables and columns it needs (three tables), so
@@ -1519,6 +1520,29 @@ prints what starts it (`claude --resume …` or `codex resume …`).
 
 Nothing is uploaded by a fork. The new session is a session of its tool like
 any other: once it is used, the collector reads it and uploads it as yours.
+
+**What another tool is shown.** Claude Code writes lines of its own on your side
+of a conversation, such as its caveat about local commands after `/clear`, and so
+do other agents. A Codex session made from it gives them to the model, as they
+were given before, but does not show or upload them as your messages. A slash
+command is shown as you typed it.
+
+**How a Codex session is written.** Codex 0.148 and later list the items of a
+thread in `~/.codex/thread_history_<n>.sqlite`, which is where cxt reads them,
+but only of a thread whose file says it is kept so (`"history_mode":
+"paginated"`). When that database exists, the new session is written in that
+form, each earlier message and tool call as an item. Otherwise it is written in
+the older form, which older versions of Codex need. The commits of the
+earlier part stay with the session they were made in.
+
+cxt 0.5.0 always wrote the older form, and what was done in such a session was
+not uploaded. cxt now reads the session's file for these: every message, command
+and result in it. It reads the file whole or not at all: when it holds a kind
+of record cxt does not know, the thread is listed as unread and the reason names
+it. Nothing has to be done for them. Do not run `codex migrate-rollouts` on one
+before it is uploaded: it leaves out the commands, and with them the link to the
+commits.
+
 Reading a long conversation takes one request for every 64 KiB of it.
 
 In the Sessions tab every commit has "Fork from this commit", which shows these
