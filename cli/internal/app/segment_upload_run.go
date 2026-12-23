@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
@@ -241,7 +242,9 @@ func (r *uploadRun) contentKey(u *sessionUpload) string {
 
 // sentConversation takes the conversation the last run sent as it is, while
 // its records and the epoch are the same. It says whether there is nothing to
-// read.
+// read. A commit made after the conversation was sent changes neither, but the
+// segment that ends at it now is owed its summary, which is written from the
+// conversation: it is read again.
 func (r *uploadRun) sentConversation(u *sessionUpload) (attachedContent, bool) {
 	if r.service.contentRemote == nil {
 		return attachedContent{}, true
@@ -251,7 +254,9 @@ func (r *uploadRun) sentConversation(u *sessionUpload) (attachedContent, bool) {
 		case u.remembered.Content == nil:
 			return attachedContent{state: domain.SegmentContentNone}, true
 		case u.upload.Body.AttachContent(u.remembered.Content.Parts, u.remembered.FirstEvent, u.remembered.Events):
-			return attachedContent{state: domain.SegmentContentStored}, true
+			settled := slices.Concat(u.remembered.Summarized, u.remembered.SummaryNotTaken)
+			owed := r.service.writesSummaries() && domain.AnchoredSummaryOwed(u.upload.Body, settled)
+			return attachedContent{state: domain.SegmentContentStored}, !owed
 		}
 	}
 	return attachedContent{}, false
@@ -281,7 +286,7 @@ func (r *uploadRun) sendConversation(ctx context.Context, u *sessionUpload) (att
 	case domain.SegmentContentNone:
 		u.remembered.ContentKey = r.contentKey(u)
 	}
-	if attached.whole != nil && r.service.summaryRemote != nil && r.service.summarizer != nil && domain.AnchoredSummaryOwed(u.upload.Body, u.remembered.Summarized) {
+	if attached.whole != nil && r.service.writesSummaries() && domain.AnchoredSummaryOwed(u.upload.Body, u.remembered.Summarized) {
 		// Until its summaries are settled the conversation is one the
 		// next run reads again, however this one ends: they are
 		// written only by a run that reads it.
@@ -534,7 +539,7 @@ func (r *uploadRun) sendExtras(ctx context.Context, u *sessionUpload, attached a
 	}
 	// The report is on the server: its summaries can be stored. They are
 	// made from the conversation read in this run.
-	if r.service.summaryRemote != nil && r.service.summarizer != nil && attached.whole != nil && u.session.State != domain.SegmentPushRefused {
+	if r.service.writesSummaries() && attached.whole != nil && u.session.State != domain.SegmentPushRefused {
 		folder := r.folders[u.key]
 		if folder == "" {
 			folder = r.inputs.Git.Root

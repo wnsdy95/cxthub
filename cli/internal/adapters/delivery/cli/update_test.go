@@ -253,6 +253,22 @@ func TestUpdateCommandOutputs(t *testing.T) {
 			t.Errorf("--check lacks %q:\n%s", want, buf.String())
 		}
 	}
+	// A cxt that installs nothing by itself, as on Windows, does not promise
+	// it, and one that cannot replace its file does not offer it.
+	manual := *check
+	manual.facts.Mode, manual.facts.Off = domain.UpdateCheckOnly, domain.WindowsManualOnly
+	for _, stuck := range []bool{false, true} {
+		if stuck {
+			manual.facts.CannotInstall = "another user owns the file"
+		}
+		buf.Reset()
+		if err := RunUpdate(context.Background(), &manual, []string{"--check"}, UpdateIO{Out: &buf}); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(buf.String(), "automatic install after") || strings.Contains(buf.String(), "; install it with `cxt update`") == stuck {
+			t.Errorf("--check of a cxt that installs nothing by itself, stuck=%v:\n%s", stuck, buf.String())
+		}
+	}
 	// It says when /etc/cxt/update.json is ignored or read as off, and when
 	// a rollback after crashes could not be done.
 	check.facts.SystemNote = "does not belong to root, so it is ignored"

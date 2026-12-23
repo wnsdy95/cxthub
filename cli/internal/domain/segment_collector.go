@@ -85,6 +85,10 @@ type CollectorSessionState struct {
 	// Summarized lists the session's commits whose summary the server
 	// stored, so that a later run does not write them down again.
 	Summarized []string `json:"summarized,omitempty"`
+	// SummaryNotTaken lists the commits whose summary the server would not
+	// take: it is not offered again until the conversation is read again for
+	// another reason.
+	SummaryNotTaken []string `json:"summary_not_taken,omitempty"`
 	// BodyHash is the server's hash of the report it last stored, the one
 	// Sent names: token usage is sent pinned to it, also by a run that
 	// sends the report no more.

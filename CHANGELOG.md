@@ -46,6 +46,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An address that names a section, such as section 13 of the terms, opens the page
   at that section also on a slow connection. The typefaces arrived after the page
   had moved there, wrapped the lines anew and left the reader some lines too low.
+- The CLI writes the summary of a commit made by hand after the session's
+  conversation was uploaded. Until now it was written only when the session went
+  on. The next automatic run also writes the summaries that were left out so, for
+  the sessions whose records are still on the computer.
+- `cxt update --check` no longer names a time of an automatic install where cxt
+  installs nothing by itself, as on Windows or with automatic updates off.
 
 ## [0.5.0] - 2026-12-23
 
