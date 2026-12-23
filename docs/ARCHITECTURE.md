@@ -308,6 +308,11 @@ out of date about the documents it holds. A search
    the messages that hold them all also hold them together, some hundred at a
    time.
 
+The packs a process reads of one repository take at most 32 MiB. Of a
+repository with more, the newest conversations are in packs, and older ones
+leave them as newer ones come; those are searched as they are stored, which
+takes longer and finds the same.
+
 A pack only proposes. Whether a reader may see a message is decided on the
 stored report when the search runs (`EventPart`), and the text shown is read
 from the document, which the repository must still hold. If a text does not

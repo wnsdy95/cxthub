@@ -369,6 +369,7 @@ func (s *PostgresStore) SearchReportsAge(ctx context.Context, repo domain.Conten
 }
 
 func (s *PostgresStore) PutSearchReports(ctx context.Context, repo domain.ContentHash, reports []byte) error {
-	_, err := s.db(ctx).Exec(ctx, `UPDATE search_repositories SET reports=$2, reports_at=now(), reports_of=(SELECT system_identifier FROM pg_control_system()) WHERE repo_id=$1`, string(repo), reports)
+	_, err := s.db(ctx).Exec(ctx, `UPDATE search_repositories SET reports=$2, reports_at=CASE WHEN $2::bytea IS NOT NULL THEN now() END,
+  reports_of=CASE WHEN $2::bytea IS NOT NULL THEN (SELECT system_identifier FROM pg_control_system()) END WHERE repo_id=$1`, string(repo), reports)
 	return err
 }

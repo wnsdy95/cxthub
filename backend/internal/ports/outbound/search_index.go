@@ -59,7 +59,7 @@ type SearchIndexStore interface {
 	// SearchReportsAge says how long ago the reports were stored; false when none are, or those of another database or
 	// ones that do not begin with the format.
 	SearchReportsAge(ctx context.Context, repo domain.ContentHash, format []byte) (time.Duration, bool, error)
-	// PutSearchReports keeps the reports of the repository as a search reads them. It changes nothing for a repository
-	// without a state.
+	// PutSearchReports keeps the reports of the repository as a search reads them, or none for nil. It changes nothing
+	// for a repository without a state.
 	PutSearchReports(ctx context.Context, repo domain.ContentHash, reports []byte) error
 }

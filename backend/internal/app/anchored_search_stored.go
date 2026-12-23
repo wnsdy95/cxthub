@@ -71,8 +71,8 @@ var storedSearchReportsFormat = sync.OnceValue(func() []byte {
 })
 
 // stored is the reports of the directory as they are stored, or nil when they
-// are too large.
-func (d *anchoredSearchDirectory) stored() ([]byte, error) {
+// are larger than most.
+func (d *anchoredSearchDirectory) stored(most int) ([]byte, error) {
 	reports := make([]storedSearchReport, 0, len(d.reports))
 	for _, report := range d.reports {
 		if !report.missing {
@@ -83,7 +83,7 @@ func (d *anchoredSearchDirectory) stored() ([]byte, error) {
 	if err := gob.NewEncoder(raw).Encode(reports); err != nil {
 		return nil, err
 	}
-	if raw.Len() > storedSearchReportsBytes {
+	if raw.Len() > most {
 		return nil, nil
 	}
 	return raw.Bytes(), nil
