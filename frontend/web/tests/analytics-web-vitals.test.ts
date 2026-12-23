@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { CaptureResult } from 'posthog-js';
 import { WEB_VITALS, scrubCapture } from '../src/telemetry/analyticsScrub';
 import { collectionStart, newCollectionStarted } from '../src/telemetry/collectionStart';
-import { LEGAL_EFFECTIVE_DATE } from '../src/legal';
+import { LEGAL_EFFECTIVE_DATE, PRIVACY_EFFECTIVE_DATE, legalDayStart } from '../src/legal';
 
 const origin = 'https://cxthub.io';
 const page = 'https://cxthub.io/alice/private-repo?tab=sessions&session=claude:sess-4f3a9c#fragment-secret';
@@ -24,7 +24,7 @@ function vitals(extra: Record<string, unknown> = {}): CaptureResult {
       $web_vitals_CLS_value: 0.02, $web_vitals_CLS_event: metric('CLS', 0.02),
       ...extra,
     },
-    timestamp: new Date('2026-12-28T00:00:00Z'),
+    timestamp: new Date('2027-01-01T00:00:00Z'),
   } as CaptureResult;
 }
 
@@ -51,11 +51,14 @@ const badRating = scrubCapture(vitals({ $web_vitals_CLS_event: { name: 'CLS', va
 assert.deepEqual(badRating.properties.$web_vitals_CLS_event, { name: 'CLS', value: 0.02 });
 assert.equal(scrubCapture({ uuid: 'u', event: WEB_VITALS, properties: { $current_url: page } } as CaptureResult, origin), null, 'no metric, no event');
 
-// The new collection begins on the effective date of the terms, at midnight in Seoul, and never on a date that is not one.
-const start = collectionStart('2026-12-28');
-assert.equal(new Date(start).toISOString(), '2026-12-27T15:00:00.000Z');
-assert.equal(newCollectionStarted(start - 1, '2026-12-28'), false);
-assert.equal(newCollectionStarted(start, '2026-12-28'), true);
+// The new collection begins when the terms and the privacy policy are both in force, at midnight in Seoul, and never on a date that is not one.
+const start = collectionStart('2027-01-01');
+assert.equal(new Date(start).toISOString(), '2026-12-31T15:00:00.000Z');
+assert.equal(newCollectionStarted(start - 1, '2027-01-01'), false);
+assert.equal(newCollectionStarted(start, '2027-01-01'), true);
 assert.equal(newCollectionStarted(Date.now(), 'soon'), false);
-assert.ok(Number.isFinite(collectionStart(LEGAL_EFFECTIVE_DATE)), 'the effective date is a date');
+assert.ok(Number.isFinite(collectionStart()), 'the effective dates are dates');
+for (const date of [LEGAL_EFFECTIVE_DATE, PRIVACY_EFFECTIVE_DATE]) {
+  assert.equal(newCollectionStarted(legalDayStart(date) - 1), false, 'nothing of it before either document takes effect');
+}
 console.log('analytics web vitals: ok');

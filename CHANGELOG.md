@@ -71,6 +71,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The analytics choice says in three sentences what is sent and what consent
   adds, and links to section 8 of the privacy policy. On a phone it takes about
   a third of the screen.
+- The terms, the refund policy and the privacy policy take effect on January 1,
+  2027. Page-load timings for every visitor and, with consent, clicks, heatmaps
+  and the masked screen recording begin that day, and never before both the terms
+  and the privacy policy are in effect.
+- The terms say that an admin of the organization or enterprise above a
+  repository can confirm its permanent deletion too (article 10), and how an
+  account is deleted (article 13).
 - The legal documents are read with the legal pages and no longer with the first
   page: about 8 kB less for everybody else.
 

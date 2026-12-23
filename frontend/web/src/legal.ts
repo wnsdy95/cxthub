@@ -18,7 +18,7 @@ export const OPERATOR = {
  * deployed plus 7 days: the terms announce a change at least 7 days before it
  * takes effect (art. 3). Live payments are not turned on before this day.
  */
-export const LEGAL_EFFECTIVE_DATE = '2026-12-28';
+export const LEGAL_EFFECTIVE_DATE = '2027-01-01';
 
 /**
  * The day the clauses on deleted content take effect: how long it is kept, and

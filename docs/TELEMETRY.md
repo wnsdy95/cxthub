@@ -266,8 +266,9 @@ project's own masking settings.
 
 Web vitals, and the clicks, heatmaps and masked screen recording that the
 terms describe for visitors who consent, begin on the date the current terms
-take effect (`LEGAL_EFFECTIVE_DATE` in `frontend/web/src/legal.ts`), at
-midnight in Seoul (`frontend/web/src/telemetry/collectionStart.ts`). A build
+and the privacy policy are both in effect (the later of `LEGAL_EFFECTIVE_DATE`
+and `PRIVACY_EFFECTIVE_DATE` in `frontend/web/src/legal.ts`), at midnight in
+Seoul (`frontend/web/src/telemetry/collectionStart.ts`). A build
 merged and deployed earlier collects none of it until then. The page reads
 the date when it loads.
 
