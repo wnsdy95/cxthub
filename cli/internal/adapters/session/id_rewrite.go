@@ -99,6 +99,10 @@ func nativizeClaudeSession(raw []byte, id string) []byte {
 		}
 		u := providerfs.NewSessionID()
 		rec["uuid"] = u
+		// The record is a new one to every reader, with the time and the
+		// commands of the one it copies. Claude Code leaves the field alone;
+		// cxt reads by it that the work was not done in this session.
+		rec["cxtCopied"] = "conversation"
 		if prev == "" {
 			rec["parentUuid"] = nil
 		} else {

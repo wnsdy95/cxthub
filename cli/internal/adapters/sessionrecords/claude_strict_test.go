@@ -164,7 +164,7 @@ func strictTestLine(random *rand.Rand, number int) string {
 		odd("timestamp", quoted(fmt.Sprintf("2031-01-02T03:%02d:%02d.000Z", number/60%60, number%60))), odd("cwd", strictTestPick(random, `"/work/app"`, `"/work/app/pkg/"`)),
 		odd("gitBranch", strictTestPick(random, `"main"`, `"HEAD"`)), odd("message", message)}
 	for _, more := range []string{odd("version", `"1.0"`), odd("subtype", `"compact_boundary"`), odd("isCompactSummary", strictTestPick(random, "true", "false")), odd("isMeta", "true"),
-		odd("entrypoint", `"cli"`), odd("promptId", quoted(fmt.Sprintf("p%d", number/5))), odd("sourceToolAssistantUUID", `"r1"`), odd("toolUseResult", strictTestValue(random, 1)),
+		odd("entrypoint", `"cli"`), odd("cxtCopied", `"conversation"`), odd("promptId", quoted(fmt.Sprintf("p%d", number/5))), odd("sourceToolAssistantUUID", `"r1"`), odd("toolUseResult", strictTestValue(random, 1)),
 		odd("isSidechain", "true"), odd("agentId", `"a1"`), odd("origin", `{"kind":"peer","from":"bridge:b2"}`)} {
 		if random.Intn(5) == 0 {
 			fields = append(fields, more)

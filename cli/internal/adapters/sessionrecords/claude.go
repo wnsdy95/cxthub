@@ -177,9 +177,12 @@ type claudeEntry struct {
 	GitBranch string `json:"gitBranch"`
 	// Entrypoint is how the tool was started: "remote" in a cloud session,
 	// "cli" in a terminal. Only its kind is kept (claudeOrigin).
-	Entrypoint string          `json:"entrypoint"`
-	PromptID   string          `json:"promptId"`
-	Message    json.RawMessage `json:"message"`
+	Entrypoint string `json:"entrypoint"`
+	PromptID   string `json:"promptId"`
+	// Copied is set by cxt on what it copied into a session it made: what
+	// was run and written there belongs to the session it was copied from.
+	Copied  claudeLenientString `json:"cxtCopied"`
+	Message json.RawMessage     `json:"message"`
 	// A tool result's record names the record of its call, and what the
 	// tool returned besides the result: for a workflow, the run it started.
 	// Neither makes a record unreadable.
@@ -966,12 +969,12 @@ func (f *claudeFold) take(number int, line claudeParsedLine) {
 	for _, block := range line.blocks {
 		switch block.Type {
 		case "tool_use":
-			if claudeWritingTools[block.Name] {
+			if claudeWritingTools[block.Name] && entry.Copied == "" {
 				if file := claudeWrittenFile(block.Input.File, entry.Cwd); file != "" {
 					item.SetWrote(append(item.Wrote(), file))
 				}
 			}
-			if block.Name == "Bash" && block.ID != "" {
+			if block.Name == "Bash" && block.ID != "" && entry.Copied == "" {
 				// What the command's text says of where it ran is read
 				// now, and only that is kept of the text.
 				command := claudePending{StartedMs: item.AtMs, Folder: entry.Cwd}
