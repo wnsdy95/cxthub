@@ -80,12 +80,17 @@ type SpaceDeletionStore interface {
 }
 
 // DeletedRepositoryPurgeStore deletes the content of deleted repositories
-// that were deleted for good, a bounded batch per call, and the audit sinks of
-// deleted enterprises once their outbox is delivered.
+// that were deleted for good, a bounded batch per call, the audit sinks of
+// deleted enterprises once their outbox is delivered, and the audit logs of
+// deleted organizations and enterprises a year after that.
 type DeletedRepositoryPurgeStore interface {
 	PurgeNextDeletedRepository(ctx context.Context, after string) (domain.DeletedRepositoryPurge, error)
 	// FinishDeletion ends one deletion whose repositories hold nothing any
 	// more; "" when none is ready.
 	FinishDeletion(ctx context.Context) (string, error)
 	DropDeletedEnterpriseAuditSinks(ctx context.Context, now time.Time) (int, error)
+	// EraseDeletedAudit erases one batch of the audit events of
+	// organizations and enterprises that were deleted for good more than a
+	// year ago; 0 when none is left for now.
+	EraseDeletedAudit(ctx context.Context) (int, error)
 }

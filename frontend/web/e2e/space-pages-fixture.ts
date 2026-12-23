@@ -48,7 +48,11 @@ const enterprisePart: Record<string, unknown> = {
     identities: [identity({ linked_user: { id: 'mina', username: 'mina' } }), identity({ id: 'si2', user_name: 'sam.with.a.very.long.address@example.test', display_name: sam.nickname, state: 'pending' }), identity({ id: 'si3', user_name: 'left@example.test', display_name: '', active: false, state: 'deactivated', linked_user: { id: 'lee', username: 'lee' }, remaining_access: ['organization:acme-labs:owner'] })] },
   groups: { available: true,
     groups: [{ id: 'g1', display_name: 'Engineering', source: 'scim', updated_at: at(-1), mappings: [{ id: 'gm1', enterprise_id: enterprise.id, group_id: 'g1', organization_id: org.id, team_id: 'team-1', team_name: 'Platform', created_by: 'alex', created_at: at(-20) }, { id: 'gm2', enterprise_id: enterprise.id, group_id: 'g1', organization_id: field.id, created_by: 'mina', created_at: at(-19) }] },
-      { id: 'g2', display_name: 'A group with a very long name from the identity provider that wraps', source: 'scim', updated_at: at(-1), mappings: [] }],
+      { id: 'g2', display_name: 'A group with a very long name from the identity provider that wraps', source: 'scim', updated_at: at(-1), mappings: [] },
+      { id: 'g8', display_name: 'Backend', source: 'github', updated_at: at(-1), mappings: [{ id: 'gm8', enterprise_id: enterprise.id, group_id: 'g8', organization_id: org.id, created_by: 'alex', created_at: at(-6) }] }],
+    sources: [{ organization_id: org.id, read_at: at(0, 11) }],
+    leavers: [{ organization_id: org.id, user_id: 'jo', left_at: at(-2), user: { id: 'jo', username: 'jo' } }],
+    unprovisioned: [{ user_id: sam.id, organization_ids: [org.id], user: { id: sam.id, username: sam.username } }, { user_id: 'pat', organization_ids: [org.id, field.id], user: { id: 'pat', username: 'pat' } }], unprovisioned_total: 2,
     changes: [{ id: 'gc1', enterprise_id: enterprise.id, group_id: 'g1', group_name: 'Engineering', cause: 'members', actor: 'scim:st1', created_at: at(-1), given: 0, ended: 41, pending: false, undo_total: 0, undo_left: 0 },
       { id: 'gc2', enterprise_id: enterprise.id, group_id: 'g3', group_name: 'Contractors', cause: 'group_deleted', actor: 'scim:st1', created_at: at(-2), given: 0, ended: 900, pending: false, undo_started_at: at(-1), undo_total: 1800, undo_left: 700 },
       { id: 'gc3', enterprise_id: enterprise.id, group_id: 'g1', group_name: 'Engineering', cause: 'mapping_created', actor: 'alex', created_at: at(-20), given: 41, ended: 0, pending: true, undo_total: 0, undo_left: 0 },
@@ -78,6 +82,7 @@ export function spacePagesAnswer({ method, pathname, searchParams }: Pick<ApiReq
   if (p === '/organizations') return { body: empty ? [] : [org, field] };
   if (p === '/enterprises') return { body: empty ? [] : [enterprise] };
   if (p === '/repositories') return { body: empty ? [] : repositories };
+  if (p === '/organizations/left') return { body: empty ? [] : [{ id: 'org-harbor', name: 'Harbor Tools', slug: 'harbor-tools', left_at: at(-4) }] };
   if (p === '/billing' || p === '/billing/plans') return { status: 503, body: { error: { code: 'billing_unavailable', message: 'off' } } };
   if (p === '/me/cli-tokens') return { body: empty ? [] : [{ suffix: '9f2c', label: 'cxt on Development laptop', created_at: at(-20), expires_at: at(60) }] };
   if (p === '/me/sessions') return { body: [{ suffix: '1a2b', label: 'Chrome on macOS', created_at: at(-2), expires_at: at(28), current: true }, ...(empty ? [] : [{ suffix: '3c4d', label: 'Safari on iPhone', created_at: at(-12), expires_at: at(18), current: false }])] };

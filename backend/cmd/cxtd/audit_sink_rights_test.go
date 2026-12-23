@@ -47,11 +47,11 @@ func (r groupRights) IdentityGroupRightsMissing(context.Context) ([]string, erro
 }
 
 // The API does not start while its account lacks a right of the scripts of
-// 0206 and 0207, and names them.
+// 0206, 0207, 0212 and 0213, and names them.
 func TestAPIRefusesToStartWithoutTheIdentityGroupRights(t *testing.T) {
 	ctx := context.Background()
 	err := requireIdentityGroupRights(ctx, groupRights{missing: []string{"DELETE on identity_group_members"}})
-	if err == nil || !strings.Contains(err.Error(), "DELETE on identity_group_members") || !strings.Contains(err.Error(), "runtime_rights/0206.sql and 0207.sql") {
+	if err == nil || !strings.Contains(err.Error(), "DELETE on identity_group_members") || !strings.Contains(err.Error(), "runtime_rights/0206.sql, 0207.sql, 0212.sql and 0213.sql") {
 		t.Fatalf("missing rights: %v", err)
 	}
 	failure := errors.New("connection lost")
@@ -111,6 +111,23 @@ func TestAPIRefusesToStartWithoutTheEmailRights(t *testing.T) {
 	}
 }
 
+type billingPauseRights struct{ missing []string }
+
+func (r billingPauseRights) BillingPauseRightsMissing(context.Context) ([]string, error) {
+	return r.missing, nil
+}
+
+// Nor while it lacks a right of 0211's script.
+func TestAPIRefusesToStartWithoutTheBillingPauseRights(t *testing.T) {
+	err := requireBillingPauseRights(context.Background(), billingPauseRights{missing: []string{"UPDATE on billing_pauses"}})
+	if err == nil || !strings.Contains(err.Error(), "UPDATE on billing_pauses") || !strings.Contains(err.Error(), "runtime_rights/0211.sql") {
+		t.Fatalf("missing rights: %v", err)
+	}
+	if err := requireBillingPauseRights(context.Background(), billingPauseRights{}); err != nil {
+		t.Fatalf("every right: %v", err)
+	}
+}
+
 type deletionRights struct {
 	missing []string
 	err     error
@@ -120,11 +137,11 @@ func (r deletionRights) DeletionRightsMissing(context.Context) ([]string, error)
 	return r.missing, r.err
 }
 
-// The API does not start while its account lacks a right of 0208's script.
+// The API does not start while its account lacks a right of the scripts of 0208 and 0214.
 func TestAPIRefusesToStartWithoutTheDeletionRights(t *testing.T) {
 	ctx := context.Background()
 	err := requireDeletionRights(ctx, deletionRights{missing: []string{"EXECUTE on cxt_read_deletion"}})
-	if err == nil || !strings.Contains(err.Error(), "EXECUTE on cxt_read_deletion") || !strings.Contains(err.Error(), "runtime_rights/0208.sql") {
+	if err == nil || !strings.Contains(err.Error(), "EXECUTE on cxt_read_deletion") || !strings.Contains(err.Error(), "runtime_rights/0208.sql and 0214.sql") {
 		t.Fatalf("missing rights: %v", err)
 	}
 	failure := errors.New("connection lost")

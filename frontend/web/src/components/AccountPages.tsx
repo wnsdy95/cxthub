@@ -18,6 +18,7 @@ import { Field, useFocusRefused } from './Form';
 import { GitHubConnections } from './GitHubConnections';
 import { onDemand } from './OnDemand';
 import { AccountSettings } from './Settings';
+import { LeftOrganizations, useLeaveFromAddress, useLeaveOrganization } from './LeaveOrganization';
 import { ErrorText } from './SpaceParts';
 
 const BillingSettings = onDemand(billing, (file) => file.BillingSettings, BillingWaiting);
@@ -73,7 +74,13 @@ function SpaceDirectory({ section, spaces, loading, error, retry }: {
 
 function OrganizationDirectory() {
   const query = useOrganizations();
-  return <SpaceDirectory section="organizations" spaces={query.data ?? []} loading={query.isPending} error={query.error} retry={() => void query.refetch()} />;
+  const { leave, parts } = useLeaveOrganization();
+  useLeaveFromAddress(query.data, leave);
+  return <div className="ds-stack ds-stack-l ds-wide">
+    {parts}
+    <SpaceDirectory section="organizations" spaces={query.data ?? []} loading={query.isPending} error={query.error} retry={() => void query.refetch()} />
+    <LeftOrganizations />
+  </div>;
 }
 
 function EnterpriseDirectory() {

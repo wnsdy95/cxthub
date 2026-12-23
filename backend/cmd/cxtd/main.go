@@ -131,6 +131,9 @@ func serve(ctx context.Context, args []string) error {
 	if err := requireEmailRights(ctx, st); err != nil {
 		return err
 	}
+	if err := requireBillingPauseRights(ctx, st); err != nil {
+		return err
+	}
 	idSvc.WithSCIM(publicURL)
 	vault, err := federation.ConfiguredVault(os.Getenv("CXT_IDENTITY_ENCRYPTION_KEY"), os.Getenv("CXT_IDENTITY_ENCRYPTION_KEYRING"))
 	if err != nil {
@@ -202,6 +205,7 @@ func serve(ctx context.Context, args []string) error {
 		idSvc.SetRepositoryStoragePolicy(billingService)
 		svc.SetRepositoryStoragePolicy(billingService)
 		idSvc.SetSpaceDeletionBilling(billingService)
+		billingService.SetPauseNotices(idSvc)
 	}
 	handler := api.Handler()
 	fmt.Fprintf(os.Stderr, "cxtd: listening on %s (auth=%s)\n", addr, runtime.AuthMode)
@@ -286,6 +290,7 @@ func serve(ctx context.Context, args []string) error {
 	}
 	if billingService != nil {
 		lifecycle.start(billingService.Run)
+		lifecycle.start(billingService.RunPauses)
 	}
 	// Audit sinks are delivered where the identity encryption key is: in
 	// this process, with or without external workers.
@@ -296,6 +301,13 @@ func serve(ctx context.Context, args []string) error {
 	// runs in this process, with or without external workers.
 	if groups, ok := idSvc.IdentityGroupWorker(); ok {
 		lifecycle.start(groups.Run)
+	}
+	// The mapped GitHub teams are read here too: a few requests for each
+	// organization that has one.
+	if githubConnections != nil {
+		if teams, ok := githubConnections.GroupWorker(); ok {
+			lifecycle.start(teams.Run)
+		}
 	}
 	// What waits after a deletion is short database work and a few e-mails.
 	if deletions, ok := idSvc.DeletionWorker(); ok {
@@ -403,8 +415,8 @@ func requireSCIMRights(ctx context.Context, st any) error {
 }
 
 // requireDeletionRights refuses to start the API while its database account
-// lacks the rights of the script of migration 0208: every deletion, restore
-// and final deletion needs them.
+// lacks the rights of the scripts of migrations 0208 and 0214: every deletion,
+// restore and final deletion, and the end of a deleted audit log, needs them.
 func requireDeletionRights(ctx context.Context, st any) error {
 	deletions, ok := st.(interface {
 		DeletionRightsMissing(context.Context) ([]string, error)
@@ -417,7 +429,7 @@ func requireDeletionRights(ctx context.Context, st any) error {
 		return fmt.Errorf("check the deletion rights: %w", err)
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0208.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0208)", strings.Join(missing, ", "))
+		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0208.sql and 0214.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0214)", strings.Join(missing, ", "))
 	}
 	return nil
 }
@@ -442,8 +454,28 @@ func requireEmailRights(ctx context.Context, st any) error {
 	return nil
 }
 
+// requireBillingPauseRights refuses to start the API while its database
+// account lacks the rights of the script of migration 0211: every deletion
+// and restore, and every read of a paid plan, needs them.
+func requireBillingPauseRights(ctx context.Context, st any) error {
+	pauses, ok := st.(interface {
+		BillingPauseRightsMissing(context.Context) ([]string, error)
+	})
+	if !ok {
+		return nil
+	}
+	missing, err := pauses.BillingPauseRightsMissing(ctx)
+	if err != nil {
+		return fmt.Errorf("check the rights on paused plans: %w", err)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0211.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0211)", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
 // requireIdentityGroupRights refuses to start the API while its database
-// account lacks the rights of the scripts of migrations 0206 and 0207:
+// account lacks the rights of the scripts of migrations 0206, 0207, 0212 and 0213:
 // deleting a provisioned identity takes it out of its groups, and a change of
 // an organization's or a team's members marks what a group gave.
 func requireIdentityGroupRights(ctx context.Context, st any) error {
@@ -458,7 +490,7 @@ func requireIdentityGroupRights(ctx context.Context, st any) error {
 		return fmt.Errorf("check the identity group rights: %w", err)
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0206.sql and 0207.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0207)", strings.Join(missing, ", "))
+		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0206.sql, 0207.sql, 0212.sql and 0213.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0213)", strings.Join(missing, ", "))
 	}
 	return nil
 }

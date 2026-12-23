@@ -14,6 +14,19 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   question tool in Plan mode, in a message otherwise. There you can keep a string
   masked; "Not a secret" and adding to the team keys take your own terminal,
   because Codex's records do not show whether a person answered.
+- GitHub teams in an Enterprise's settings: an owner of the Enterprise and of
+  its organization can give the people of a GitHub team access to the
+  organization, and to one of its teams, without inviting each of them. The page
+  says first how many it adds. Only people who verified their GitHub account and
+  agreed to this are added; they are told by e-mail. When the teams can no longer
+  be read, the page and an e-mail say why and until when; the access ends after
+  seven days, with an undo. Where an identity provider sends people, the page
+  names who has access through GitHub only. Apply migrations 0212 and 0213 and
+  run `schemas/db/runtime_rights/0212.sql` and `0213.sql` before starting the API.
+- Anyone can leave an organization by themselves, on its page; owners do it at
+  the end of its settings. The page says first what they lose and what stays.
+  GitHub teams do not add them again until they accept an invitation or choose to
+  come back.
 - The web app announces a planned maintenance: from a week before it, every page
   says at its top when it is, in the reader's time zone, until the reader closes
   it. `frontend/web/public/maintenance.json` names the site it is for in
@@ -28,9 +41,24 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   stay connected; the page leads to the account settings, where each can be
   disconnected. With a server from before this the page says that other browsers
   may still be signed in.
+- A deletion pauses the paid plans of what it deletes instead of cancelling
+  them: the payments are suspended at PayPal at once, and a restore within the
+  period already paid for lets the plan and its automatic payment go on until
+  and from the same day. Once that period is over, or when it is deleted for
+  good, the subscription is cancelled. The payments do not go on when the
+  account that pays has no access any more. `GET /api/v1/deletions` says in
+  `plans` what comes back, the account that pays is told by e-mail after a
+  restore, the owners' e-mail about a deletion names the plan it pauses, and
+  `cxt-admin billing-pause` lets the operator decide when PayPal would charge
+  too early. Apply migration 0211 and run `schemas/db/runtime_rights/0211.sql`
+  before starting the API.
 
 ### Changed
 
+- The audit log of an organization or enterprise is erased one year after it was
+  deleted for good; before, it was kept without an end. A legal hold keeps it.
+  Apply migration 0214 and run `schemas/db/runtime_rights/0214.sql` before
+  starting the API.
 - A table that is wider than the page fades at the edge that hides more of it and
   says "More columns" above its right end, until the end is reached. Before,
   nothing told a reader on a phone that there was more.
@@ -82,6 +110,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   each 100,000 messages. It needs the rights script
   `schemas/db/runtime_rights/0210.sql`; without it the search works as before.
   See `docs/DATABASE_MIGRATIONS.md`.
+- Whoever could delete a repository, its admins too, may delete it for good after
+  the three months. Organizations and enterprises stay with their owners.
 
 ### Fixed
 

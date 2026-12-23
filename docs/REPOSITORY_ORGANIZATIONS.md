@@ -314,19 +314,64 @@ the e-mails about a deletion link to.
   come back. If the creator of an organization's repository does not, another of
   its owners, or else the organization's first owner, takes their place. A name another took is replaced by one they choose. Enterprise
   groups give and end access again by what the identity provider says then.
-- **What does not come back:** the paid plan, sign-in tokens of the identity
+- **What does not come back:** sign-in tokens of the identity
   provider (SCIM), break-glass grants, invitations, join requests, pending
   transfers, sign-in attempts and unsaved recovery codes. A repository whose
   visibility follows GitHub is private until the next sync. A domain that
   another enterprise verified meanwhile must be verified again.
-- **Without a plan.** A restore charges nothing. What was on a paid plan comes
-  back as after its plan ended: everything can be read, and a space above the
-  limits of Free takes no new uploads until it has a plan again.
+- **The plan.** A deletion suspends the payments at PayPal: nothing is charged
+  while it is deleted, and nothing is refunded. Restored before the period paid
+  for ends, the plan goes on until that same day, and the automatic payment
+  with it, if the account that paid still has access (below). `plans` in the
+  list says what comes back, until when, and whether it renews. A grant of the
+  operator comes back until its own end.
+- **Whose payments go on.** Decided once, at the moment of the restore, about the
+  account that bought the plan, not the name on the PayPal account. It has access
+  when it holds a role, any role, in the restored repository, organization or
+  enterprise, directly, through a team, or through the space above it: as owner of
+  the repository's organization, as a member of one that gives its members a role
+  in every repository, or as a member of the organization's enterprise.
+
+  | The account that paid | Its automatic payment |
+  |---|---|
+  | comes back with the restore, also with a smaller role than before | goes on |
+  | is left out, but holds a role through the space above | goes on |
+  | is left out by the person who restores | stays stopped |
+  | was removed before the deletion, or while it was deleted | stays stopped |
+  | does not exist any more | stays stopped |
+
+  Reading it because it is public is no access. An account its company deactivated
+  at the identity provider lost its roles there, so it has none, unless it kept
+  one as the last owner or as a repository's creator; one that has not passed a
+  required sign-in still holds its role, so it has. If the roles cannot
+  be read, nothing is restored. A payment that stays stopped is cancelled at
+  PayPal, and the plan stays until the period paid for ends. The account that paid
+  is told by e-mail in both cases, and also that it has no access any more if
+  that is so when the payment is cancelled. Whoever leaves later is as before.
+- **What the owners are told.** The e-mail about a deletion names the plan of what
+  was deleted, and the day before which a restore lets it go on, if it is paid by
+  PayPal, would renew, and that day is not today. Plans of repositories in it are
+  only on the page of deletions.
+- **Never after the next payment was due.** From an hour before the date on which
+  the next payment would have been, a restored plan's payments are not started
+  again but cancelled at PayPal, because it is not known whether PayPal would then
+  charge what fell due while it was deleted. When PayPal does not answer, the plan
+  is kept for up to 72 hours after that date, only to learn whether a start that
+  was sent in time arrived; an answer that the payments are still suspended cancels
+  them at once. When the deletion itself failed, the payments go on also after
+  that date: nothing was deleted, so every payment is owed.
+- **Without a plan.** Once the period paid for is over, the subscription is
+  cancelled at PayPal, and it comes back as after its plan ended: everything
+  can be read, and a space above the limits of Free takes no new uploads until
+  it has a plan again. What is deleted for good is cancelled at PayPal before
+  its content goes.
 - **Deleting for good.** From three calendar months after the deletion on,
-  `DELETE /api/v1/deletions/{id}` with the name typed, by an owner; an admin can
-  only restore. One owner's decision is enough; the owners are told by e-mail. The content then goes in the
-  background and cannot be restored. Earlier only the operator can do it, after
-  an online meeting ([how](DATABASE_MIGRATIONS.md#upgrading-to-0208)).
+  `DELETE /api/v1/deletions/{id}` with the name typed, by whoever could have
+  deleted it: for a repository also an admin of the organization or enterprise
+  above, for an organization or enterprise only an owner. One person's decision
+  is enough; the owners are told by e-mail. The content then goes in the
+  background and cannot be restored. Earlier only the operator can do it, for an
+  owner who asks and after an online meeting ([how](DATABASE_MIGRATIONS.md#upgrading-to-0208)).
 - **After a year.** What nobody decided about is deleted for good twelve
   calendar months after the deletion, but never less than a month after an
   owner was told by e-mail. An e-mail that is known not to have arrived does
@@ -356,4 +401,8 @@ the e-mails about a deletion link to.
 - **Audit.** `<kind>.deleted`, `<kind>.restored` and `<kind>.deleted_for_good`,
   with who did it, or `system` for the end of the year and `operator`. The
   e-mails, which name what was deleted, are not kept: they are removed with the
-  restore, or once it is deleted for good and the last one is sent.
+  restore, or once it is deleted for good and the last one is sent. The audit
+  log of an organization or enterprise is erased one year after it was deleted
+  for good. A legal hold keeps it, as it keeps the rest. What the log of an
+  organization or enterprise that is still there says about something deleted
+  stays, and so does what was delivered to an enterprise's own log service.

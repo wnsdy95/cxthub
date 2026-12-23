@@ -101,6 +101,44 @@ func TestSubscriptionLifecycleAgainstTheStandIn(t *testing.T) {
 	}
 }
 
+func TestASuspendedSubscriptionIsActivatedAgain(t *testing.T) {
+	fake := paypaltest.New()
+	defer fake.Close()
+	c, ctx := client(t, fake, paypaltest.ClientSecret), context.Background()
+	next := time.Date(2027, 3, 3, 10, 0, 0, 0, time.UTC)
+	fake.Put(paypaltest.Subscription{ID: "I-PAUSE", PlanID: "P-1", Quantity: 3, Status: domain.BillingActive, NextBillingTime: &next})
+	is := func(status domain.BillingStatus, billing *time.Time) {
+		t.Helper()
+		read, err := c.GetSubscription(ctx, "I-PAUSE")
+		if err != nil || read.Status != status || read.Quantity != 3 || (read.NextBillingTime == nil) != (billing == nil) || (billing != nil && !read.NextBillingTime.Equal(*billing)) {
+			t.Fatalf("%+v %v, want %s and next billing %v", read, err, status, billing)
+		}
+	}
+	if err := c.ActivateSubscription(ctx, "I-PAUSE", "test"); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("activating an active one: %v", err)
+	}
+	if err := c.SuspendSubscription(ctx, "I-PAUSE", "test"); err != nil {
+		t.Fatal(err)
+	}
+	is(domain.BillingSuspended, nil)
+	if err := c.SuspendSubscription(ctx, "I-PAUSE", "test"); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("suspending twice: %v", err)
+	}
+	// PayPal does it, and its answer is lost: an error, and only a read
+	// tells what holds.
+	fake.LoseAnswers["activate"] = true
+	if err := c.ActivateSubscription(ctx, "I-PAUSE", "test"); err == nil || errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("a lost answer: %v", err)
+	}
+	is(domain.BillingActive, &next)
+	if err := c.SuspendSubscription(ctx, "I-NOSUCH", "test"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unknown subscription: %v", err)
+	}
+	if err := c.ActivateSubscription(ctx, "../plans/P-1", "test"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("a malformed ID reached a request path: %v", err)
+	}
+}
+
 func TestPlansAreReadInTheServersTerms(t *testing.T) {
 	fake := paypaltest.New()
 	defer fake.Close()

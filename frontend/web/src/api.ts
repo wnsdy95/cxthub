@@ -360,6 +360,13 @@ export const api = {
     call<import('./enterpriseGroups').GroupPreview>('POST', `/enterprises/${encodeURIComponent(id)}/groups/${encodeURIComponent(group)}/mapping-preview`, { organization_id: organization, team_id: team }),
   mapEnterpriseGroup: (id: string, group: string, organization: string, team: string) =>
     call<import('./enterpriseGroups').GroupMapping>('POST', `/enterprises/${encodeURIComponent(id)}/groups/${encodeURIComponent(group)}/mappings`, { organization_id: organization, team_id: team }),
+  previewGitHubTeam: (id: string, organization: string, githubTeam: number, team: string) =>
+    call<import('./enterpriseGroups').GroupPreview>('POST', `/enterprises/${encodeURIComponent(id)}/github-teams/mapping-preview`, { organization_id: organization, github_team_id: githubTeam, team_id: team }),
+  mapGitHubTeam: (id: string, organization: string, githubTeam: number, team: string) =>
+    call<import('./enterpriseGroups').GroupMapping>('POST', `/enterprises/${encodeURIComponent(id)}/github-teams/mappings`, { organization_id: organization, github_team_id: githubTeam, team_id: team }),
+  leaveOrganization: (id: string) => call<{ status: string }>('POST', `/organizations/${encodeURIComponent(id)}/leave`, {}),
+  returnToOrganization: (id: string) => call<{ status: string }>('POST', `/organizations/${encodeURIComponent(id)}/return`, {}),
+  leftOrganizations: () => call<{ id: string; name: string; slug: string; logo?: string; left_at: string }[]>('GET', '/organizations/left'),
   previewEnterpriseGroupRemoval: (id: string, mapping: string) => call<import('./enterpriseGroups').GroupPreview>('GET', `/enterprises/${encodeURIComponent(id)}/group-mappings/${encodeURIComponent(mapping)}/removal-preview`),
   removeEnterpriseGroupMapping: (id: string, mapping: string) => call<{ status: string }>('DELETE', `/enterprises/${encodeURIComponent(id)}/group-mappings/${encodeURIComponent(mapping)}`),
   restoreEnterpriseGroupChange: (id: string, change: string) => call<import('./enterpriseGroups').GroupRestored>('POST', `/enterprises/${encodeURIComponent(id)}/group-changes/${encodeURIComponent(change)}/restore`, {}),

@@ -74,9 +74,10 @@ func TestPGPublicRepositoryLeavesItsSpaceAt0204(test *testing.T) {
 	// 0204 and every later migration (0205 adds the computer-name setting, 0206
 	// the identity provider groups, 0207 what they give access to, 0208 the archive
 	// of deletions, 0209 what became of e-mails, 0210 the packs of the session
-	// search).
-	if n, err := storage.ApplyMigrations(ctx, bundle); err != nil || n != 7 {
-		test.Fatal("apply 0204 to 0210", n, err)
+	// search, 0211 the plans deletions paused, 0212 GitHub teams as groups,
+	// 0213 how reading GitHub teams goes, 0214 the end of deleted audit logs).
+	if n, err := storage.ApplyMigrations(ctx, bundle); err != nil || n != 11 {
+		test.Fatal("apply 0204 to 0214", n, err)
 	}
 	if err := storage.VerifyMigrations(ctx, bundle); err != nil {
 		test.Fatal(err)

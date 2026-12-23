@@ -1,0 +1,24 @@
+We cannot read the GitHub teams of {{organization}}
+
+{{reason}} Nobody has lost access yet.
+
+If this is not solved by {{ends}}, the access that only these teams give ends. {{comeback}}
+
+Enterprise: {{enterprise}}
+Organization: {{organization}}
+Since: {{since}}
+Access ends: {{ends}}
+
+Open GitHub connections:
+https://cxthub.io/connect/github
+
+See the groups of the enterprise:
+https://cxthub.io/enterprises/{{slug}}?tab=settings#group-changes
+
+You receive this because you are an owner or admin of {{enterprise}}.
+
+This address does not receive replies. Write to {{contact}}.
+
+CXTHub: https://cxthub.io
+Terms: https://cxthub.io/legal/terms
+Refunds: https://cxthub.io/legal/refund

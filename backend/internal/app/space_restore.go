@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -32,8 +33,9 @@ type DeletionView struct {
 	// StorageCounted says whether its content counts towards the storage of
 	// its space now.
 	StorageCounted bool `json:"storage_counted"`
-	// CanDeleteForGood says whether the caller is an owner: only owners may
-	// delete it for good. Whether it is time is FinalFrom and Holds.
+	// CanDeleteForGood says whether the caller may delete it for good
+	// (domain.DeletionAccount.MayDeleteForGood). Whether it is time is
+	// FinalFrom and Holds.
 	CanDeleteForGood bool `json:"can_delete_for_good"`
 	// AccessRefused is a repository of an enterprise whose access policy or
 	// IP allowlist refuses the caller's credential: People is left out, and
@@ -44,6 +46,9 @@ type DeletionView struct {
 	// EmailRefused is an e-mail about this deletion that the caller's own
 	// address refused: they should correct it to be told.
 	EmailRefused bool `json:"email_refused"`
+	// Plans are the plans a restore brings back now; empty when it comes
+	// back without one.
+	Plans []domain.DeletionPlan `json:"plans"`
 }
 
 // DeletionRestored is what a restore did not bring back: how many rows of
@@ -89,12 +94,15 @@ func (s *IdentityService) ListDeletions(ctx context.Context, actor string) ([]De
 		if err != nil {
 			return nil, err
 		}
-		view.CanDeleteForGood = account.Owns(detail.Kind)
+		view.CanDeleteForGood = account.MayDeleteForGood(detail.Kind)
 		if err := s.checkDeletedRepositoryAccess(ctx, detail, actor); err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
 			view.AccessRefused, view.People = true, []domain.DeletionPerson{}
+			for i := range view.Plans {
+				view.Plans[i].RenewsWith = ""
+			}
 		}
 		views = append(views, view)
 	}
@@ -123,6 +131,9 @@ func (s *IdentityService) deletionView(ctx context.Context, detail domain.Deleti
 		view.FinalBy = ends
 	}
 	if view.EmailRefused, err = s.deletionMailRefused(ctx, detail.ID, actor); err != nil {
+		return view, err
+	}
+	if view.Plans, err = s.deletionPlansView(ctx, detail, now); err != nil {
 		return view, err
 	}
 	view.StorageCounted = detail.Kind == domain.SpaceRepository && !detail.ParentDeleted && !domain.DeletionStorageWaived(detail.DeletedAt, now)
@@ -258,8 +269,9 @@ func (s *IdentityService) decidableDeletion(ctx context.Context, store outbound.
 // RestoreDeletion brings back what a deletion deleted, for an account that
 // could have deleted it, as long as it is not being deleted for good. names
 // gives new names by ID where another took the old one, and without the
-// accounts that do not come back. Nothing is charged: what had a paid plan
-// comes back without one.
+// accounts that do not come back. A paid plan comes back until the end of the
+// period paid for, and its payments go on; once that is over, it comes back
+// without one.
 func (s *IdentityService) RestoreDeletion(ctx context.Context, actor, id string, names map[string]string, without []string) (DeletionRestored, error) {
 	store, err := s.deletionStore()
 	if err != nil {
@@ -289,6 +301,10 @@ func (s *IdentityService) RestoreDeletion(ctx context.Context, actor, id string,
 			return domain.ErrDeletionNoOwner
 		}
 		now := time.Now().UTC()
+		plans, err := s.pausedPlans(ctx, detail, without, now)
+		if err != nil {
+			return err
+		}
 		left, err := store.RestoreDeletion(ctx, id, chosen, without, now)
 		switch {
 		case errors.Is(err, domain.ErrConflict):
@@ -296,6 +312,9 @@ func (s *IdentityService) RestoreDeletion(ctx context.Context, actor, id string,
 		case errors.Is(err, domain.ErrValidation):
 			return domain.ErrDeletionNoOwner
 		case err != nil:
+			return err
+		}
+		if err := s.restorePlans(ctx, plans, now); err != nil {
 			return err
 		}
 		out = DeletionRestored{Kind: detail.Kind, SubjectID: detail.SubjectID, LeftOut: left}
@@ -436,8 +455,8 @@ func (s *IdentityService) recountSpace(ctx context.Context, store outbound.Space
 	}
 }
 
-// DeleteForGood deletes for good what waits, for one of its owners,
-// once the three months are over. confirm is its name. It cannot
+// DeleteForGood deletes for good what waits, for an account that could have
+// deleted it, once the three months are over. confirm is its name. It cannot
 // be restored from then on; the content goes in batches.
 func (s *IdentityService) DeleteForGood(ctx context.Context, actor, id, confirm string) error {
 	store, err := s.deletionStore()
@@ -452,7 +471,7 @@ func (s *IdentityService) DeleteForGood(ctx context.Context, actor, id, confirm 
 		if err != nil {
 			return err
 		}
-		if !account.Owns(detail.Kind) {
+		if !account.MayDeleteForGood(detail.Kind) {
 			return domain.ErrForbidden
 		}
 		if detail.ParentDeleted {
@@ -618,6 +637,12 @@ func (s *IdentityService) queueDeletionMail(ctx context.Context, store outbound.
 			return 0, err
 		}
 	}
+	var plan map[string]string
+	if kind == domain.DeletionMailDeleted {
+		if plan, err = s.deletionPlanValues(ctx, d, now); err != nil {
+			return 0, err
+		}
+	}
 	var emails []domain.DeletionEmail
 	for _, account := range accounts {
 		if !account.Owns(d.Kind) {
@@ -634,7 +659,7 @@ func (s *IdentityService) queueDeletionMail(ctx context.Context, store outbound.
 		if err != nil || !domain.DeletionNoticeDue(before, account.UserID, address, now) {
 			continue
 		}
-		message, err := s.deletionMessage(d, kind, cause, ends, address)
+		message, err := s.deletionMessage(d, kind, cause, ends, plan, address)
 		if err != nil {
 			return 0, err
 		}
@@ -644,13 +669,17 @@ func (s *IdentityService) queueDeletionMail(ctx context.Context, store outbound.
 }
 
 // deletionMessage writes an e-mail about a deletion. ends is the day it is
-// deleted for good by itself.
-func (s *IdentityService) deletionMessage(d domain.SpaceDeletion, kind domain.DeletionMailKind, cause string, ends time.Time, to string) (domain.EmailMessage, error) {
+// deleted for good by itself, and plan what deletionPlanValues answered.
+func (s *IdentityService) deletionMessage(d domain.SpaceDeletion, kind domain.DeletionMailKind, cause string, ends time.Time, plan map[string]string, to string) (domain.EmailMessage, error) {
 	values := map[string]string{"kind": string(d.Kind), "name": d.Name}
 	name := ""
 	switch kind {
 	case domain.DeletionMailDeleted:
 		name = "deletion-deleted"
+		if plan != nil {
+			name = "deletion-deleted-paid"
+			maps.Copy(values, plan)
+		}
 		values["a_kind_capital"], values["deleted"] = capitalized(spaceKindWords(string(d.Kind))), emailDay(d.DeletedAt)
 		values["from"], values["date"] = emailDay(domain.DeletionGraceEnds(d.DeletedAt)), emailDay(ends)
 	case domain.DeletionMailReady:
@@ -666,6 +695,9 @@ func (s *IdentityService) deletionMessage(d domain.SpaceDeletion, kind domain.De
 		name = "deletion-final"
 		values["a_kind_capital"] = capitalized(spaceKindWords(string(d.Kind)))
 		values["reason"] = "an owner asked for it"
+		if d.Kind == domain.SpaceRepository {
+			values["reason"] = "an owner or an admin asked for it"
+		}
 		switch domain.DeletionCause(cause) {
 		case domain.DeletionByOperator:
 			values["reason"] = "an owner asked us for it in an online meeting"

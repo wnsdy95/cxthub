@@ -41,11 +41,12 @@ func TestEmailWords(t *testing.T) {
 		{"ready, repository", repository, domain.DeletionMailReady, "", "You can now decide about a deleted repository", []string{"counts towards your storage again"}},
 		{"last", enterprise, domain.DeletionMailLast, "", "Last notice: a deleted enterprise will be deleted for good", []string{"January 3, 2028: group will be deleted for good", "was deleted on December 17, 2026"}},
 		{"by an owner", enterprise, domain.DeletionMailFinal, domain.DeletionRequested, "An enterprise was deleted for good", []string{"because an owner asked for it."}},
+		{"by an owner or an admin", repository, domain.DeletionMailFinal, domain.DeletionRequested, "A repository was deleted for good", []string{"because an owner or an admin asked for it."}},
 		{"by the operator", organization, domain.DeletionMailFinal, domain.DeletionByOperator, "An organization was deleted for good", []string{"because an owner asked us for it in an online meeting."}},
 		{"after a year", organization, domain.DeletionMailFinal, domain.DeletionExpired, "An organization was deleted for good", []string{"because nobody decided about it in time."}},
 		{"with its parent", repository, domain.DeletionMailFinal, domain.DeletionWithParent, "A repository was deleted for good", []string{"because what it belonged to was deleted for good."}},
 	} {
-		m, err := s.deletionMessage(c.deletion, c.kind, string(c.cause), ends, "owner@example.test")
+		m, err := s.deletionMessage(c.deletion, c.kind, string(c.cause), ends, nil, "owner@example.test")
 		if err != nil {
 			t.Errorf("%s: %v", c.name, err)
 			continue
@@ -62,6 +63,62 @@ func TestEmailWords(t *testing.T) {
 	m, err := s.auditSinkSuspendedMessage(domain.Enterprise{Name: "Acme", Slug: "acme"}, "logs.example.test", "", at, "owner@example.test")
 	if err != nil || !strings.Contains(m.Text, "Last error: unknown\nStopped: December 17, 2026, 7:43 AM UTC") {
 		t.Errorf("the audit log: %v\n%s", err, m.Text)
+	}
+}
+
+// What the e-mails about a paused plan promise: until when, who pays, and why
+// a payment does not go on only when that is known.
+func TestPlanEmailWords(t *testing.T) {
+	s := emailService(t)
+	at := time.Date(2026, time.December, 22, 16, 43, 0, 0, time.UTC)
+	until := time.Date(2027, time.January, 14, 9, 0, 0, 0, time.UTC)
+	deleted := domain.SpaceDeletion{Kind: domain.SpaceRepository, Name: "acme/app", DeletedAt: at}
+	pause := domain.BillingPause{Kind: domain.SpaceRepository, Name: "acme/app", RestoredAt: &at}
+	sub := domain.BillingSubscription{Tier: domain.BillingTierBasic, CurrentPeriodEnd: &until}
+	const why = "You no longer have access to it"
+	stopped := []string{"The plan of acme/app is not renewed\n", "nothing more will be charged", "It is paid for until January 14, 2027 and is not renewed after that.", "Plan: Basic\nRestored: December 22, 2026\nPaid until: January 14, 2027", "an owner of the repository can subscribe again"}
+	for _, c := range []struct {
+		name    string
+		write   func() (domain.EmailMessage, error)
+		subject string
+		text    []string
+		without []string
+	}{
+		{"deleted", func() (domain.EmailMessage, error) {
+			return s.deletionMessage(deleted, domain.DeletionMailDeleted, "", until, map[string]string{"plan": "Basic", "paid_until": "January 14, 2027"}, "owner@example.test")
+		}, "A repository was deleted on CXTHub", []string{"Its Basic plan is paused", "If you restore it before January 14, 2027, the plan goes on.", "unless they have no access any more", "Paid until: January 14, 2027"}, nil},
+		{"goes on", func() (domain.EmailMessage, error) {
+			return s.billingPauseMessage(pause, sub, &until, false, "buyer@example.test")
+		}, "Payments continue for a restored repository", []string{"The plan of acme/app goes on\n", "You pay for it by PayPal", "Next payment: January 14, 2027", "http://localhost:5173/settings/billing"}, []string{why}},
+		{"stopped", func() (domain.EmailMessage, error) {
+			return s.billingPauseMessage(pause, sub, nil, false, "buyer@example.test")
+		}, "Payments stopped for a restored repository", stopped, []string{why, "http://localhost:5173/settings/billing"}},
+		{"stopped without access", func() (domain.EmailMessage, error) {
+			return s.billingPauseMessage(pause, sub, nil, true, "buyer@example.test")
+		}, "Payments stopped for a restored repository", append([]string{why + ", so your payment does not go on."}, stopped...), nil},
+	} {
+		m, err := c.write()
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if m.Subject != c.subject {
+			t.Errorf("%s: subject %q", c.name, m.Subject)
+		}
+		for _, want := range c.text {
+			if !strings.Contains(m.Text, want) {
+				t.Errorf("%s lacks %q:\n%s", c.name, want, m.Text)
+			}
+		}
+		for _, not := range c.without {
+			if strings.Contains(m.Text+m.HTML, not) {
+				t.Errorf("%s has %q", c.name, not)
+			}
+		}
+	}
+	sub.CurrentPeriodEnd = nil
+	if _, err := s.billingPauseMessage(pause, sub, nil, false, "buyer@example.test"); err == nil {
+		t.Error("a date nobody knows")
 	}
 }
 
@@ -123,7 +180,7 @@ func TestEmailContact(t *testing.T) {
 	if err := s.ConfigureEmailContact("us@example.test"); err != nil {
 		t.Fatal(err)
 	}
-	m, err := s.deletionMessage(domain.SpaceDeletion{Kind: domain.SpaceRepository, Name: "a/b"}, domain.DeletionMailFinal, "", time.Time{}, "o@example.test")
+	m, err := s.deletionMessage(domain.SpaceDeletion{Kind: domain.SpaceRepository, Name: "a/b"}, domain.DeletionMailFinal, "", time.Time{}, nil, "o@example.test")
 	if err != nil || !strings.Contains(m.Text, "Write to us@example.test.") || strings.Contains(m.HTML, DefaultEmailContact) {
 		t.Fatal(err, m.Text)
 	}
@@ -149,5 +206,60 @@ func TestInvitationWithoutInviter(t *testing.T) {
 	job, err := st.GetInvitationEmail(ctx, invite.ID)
 	if err != nil || !strings.Contains(job.Message.Text, "\nYou are invited to ") || strings.Contains(job.Message.Text, "invited you") || !strings.Contains(job.Message.Text, "Invited as: Admin\n") {
 		t.Fatal(err, job.Message.Text)
+	}
+}
+
+// What the e-mails about GitHub teams say: how to leave, why the teams cannot
+// be read and when access ends.
+func TestGitHubTeamEmailWords(t *testing.T) {
+	s := emailService(t)
+	lost := time.Date(2026, time.December, 22, 16, 43, 0, 0, time.UTC)
+	organization := domain.Organization{ID: "org_1", Name: "Acme <Labs>"}
+	enterprise := domain.Enterprise{Name: "Acme Group", Slug: "acme-group"}
+	unreadable := func(reason string) (domain.EmailMessage, error) {
+		return s.githubTeamsLostMessage(enterprise, organization, domain.GitHubGroupSource{LostAt: &lost, LostReason: reason}, false, "owner@example.test")
+	}
+	for _, c := range []struct {
+		name    string
+		write   func() (domain.EmailMessage, error)
+		subject string
+		text    []string
+	}{
+		{"joined", func() (domain.EmailMessage, error) {
+			return s.githubTeamJoinedMessage(organization, "R&D", "person@example.test")
+		}, "You are now a member of an organization", []string{"You are now a member of Acme <Labs>\n", "is in the GitHub team R&D, and", "http://localhost:5173/settings/organizations\n", "Leave this organization:\nhttp://localhost:5173/settings/organizations?leave=org_1\n"}},
+		{"removed", func() (domain.EmailMessage, error) { return unreadable("removed") }, "GitHub teams cannot be read",
+			[]string{"Install it again and connect. Nobody has lost access yet.", "give ends. " + githubComebackText(false) + "\n", "Since: December 22, 2026, 4:43 PM UTC\nAccess ends: December 29, 2026, 4:43 PM UTC\n", "http://localhost:5173/connect/github\n", "http://localhost:5173/enterprises/acme-group?tab=settings#group-changes\n", "owner or admin of Acme Group."}},
+		{"removed, with an identity provider", func() (domain.EmailMessage, error) {
+			return s.githubTeamsLostMessage(enterprise, organization, domain.GitHubGroupSource{LostAt: &lost, LostReason: "removed"}, true, "owner@example.test")
+		}, "GitHub teams cannot be read", []string{"give ends. When we can read the teams again, it comes back by itself only for the people your identity provider has named. An enterprise owner can undo the change within 30 days, which brings back the others too.\n"}},
+		{"lost", func() (domain.EmailMessage, error) {
+			return s.groupLossMessage(enterprise, domain.IdentityGroupChange{ID: "idgchg_1", Source: domain.IdentityGroupGitHub, GroupName: "Platform", Ended: 24, CreatedAt: lost}, "owner@example.test")
+		}, "People lost access in your enterprise", []string{"in Acme Group through the GitHub team Platform, and a change ended it.", "GitHub team: Platform\nPeople: at least 24\n"}},
+	} {
+		m, err := c.write()
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if m.Subject != c.subject {
+			t.Errorf("%s: subject %q", c.name, m.Subject)
+		}
+		for _, want := range c.text {
+			if !strings.Contains(m.Text, want) {
+				t.Errorf("%s lacks %q:\n%s", c.name, want, m.Text)
+			}
+		}
+		if strings.Contains(m.HTML, "<Labs>") {
+			t.Errorf("%s: a name is not escaped", c.name)
+		}
+	}
+	for _, reason := range []string{"disconnected", "suspended", "removed", "refused", "unreachable"} {
+		if githubLossText[reason] == "" {
+			t.Errorf("nothing says what %s means", reason)
+		}
+		if _, err := unreadable(reason); err != nil {
+			t.Errorf("%s: %v", reason, err)
+		}
 	}
 }

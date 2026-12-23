@@ -201,6 +201,18 @@ func (s *PostgresStore) DropDeletedEnterpriseAuditSinks(ctx context.Context, now
 	return dropped, err
 }
 
+// deletedAuditBatch is how many events of each log one call of
+// EraseDeletedAudit erases at most.
+const deletedAuditBatch = 500
+
+// EraseDeletedAudit erases a batch of the audit logs of what was deleted for
+// good more than a year ago (migration 0214, whose function holds the year).
+func (s *PostgresStore) EraseDeletedAudit(ctx context.Context) (int, error) {
+	var erased int
+	err := s.db(ctx).QueryRow(ctx, `SELECT cxt_erase_final_audit($1)`, deletedAuditBatch).Scan(&erased)
+	return erased, err
+}
+
 // FinishDeletion ends one deletion whose repositories are purged.
 func (s *PostgresStore) FinishDeletion(ctx context.Context) (string, error) {
 	var id *string
