@@ -360,8 +360,10 @@ content ID is the server's, kept in `.cxt/config` (`repo_ids`) when the address
 does not derive it, as for a repository that moved. Renaming or moving a
 repository on the server does not change its ID. Every request says the
 clone's `origin` (`X-Cxt-Repo-Origin`), and the server refuses a clone whose
-address now names another repository. A connection the server refuses saves
-no remote.
+address now names another repository. No remote is saved when the server says
+that the address or the clone's Git repository belongs to another one. When it
+only refuses the account, or cannot be reached, the remote is saved: what the
+account may read works, and `cxt setup` registers the repository later.
 
 ```bash
 cxt login --server https://cxthub.example
