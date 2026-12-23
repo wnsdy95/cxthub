@@ -708,11 +708,12 @@ with `cxt-admin account`. The person must be told what became of the request
 | Roles in organizations, enterprises, teams and repositories, also in deleted ones that wait | deleted at once |
 | Personal repositories | deleted for good; the API's worker deletes the content within minutes |
 | Deleted repositories, organizations and enterprises nobody else owns | deleted for good, without the wait |
-| Plans the person pays for | cancelled at PayPal; another space keeps its plan until the period that was paid ends |
+| Plans the person pays for | cancelled at PayPal; another space keeps its plan until the period that was paid ends. One that was paused with a deleted space charges nothing, and the API's worker cancels it at the latest when that period ends |
 | Handle | free again; the account is shown as "Deleted account", `deleted-` and eight characters |
 | Sessions and notes in other people's repositories | stay there, under "Deleted account", without the names of the person's computers |
 | Commits in other people's repositories | stay, with the name and address Git wrote into them |
-| Subscriptions and invoices, audit logs of organizations and enterprises, "who did it" fields | stay, with the bare account ID |
+| Subscriptions and invoices | stay, with the bare account ID: the law asks for records of payments for five years |
+| Audit logs of organizations and enterprises, "who did it" fields | stay, with the bare account ID; the audit log of an organization or enterprise deleted for good goes one year after that |
 | E-mails at Resend (address, subject and text) | not deleted by the command; gone when Resend's own period for sent e-mails ends |
 | Error reports at Sentry | nothing to delete: they carry no account ID, name, address or IP address ([Telemetry](TELEMETRY.md)) |
 | Analytics at PostHog | nothing to find the person by: only a random ID of the browser, never linked to the account; they can clear it under **Analytics choice** |
@@ -824,5 +825,4 @@ cxt-admin account --id ID --confirm NAME --done-on 2026-12-31 --apply
 A test fails for every new column that names an account, an address or a
 computer until `accountDeletedRows`
 (`backend/internal/adapters/store/postgres_account_removal.go`) or the test's
-list of what stays decides it. A table of a migration that is not released yet
-is also named in `accountTablesToCome`, and left out until it is there.
+list of what stays decides it.

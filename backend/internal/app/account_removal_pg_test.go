@@ -184,6 +184,7 @@ func TestPGAccountRemoval(t *testing.T) {
 		{`INSERT INTO setting_change_requests(id,kind,target_id,requester_id,setting,value,created_at,record) VALUES($1,'repository',$2,$3,'visibility','private',now(),'{"message":"please"}')`, []any{request, theirs.ID, person.ID}},
 		{`INSERT INTO setting_change_emails(request_id,recipient_id,state,next_attempt,record) VALUES($1,$2,'accepted',now(),'{}')`, []any{request, other.ID}},
 		{`INSERT INTO namespace_aliases(slug,namespace_id,created_at) VALUES($1,$2,now())`, []any{"earlier-" + person.Username, namespace}},
+		{`INSERT INTO identity_group_leavers(organization_id,user_id,left_at) VALUES($1,$2,now())`, []any{org.ID, person.ID}},
 		{`INSERT INTO organization_break_glass_grants(id,organization_id,repository_id,user_id,reason,created_at,expires_at) VALUES($1,$2,$3,$4,'r',now(),now()+interval '1 hour')`, []any{domain.NewID("bg_"), org.ID, theirs.ID, person.ID}},
 	} {
 		f.exec(row.query, row.args...)
@@ -198,6 +199,11 @@ func TestPGAccountRemoval(t *testing.T) {
 	}
 	ownPlan := f.subscription(person, domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: namespace}, "live")
 	theirPlan := f.subscription(person, domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: org.NamespaceID}, "live")
+	// The plan of the deleted organization was paused with it.
+	pausedPlan := f.subscription(person, domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: alone.NamespaceID}, "live")
+	f.exec(`UPDATE billing_subscriptions SET status='SUSPENDED', ended_at=now() WHERE subscription_id=$1`, pausedPlan.SubscriptionID)
+	f.exec(`INSERT INTO billing_pauses(id,provider,subscription_id,deletion_id,kind,name,state,renews,created_at,updated_at)
+		SELECT 'bps_'||id,'paypal',$2,id,'organization',$3,'paused',true,now(),now() FROM deletions WHERE subject_id=$1`, alone.ID, pausedPlan.SubscriptionID, alone.Slug)
 	billing := &recordedCancels{}
 
 	plan := f.plan(person)
@@ -258,6 +264,10 @@ func TestPGAccountRemoval(t *testing.T) {
 	if got := f.text(`SELECT string_agg(status||' '||(ended_at IS NOT NULL)::text||' '||(current_period_end>now())::text, ',' ORDER BY subscription_id=$1) FROM billing_subscriptions WHERE subscription_id IN ($1,$2)`,
 		ownPlan.SubscriptionID, theirPlan.SubscriptionID); got != "CANCELLED false true,CANCELLED true true" {
 		t.Fatalf("the plan of the other space, then the person's own: %s", got)
+	}
+	// The worker cancels the paused plan, whose space is not named any more.
+	if got := f.text(`SELECT state||'|'||name FROM billing_pauses WHERE subscription_id=$1`, pausedPlan.SubscriptionID); got != "cancelling|" {
+		t.Fatalf("the paused plan: %s", got)
 	}
 	for _, text := range []string{person.Email, person.Name, person.Nickname, laptop, login} {
 		if found := f.holding(text); len(found) != 0 {

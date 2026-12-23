@@ -30,7 +30,6 @@ var accountColumnsKept = map[string]string{
 	"repositories.deleted_by": "who did it, by ID", "repositories.owner_id": "live ones are deleted or refuse it", "repositories.owner_username": "emptied",
 	"claimed_pushes.account": "history of a repository", "claimed_pushes.machine": "emptied", "users.email": "emptied", "users.username": "emptied", "users.nickname": "emptied",
 	"namespaces.user_id": "keeps the emptied space", "enterprise_scim_users.linked_user_id": "the link is cut", "enterprise_scim_users.user_name": "the company's directory",
-	// Of migration 0213.
 	"identity_group_sources.account_id": "an organization at GitHub, no person",
 }
 
