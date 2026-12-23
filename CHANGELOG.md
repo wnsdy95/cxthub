@@ -15,6 +15,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `origin`; without that, or at another address, its windows are neither
   announced nor counted down to.
 
+### Changed
+
+- The web app looks the same on every device. Korean text, arrows and marks come
+  with the site and no longer from each system's own typefaces; the triangle of a
+  fold, number fields, the search field and the slider are drawn by the app; the
+  month of the storage page is a list, where some browsers had only a text field;
+  and a phone no longer makes links of numbers that look like a telephone number.
+
 ### Fixed
 
 - On a phone the menus of the landing and pricing pages opened past the left

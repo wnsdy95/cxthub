@@ -1,0 +1,9 @@
+/* Written by scripts/hangul-fonts.py. The signs the app draws, which neither typeface has. */
+@font-face { font-family: 'Arimo'; font-style: normal; font-weight: 400; font-display: swap; src: url('./signs-math.woff2?no-inline') format('woff2'); unicode-range: U+2190, U+2192, U+2197, U+21B3, U+21C6; }
+@font-face { font-family: 'Roboto Mono'; font-style: normal; font-weight: 400; font-display: swap; src: url('./signs-math.woff2?no-inline') format('woff2'); unicode-range: U+2190, U+2192, U+2197, U+21B3, U+21C6; }
+@font-face { font-family: 'Arimo'; font-style: normal; font-weight: 700; font-display: swap; src: url('./signs-math.woff2?no-inline') format('woff2'); unicode-range: U+2190, U+2192, U+2197, U+21B3, U+21C6; }
+@font-face { font-family: 'Roboto Mono'; font-style: normal; font-weight: 700; font-display: swap; src: url('./signs-math.woff2?no-inline') format('woff2'); unicode-range: U+2190, U+2192, U+2197, U+21B3, U+21C6; }
+@font-face { font-family: 'Arimo'; font-style: normal; font-weight: 400; font-display: swap; src: url('./signs-symbols.woff2?no-inline') format('woff2'); unicode-range: U+2318, U+2442, U+25B8, U+25BE, U+25C8, U+2713; }
+@font-face { font-family: 'Roboto Mono'; font-style: normal; font-weight: 400; font-display: swap; src: url('./signs-symbols.woff2?no-inline') format('woff2'); unicode-range: U+2318, U+2442, U+25B8, U+25BE, U+25C8, U+2713; }
+@font-face { font-family: 'Arimo'; font-style: normal; font-weight: 700; font-display: swap; src: url('./signs-symbols.woff2?no-inline') format('woff2'); unicode-range: U+2318, U+2442, U+25B8, U+25BE, U+25C8, U+2713; }
+@font-face { font-family: 'Roboto Mono'; font-style: normal; font-weight: 700; font-display: swap; src: url('./signs-symbols.woff2?no-inline') format('woff2'); unicode-range: U+2318, U+2442, U+25B8, U+25BE, U+25C8, U+2713; }

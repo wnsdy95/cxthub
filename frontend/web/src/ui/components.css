@@ -3,6 +3,8 @@
    element rules reach only the elements inside .ds. */
 /* A phone shows the text in the size it was given: turned on its side, Safari would enlarge some of it. */
 :root { color-scheme: light dark; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* A phone tints what a finger touches, Android in blue and an iPhone in grey. What is touched takes its :hover look here. */
+body { -webkit-tap-highlight-color: transparent; }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 
@@ -161,6 +163,10 @@ body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-
 .ds-field .ds-hint { font-size: var(--font-size-12); line-height: var(--line-height-12); color: var(--color-ink-soft); }
 .ds-err { font-size: var(--font-size-13); line-height: var(--line-height-13); color: var(--status-bad-text); }
 .ds-input { width: 100%; min-width: 0; min-height: var(--field-height); padding: var(--space-1) var(--field-padding-x); border: var(--border-width-hairline) solid var(--color-ink); border-radius: var(--radius-none); background: var(--color-paper); color: var(--color-ink); font-size: var(--font-size-14); line-height: var(--line-height-14); appearance: none; }
+/* The arrows of a number and the cross of a search: some browsers draw them, each in its own way, and a phone has none. */
+:is(.ds-input, .ds-stepper > input)[type="number"] { appearance: textfield; }
+:is(.ds-input, .ds-stepper > input)::-webkit-inner-spin-button { appearance: none; margin: 0; }
+:where(.ds) input::-webkit-search-cancel-button { display: none; }
 .ds-input::placeholder { color: var(--color-ink-muted); opacity: 1; }
 :where(.ds) textarea.ds-input { min-height: calc(var(--field-height) * 2); padding: var(--space-2) var(--field-padding-x); resize: vertical; }
 .ds-input:read-only:not(select, button, :disabled) { border-color: transparent; background: var(--color-panel); }
@@ -319,6 +325,13 @@ body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-
 .ds-box-dash { border-style: var(--border-style-pending); }
 .ds-link { display: inline-block; line-height: var(--layout-target-min); font-size: var(--font-size-13); }
 :where(.ds) summary { cursor: pointer; }
+/* The triangle of a fold is ours: every browser draws its own in another shape and size. A fold that opens with a button
+   (section 20 of SPEC.md) has none. */
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary:not(.ds-btn)::before { content: ""; display: inline-block; width: var(--size-mark); height: var(--size-mark); margin-right: var(--space-1); background: currentColor; clip-path: polygon(12.5% 0, 87.5% 50%, 12.5% 100%); transition: rotate var(--duration-base) var(--easing-out); }
+details[open] > summary:not(.ds-btn)::before { rotate: 90deg; }
+@media (forced-colors: active) { summary:not(.ds-btn)::before { forced-color-adjust: none; background: CanvasText; } }
 .ds-md { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
 .ds-md :is(h4, h5, h6) { font-weight: var(--font-weight-bold); margin-top: var(--space-2); }
 .ds-md h4 { font-size: var(--font-size-16); line-height: var(--line-height-16); }

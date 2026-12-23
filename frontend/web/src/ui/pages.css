@@ -132,8 +132,7 @@ nav + .ds-wide > .ds-sec:first-child { padding-top: 0; border-top: 0; }
 .ds-stepper > button { padding: 0; border: 0; background: none; font-size: var(--font-size-18); line-height: var(--line-height-18); }
 .ds-stepper > button:hover { background: var(--color-ink); color: var(--color-paper); }
 .ds-stepper > button[aria-disabled="true"] { background: none; color: var(--color-ink-muted); cursor: default; }
-.ds-stepper > input { width: 100%; min-width: 0; padding: 0; border: solid var(--color-ink); border-width: 0 var(--border-width-hairline); border-radius: var(--radius-none); background: var(--color-paper); color: var(--color-ink); font-family: var(--font-mono); font-size: var(--font-size-18); line-height: var(--line-height-18); text-align: center; appearance: textfield; }
-.ds-stepper > input::-webkit-inner-spin-button { appearance: none; margin: 0; }
+.ds-stepper > input { width: 100%; min-width: 0; padding: 0; border: solid var(--color-ink); border-width: 0 var(--border-width-hairline); border-radius: var(--radius-none); background: var(--color-paper); color: var(--color-ink); font-family: var(--font-mono); font-size: var(--font-size-18); line-height: var(--line-height-18); text-align: center; }
 .ds-stepper:has(:focus-visible) { outline: var(--focus-width) solid var(--color-focus); outline-offset: var(--focus-offset); }
 .ds-stepper > :focus-visible { outline: none; }
 .ds-stepper > button:focus-visible { background: var(--color-ink); color: var(--color-paper); }

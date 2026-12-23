@@ -1,10 +1,11 @@
 import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../api';
-import { useT } from '../i18n';
+import { useLocale, useT } from '../i18n';
 import { Failure } from './Failure';
-import { Field, Note, Section } from './Form';
+import { Field, Note, Section, Select } from './Form';
 import { ErrorText, useDateFormat } from './SpaceParts';
+import { storageMonths } from '../storageMonths';
 
 function bytes(value: number) {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
@@ -19,6 +20,7 @@ export function StorageUsage({ namespace, canReconcile, heading = 'h2' }: { name
   const usage = useQuery({ queryKey: ['storage', namespace, month], queryFn: ({ signal }) => api.storageUsage(namespace, month, signal), retry: false });
   const reconcile = useMutation({ mutationFn: () => api.reconcileStorage(namespace), onSuccess: () => qc.invalidateQueries({ queryKey: ['storage', namespace] }) });
   const { dateTime, date } = useDateFormat();
+  const monthName = new Intl.DateTimeFormat(useLocale(), { year: 'numeric', month: 'long', timeZone: 'UTC' });
   const id = useId();
   const title = (plan: string | null) => <>{t('storage.title')}{plan && <> · {t(`storage.plan_${plan as StoragePlan}`)}</>}</>;
   const Heading = heading;
@@ -41,7 +43,9 @@ export function StorageUsage({ namespace, canReconcile, heading = 'h2' }: { name
       {plan && <div><dt>{t('storage.excess')}</dt><dd>{bytes(data.excess_bytes)}</dd></div>}
       {plan && <div><dt>{t('storage.hours')}</dt><dd>{(Number(data.overage_byte_hours) / 2 ** 30).toLocaleString(undefined, { maximumFractionDigits: 4 })}</dd></div>}
     </dl>
-    {plan && <Field label={t('storage.month')} narrow>{(control) => <input {...control} className="ds-input" type="month" value={month} max={new Date().toISOString().slice(0, 7)} onChange={e => { if (e.target.value) setMonth(e.target.value); }} />}</Field>}
+    {plan && <Field label={t('storage.month')} narrow>{(control) => <Select {...control} value={month} onChange={(event) => setMonth(event.target.value)}>
+      {storageMonths(data.metered_since, month).map((each) => <option key={each} value={each}>{monthName.format(new Date(`${each}-01T00:00:00Z`))}</option>)}
+    </Select>}</Field>}
     <p className="ds-meta ds-read">{t('storage.definition')} {t('storage.measured')}{data.metered_since && <> {t('storage.since', { date: date(data.metered_since) })}</>}</p>
     {canReconcile && <div className="ds-row"><button type="button" className="ds-btn" disabled={reconcile.isPending} aria-busy={reconcile.isPending || undefined} onClick={() => reconcile.mutate()}>{t(reconcile.isPending ? 'storage.reconciling' : 'storage.reconcile')}</button> <span className="ds-meta">{t('storage.reconcileHint')}</span></div>}
     <ErrorText error={reconcile.error} />

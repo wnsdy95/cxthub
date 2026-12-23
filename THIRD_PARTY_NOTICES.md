@@ -48,6 +48,7 @@ The web application directly uses these packages:
 | esbuild | MIT |
 | Arimo (`@fontsource/arimo`), a typeface the site serves | OFL-1.1 |
 | Roboto Mono (`@fontsource/roboto-mono`), a typeface the site serves | OFL-1.1 |
+| Pretendard, Noto Sans Math and Noto Sans Symbols 2, cut into `frontend/web/src/fonts/` by `scripts/hangul-fonts.py` under other names | OFL-1.1 |
 | [CXTHub design system](https://github.com/wnsdy95/cxthub-design-system), copied into `frontend/web/design-system/` | MIT |
 
 The site serves the fonts' copyright notices and license at

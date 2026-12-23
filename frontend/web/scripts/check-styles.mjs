@@ -99,8 +99,8 @@ function files(dir, wanted) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const root = fileURLToPath(new URL('..', import.meta.url));
   const tokens = readTokens(readFileSync(path.join(root, 'design-system/tokens.css'), 'utf8'));
-  // The typefaces' own sheet holds their weights and ranges; nothing else is left out.
-  const sheets = files(path.join(root, 'src'), /\.css$/).filter((file) => path.basename(file) !== 'fonts.css');
+  // The typefaces' own sheets hold their weights and ranges; nothing else is left out.
+  const sheets = files(path.join(root, 'src'), /\.css$/).filter((file) => !/^fonts(?:\.css$|[\\/])/.test(path.relative(path.join(root, 'src'), file)));
   const components = files(path.join(root, 'src'), /\.tsx?$/);
   const locals = new Set();
   for (const file of [...sheets, ...components]) for (const [, name] of readFileSync(file, 'utf8').matchAll(/(?<!var\()--([\w-]+)['"]?\s*[:,\]]/g)) locals.add(name);
