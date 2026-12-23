@@ -1,6 +1,7 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { useT } from '../i18n';
-import { mayReload, part } from '../onDemand';
+import { part } from '../onDemand';
+import { stayWithout } from '../reload';
 import type { Route } from '../route';
 
 /**
@@ -15,12 +16,7 @@ export function onDemand<P extends object>(at: (route: Route) => boolean, read: 
     useEffect(() => {
       if (Page) return;
       let here = true;
-      file.load().then((page) => { if (here) setPage(() => page); }, async () => {
-        const reload = here && await mayReload();
-        if (!here) return;
-        if (reload) location.reload();
-        else setFailed(true);
-      });
+      file.load().then((page) => { if (here) setPage(() => page); }, async () => { if (await stayWithout(() => here)) setFailed(true); });
       return () => { here = false; };
     }, [Page]);
     if (Page) return <Page {...props} />;
@@ -28,7 +24,7 @@ export function onDemand<P extends object>(at: (route: Route) => boolean, read: 
   };
 }
 
-function NotLoaded() {
+export function NotLoaded() {
   const t = useT();
   return (
     <div role="alert" className="ds-note ds-note-bad">

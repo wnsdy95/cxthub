@@ -1,0 +1,168 @@
+// How the app begins: a file that is missing never leaves a blank page, and the reader sees one language from the first
+// word on.
+import { expect, test, type Page } from '@playwright/test';
+import { capturePageErrors, changeLanguage, installApiFixture } from './api-fixture';
+import { en } from '../src/i18n/locales/en';
+import { ko } from '../src/i18n/locales/ko';
+
+const START = /\/assets\/index-[^/]+\.js$/;
+const APP = /\/assets\/main-[^/]+\.js$/;
+const ENGLISH = /\/assets\/en-[^/]+\.js$/;
+const KOREAN = /\/assets\/ko-[^/]+\.js$/;
+
+const signedOut = (page: Page) => installApiFixture(page, ({ method, pathname }) =>
+  method === 'GET' && pathname === '/api/v1/me' ? { status: 401, body: { error: { message: 'signed out' } } } : undefined);
+
+/** How often the browser loaded a page of the app. */
+function loads(page: Page): () => number {
+  let count = 0;
+  page.on('request', (request) => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) count++; });
+  return () => count;
+}
+
+/** What the web host serves now names another build. */
+async function deployed(page: Page) {
+  await page.route((url) => url.pathname === '/', (route) => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div><script src="/assets/index-later.js"></script>' }));
+}
+
+for (const [name, file] of [['start script', START], ['app', APP], ['texts', ENGLISH]] as const) {
+  test(`the ${name} is gone after a deployment: one reload, then a line in both languages with a button`, async ({ page }) => {
+    await signedOut(page);
+    await deployed(page);
+    await page.route(file, (route) => route.fulfill({ status: 404, body: '' }));
+    const count = loads(page);
+    await page.goto('/pricing');
+    const alert = page.getByRole('alert');
+    await expect(alert).toContainText('CXTHub could not be loaded.');
+    await expect(alert).toContainText('\uBD88\uB7EC\uC624\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4');
+    await page.waitForLoadState('networkidle');
+    expect(count()).toBe(2);
+    await page.unroute(file);
+    await alert.getByRole('button', { name: 'Reload the page' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(en.pricing.title);
+    expect(count()).toBe(3);
+  });
+
+  test(`the ${name} is lost by the network: the line at once, no reload`, async ({ page }) => {
+    await signedOut(page);
+    await page.route(file, (route) => route.abort());
+    const count = loads(page);
+    await page.goto('/pricing');
+    await expect(page.getByRole('alert')).toContainText('CXTHub could not be loaded.');
+    await page.waitForLoadState('networkidle');
+    expect(count()).toBe(1);
+  });
+}
+
+test('a file that is gone once: the page comes by itself', async ({ page }) => {
+  await signedOut(page);
+  await deployed(page);
+  const count = loads(page);
+  await page.route(APP, (route) => (count() > 1 ? route.continue() : route.fulfill({ status: 404, body: '' })));
+  await page.goto('/pricing');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText(en.pricing.title);
+  expect(count()).toBe(2);
+});
+
+test('no script comes at all: the page itself says so after a while', async ({ page }) => {
+  await page.route(/\.js$/, (route) => route.abort());
+  await page.goto('/pricing');
+  const line = () => page.locator('#root').evaluate((root) => { const style = getComputedStyle(root, '::after'); return [style.visibility, style.content]; });
+  expect((await line())[0]).toBe('hidden');
+  await page.evaluate(() => { for (const animation of document.getAnimations()) animation.finish(); });
+  const [visibility, content] = await line();
+  expect(visibility).toBe('visible');
+  expect(content).toContain('CXTHub is still loading.');
+  expect(content).toContain('CXTHub\uB97C \uC544\uC9C1 \uBD88\uB7EC\uC624\uB294 \uC911\uC785\uB2C8\uB2E4.');
+});
+
+/** Every text of the page and every language it declared, from the first moment on. */
+async function watchWords(page: Page) {
+  await page.addInitScript(() => {
+    const seen = { words: new Set<string>(), langs: [] as string[] };
+    Object.assign(window, { seen });
+    new MutationObserver((changes) => {
+      for (const change of changes) if (change.type === 'attributes') seen.langs.push(document.documentElement.lang);
+      const root = document.getElementById('root');
+      if (!root || root.querySelector('.static-fallback')) return;
+      const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) seen.words.add(walk.currentNode.textContent!.trim());
+    }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['lang'] });
+  });
+  return () => page.evaluate(() => {
+    const { words, langs } = (window as unknown as { seen: { words: Set<string>; langs: string[] } }).seen;
+    return { words: [...words], langs: [...new Set(langs)] };
+  });
+}
+
+/** The texts that only one of the languages has. */
+function only(texts: object, others: object): Set<string> {
+  const leaves = (value: unknown): string[] => (typeof value === 'string' ? [value.trim()] : Object.values(value as object).flatMap(leaves));
+  const other = new Set(leaves(others));
+  return new Set(leaves(texts).filter((text) => text && !other.has(text)));
+}
+
+for (const [language, own, foreign, foreignFile] of [['ko-KR', ko, en, ENGLISH], ['en-US', en, ko, KOREAN]] as const) {
+  test.describe(`a browser set to ${language}`, () => {
+    test.use({ locale: language });
+    test('never sees a word of the other language, nor reads its texts', async ({ page }) => {
+      const errors = capturePageErrors(page);
+      await signedOut(page);
+      const seen = await watchWords(page);
+      const asked: string[] = [];
+      page.on('request', (request) => { if (foreignFile.test(request.url())) asked.push(request.url()); });
+      const strange = only(foreign, own), usual = only(own, foreign);
+      for (const path of ['/', '/pricing', '/settings/account']) {
+        await page.goto(path);
+        await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+        await page.waitForLoadState('networkidle');
+        const { words, langs } = await seen();
+        expect(words.filter((word) => usual.has(word)).length, path).toBeGreaterThan(5);
+        expect(words.filter((word) => strange.has(word)), path).toEqual([]);
+        expect(langs.filter((lang) => lang !== language.slice(0, 2)), path).toEqual([]);
+        await expect(page.locator('html')).toHaveAttribute('lang', language.slice(0, 2));
+      }
+      expect(asked).toEqual([]);
+      expect(errors).toEqual([]);
+    });
+  });
+}
+
+test('a change of the browser\'s language waits for the texts, and keeps the page as it is if they do not come', async ({ page }) => {
+  await signedOut(page);
+  let fail = true;
+  await page.route(KOREAN, (route) => (fail ? route.abort() : route.continue()));
+  await page.goto('/pricing');
+  const title = page.getByRole('heading', { level: 1 });
+  await expect(title).toContainText(en.pricing.title);
+  const lost = page.waitForEvent('requestfailed', (request) => KOREAN.test(request.url()));
+  await changeLanguage(page, 'ko-KR');
+  await lost;
+  await expect(title).toContainText(en.pricing.title);
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  fail = false;
+  await changeLanguage(page, 'ko-KR');
+  await expect(title).toContainText(ko.pricing.title);
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
+});
+
+test('the other version of a legal page is read when it is asked for: the page waits as it is, and says when it fails', async ({ page }) => {
+  await signedOut(page);
+  let answer = (_: 'continue' | 'abort') => {};
+  const next = () => new Promise<'continue' | 'abort'>((resolve) => { answer = resolve; });
+  let held = next();
+  await page.route(KOREAN, async (route) => { if (await held === 'abort') await route.abort(); else await route.continue(); });
+  await page.goto('/legal/terms');
+  const title = page.getByRole('main').getByRole('heading', { level: 1 });
+  await page.getByRole('link', { name: 'Read the Korean original' }).click();
+  await expect(page.getByRole('main').getByRole('status')).toHaveText(en.common.loadingLabel);
+  await expect(title).toHaveText(en.legal.terms.title);
+  answer('abort');
+  await expect(page.getByRole('alert')).toContainText(en.common.partFailed);
+  await expect(title).toHaveText(en.legal.terms.title);
+  held = next();
+  await page.getByRole('alert').getByRole('button').click();
+  answer('continue');
+  await expect(title).toHaveText(ko.legal.terms.title);
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
+});

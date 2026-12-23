@@ -66,6 +66,12 @@ export function startErrorTracking(): void {
     });
 }
 
+/** Reports that the app could not begin. Nothing has started error tracking then; if its files are not there either, nobody hears of it. */
+export function reportStartError(error: unknown): void {
+  if (!startedLoading) startErrorTracking();
+  reportRenderError(error, null);
+}
+
 /**
  * Reports an error the app's boundary caught while rendering. It does nothing while error tracking is off, and
  * keeps the error, up to a few, if the SDK is still loading.

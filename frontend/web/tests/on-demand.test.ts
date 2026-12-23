@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { askBeforeLeaving, unsaved } from '../src/leaving.ts';
-import { mayReload, part, warm, type Deployed } from '../src/onDemand.ts';
+import { part, warm } from '../src/onDemand.ts';
+import { mayReload, type Deployed } from '../src/reload.ts';
 
 function browser(over: Partial<Deployed> = {}): Deployed {
   const kept = new Map<string, string>();

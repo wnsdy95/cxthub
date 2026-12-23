@@ -1,14 +1,13 @@
 // Lightweight type-safe i18n — no dependencies. Infers key types from ko.ts tree, catches missing keys or typos at compile time.
 //
 // Locale: the browser's. Korean when its first preferred language is Korean, English for every other language. There is no
-// setting and no saved choice. Fallback (key missing): en.
-import { createContext, useCallback, useContext, useEffect, useSyncExternalStore, type ReactNode } from 'react';
-import { ko, type Messages } from './locales/ko';
-import { en } from './locales/en';
+// setting and no saved choice.
+import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import type { Messages } from './locales/ko';
+import { browserLocale, loadLocale, messagesOf, readerLocale, setReaderLocale, type Locale } from './messages';
+import { stayWithout } from '../reload';
 
-export type Locale = 'ko' | 'en';
-const MESSAGES: Record<Locale, Messages> = { ko, en };
-const FALLBACK: Locale = 'en';
+export { browserLocale, type Locale } from './messages';
 
 // Derives point path key union from ko tree — t('common.save') is OK, t('common.svae') is compile error.
 type Leaves<T> = {
@@ -17,19 +16,13 @@ type Leaves<T> = {
 export type MsgKey = Leaves<Messages>;
 export type Vars = Record<string, string | number>;
 
-/** The language of the browser: its first preference decides, whatever comes after it. */
-export function browserLocale(): Locale {
-  if (typeof navigator === 'undefined') return FALLBACK;
-  const first = navigator.languages?.[0] ?? navigator.language ?? '';
-  return /^ko(-|$)/i.test(first) ? 'ko' : FALLBACK;
-}
-
 /**
  * Before the app is drawn or anything is counted: declares the page's language, and removes the choice that the language
  * switcher of earlier versions saved.
  */
-export function startLanguage(): void {
-  document.documentElement.lang = browserLocale();
+export function startLanguage(language: Locale = browserLocale()): void {
+  setReaderLocale(language);
+  document.documentElement.lang = language;
   try {
     localStorage.removeItem('cxt.locale');
   } catch {
@@ -38,7 +31,7 @@ export function startLanguage(): void {
 }
 
 function lookup(locale: Locale, key: string): string | undefined {
-  let cur: unknown = MESSAGES[locale];
+  let cur: unknown = messagesOf(locale);
   for (const part of key.split('.')) {
     if (cur && typeof cur === 'object' && part in (cur as Record<string, unknown>)) {
       cur = (cur as Record<string, unknown>)[part];
@@ -61,7 +54,7 @@ function format(tmpl: string, vars?: Vars): string {
 }
 
 export function translate(locale: Locale, key: MsgKey, vars?: Vars): string {
-  const raw = lookup(locale, key) ?? lookup(FALLBACK, key) ?? key;
+  const raw = lookup(locale, key) ?? key;
   return format(raw, vars);
 }
 
@@ -71,18 +64,26 @@ interface Ctx {
 }
 const I18nContext = createContext<Ctx | null>(null);
 
-/** The browser says so when its preferences change: the page follows without a reload. */
+/**
+ * The browser says so when its preferences change: the page follows without a reload, once the texts are read. If they
+ * cannot be read, it stays in its language.
+ */
 function onLanguageChange(changed: () => void): () => void {
   const follow = () => {
-    document.documentElement.lang = browserLocale();
-    changed();
+    const wanted = browserLocale();
+    loadLocale(wanted).then(() => {
+      if (wanted !== browserLocale()) return; // It changed again meanwhile.
+      setReaderLocale(wanted);
+      document.documentElement.lang = wanted;
+      changed();
+    }, () => undefined);
   };
   window.addEventListener('languagechange', follow);
   return () => window.removeEventListener('languagechange', follow);
 }
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const locale = useSyncExternalStore(onLanguageChange, browserLocale, browserLocale);
+  const locale = useSyncExternalStore(onLanguageChange, readerLocale, readerLocale);
   return <LocaleScope locale={locale}>{children}</LocaleScope>;
 }
 
@@ -92,12 +93,27 @@ export function LocaleScope({ locale, children }: { locale: Locale; children: Re
   return <I18nContext.Provider value={{ locale, t }}>{children}</I18nContext.Provider>;
 }
 
+/** The language to show when `wanted` is asked for: the reader's own until, or unless, the texts of the other are read. */
+export function useOtherLanguage(wanted: Locale): { shown: Locale; state: 'read' | 'reading' | 'failed' } {
+  const locale = useLocale();
+  const [failed, setFailed] = useState<Locale>();
+  const [, setRead] = useState<Locale>();
+  const read = Boolean(messagesOf(wanted));
+  useEffect(() => {
+    if (read) return;
+    let here = true;
+    loadLocale(wanted).then(() => { if (here) setRead(wanted); }, async () => { if (await stayWithout(() => here)) setFailed(wanted); });
+    return () => { here = false; };
+  }, [wanted, read]);
+  return read ? { shown: wanted, state: 'read' } : { shown: locale, state: failed === wanted ? 'failed' : 'reading' };
+}
+
 /** Declares the page to be in a language of its own while it is shown. */
 export function usePageLanguage(shown: Locale): void {
   const locale = useLocale();
   useEffect(() => {
     document.documentElement.lang = shown;
-    return () => { document.documentElement.lang = browserLocale(); };
+    return () => { document.documentElement.lang = readerLocale(); };
   }, [shown, locale]);
 }
 
