@@ -918,7 +918,8 @@ summary. A summary is read like the segment that ends at its commit: by the
 uploader always, by anyone else once the commit is pushed. `summaries` in the
 result counts what this run stored, and a session says in `summary_reason` why
 one was not; the next run tries it again. The collector writes a commit's
-summary once; `cxt segments push` writes every one again.
+summary once, also that of a commit made by hand after the session was
+uploaded; `cxt segments push` writes every one again.
 
 The server lists the summaries along a branch, the summary of the newest commit
 first (`GET /repos/{id}/anchored-memory?branch=`). The caller names the newest

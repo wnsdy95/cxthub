@@ -313,7 +313,12 @@ func writeUpdateStatus(w io.Writer, facts domain.UpdateFacts, report domain.Upda
 		fmt.Fprintf(w, "newest release: unknown (%v)\n", checkErr)
 	case report.Outcome == domain.OutcomeNewerAvailable:
 		line := fmt.Sprintf("newest release: %s (checked just now; signed with key %s)", report.Newest, report.Fingerprint)
-		if !report.AutoAfter.IsZero() {
+		switch {
+		case report.AutoAfter.IsZero() || facts.CannotInstall != "" || facts.InstallRefused != "":
+			// The first line says why this cxt does not install it.
+		case facts.Mode != domain.UpdateInstall:
+			line += "; install it with `cxt update`"
+		default:
 			line += fmt.Sprintf("; automatic install after %s, or now with `cxt update`", report.AutoAfter.Local().Format("2006-01-02 15:04"))
 		}
 		fmt.Fprintln(w, line)

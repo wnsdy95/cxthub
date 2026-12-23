@@ -245,3 +245,80 @@ func TestSegmentUploadWritesEachSummaryFromItsOwnSegment(t *testing.T) {
 		t.Fatalf("summaries stored: %v", summaries.stored)
 	}
 }
+
+// afterTheTurn is a session of a single turn that wrote one file, sent before
+// anything was committed. commit adds the commit a person makes by hand of
+// that file, a moment after the session's last record: nothing the session
+// recorded changes, and the segment that ends at the commit holds the same
+// records as the uncommitted turn did.
+func afterTheTurn(t *testing.T) (f *collectorFixture, commit func()) {
+	t.Helper()
+	f = newCollectorFixture(t)
+	f.began(time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC))
+	made, commits := f.git.records.Worktrees[0].Made, f.git.records.Commits
+	f.git.records.Worktrees[0].Made, f.git.records.Commits = nil, nil
+	f.claude.batch.Sessions = f.claude.batch.Sessions[:1]
+	items := f.claude.batch.Sessions[0].Items
+	for index := range items {
+		items[index].Commands = nil
+	}
+	items[1].SetWrote([]string{"/work/app/README.md"})
+	return f, func() {
+		at := collectorDay(6) / 1000
+		made[0].AtSec, commits[0].CreatedSec, commits[0].AuthoredSec, commits[0].Parents = at, at, at, 1
+		f.git.records.Worktrees[0].Made, f.git.records.Commits = made, commits
+		f.git.files = map[string][]string{commits[0].SHA: {"README.md"}}
+	}
+}
+
+func TestCollectorWritesTheSummaryOfACommitMadeAfterTheSessionWasSent(t *testing.T) {
+	f, commit := afterTheTurn(t)
+	summarizer, summaries := &segmentSummarizerFake{}, &segmentSummaryRemoteFake{}
+	f.service.WithSummaries(summaries, summarizer)
+	if first := f.run(t); first.Stored != 1 || first.Summaries != 0 || len(summarizer.asked) != 0 {
+		t.Fatalf("before the commit: %+v", first)
+	}
+	commit()
+	second := f.run(t)
+	if len(f.remote.uploads) != 1 || len(f.remote.uploads[0].Body.Segments) != 1 || f.remote.uploads[0].Body.Segments[0].Commits[0].Rule != domain.SegmentLinkHeldWork {
+		t.Fatalf("the report with the commit: %+v", f.remote.uploads)
+	}
+	if second.Stored != 1 || second.Summaries != 1 || !reflect.DeepEqual(summaries.stored, []string{"claude/with-commit@aaaaaaa: with-commit from 0 to 6 [a fact]"}) {
+		t.Fatalf("after the commit: %+v stored=%v", second, summaries.stored)
+	}
+	if third := f.run(t); third.Unchanged != 1 || third.Summaries != 0 || len(f.source.read) != 0 || len(summarizer.asked) != 1 {
+		t.Fatalf("third run: %+v asked=%v", third, summarizer.asked)
+	}
+}
+
+// A summary that an earlier cxt left out is written once the server holds the
+// report already: only the conversation is read again.
+func TestCollectorWritesASummaryAnEarlierRunLeftOut(t *testing.T) {
+	f, commit := afterTheTurn(t)
+	commit()
+	f.run(t)
+	summarizer, summaries := &segmentSummarizerFake{}, &segmentSummaryRemoteFake{}
+	f.service.WithSummaries(summaries, summarizer)
+	if next := f.run(t); next.Stored != 0 || next.Unchanged != 1 || next.Summaries != 1 || len(f.remote.uploads) != 0 || len(summaries.stored) != 1 {
+		t.Fatalf("the summary left out: %+v stored=%v", next, summaries.stored)
+	}
+}
+
+// A summary the server does not take, and one with nothing to say, are not
+// asked for again by every run.
+func TestCollectorDoesNotReadAgainForASettledSummaryOfALaterCommit(t *testing.T) {
+	for name, summarizer := range map[string]*segmentSummarizerFake{"not taken": {}, "nothing to say": {silent: true}} {
+		f, commit := afterTheTurn(t)
+		f.service.WithSummaries(&segmentSummaryRemoteFake{err: segmentUploadStatus(422)}, summarizer)
+		f.run(t)
+		commit()
+		if second := f.run(t); second.Stored != 1 || second.Summaries != 0 || len(summarizer.asked) != 1 {
+			t.Fatalf("%s: after the commit: %+v asked=%v", name, second, summarizer.asked)
+		}
+		for range 2 {
+			if next := f.run(t); next.Unchanged != 1 || len(f.source.read) != 0 || len(summarizer.asked) != 1 {
+				t.Fatalf("%s: a later run read %d conversations: %+v", name, len(f.source.read), next)
+			}
+		}
+	}
+}

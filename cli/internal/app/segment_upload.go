@@ -907,6 +907,12 @@ func (s *SegmentUploadService) attachContent(ctx context.Context, repoID, repoRo
 	return out, nil
 }
 
+// writesSummaries reports whether the service writes a session down at its
+// commits.
+func (s *SegmentUploadService) writesSummaries() bool {
+	return s.summaryRemote != nil && s.summarizer != nil
+}
+
 // pushSummaries writes down, at each commit the session made, what the
 // segment that ends at it did, and stores the summaries. An automatic run
 // leaves out the commits it already summarized; a run a person asked for
@@ -917,7 +923,7 @@ func (s *SegmentUploadService) attachContent(ctx context.Context, repoID, repoRo
 // only when the run was cancelled.
 func (s *SegmentUploadService) pushSummaries(ctx context.Context, repoID, folder string, upload domain.AnchoredSessionUpload, whole func() (domain.CIRDocument, error), remembered *domain.CollectorSessionState, automatic bool) (written int, reason string, again bool, err error) {
 	points := domain.AnchoredSummaryPoints(upload.Body)
-	done := map[string]struct{}{}
+	done, notTaken := map[string]struct{}{}, map[string]struct{}{}
 	if automatic {
 		for _, commit := range remembered.Summarized {
 			done[commit] = struct{}{}
@@ -966,7 +972,12 @@ func (s *SegmentUploadService) pushSummaries(ctx context.Context, repoID, folder
 							return written, reason, true, ctxErr
 						}
 						if err != nil {
-							reason, again = err.Error(), again || !summaryNotTaken(err)
+							reason = err.Error()
+							if summaryNotTaken(err) {
+								notTaken[commit] = struct{}{}
+							} else {
+								again = true
+							}
 							continue
 						}
 						written++
@@ -978,6 +989,7 @@ func (s *SegmentUploadService) pushSummaries(ctx context.Context, repoID, folder
 		}
 	}
 	remembered.Summarized = domain.AnchoredSummaryRemembered(points, done)
+	remembered.SummaryNotTaken = domain.AnchoredSummaryRemembered(points, notTaken)
 	return written, reason, again, nil
 }
 

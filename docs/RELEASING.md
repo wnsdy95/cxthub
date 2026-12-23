@@ -246,7 +246,9 @@ After automation finishes:
    ```
 
 4. Canary: on one of your own computers, run `cxt update` right away. It
-   installs the new release without waiting for auto-after. Check
+   installs the new release without waiting for auto-after. If it still
+   names the release before, GitHub has not passed the new one on yet: run
+   it again after a minute or two. Check
    `cxt version`, `cxt update --check` and one agent turn. Leave your other
    computers alone; they update by themselves after auto-after.
 
