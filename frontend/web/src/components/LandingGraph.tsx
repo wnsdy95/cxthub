@@ -3,7 +3,7 @@
 import type { CSSProperties } from 'react';
 import type { AnchoredCommitRow } from '../anchoredSessions';
 import { layoutGitGraph, type GitRow } from '../anchoredGraph';
-import { laneColor, lanePitch } from '../anchoredGraphStyle';
+import { laneColor, laneX, lanesWidth } from '../anchoredGraphStyle';
 import { useLocale, useT } from '../i18n';
 import { Lanes } from './AnchoredGraph';
 import { ProviderMark } from './ProviderMark';
@@ -23,8 +23,7 @@ const COMMITS: SampleCommit[] = [
 /** The commit shown with its conversation. */
 const OPEN = 'b7d20f6e91';
 const { rows: ROWS, laneCount } = layoutGitGraph(COMMITS, '2c90e7d51a');
-const PITCH = lanePitch(laneCount);
-const WIDTH = Math.round((laneCount + 1) * PITCH);
+const WIDTH = lanesWidth(laneCount, laneCount);
 
 const Comma = () => <span className="ds-vh">, </span>;
 
@@ -36,7 +35,7 @@ function Row({ row, open }: { row: GitRow<SampleCommit>; open: boolean }) {
   const commit = row.node;
   return (
     <div className={`anchor-commit-row${open ? ' on' : ''}`}>
-      <Lanes row={row} pitch={PITCH} width={WIDTH} missing={false} />
+      <Lanes row={row} lanes={laneCount} width={WIDTH} missing={false} />
       <div className="anchor-commit">
         <span className="anchor-commit-top"><span className="anchor-commit-subject">{commit.subject}</span><Comma /><code>{commit.sha}</code><Comma /></span>
         {(commit.heads.length > 0 || commit.merged !== undefined) && (
@@ -65,7 +64,7 @@ function Conversation({ row }: { row: GitRow<SampleCommit> }) {
     <div className="pub-talk" role="group" aria-label={t('landing.graphConversation', { sha: row.node.sha })}>
       {/* The lanes go on beside the conversation to the next commit. */}
       <svg className="anchor-lanes" width={WIDTH} aria-hidden="true">
-        {row.outgoing.map((next, lane) => next !== null && <line key={lane} className="ds-cg-line" style={{ '--c': laneColor(lane) } as CSSProperties} x1={(lane + 1) * PITCH} y1={0} x2={(lane + 1) * PITCH} y2="100%" />)}
+        {row.outgoing.map((next, lane) => next !== null && <line key={lane} className="ds-cg-line" style={{ '--c': laneColor(lane) } as CSSProperties} x1={laneX(lane, laneCount)} y1={0} x2={laneX(lane, laneCount)} y2="100%" />)}
       </svg>
       {TURNS.map(([who, text]) => (
         <div key={text} className="pub-turn">

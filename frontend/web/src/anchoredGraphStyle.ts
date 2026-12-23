@@ -23,7 +23,9 @@ export const GRAPH_STYLE = {
   /** The mark beside a commit a pull request was merged as by squash or rebase: a small diamond above and to the right. */
   squashMark: { size: 2.5, offset: 7 },
   /** The width the lanes have at most; more lanes than fit stand closer together. */
-  maxWidth: 160,
+  maxWidth: 200,
+  /** However many there are, the first lanes stay this far apart: nearly every row uses only those. The rest share what is left. */
+  near: { lanes: 8, pitch: 12 },
 } as const;
 
 /** The color of a lane, as a token: the default branch's own, then the others in turn. */
@@ -31,7 +33,16 @@ export function laneColor(lane: number): string {
   return lane === 0 ? 'var(--lane-main)' : `var(--lane-${((lane - 1) % 7) + 1})`;
 }
 
-/** How far apart the lanes stand when there are this many. */
-export function lanePitch(lanes: number): number {
-  return Math.min(GRAPH_STYLE.lane, GRAPH_STYLE.maxWidth / Math.max(lanes, 1));
+/** Where a lane stands, from the left edge to its middle, in a graph of this many lanes. */
+export function laneX(lane: number, lanes: number): number {
+  const { near, maxWidth } = GRAPH_STYLE;
+  const even = Math.min(GRAPH_STYLE.lane, maxWidth / Math.max(lanes, 1));
+  if (even >= near.pitch) return (lane + 1) * even;
+  const left = Math.min(lane + 1, near.lanes), beyond = lane + 1 - left;
+  return left * near.pitch + beyond * ((maxWidth - near.lanes * near.pitch) / (lanes - near.lanes));
+}
+
+/** The width a row takes that draws the first `used` lanes of the graph: up to the last of them, and room for its node. */
+export function lanesWidth(used: number, lanes: number): number {
+  return Math.round(laneX(Math.max(used, 1) - 1, lanes) + Math.max(laneX(0, lanes), GRAPH_STYLE.near.pitch));
 }

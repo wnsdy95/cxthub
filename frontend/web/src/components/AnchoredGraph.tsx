@@ -3,8 +3,8 @@
 import { Fragment, useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import type { AnchoredSelection } from '../route';
 import { anchoredCommitWorkedIn, anchoredKey, anchoredShortSha, type AnchoredCommitRow, type AnchoredIndex } from '../anchoredSessions';
-import { layoutGitGraph, type GitRow } from '../anchoredGraph';
-import { GRAPH_STYLE, laneColor, lanePitch } from '../anchoredGraphStyle';
+import { layoutGitGraph, rowLanes, type GitRow } from '../anchoredGraph';
+import { GRAPH_STYLE, laneColor, laneX, lanesWidth } from '../anchoredGraphStyle';
 import { commitOrigin, originNoteState, type CommitOrigin } from '../pushOrigins';
 import { when } from '../timeFormat';
 import { useLocale, useT } from '../i18n';
@@ -40,16 +40,16 @@ function CommitNode({ x, missing, merge, squash }: { x: number; missing: boolean
  * does. A dotted line is no Git parent: it leads from a commit to an earlier version of it, which a rebase or a
  * force-push left, or to the commit it was cherry-picked from. The row's text says each of these.
  */
-export function Lanes({ row, pitch, width, missing }: { row: GitRow<AnchoredCommitRow>; pitch: number; width: number; missing: boolean }) {
+export function Lanes({ row, lanes, width, missing }: { row: GitRow<AnchoredCommitRow>; lanes: number; width: number; missing: boolean }) {
   const { nodeY, corner, joinY } = GRAPH_STYLE;
-  const laneX = (lane: number) => (lane + 1) * pitch;
+  const at = (lane: number) => laneX(lane, lanes);
   const color = (lane: number) => ({ '--c': laneColor(lane) }) as CSSProperties;
   const kind = (soft: boolean | undefined) => (soft ? 'ds-cg-line ds-cg-link' : 'ds-cg-line');
-  const x = laneX(row.lane);
+  const x = at(row.lane);
   const bend = (other: number) => ({ side: Math.sign(x - other), turn: Math.min(corner, Math.abs(x - other) / 2) });
   const lines: ReactNode[] = [];
   const line = (key: string, lane: number, from: number, to: number | '100%', soft: boolean | undefined) =>
-    <line key={key} className={kind(soft)} style={color(lane)} x1={laneX(lane)} y1={from} x2={laneX(lane)} y2={to} />;
+    <line key={key} className={kind(soft)} style={color(lane)} x1={at(lane)} y1={from} x2={at(lane)} y2={to} />;
   row.incoming.forEach((waiting, lane) => {
     if (waiting === null) return;
     const top = row.incomingSoft[lane];
@@ -60,7 +60,7 @@ export function Lanes({ row, pitch, width, missing }: { row: GitRow<AnchoredComm
       else lines.push(line(`pass${lane}`, lane, 0, nodeY, top), line(`pass${lane}b`, lane, nodeY, '100%', bottom));
     } else if (lane === row.lane) lines.push(line('in', lane, 0, nodeY, top));
     else {
-      const from = laneX(lane), { side, turn } = bend(from);
+      const from = at(lane), { side, turn } = bend(from);
       lines.push(<path key={`join${lane}`} className={kind(top)} style={color(lane)}
         d={`M ${from} 0 V ${joinY - turn} Q ${from} ${joinY} ${from + side * turn} ${joinY} H ${x - side * turn} Q ${x} ${joinY} ${x} ${joinY + turn}`} />);
     }
@@ -69,7 +69,7 @@ export function Lanes({ row, pitch, width, missing }: { row: GitRow<AnchoredComm
   else if (row.cut) lines.push(<line key="cut" className="ds-cg-line ds-cg-cut" style={color(row.lane)} x1={x} y1={nodeY} x2={x} y2="100%" />);
   for (const lane of row.branchesOut) {
     const soft = row.softOut.includes(lane);
-    const to = laneX(lane), { side, turn } = bend(to);
+    const to = at(lane), { side, turn } = bend(to);
     lines.push(<path key={`fork${lane}`} className={kind(soft)} style={color(lane)} d={`M ${x} ${nodeY} H ${to + side * turn} Q ${to} ${nodeY} ${to} ${nodeY + turn}`}
       data-joined={soft || undefined} data-merged={(!soft && row.mergedOut.includes(lane)) || undefined} />, line(`fork${lane}b`, lane, nodeY + turn, '100%', soft));
   }
@@ -107,15 +107,17 @@ export function CopyRelations({ commit, href, detail = false }: { commit: Anchor
 /** A comma no one sees, so that a screen reader pauses between the parts of a row. */
 const Comma = () => <span className="ds-vh">, </span>;
 
-function CommitRow({ row, index, origins, selected, base, highlighted, marked, href, pitch, width, sessionsRead, pending }: {
+function CommitRow({ row, index, origins, selected, base, highlighted, marked, href, lanes, sessionsRead, pending }: {
   /** One of the commits at the top that are not pushed yet, and whether it is the last of them. */
   pending?: 'more' | 'last';
   row: GitRow<AnchoredCommitRow>; index: AnchoredIndex; origins: Map<string, CommitOrigin>; selected: boolean; base?: string; highlighted: boolean; marked: boolean;
-  href: AnchoredHref; pitch: number; width: number; sessionsRead: boolean;
+  href: AnchoredHref; lanes: number; sessionsRead: boolean;
 }) {
   const t = useT();
   const locale = useLocale();
   const commit = row.node;
+  // The text starts beside the lanes this row draws, so a busy stretch of the history does not push every other row away.
+  const width = lanesWidth(rowLanes(row), lanes);
   // Only once the remote was read can a commit be said to be missing there.
   const missing = index.remoteRead && !commit.remote;
   // A commit a pull request was merged as is named with the other sessions of that pull request's commits, after its own.
@@ -136,7 +138,7 @@ function CommitRow({ row, index, origins, selected, base, highlighted, marked, h
   const tags = commit.heads.length > 0 || commit.merged !== undefined || commit.sha === base || missing || highlighted;
   return (
     <li className={`anchor-commit-row${selected ? ' on' : ''}${highlighted ? ' hl' : ''}${marked ? ' in' : ''}${pending ? ' pending' : ''}${pending === 'last' ? ' last-pending' : ''}`} style={{ '--lanes': `${width}px` } as CSSProperties}>
-      <Lanes row={row} pitch={pitch} width={width} missing={missing} />
+      <Lanes row={row} lanes={lanes} width={width} missing={missing} />
       <AppLink className={`anchor-commit${selected ? ' on' : ''}${highlighted ? ' hl' : ''}${marked ? ' in' : ''}`}
         href={href({ kind: 'commit', sha: commit.sha, ...(base ? { base } : {}) })} aria-current={selected ? 'true' : undefined} data-commit={commit.sha} data-lane={row.lane}>
         <span className="anchor-commit-top">
@@ -208,8 +210,6 @@ export function AnchoredCommits({ index, layout, origins, selected, base, highli
   // The newest commits no push took to the remote yet stand together at the top.
   const pending = index.remoteRead ? rows.findIndex(row => row.node.remote) : 0;
   const pendingCount = pending < 0 ? rows.length : pending;
-  const pitch = lanePitch(laneCount);
-  const width = Math.round((Math.max(laneCount, 1) + 1) * pitch);
   // The first row a press of the button added takes the focus the button may lose.
   const list = useRef<HTMLOListElement>(null);
   const from = useRef<number>();
@@ -232,7 +232,7 @@ export function AnchoredCommits({ index, layout, origins, selected, base, highli
       <ol className="anchor-commit-list" ref={list}>
         {rows.map((row, at) => (
           <CommitRow pending={at >= pendingCount ? undefined : at === pendingCount - 1 ? 'last' : 'more'} key={row.node.sha} row={row} index={index} origins={origins} selected={row.node.sha === selected} base={base} highlighted={highlighted.includes(row.node.sha)}
-            marked={marked.includes(row.node.sha)} href={href} pitch={pitch} width={width} sessionsRead={sessionsRead} />
+            marked={marked.includes(row.node.sha)} href={href} lanes={laneCount} sessionsRead={sessionsRead} />
         ))}
       </ol>
       {more && <p className="anchor-commits-more"><button type="button" className="ds-btn ds-btn-s" disabled={loading} onClick={() => { from.current = rows.length; more(); }}>{moreLabel}</button></p>}

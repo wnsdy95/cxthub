@@ -148,6 +148,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The web app asks before unsaved changes of a settings form or a note are
   dropped by a link, a tab, a search, signing out, Back or Forward; before, only
   closing the page asked, and not for every form.
+- In the commit graph of a repository with many branches the lines stand further
+  apart, and a commit's text starts beside the lines its row draws.
 - The settings of a repository start with a list of their sections, and the search
   of its sessions is on every tab.
 - Deleting a repository, an organization or an enterprise asks in a box over
