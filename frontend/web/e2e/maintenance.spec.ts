@@ -416,6 +416,33 @@ test('the front page of somebody signed in says that the server is down, and kno
   expect(errors).toEqual([]);
 });
 
+for (const shown of [true, false]) {
+  test(`the server goes down while a repository still reads its sessions: ${shown ? 'the commits that show stay under the band' : 'with nothing to show yet it is the page'}`, async ({ page }) => {
+    const commits = [{ sha: 'a'.repeat(40), parents: [], author_name: 'Dev', authored_at: '2031-01-01T00:00:00Z', committed_at: '2031-01-01T00:00:00Z', subject: 'Add the parser' }];
+    const state = await setUp(page, { fail: ({ pathname }) => (pathname.endsWith('/remote-git') ? { body: { default_branch: 'main', synced_at: '2031-01-02T00:00:00Z', commits } } : undefined) });
+    // The sessions never answer before the server stops; the commits do, or do not either.
+    const held = new Set(['anchored-sessions', ...(shown ? [] : ['remote-git'])]);
+    let answering = false;
+    await page.route((url) => held.has(url.pathname.split('/').pop()!), (route) => (answering ? route.fallback() : new Promise((stop) => {
+      const timer = setInterval(() => { if (state.down) { clearInterval(timer); stop(route.fallback()); } }, 20);
+    })));
+    await page.goto('/alice/app');
+    await expect(page.locator(shown ? '.anchor-commit' : '.app-stage .ds-sk').first()).toBeVisible();
+    await page.clock.runFor(1000);
+    answering = true;
+    state.down = true;
+    await untilDown(page, shown ? BAND : PAGE);
+    await expect(page.locator(shown ? PAGE : BAND)).toHaveCount(0);
+    await expect(page.locator('.anchor-commit')).toHaveCount(shown ? 1 : 0);
+    if (shown) await expect(page.locator('.app-stage')).not.toContainText('No session');
+    state.down = false;
+    await nextAsk(page);
+    await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
+    await expect(page.locator('.anchor-commit')).toHaveCount(1);
+    await expect(page.locator('.app-stage > [role="status"]')).toHaveText('');
+  });
+}
+
 test('an open page stays under a band: what is typed stays, nothing is sent, another screen is the page, and back shows what was open', async ({ page }) => {
   const errors = capturePageErrors(page);
   const state = await setUp(page);

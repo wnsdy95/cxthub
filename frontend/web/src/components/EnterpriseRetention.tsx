@@ -47,6 +47,7 @@ export function EnterpriseRetention({ id, owner }: { id: string; owner: boolean 
           days: String(value), date: dateTime(counted.first_deletion_at), sessions: String(counted.sessions), reports: String(counted.replaced_reports),
         }),
         action: t('enterpriseRetention.save'),
+        keep: t('enterpriseRetention.confirmKeep'),
         run: () => save.mutate({ value, confirm: true }),
       });
     },

@@ -27,6 +27,8 @@ import { HeaderActions } from './HeaderActions';
 import { RepositoryDetails } from './RepositoryDetails';
 import { SessionSearch } from './SessionSearch';
 import { useSideMenu } from './SideMenu';
+import { Failure } from './Failure';
+import { Skeleton } from './Skeleton';
 
 export function PublicBrowse({
   route,
@@ -112,7 +114,7 @@ export function PublicBrowse({
           {tab === 'settings' ? (
             <AccessDenied message={onLogin ? `${t('dashboard.repositoryAccessDenied')} ${t('dashboard.signInAsOwner')}` : t('dashboard.repositoryAccessDenied')}
               onSignIn={onLogin ? () => onLogin() : undefined} />
-          ) : <p className="ds-empty">{t('common.noPushedSessions')}</p>}
+          ) : reposQ.isPending ? <Skeleton label={t('common.loadingLabel')} /> : reposQ.error ? <Failure error={reposQ.error} retry={() => void reposQ.refetch()} /> : <p className="ds-empty">{t('common.noPushedSessions')}</p>}
         </main>
       )}
     </div>

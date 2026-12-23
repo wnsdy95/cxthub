@@ -393,12 +393,20 @@ export function useBranchLifetimes(repoId: string | null) {
 }
 /** One report in full. `revision` is the report's revision in the list, so a report that was replaced is read again. */
 export function useAnchoredSession(repoId: string | null, provider: string | null, sessionId: string | null, revision = 0) {
+  const qc = useQueryClient();
+  // Opened before the list was read, a report was read without its revision: it is not read twice when that is the one listed.
+  const unlisted = ['anchored-session', repoId, provider, sessionId, 0];
   return useQuery({
     queryKey: ['anchored-session', repoId, provider, sessionId, revision],
     queryFn: ({ signal }) => api.anchoredSession(repoId as string, provider as string, sessionId as string, signal),
     enabled: Boolean(repoId && provider && sessionId),
     retry: false,
     placeholderData: keepPreviousData,
+    initialData: () => {
+      const read = qc.getQueryData<import('./types').AnchoredSession>(unlisted);
+      return revision > 0 && read?.revision === revision ? read : undefined;
+    },
+    initialDataUpdatedAt: () => qc.getQueryState(unlisted)?.dataUpdatedAt,
   });
 }
 /**

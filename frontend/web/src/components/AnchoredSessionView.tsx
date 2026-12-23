@@ -1,7 +1,8 @@
 // AnchoredSessionView — one session: who spawned it, the parts it is cut into,
 // the sessions spawned inside each part, the agents it exchanged calls with,
 // and the whole conversation with a divider where each part begins.
-import { useId, useMemo, useState } from 'react';
+import { useContext, useEffect, useId, useMemo, useState } from 'react';
+import { showsPage } from '../onDemand';
 import { replacePath, type AnchoredSelection } from '../route';
 import type { AnchoredProvider, Repo } from '../types';
 import { ApiError } from '../api';
@@ -15,7 +16,7 @@ import { useT } from '../i18n';
 import { AppLink } from './AppLink';
 import { CopyCommand } from './CopyCommand';
 import { WorkedIn } from './WorkedIn';
-import { restTitle, sessionTitle } from './AnchoredParts';
+import { Reading, restTitle, sessionTitle } from './AnchoredParts';
 import { AnchoredEvents } from './AnchoredEvents';
 import { Failure } from './Failure';
 import { ProviderMark } from './ProviderMark';
@@ -55,8 +56,13 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   // The calls a session received sit in other sessions' reports; the server gathers both directions.
   // Until that answer arrives, the calls this session made are shown from its own report.
   const reports = useMemo(() => [...index.sessions.values()].reduce((sum, summary) => sum + summary.revision, index.sessions.size), [index.sessions]);
-  const callsQ = useAnchoredSessionCalls(repo.id, shared ? null : provider, shared ? null : sessionId, String(reports));
+  // Whose session it is comes with the list: until then the calls are not asked for.
+  const { sessions: unlisted } = useContext(Reading);
+  const own = !shared && !unlisted;
+  const callsQ = useAnchoredSessionCalls(repo.id, own ? provider : null, own ? sessionId : null, String(reports));
   const partners = useMemo(() => anchoredPartners(sessionId, callsQ.data ?? body?.agent_calls ?? []), [sessionId, callsQ.data, body]);
+  const shows = Boolean(body);
+  useEffect(() => (shows ? showsPage() : undefined), [shows]);
   if (sessionQ.isLoading) return <Skeleton label={t('anchored.loading')} />;
   if (sessionQ.error || !body) {
     // A session the server does not have cannot come back by reading it again; a failed read can.
@@ -117,7 +123,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
           <p className="anchor-card-meta anchor-shared">{t('anchored.sharedBy', { name: listed?.uploader_name || t('anchored.aMember') })}</p>
         )}
         <p className="anchor-card-meta">
-          {body.machine && <><em>{computerText(body.machine, listed?.uploader_display_name || listed?.uploader_name, t('anchored.aMember'), t)}</em> · </>}
+          {body.machine && !unlisted && <><em>{computerText(body.machine, listed?.uploader_display_name || listed?.uploader_name, t('anchored.aMember'), t)}</em> · </>}
           {body.started_at && <time dateTime={body.started_at}>{when(body.started_at)}</time>}
           {body.ended_at && <> – <time dateTime={body.ended_at}>{when(body.ended_at)}</time></>}
           {(body.started_at || body.ended_at) && ' · '}
@@ -133,7 +139,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
                 <code>{anchoredShortId(body.parent)}</code>
               </AppLink>
             ) : (
-              <code title={t('anchored.parentNotReported')}>{anchoredShortId(body.parent)}</code>
+              <code title={unlisted ? undefined : t('anchored.parentNotReported')}>{anchoredShortId(body.parent)}</code>
             )}
             {/* Where in the parent it started; how that was found is said on demand. */}
             {summary?.spawned_in && (
@@ -243,7 +249,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
         </header>
         {first > 0 && <p className="anchor-card-meta anchor-from-start"><AppLink href={href(session())}>{t('anchored.fromStart')}</AppLink></p>}
         {readable && body.content ? (
-          <AnchoredEvents key={first} repoId={repo.id} provider={provider} sessionId={sessionId} revision={listed?.revision ?? 0}
+          <AnchoredEvents key={first} repoId={repo.id} provider={provider} sessionId={sessionId} revision={sessionQ.data?.revision ?? 0}
             total={body.content.events} parts={parts} first={first} mode={mode} target={event} onLead={setLead} restLabel={restLabel}
             exchanges={{ sub: body.sub, parent: body.parent, parentHref, children, index, href }} />
         ) : (
@@ -258,6 +264,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
 function AgentCalls({ partners, provider, index, href }: { partners: AnchoredPartner[]; provider: AnchoredProvider; index: AnchoredIndex; href: Href }) {
   const t = useT();
   const [selected, setSelected] = useState('');
+  const { sessions: unlisted } = useContext(Reading);
   const partner = partners.find(entry => entry.id === selected);
   return (
     <section className="anchor-calls" aria-label={t('anchored.agentCalls')}>
@@ -276,7 +283,7 @@ function AgentCalls({ partners, provider, index, href }: { partners: AnchoredPar
           <p className="anchor-card-meta">
             {index.sessions.has(anchoredKey(provider, partner.id))
               ? <AppLink href={href({ kind: 'session', provider, id: partner.id })}>{t('anchored.openPartner')} <code>{anchoredShortId(partner.id)}</code></AppLink>
-              : t('anchored.partnerNotReported')}
+              : !unlisted && t('anchored.partnerNotReported')}
           </p>
           <ol className="anchor-call-list">
             {partner.calls.map((call, position) => (

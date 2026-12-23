@@ -76,7 +76,9 @@ const notes: AnchoredNote[] = [
 
 function render(selection?: AnchoredSelection, withRemote = false, sessions = summaries): string {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
-  if (withRemote) {
+  // Without it the server answers that it has not read GitHub yet.
+  if (!withRemote) client.setQueryData(['remote-git', repo.id], { pageParams: [''], pages: [{ commits: [] }] });
+  else {
     client.setQueryData(['remote-git', repo.id], { pageParams: [''], pages: [remotePage] });
     client.setQueryData(['reported-worktrees', repo.id], worktrees);
     client.setQueryData(['anchored-notes', repo.id], notes);

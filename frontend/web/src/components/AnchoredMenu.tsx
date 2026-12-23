@@ -7,17 +7,20 @@ import { laneColor } from '../anchoredGraphStyle';
 import { computerText } from '../computerName';
 import { copiedSetup } from '../telemetry/events';
 import { useT } from '../i18n';
+import type { AnchoredReading } from './AnchoredParts';
 import { AppLink } from './AppLink';
 import { CopyButton } from './CopyCommand';
 
 type AnchoredHref = (selection?: AnchoredSelection) => string;
 
-export function AnchoredMenu({ index, shown, href, member, waiting, countSessions, lanes, setupAddress, details }: {
+export function AnchoredMenu({ index, shown, href, member, waiting, countSessions, reading, lanes, setupAddress, details }: {
   index: AnchoredIndex; shown?: AnchoredSelection; href: AnchoredHref; member: boolean;
   /** How many pushes wait for a session; not given while that is not known. */
   waiting?: number;
   /** False while the sessions could not be read: a count would then say there are none. */
   countSessions: boolean;
+  /** What is still being read. No list is said to be empty before all that fills it was read. */
+  reading: AnchoredReading;
   /** The lane of each branch's newest commit in the graph, by the commit. */
   lanes: Map<string, number>;
   setupAddress?: string;
@@ -50,7 +53,7 @@ export function AnchoredMenu({ index, shown, href, member, waiting, countSession
       {member && (
         <section>
           <h2>{t('anchored.worktrees')}</h2>
-          {index.worktrees.length === 0 && <p className="app-side-hint">{t('anchored.noWorktrees')}</p>}
+          {index.worktrees.length === 0 && countSessions && !reading.worktrees && <p className="app-side-hint">{t('anchored.noWorktrees')}</p>}
           <ul>
             {index.worktrees.map(worktree => {
               const on = shown?.kind === 'worktree' && shown.name === worktree.name && (shown.machine ?? '') === worktree.machine;
@@ -73,7 +76,7 @@ export function AnchoredMenu({ index, shown, href, member, waiting, countSession
       )}
       <section>
         <h2>{t('anchored.branches')}</h2>
-        {index.branches.length === 0 && <p className="app-side-hint">{t('anchored.noBranches')}</p>}
+        {index.branches.length === 0 && countSessions && !reading.remote && !reading.lifetimes && <p className="app-side-hint">{t('anchored.noBranches')}</p>}
         <ul>
           {index.branches.map(branch => {
             const lane = branch.head ? lanes.get(branch.head) : undefined;

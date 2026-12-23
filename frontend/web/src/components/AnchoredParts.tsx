@@ -22,6 +22,9 @@ export type AnchoredHref = (selection?: AnchoredSelection) => string;
 export const Member = createContext(true);
 /** Whether the sessions were read. Until then no commit, branch or worktree is said to have none. */
 export const SessionsKnown = createContext(true);
+/** What is being read for the first time. Until it is there, nothing is said to be missing that it could still bring. */
+export interface AnchoredReading { sessions: boolean; remote: boolean; lifetimes: boolean; worktrees: boolean }
+export const Reading = createContext<AnchoredReading>({ sessions: false, remote: false, lifetimes: false, worktrees: false });
 
 /** A session's name in a list: what it is about, as its report says, when it says anything. */
 export function sessionTitle(index: AnchoredIndex, summary: AnchoredSessionSummary | undefined, t: ReturnType<typeof useT>): string | undefined {
@@ -158,7 +161,7 @@ export function Notes({ repo, notes, target, canAdd: nothingExplains }: { repo: 
               {note.author === me?.id && (
                 <div className="anchor-note-actions">
                   <button className="ds-btn ds-btn-s" onClick={() => open(note.id, note.body)}>{t('common.edit')}</button>
-                  <button className="ds-btn ds-btn-s" disabled={remove.isPending} onClick={() => ask({ text: t('anchored.noteDeleteConfirm'), action: t('common.delete'), run: () => remove.mutate({ repoId: repo.id, noteId: note.id }) })}>{t('common.delete')}</button>
+                  <button className="ds-btn ds-btn-s" disabled={remove.isPending} onClick={() => ask({ text: t('anchored.noteDeleteConfirm'), action: t('common.delete'), keep: t('anchored.noteKeep'), run: () => remove.mutate({ repoId: repo.id, noteId: note.id }) })}>{t('common.delete')}</button>
                 </div>
               )}
             </>

@@ -221,8 +221,6 @@ html { scroll-padding-bottom: var(--consent-height, 0px); }
 .maintenance-unsaid { visibility: hidden; }
 @media (max-width: 960px) {
   .maintenance-band { padding: var(--space-3) var(--space-4); }
-  /* What sticks to the top of the window sticks below the band. */
-  .app-shell :is(.anchor-commits-head, .anchor-conversation-bar) { top: var(--band-height, 0px); }
 }
 @media (max-width: 600px) { .maintenance-band { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; } }
 

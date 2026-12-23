@@ -83,8 +83,10 @@ export function Dashboard() {
   const repositoriesQ = useRepositories();
   const repositories = repositoriesQ.data ?? NONE;
   // Guard against null with [] (backend can return null for empty lists — destructuring defaults only cover undefined).
-  const members = useMembers(selectedId).data ?? [];
-  const repos = useRepos(selectedId).data ?? [];
+  const membersQ = useMembers(selectedId);
+  const members = membersQ.data ?? [];
+  const reposQ = useRepos(selectedId);
+  const repos = reposQ.data ?? [];
 
   // A repository has one stable content identity; routes never select an arbitrary child.
   const [accessNotice, setAccessNotice] = useState<string | null>(null);
@@ -146,8 +148,8 @@ export function Dashboard() {
   const href = (selection?: AnchoredSelection) => anchoredPath(selected!, selection);
   const tabs: AppBarTab[] = selected ? [
     { href: anchoredPath(selected), label: t('dashboard.sessions'), current: tab === 'sessions' },
-    { href: repositoryPath(selected, 'connections'), label: t('dashboard.connected'), count: repos.length, current: tab === 'connections' },
-    { href: repositoryPath(selected, 'members'), label: t('dashboard.members'), count: members.length, current: tab === 'members' },
+    { href: repositoryPath(selected, 'connections'), label: t('dashboard.connected'), count: reposQ.isSuccess ? repos.length : undefined, current: tab === 'connections' },
+    { href: repositoryPath(selected, 'members'), label: t('dashboard.members'), count: membersQ.isSuccess ? members.length : undefined, current: tab === 'members' },
     // The settings are an owner's: anyone else is told so where they are.
     ...(selected.visibility === 'public' || atLeast(role, 'owner') ? [{
       href: repositoryPath(selected, 'settings'), label: t('dashboard.settings'), current: tab === 'settings',
@@ -191,7 +193,7 @@ export function Dashboard() {
                   <AccessDenied message={user && role ? `${t('dashboard.repositoryAccessDenied')} ${t('dashboard.askOwner', { role: t(`roles.${role}_name`) })}` : t('dashboard.repositoryAccessDenied')} />
                   {user && role && <SettingChangeRequest kind="repository" targetId={selected.id} choices={repositorySettingChoices(t)} />}
                 </div>}
-              </> : <>
+              </> : reposQ.isPending ? <Skeleton label={t('common.loadingLabel')} /> : reposQ.error ? <RepositoriesFailed error={reposQ.error} /> : <>
                 <h1 className="ds-vh">{t('dashboard.sessions')}</h1>
                 <div className="ds-empty">
                   <p><b>{t('dashboard.sessionsEmptyLead')}</b></p>

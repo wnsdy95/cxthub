@@ -10,7 +10,7 @@ import { useT } from './i18n';
 import { Login } from './components/Login';
 import { EnterpriseFrame, EnterpriseWaiting } from './components/EnterpriseFrame';
 import { onDemand } from './components/OnDemand';
-import { onPartsRead, partsRead } from './onDemand';
+import { onPageShows, onPartsRead, pageShows, partsRead } from './onDemand';
 import { accountEmail, enterprise, enterpriseJoin, workspace } from './parts';
 import { LoadingNote } from './components/SpaceParts';
 import { Landing } from './components/Landing';
@@ -78,18 +78,20 @@ const firstRead = (query: Query) => query.state.data === undefined && query.stat
 
 /**
  * Whether the server is down, and whether this screen was open before: then it stays as it is. A screen counts as open
- * once its file and all it reads have come, for a moment; one that was still loading when the server went down never opened.
+ * once its file and all it reads have come, for a moment, or once it says that it shows something while it reads the
+ * rest (pageShows); one that was still loading when the server went down never opened.
  */
 function useMaintenance(screen: string, ready: boolean) {
   const { phase } = useServerStatus();
   const opened = useRef<string | null>(null);
   const loading = useIsFetching({ predicate: firstRead });
   const here = useSyncExternalStore(onPartsRead, partsRead, partsRead);
+  const shows = useSyncExternalStore(onPageShows, pageShows, pageShows);
   useEffect(() => {
-    if (phase !== 'up' || !ready || !here || queryClient.isFetching({ predicate: firstRead }) > 0) return;
+    if (phase !== 'up' || !ready || !here || (!shows && queryClient.isFetching({ predicate: firstRead }) > 0)) return;
     const timer = window.setTimeout(() => { opened.current = screen; }, 300);
     return () => window.clearTimeout(timer);
-  }, [phase, ready, here, screen, loading]);
+  }, [phase, ready, here, shows, screen, loading]);
   // What was read is kept until the server is back, however long that takes, so that going back shows it.
   useEffect(() => {
     if (phase !== 'down') return;
