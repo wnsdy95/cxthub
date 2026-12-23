@@ -25,6 +25,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   may still be signed in.
 - A privacy policy at `/legal/privacy`, in Korean and English, linked in the
   footer of the public pages and from article 11 of the terms.
+- The sign-up form and the Google and GitHub buttons say that signing up agrees
+  to the terms and confirms the age of 14, with links to the terms and the
+  privacy policy. A build that publishes other terms, or none, shows nothing.
 
 ### Changed
 

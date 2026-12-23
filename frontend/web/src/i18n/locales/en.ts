@@ -1103,6 +1103,8 @@ export const en: Messages = {
     resetBack: 'Back to sign in',
     submitDev: 'dev sign-in',
     google: 'Continue with Google',
+    termsSignUp: 'By signing up you agree to the terms of service and confirm that you are at least 14. The privacy policy says how personal data is handled.',
+    termsProvider: 'Signing in with Google or GitHub for the first time creates an account. By doing so you agree to the terms of service and confirm that you are at least 14. The privacy policy says how personal data is handled.',
     linkGitHub: 'Link GitHub sign-in',
     linkGitHubDo: 'Link',
     linkGitHubHint: 'Keep this account and its records. Repository access is connected separately.',

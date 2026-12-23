@@ -1106,6 +1106,8 @@ export const ko = {
     resetBack: '로그인으로 돌아가기',
     submitDev: 'dev 로그인',
     google: 'Google 계정으로 계속',
+    termsSignUp: '가입하면 이용약관에 동의하고 만 14세 이상임을 확인하는 것입니다. 개인정보를 어떻게 처리하는지는 개인정보 처리방침에 있습니다.',
+    termsProvider: 'Google이나 GitHub로 처음 로그인하면 계정이 만들어집니다. 이때 이용약관에 동의하고 만 14세 이상임을 확인하는 것입니다. 개인정보를 어떻게 처리하는지는 개인정보 처리방침에 있습니다.',
     linkGitHub: 'GitHub 로그인 연결',
     linkGitHubDo: '연결',
     linkGitHubHint: '현재 계정과 기록을 유지합니다. 코드 저장소 접근은 별도로 연결합니다.',

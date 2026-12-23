@@ -9,6 +9,7 @@ import { pageMeta, SITE_ORIGIN } from '../src/pageMeta.ts';
 import { parseRoute } from '../src/route.ts';
 import { LegalPage } from '../src/components/Legal.tsx';
 import { MarketingFooter } from '../src/components/MarketingChrome.tsx';
+import { SignUpTerms } from '../src/components/SignUpTerms.tsx';
 import { TermsNotice } from '../src/components/TermsNotice.tsx';
 import { termsNoticeShown } from '../src/termsNotice.ts';
 
@@ -156,6 +157,16 @@ test('the change is announced to people who are signed in, where the terms are t
   assert.equal(termsNoticeShown(own, null, Date.parse('2027-02-01T00:00:00Z'), origin), false, 'not forever');
   // A build without terms of its own renders nothing.
   assert.equal(render(createElement(TermsNotice, {})), '');
+});
+
+test('signing up names the terms, the age and the privacy policy, each with its link', () => {
+  for (const provider of [false, true]) {
+    const line = render(createElement(SignUpTerms, { provider, terms: LEGAL_PATHS.terms }));
+    assert.ok(line.includes(`href="${LEGAL_PATHS.terms}"`) && line.includes(`href="${LEGAL_PATHS.privacy}"`));
+    assert.match(line, /14/);
+  }
+  assert.equal(render(createElement(SignUpTerms, { terms: '' })), '', 'a build without these terms says nothing of them');
+  assert.equal(render(createElement(SignUpTerms, { terms: 'https://example.com/terms' })), '');
 });
 
 test('the footer names the operator only for this build’s own terms page', () => {
