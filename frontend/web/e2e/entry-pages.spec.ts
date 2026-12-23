@@ -168,11 +168,15 @@ for (const locale of ['en', 'ko'] as const) {
 }
 
 type Does = 'PASSWORD_RESET' | 'VERIFY_EMAIL' | 'VERIFY_AND_CHANGE_EMAIL' | 'RECOVER_EMAIL';
-/** Firebase's answers about the code of an e-mail's link, which works once. `refuse` answers the next request with an error. */
-async function withLinkCode(page: Page, does: Does) {
+/**
+ * Firebase's answers about the code of an e-mail's link, which works once. `refuse` answers the next request with an error.
+ * With `others`, a request about something else than a code goes on to the route set up before.
+ */
+async function withLinkCode(page: Page, does: Does, others = false) {
   const seen = { asked: [] as string[], used: 0, body: {} as Record<string, unknown>, refuse: '' };
   await page.route('https://identitytoolkit.googleapis.com/**', (route) => {
     const path = new URL(route.request().url()).pathname, body = route.request().postDataJSON() as Record<string, unknown> | null;
+    if (others && !body?.oobCode) return route.fallback();
     if (body?.oobCode !== 'one-time') return route.fulfill({ status: 400, json: { error: { code: 400, message: 'INVALID_OOB_CODE', errors: [] } } });
     seen.asked.push(`${path.split(':').pop()}${body.newPassword ? ' with a password' : ''}`);
     const refusal = seen.refuse || (seen.used > 0 ? 'INVALID_OOB_CODE' : '');
@@ -225,10 +229,41 @@ for (const locale of ['en', 'ko'] as const) {
       expect(seen.body).toMatchObject({ oobCode: 'one-time', newPassword: 'a much longer one' });
       expect(seen.used).toBe(1);
 
+      // Signing in did not work here, and the change holds all the same.
+      await expect(page.locator('main [role="status"]')).toHaveText(words.changedNext);
       // On to the sign-in card, over the start page: neither the code nor the e-mail's own next address is followed.
       await page.getByRole('button', { name: texts.auth.tabLogin, exact: true }).click();
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(texts.auth.tagline);
       expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe('/');
+      expect(unexpected).toEqual([]);
+    });
+
+    test(`the new password signs in here and out elsewhere, in ${locale}`, { tag: '@source' }, async ({ page }) => {
+      await withBuildVariables(page, FIREBASE);
+      const unexpected = await installApiFixture(page, answer(true));
+      const asked: string[] = [];
+      let answered: object = { others_ended: true };
+      await withWorkingSignIn(page, () => undefined);
+      await page.route('**/api/v1/auth/session?*', (route) => {
+        asked.push(`${route.request().method()} ${new URL(route.request().url()).search} ${route.request().headers()['authorization'] === `Bearer ${UNSIGNED}`}`);
+        return route.fulfill({ json: { user: { id: 'u_alex', username: 'alex', nickname: 'Alex', email: 'alex@example.test' }, expires_at: '2027-01-01T00:00:00Z', ...answered } });
+      });
+      // A server from before it ends no other sign-in, and then the page does not say so.
+      for (const [server, said] of [[{ others_ended: true }, words.othersEnded], [{}, words.othersLeft]] as const) {
+        answered = server;
+        const seen = await withLinkCode(page, 'PASSWORD_RESET', true);
+        await page.goto(linkTo('resetPassword'));
+        await page.getByLabel(words.password, { exact: true }).fill('a much longer one');
+        await page.keyboard.press('Enter');
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.changed);
+        await expect(page.locator('main [role="status"]')).toContainText(`${words.signedIn} ${said}`);
+        await expect(page.locator('main [role="status"]')).toContainText(words.connected);
+        expect(seen.used).toBe(1);
+        expect(asked.splice(0)).toEqual(['POST ?others=end true']);
+        await expect(page.getByRole('link', { name: texts.landing.goRepositories, exact: true })).toHaveAttribute('href', '/alex');
+        await expect(page.getByRole('link', { name: texts.settings.account, exact: true })).toHaveAttribute('href', '/settings/account');
+        await looksRight(page, 'a changed password');
+      }
       expect(unexpected).toEqual([]);
     });
 

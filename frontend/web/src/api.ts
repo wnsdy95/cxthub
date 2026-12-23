@@ -21,6 +21,8 @@ interface SessionResponse {
   expires_at: string;
   /** Present, and true, only when this sign-in created the account. */
   account_created?: boolean;
+  /** Present, and true, only when the sign-in asked for it and the account's other browsers were signed out. */
+  others_ended?: boolean;
 }
 
 export interface OAuthConsentRequest {
@@ -298,7 +300,8 @@ export const api = {
   githubConnection: (repoId: string, signal?: AbortSignal) =>
     call<GitHubRepositoryConnection>('GET', `/repos/${encodeURIComponent(repoId)}/github-connection`, undefined, undefined, signal),
   // Session — exchangeSession exchanges the IDP token to have the server set the session cookie.
-  exchangeSession: (idpToken: string) => call<SessionResponse>('POST', '/auth/session', undefined, idpToken),
+  /** With `endOthers`, the server also signs the account out of its other browsers and says so. One from before that does not. */
+  exchangeSession: (idpToken: string, endOthers = false) => call<SessionResponse>('POST', `/auth/session${endOthers ? '?others=end' : ''}`, undefined, idpToken),
   logout: () => call<{ status: string }>('DELETE', '/auth/session'),
   me: () => call<User>('GET', '/me'),
   approveDevice: (code: string) => call<{ status: string }>('POST', '/auth/device/approve', { code }),

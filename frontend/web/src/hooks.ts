@@ -652,7 +652,7 @@ export function usePutSettings() {
 // ── Login/Logout ───────────────────────────────────
 type LoginInput =
   | { mode: 'dev'; email: string; name: string }
-  | { mode: 'email'; email: string; password: string }
+  | { mode: 'email'; email: string; password: string; /** The password was just changed: other browsers are signed out. */ changed?: boolean }
   | { mode: 'google' }
   | { mode: 'github' }
   | { mode: 'verification'; action: 'check' | 'resend' | 'email'; email?: string };
@@ -667,7 +667,7 @@ export function useLogin() {
       else if (input.mode === 'verification') idp = await firebaseVerification(input.action, input.email ?? '', t);
       else if (input.mode === 'email') idp = await firebaseEmailIdToken(input.email, input.password, t);
       else idp = devIdpToken(input.email, input.name);
-      return api.exchangeSession(idp); // Server sets session cookie via Set-Cookie
+      return api.exchangeSession(idp, input.mode === 'email' && input.changed); // Server sets session cookie via Set-Cookie
     },
     // Immediately fill me cache to transition gate to logged-in state (cookie is already set).
     // A profile's answer depends on who reads it: an organization's tells the viewer's role.
