@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 213-file SQL bundle, from
-`0001_init.sql` through `0214_deleted_audit_retention.sql` (0186 is not used).
+This source release requires the complete 214-file SQL bundle, from
+`0001_init.sql` through `0215_blank_deleted_names.sql` (0186 is not used).
 Its catalog digest is
-`67dacac843b5f85eb10860a3efa9d453535798495f1d6c735ae9b66b021a26d1`, matching
+`395ef46942b076bd45767447d1df2e55dd85c111375b64fe00b91f27a34c3d69`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -301,6 +301,12 @@ It creates one function. From then on the API of this release erases the audit
 log of what was deleted for good more than a year ago, and does not start
 without `schemas/db/runtime_rights/0214.sql`. Follow [Upgrading to
 0214](#upgrading-to-0214).
+
+**`0215_blank_deleted_names.sql` removes data.** It blanks the display names of
+what was deleted for good, with their logos, the policies of those enterprises
+and the settings of those repositories. Nothing the product offers can
+bring any of it back; only a backup holds it. Follow [Upgrading to
+0215](#upgrading-to-0215).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -1058,6 +1064,31 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0215
+
+What is deleted for good keeps its row, because billing rows and audit logs
+point at it. With 0215 that row keeps the identifiers, the dates and who
+created, owned and deleted it, but no display name, no logo, no policies of an
+enterprise and no settings of a repository: its visibility becomes `private`,
+the rest their defaults. It creates `cxt_blank_final_names`, replaces
+`cxt_finish_deletion`, which calls it, and blanks what was deleted for good
+before. What waits for a restore, or was restored, keeps everything. It locks
+only the rows it changes, and the storage account of a repository that was
+public, whose usage is counted once more.
+
+It has no rights script: the API may execute `cxt_finish_deletion` since 0208,
+and nobody else needs the new function. After `--apply`, check without
+`--apply` and start this release's API, MCP and workers. A server of the
+previous release refuses to start once 0215 is applied (`schema mismatch`);
+prefer to fix forward. To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0215_blank_deleted_names.sql';
+SELECT (SELECT count(*) FROM repositories WHERE purged_at IS NOT NULL AND name <> '')
+     + (SELECT count(*) FROM deletions d JOIN deletion_subjects s ON s.deletion_id = d.id JOIN organizations o ON s.kind = 'organization' AND o.id = s.subject_id WHERE d.state = 'final' AND o.name <> '')
+     + (SELECT count(*) FROM deletions d JOIN deletion_subjects s ON s.deletion_id = d.id JOIN enterprises e ON s.kind = 'enterprise' AND e.id = s.subject_id WHERE d.state = 'final' AND e.record ->> 'name' <> '');  -- 0
+```
 
 ### Upgrading to 0214
 

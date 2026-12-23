@@ -50,6 +50,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- An organization, enterprise or repository that is deleted for good keeps no
+  display name, logo or settings in the database: only identifiers, dates and
+  who created, owned and deleted it. Migration 0215 does the same for what was deleted
+  for good before.
 - The audit log of an organization or enterprise is erased one year after it was
   deleted for good; before, it was kept without an end. A legal hold keeps it.
   Apply migration 0214 and run `schemas/db/runtime_rights/0214.sql` before
