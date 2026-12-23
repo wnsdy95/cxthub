@@ -124,6 +124,7 @@ export const LEGAL_DOCUMENTS: Record<LegalDocument, { title: MsgKey; intro: Lega
       ['legal.privacy.s10Title', 'legal.privacy.s10Body'],
       ['legal.privacy.s11Title', 'legal.privacy.s11Body'],
       ['legal.privacy.s12Title', 'legal.privacy.s12Body'],
+      ['legal.privacy.s13Title', 'legal.privacy.s13Body'],
     ],
   },
 };

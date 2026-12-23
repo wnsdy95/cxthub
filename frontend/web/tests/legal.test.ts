@@ -204,7 +204,7 @@ test('the privacy policy says what the terms say about keeping data, and where t
     for (const line of companies) assert.match(line.split(':')[0]!, /[\w-]+@[\w.-]+\.\w+/, `${locale} ${line}`);
   }
   // The number a Korean text refers to is the one its heading has.
-  for (let n = 1; n <= 12; n++) assert.match(translate('ko', `legal.privacy.s${n}Title` as LegalKey), new RegExp(`^\\D${n}\\D \\(`));
+  for (let n = 1; n <= 13; n++) assert.match(translate('ko', `legal.privacy.s${n}Title` as LegalKey), new RegExp(`^\\D${n}\\D \\(`));
   const page = (doc: LegalDocument) => render(createElement(LegalPage, { doc, lang: 'en' }));
   const article = page('terms').split('id="s11"')[1]!.split('<section')[0]!;
   assert.ok(article.includes(`href="${LEGAL_PATHS.privacy}"`), 'article 11 leads to the policy');
