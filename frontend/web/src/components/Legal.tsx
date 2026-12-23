@@ -46,7 +46,7 @@ export const legalVersionPath = (doc: LegalDocument, lang: Locale) => `${LEGAL_P
 
 /**
  * The terms of service, the refund and automatic renewal policy, or the privacy policy, of the hosted service. The Korean version is the
- * original and governs, so either version opens whatever the browser's language is: `lang` names the one asked for. The
+ * original and governs; of the privacy policy, the version more favorable to the reader applies. So either version opens whatever the browser's language is: `lang` names the one asked for. The
  * rest of the bar and the footer stay in the browser's language, as every other page does.
  */
 export function LegalPage({ doc, lang, onSignIn }: { doc: LegalDocument; lang?: Locale; onSignIn?: OpenSignIn }) {
@@ -112,7 +112,7 @@ function Document({ doc, version: asked }: { doc: LegalDocument; version: 'read'
         <p className="doc-lead">{text(document.intro, vars)}</p>
         <Note level="info" word={t('legal.languageNote')} role="note">
           {/* The link is in the words of the reader it is for: English, also on the Korean page. */}
-          <p>{t('legal.translationNote')} <AppLink href={legalVersionPath(doc, version)} hrefLang={version} lang="en">{t('legal.otherVersion')}</AppLink>{asked === 'reading' && <span role="status"> {t('common.loadingLabel')}</span>}</p>
+          <p>{t(doc === 'privacy' ? 'legal.privacyTranslationNote' : 'legal.translationNote')} <AppLink href={legalVersionPath(doc, version)} hrefLang={version} lang="en">{t('legal.otherVersion')}</AppLink>{asked === 'reading' && <span role="status"> {t('common.loadingLabel')}</span>}</p>
         </Note>
         {asked === 'failed' && <NotLoaded />}
         <OperatorDetails />

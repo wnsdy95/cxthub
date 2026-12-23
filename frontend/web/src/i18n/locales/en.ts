@@ -2315,6 +2315,7 @@ export const en: Messages = {
     noticeBody: "When a repository, an organization or an enterprise is deleted, its content is kept for at least three months, and normally for up to a year, so that it can be restored (art. 10). Deleting it stops its plan and its payments at once, without a refund for the rest of the period. If it is restored within the period already paid for, the plan and its automatic renewal go on (refund and automatic renewal policy, 2). If you do not accept this, you may stop using the Service and cancel your subscription before that day.",
     noticeClose: "Close",
     translationNote: "This English version is a translation. The Korean version is the original and governs if the two differ.",
+    privacyTranslationNote: "This English version is a translation of the Korean original. If the two differ, the one more favorable to you applies.",
     otherVersion: "Read the Korean original",
     operatorTitle: "Operator",
     operatorName: "Business name",

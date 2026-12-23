@@ -196,6 +196,10 @@ test('the privacy policy says what the terms say about keeping data, and where t
     }
   }
   assert.match(filled('en', 'legal.privacy.s2Body'), /at least three months and normally up to a year/);
+  // Of its two versions the more favorable one applies; of the other documents, the Korean one.
+  for (const [doc, note] of [['privacy', 'legal.privacyTranslationNote'], ['terms', 'legal.translationNote'], ['refund', 'legal.translationNote']] as const) {
+    assert.ok(render(createElement(LegalPage, { doc, lang: 'en' })).includes(translate('en', note)), `${doc} says which version applies`);
+  }
   assert.match(filled('en', 'legal.terms.s10Body'), /at least three months/);
   // Each company abroad has an address for questions beside its name.
   for (const locale of LOCALES) {
