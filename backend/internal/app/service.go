@@ -40,6 +40,9 @@ type Service struct {
 	// searchDirectories keeps the reports of the repositories searched last
 	// as a search reads them.
 	searchDirectories anchoredSearchDirectories
+	// searchRemotes keeps what those searches read of the repositories'
+	// hosting providers.
+	searchRemotes searchedRemotes
 	// searchTexts and searchMarks keep what the searches last read of the
 	// conversations, and searchWarming is held while more of them is read
 	// for the searches to come, and searchListing while the older ones are

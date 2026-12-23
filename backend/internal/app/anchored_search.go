@@ -5,13 +5,11 @@ import (
 	"log"
 	"maps"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
-	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
 // anchoredSearchSession is one conversation the query is looked for in: the
@@ -59,14 +57,15 @@ func (f anchoredSearchFound) withPacks(packs *searchPackSet) anchoredSearchFound
 	return f
 }
 
-// anchoredSearchTimes says where the time of one search went: the reports,
-// the packs, where the texts of the other conversations are, the lists of
-// events read from the packs and how many groups of them, a look at the texts
-// of what these name and at how many, the block texts read from the store and
-// how many, the text index, the hits themselves, and who spoke in them.
+// anchoredSearchTimes says where the time of one search went: what the
+// provider's lists hold, the reports, the packs, where the texts of the other
+// conversations are, the lists of events read from the packs and how many
+// groups of them, a look at the texts of what these name and at how many, the
+// block texts read from the store and how many, the text index, the hits
+// themselves, and who spoke in them.
 type anchoredSearchTimes struct {
-	reports, packs, places, words, held, reading, matching, events, marks time.Duration
-	groups, looked, blocks                                                int
+	remote, reports, packs, places, words, held, reading, matching, events, marks time.Duration
+	groups, looked, blocks                                                        int
 }
 
 // SearchAnchored looks for one query in everything the sessions tab shows
@@ -109,8 +108,8 @@ func (s *Service) SearchAnchored(ctx context.Context, repo domain.ContentHash, r
 	}
 	result.Hits = append(result.Hits, segments...)
 	result.Truncated = result.Truncated || truncated
-	log.Printf("session search: %d ms (repository %d, of it reports %d, packs %d, places %d, %d word groups read %d, %d events looked at %d, %d texts read %d, index %d, hits %d, speakers %d), %d sessions, %d hits", time.Since(began).Milliseconds(), listed.Sub(began).Milliseconds(),
-		took.reports.Milliseconds(), took.packs.Milliseconds(), took.places.Milliseconds(), took.groups, took.words.Milliseconds(), took.looked, took.held.Milliseconds(), took.blocks, took.reading.Milliseconds(), took.matching.Milliseconds(), took.events.Milliseconds(), took.marks.Milliseconds(), len(found.sessions), len(result.Hits))
+	log.Printf("session search: %d ms (repository %d, of it remote lists %d, reports %d, packs %d, places %d, %d word groups read %d, %d events looked at %d, %d texts read %d, index %d, hits %d, speakers %d), %d sessions, %d hits", time.Since(began).Milliseconds(), listed.Sub(began).Milliseconds(),
+		took.remote.Milliseconds(), took.reports.Milliseconds(), took.packs.Milliseconds(), took.places.Milliseconds(), took.groups, took.words.Milliseconds(), took.looked, took.held.Milliseconds(), took.blocks, took.reading.Milliseconds(), took.matching.Milliseconds(), took.events.Milliseconds(), took.marks.Milliseconds(), len(found.sessions), len(result.Hits))
 	return result, nil
 }
 
@@ -124,63 +123,11 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 	if err != nil {
 		return found, err
 	}
-	remote, _, read, err := remoteGitCache(ctx, s.meta, repo)
+	began := time.Now()
+	commits, err := s.searchRemote(ctx, repo, query, &found.result)
+	took.remote = time.Since(began)
 	if err != nil {
 		return found, err
-	}
-	commits := map[string]struct{}{}
-	if read {
-		var pulls []domain.RemotePull
-		if titles, short := remote.(outbound.RemotePullTitles); short {
-			pulls, err = titles.ListRemotePullTitles(ctx, repo)
-		} else {
-			pulls, err = remote.ListRemotePulls(ctx, repo)
-		}
-		if err != nil {
-			return found, err
-		}
-		count := 0
-		for _, pull := range pulls {
-			number := strconv.Itoa(pull.Number)
-			if !strings.Contains(strings.ToLower(pull.Title), query) && !strings.Contains(strings.ToLower(pull.HeadRef), query) && query != number && query != "#"+number {
-				continue
-			}
-			if count == limit {
-				found.result.Truncated = true
-				break
-			}
-			count++
-			updated := pull.UpdatedAt
-			found.result.Hits = append(found.result.Hits, domain.AnchoredSearchHit{Kind: domain.AnchoredHitPull, Title: pull.Title, Pull: pull.Number, Branch: pull.HeadRef, At: &updated})
-		}
-		branches, err := remote.ListRemoteBranches(ctx, repo)
-		if err != nil {
-			return found, err
-		}
-		count = 0
-		for _, branch := range branches {
-			if !strings.Contains(strings.ToLower(branch.Name), query) {
-				continue
-			}
-			if count == limit {
-				found.result.Truncated = true
-				break
-			}
-			count++
-			found.result.Hits = append(found.result.Hits, domain.AnchoredSearchHit{Kind: domain.AnchoredHitBranch, Title: branch.Name, Branch: branch.Name, Commit: branch.SHA})
-		}
-		stored, err := remote.SearchRemoteCommits(ctx, repo, query, limit+1)
-		if err != nil {
-			return found, err
-		}
-		if len(stored) > limit {
-			stored, found.result.Truncated = stored[:limit], true
-		}
-		for _, commit := range stored {
-			at := commit.CommittedAt
-			commits[commit.SHA] = struct{}{}
-			found.result.Hits = append(found.result.Hits, domain.AnchoredSearchHit{Kind: domain.AnchoredHitCommit, Title: commit.Subject, Commit: commit.SHA, At: &at})
-		}
 	}
 	directory, err := s.anchoredSearchReports(ctx, repo, took)
 	if err != nil {

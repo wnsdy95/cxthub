@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -81,26 +82,54 @@ func (s *PostgresStore) ListenRemoteGitRequests(asked func(domain.ContentHash)) 
 	return func() { cancel(); <-done }, nil
 }
 
-func decodeRemoteGitState(body []byte, repo domain.ContentHash) (domain.RemoteGitState, error) {
-	var state domain.RemoteGitState
+// storedRemoteGitState is the body of a row of remote_git_state: the reading
+// state, and beside it the marks of the lists. A server from before the marks
+// leaves them out when it writes the row, which it does when its pass begins,
+// before it changes a list: what it changes is so never found under a mark it
+// did not move. The next claim gives the lists new ones.
+type storedRemoteGitState struct {
+	domain.RemoteGitState
+	Marks domain.RemoteGitMarks `json:"marks"`
+}
+
+func decodeRemoteGitState(body []byte, repo domain.ContentHash) (storedRemoteGitState, error) {
+	var state storedRemoteGitState
 	if err := json.Unmarshal(body, &state); err != nil {
-		return domain.RemoteGitState{}, fmt.Errorf("%w: invalid stored remote git state: %v", domain.ErrIntegrity, err)
+		return storedRemoteGitState{}, fmt.Errorf("%w: invalid stored remote git state: %v", domain.ErrIntegrity, err)
 	}
 	if err := state.Validate(); err != nil || state.RepoID != repo {
-		return domain.RemoteGitState{}, fmt.Errorf("%w: invalid stored remote git state", domain.ErrIntegrity)
+		return storedRemoteGitState{}, fmt.Errorf("%w: invalid stored remote git state", domain.ErrIntegrity)
 	}
 	return state, nil
 }
 
 func (s *PostgresStore) GetRemoteGitState(ctx context.Context, repo domain.ContentHash) (domain.RemoteGitState, error) {
+	state, _, err := s.GetMarkedRemoteGitState(ctx, repo)
+	return state, err
+}
+
+var _ outbound.RemoteGitLists = (*PostgresStore)(nil)
+
+func (s *PostgresStore) GetMarkedRemoteGitState(ctx context.Context, repo domain.ContentHash) (domain.RemoteGitState, domain.RemoteGitMarks, error) {
 	if err := validateHash(repo); err != nil {
-		return domain.RemoteGitState{}, err
+		return domain.RemoteGitState{}, domain.RemoteGitMarks{}, err
 	}
 	var body []byte
 	if err := s.db(ctx).QueryRow(ctx, `SELECT body FROM remote_git_state WHERE repo_id=$1`, repo).Scan(&body); err != nil {
-		return domain.RemoteGitState{}, mapNoRows(err)
+		return domain.RemoteGitState{}, domain.RemoteGitMarks{}, mapNoRows(err)
 	}
-	return decodeRemoteGitState(body, repo)
+	state, err := decodeRemoteGitState(body, repo)
+	return state.RemoteGitState, state.Marks, err
+}
+
+// moveRemoteGitMark gives a list ("pulls", "branches" or "commits") another
+// mark, in the transaction that changed the list. The row is locked until that
+// ends, so of two changes at once the one committed last also leaves the last
+// mark.
+func moveRemoteGitMark(ctx context.Context, tx pgx.Tx, repo domain.ContentHash, list string) error {
+	_, err := tx.Exec(ctx, `UPDATE remote_git_state SET body = body || jsonb_build_object('marks', COALESCE(body->'marks', '{}'::jsonb) || jsonb_build_object($2::text, $3::text))
+ WHERE repo_id=$1`, repo, list, domain.NewRemoteGitMark())
+	return err
 }
 
 // ClaimRemoteGitSync takes the claim with one conditional statement, so that
@@ -113,7 +142,7 @@ func (s *PostgresStore) ClaimRemoteGitSync(ctx context.Context, repo domain.Cont
 		return domain.RemoteGitState{}, fmt.Errorf("%w: a claim needs a lease", domain.ErrValidation)
 	}
 	now = now.UTC()
-	fresh := domain.NewRemoteGitState(repo, origin, now).Started(now)
+	fresh := storedRemoteGitState{domain.NewRemoteGitState(repo, origin, now).Started(now), domain.RemoteGitMarks{}.Complete()}
 	if err := fresh.Validate(); err != nil {
 		return domain.RemoteGitState{}, err
 	}
@@ -152,7 +181,7 @@ func (s *PostgresStore) ClaimRemoteGitSync(ctx context.Context, repo domain.Cont
 		}
 		state = fresh
 	} else {
-		state = state.Started(now)
+		state.RemoteGitState, state.Marks = state.Started(now), state.Marks.Complete()
 	}
 	if body, err = json.Marshal(state); err != nil {
 		return domain.RemoteGitState{}, err
@@ -163,9 +192,11 @@ func (s *PostgresStore) ClaimRemoteGitSync(ctx context.Context, repo domain.Cont
 	if err := tx.Commit(ctx); err != nil {
 		return domain.RemoteGitState{}, err
 	}
-	return state, nil
+	return state.RemoteGitState, nil
 }
 
+// FinishRemoteGitSync keeps the marks as they are stored: the state is the
+// one the pass began with, and its writes moved them since.
 func (s *PostgresStore) FinishRemoteGitSync(ctx context.Context, state domain.RemoteGitState) error {
 	if err := state.Validate(); err != nil {
 		return err
@@ -174,7 +205,8 @@ func (s *PostgresStore) FinishRemoteGitSync(ctx context.Context, state domain.Re
 	if err != nil {
 		return err
 	}
-	tag, err := s.db(ctx).Exec(ctx, `UPDATE remote_git_state SET body=$2, next_at=$3, claimed_until=NULL WHERE repo_id=$1`, state.RepoID, body, state.NextAt)
+	tag, err := s.db(ctx).Exec(ctx, `UPDATE remote_git_state SET body=$2::jsonb || jsonb_build_object('marks', COALESCE(body->'marks', '{}'::jsonb)), next_at=$3, claimed_until=NULL
+ WHERE repo_id=$1`, state.RepoID, body, state.NextAt)
 	if err != nil {
 		return err
 	}
@@ -205,7 +237,7 @@ func (s *PostgresStore) RequestRemoteGitSync(ctx context.Context, repo domain.Co
 		if err != nil {
 			return err
 		}
-		state = state.Request(now)
+		state.RemoteGitState = state.Request(now)
 		if body, err = json.Marshal(state); err != nil {
 			return err
 		}
@@ -263,7 +295,12 @@ func (s *PostgresStore) PutRemoteCommits(ctx context.Context, repo domain.Conten
 	if count == 0 {
 		return 0, nil
 	}
-	tag, err := s.db(ctx).Exec(ctx, `INSERT INTO remote_git_commits(repo_id,sha,parents,author_name,author_email,authored_at,committed_at,subject,head)
+	tx, err := s.db(ctx).Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer rollbackPG(tx)
+	tag, err := tx.Exec(ctx, `INSERT INTO remote_git_commits(repo_id,sha,parents,author_name,author_email,authored_at,committed_at,subject,head)
  SELECT $1, listed.sha, string_to_array(listed.parents, ','), listed.author_name, listed.author_email, listed.authored_at, listed.committed_at, listed.subject, listed.head
  FROM unnest($2::text[],$3::text[],$4::text[],$5::text[],$6::timestamptz[],$7::timestamptz[],$8::text[],$9::text[])
   AS listed(sha,parents,author_name,author_email,authored_at,committed_at,subject,head)
@@ -271,7 +308,12 @@ func (s *PostgresStore) PutRemoteCommits(ctx context.Context, repo domain.Conten
 	if err != nil {
 		return 0, err
 	}
-	return int(tag.RowsAffected()), nil
+	if tag.RowsAffected() > 0 {
+		if err := moveRemoteGitMark(ctx, tx, repo, "commits"); err != nil {
+			return 0, err
+		}
+	}
+	return int(tag.RowsAffected()), tx.Commit(ctx)
 }
 
 func (s *PostgresStore) MissingRemoteCommits(ctx context.Context, repo domain.ContentHash, shas []string) ([]string, error) {
@@ -345,6 +387,48 @@ func (s *PostgresStore) SearchRemoteCommits(ctx context.Context, repo domain.Con
  ORDER BY stored.committed_at DESC, stored.sha DESC LIMIT $3`, repo, query, limit))
 }
 
+// ListRemoteCommitTitles costs the database no more than one search for a
+// rare word (SearchRemoteCommits). It leaves to the caller's processor what
+// both do alike: the order, and the lower case of a subject in ASCII. Which
+// other letters the database knows depends on its locale, so it says those.
+func (s *PostgresStore) ListRemoteCommitTitles(ctx context.Context, repo domain.ContentHash, most int) ([]domain.RemoteCommitTitle, bool, error) {
+	if err := validateHash(repo); err != nil {
+		return nil, false, err
+	}
+	if err := remoteGitLimit(most); err != nil {
+		return nil, false, err
+	}
+	rows, err := s.db(ctx).Query(ctx, `SELECT sha, subject, CASE WHEN octet_length(subject) <> length(subject) THEN lower(subject) END, committed_at
+ FROM remote_git_commits WHERE repo_id=$1 LIMIT $2`, repo, most+1)
+	if err != nil {
+		return nil, false, err
+	}
+	titles, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.RemoteCommitTitle, error) {
+		var commit domain.RemoteCommitTitle
+		var lower *string
+		if err := row.Scan(&commit.SHA, &commit.Subject, &lower, &commit.CommittedAt); err != nil {
+			return commit, err
+		}
+		if lower != nil {
+			commit.Lower = *lower
+		} else {
+			commit.Lower = strings.ToLower(commit.Subject)
+		}
+		commit.CommittedAt = commit.CommittedAt.UTC()
+		return commit, nil
+	})
+	if err != nil || len(titles) > most {
+		return nil, false, err
+	}
+	slices.SortFunc(titles, func(left, right domain.RemoteCommitTitle) int {
+		if order := right.CommittedAt.Compare(left.CommittedAt); order != 0 {
+			return order
+		}
+		return strings.Compare(right.SHA, left.SHA)
+	})
+	return titles, true, nil
+}
+
 func (s *PostgresStore) RemoteCommitFrontier(ctx context.Context, repo domain.ContentHash, limit int) ([]string, error) {
 	if err := validateHash(repo); err != nil {
 		return nil, err
@@ -416,13 +500,20 @@ func (s *PostgresStore) ReplaceRemoteBranches(ctx context.Context, repo domain.C
 		return err
 	}
 	defer rollbackPG(tx)
-	if _, err := tx.Exec(ctx, `DELETE FROM remote_git_branches WHERE repo_id=$1 AND name <> ALL($2::text[])`, repo, names); err != nil {
+	gone, err := tx.Exec(ctx, `DELETE FROM remote_git_branches WHERE repo_id=$1 AND name <> ALL($2::text[])`, repo, names)
+	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO remote_git_branches(repo_id,name,sha)
+	written, err := tx.Exec(ctx, `INSERT INTO remote_git_branches(repo_id,name,sha)
  SELECT $1, listed.name, listed.sha FROM unnest($2::text[],$3::text[]) AS listed(name,sha)
- ON CONFLICT (repo_id,name) DO UPDATE SET sha=EXCLUDED.sha WHERE remote_git_branches.sha <> EXCLUDED.sha`, repo, names, shas); err != nil {
+ ON CONFLICT (repo_id,name) DO UPDATE SET sha=EXCLUDED.sha WHERE remote_git_branches.sha <> EXCLUDED.sha`, repo, names, shas)
+	if err != nil {
 		return err
+	}
+	if gone.RowsAffected()+written.RowsAffected() > 0 {
+		if err := moveRemoteGitMark(ctx, tx, repo, "branches"); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }
@@ -486,6 +577,9 @@ func (s *PostgresStore) PutRemotePull(ctx context.Context, repo domain.ContentHa
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO remote_git_pull_commits(repo_id,number,position,sha)
  SELECT $1, $2, listed.place-1, listed.sha FROM unnest($3::text[]) WITH ORDINALITY AS listed(sha,place)`, repo, pull.Number, commits); err != nil {
+		return err
+	}
+	if err := moveRemoteGitMark(ctx, tx, repo, "pulls"); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

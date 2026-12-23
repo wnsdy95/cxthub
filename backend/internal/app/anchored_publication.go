@@ -35,22 +35,35 @@ func anchoredCommitKey(commit domain.AnchoredCommit) (domain.RemoteCommitKey, bo
 // the repository's current origin. It answers false when nothing was read
 // yet, or what is stored was read from another origin.
 func remoteGitCache(ctx context.Context, meta outbound.MetadataStore, repo domain.ContentHash) (outbound.RemoteGitStore, domain.RemoteGitState, bool, error) {
+	remote, state, _, read, err := markedRemoteGitCache(ctx, meta, repo)
+	return remote, state, read, err
+}
+
+// markedRemoteGitCache is remoteGitCache with the marks of the lists, which
+// are empty when the store has none.
+func markedRemoteGitCache(ctx context.Context, meta outbound.MetadataStore, repo domain.ContentHash) (outbound.RemoteGitStore, domain.RemoteGitState, domain.RemoteGitMarks, bool, error) {
+	var state domain.RemoteGitState
+	var marks domain.RemoteGitMarks
 	remote, ok := meta.(outbound.RemoteGitStore)
 	if !ok {
-		return nil, domain.RemoteGitState{}, false, nil
+		return nil, state, marks, false, nil
 	}
 	current, err := meta.GetRepo(ctx, repo)
 	if err != nil {
-		return nil, domain.RemoteGitState{}, false, err
+		return nil, state, marks, false, err
 	}
-	state, err := remote.GetRemoteGitState(ctx, repo)
+	if lists, marked := meta.(outbound.RemoteGitLists); marked {
+		state, marks, err = lists.GetMarkedRemoteGitState(ctx, repo)
+	} else {
+		state, err = remote.GetRemoteGitState(ctx, repo)
+	}
 	if errors.Is(err, domain.ErrNotFound) || (err == nil && (state.GitOrigin != current.GitRemoteURL || state.SyncedAt == nil)) {
-		return nil, domain.RemoteGitState{}, false, nil
+		return nil, domain.RemoteGitState{}, domain.RemoteGitMarks{}, false, nil
 	}
 	if err != nil {
-		return nil, domain.RemoteGitState{}, false, err
+		return nil, domain.RemoteGitState{}, domain.RemoteGitMarks{}, false, err
 	}
-	return remote, state, true, nil
+	return remote, state, marks, true, nil
 }
 
 // readAnchoredRemoteFacts reads, for the commits the sessions name, what the

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -83,6 +84,8 @@ type fsRemoteGit struct {
 	Pulls        []domain.RemotePull   `json:"pulls"`
 	// Pushes are the times a branch was seen with another newest commit.
 	Pushes []domain.RemoteBranchPush `json:"pushes,omitempty"`
+	// Marks are those of the lists: whatever changes one gives it another.
+	Marks domain.RemoteGitMarks `json:"marks"`
 }
 
 // remoteGitCommit returns a commit as both stores hand it out: with a list of
@@ -256,14 +259,21 @@ func (s *FSStore) viewRemoteGit(ctx context.Context, repo domain.ContentHash) (f
 }
 
 func (s *FSStore) GetRemoteGitState(ctx context.Context, repo domain.ContentHash) (domain.RemoteGitState, error) {
+	state, _, err := s.GetMarkedRemoteGitState(ctx, repo)
+	return state, err
+}
+
+var _ outbound.RemoteGitLists = (*FSStore)(nil)
+
+func (s *FSStore) GetMarkedRemoteGitState(ctx context.Context, repo domain.ContentHash) (domain.RemoteGitState, domain.RemoteGitMarks, error) {
 	stored, err := s.viewRemoteGit(ctx, repo)
 	if err != nil {
-		return domain.RemoteGitState{}, err
+		return domain.RemoteGitState{}, domain.RemoteGitMarks{}, err
 	}
 	if stored.State == nil {
-		return domain.RemoteGitState{}, domain.ErrNotFound
+		return domain.RemoteGitState{}, domain.RemoteGitMarks{}, domain.ErrNotFound
 	}
-	return *stored.State, nil
+	return *stored.State, stored.Marks, nil
 }
 
 func (s *FSStore) ClaimRemoteGitSync(ctx context.Context, repo domain.ContentHash, origin string, now time.Time, lease time.Duration) (domain.RemoteGitState, error) {
@@ -283,7 +293,7 @@ func (s *FSStore) ClaimRemoteGitSync(ctx context.Context, repo domain.ContentHas
 			*stored = fsRemoteGit{}
 		}
 		claimed = state
-		stored.State, stored.ClaimedUntil = &state, now.Add(lease).UTC()
+		stored.State, stored.ClaimedUntil, stored.Marks = &state, now.Add(lease).UTC(), stored.Marks.Complete()
 		return true, nil
 	})
 	if err != nil {
@@ -341,6 +351,9 @@ func (s *FSStore) PutRemoteCommits(ctx context.Context, repo domain.ContentHash,
 			known[commit.SHA] = struct{}{}
 			stored.Commits = append(stored.Commits, remoteGitCommit(commit))
 			added++
+		}
+		if added > 0 {
+			stored.Marks.Commits = domain.NewRemoteGitMark()
 		}
 		return added > 0, nil
 	})
@@ -451,6 +464,21 @@ func (s *FSStore) SearchRemoteCommits(ctx context.Context, repo domain.ContentHa
 	return found, nil
 }
 
+func (s *FSStore) ListRemoteCommitTitles(ctx context.Context, repo domain.ContentHash, most int) ([]domain.RemoteCommitTitle, bool, error) {
+	if err := remoteGitLimit(most); err != nil {
+		return nil, false, err
+	}
+	commits, err := s.ListRemoteCommits(ctx, repo, domain.RemoteCommitCursor{}, most+1)
+	if err != nil || len(commits) > most {
+		return nil, false, err
+	}
+	titles := make([]domain.RemoteCommitTitle, 0, len(commits))
+	for _, commit := range commits {
+		titles = append(titles, domain.RemoteCommitTitle{SHA: commit.SHA, Subject: commit.Subject, Lower: strings.ToLower(commit.Subject), CommittedAt: commit.CommittedAt})
+	}
+	return titles, true, nil
+}
+
 func (s *FSStore) RemoteCommitFrontier(ctx context.Context, repo domain.ContentHash, limit int) ([]string, error) {
 	if err := remoteGitLimit(limit); err != nil {
 		return nil, err
@@ -514,6 +542,9 @@ func (s *FSStore) ReplaceRemoteBranches(ctx context.Context, repo domain.Content
 		return err
 	}
 	return s.changeRemoteGit(ctx, repo, func(stored *fsRemoteGit) (bool, error) {
+		if !slices.Equal(stored.Branches, listed) {
+			stored.Marks.Branches = domain.NewRemoteGitMark()
+		}
 		stored.Branches = listed
 		return true, nil
 	})
@@ -538,7 +569,7 @@ func (s *FSStore) PutRemotePull(ctx context.Context, repo domain.ContentHash, pu
 				kept = append(kept, existing)
 			}
 		}
-		stored.Pulls = append(kept, remoteGitPull(pull))
+		stored.Pulls, stored.Marks.Pulls = append(kept, remoteGitPull(pull)), domain.NewRemoteGitMark()
 		return true, nil
 	})
 }

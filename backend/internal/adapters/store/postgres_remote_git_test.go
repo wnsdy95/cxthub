@@ -156,6 +156,102 @@ func TestPGRemoteGitClaimFollowsItsTransaction(t *testing.T) {
 	}
 }
 
+func TestPGRemoteGitLists(t *testing.T) {
+	st, ctx, repo := sessionArchivePG(t)
+	checkRemoteGitLists(t, ctx, st, repo)
+
+	marks := func() domain.RemoteGitMarks {
+		t.Helper()
+		_, marks, err := st.GetMarkedRemoteGitState(ctx, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return marks
+	}
+	// A change that is given up leaves the mark as it is, and one made in the
+	// same transaction as others is seen with them.
+	before, abort := marks(), errors.New("abort the transaction")
+	change := func(end error) error {
+		return st.WithinRepository(ctx, repo, func(tx context.Context) error {
+			if _, err := st.PutRemoteCommits(tx, repo, []domain.RemoteCommit{remoteGitStoreCommit("9", 90)}); err != nil {
+				return err
+			}
+			if got := marks(); got != before {
+				t.Fatalf("a mark moved before its transaction ended: %+v, before %+v", got, before)
+			}
+			return end
+		})
+	}
+	if err := change(abort); !errors.Is(err, abort) || marks() != before {
+		t.Fatalf("after the failed transaction: %v %+v, before %+v", err, marks(), before)
+	}
+	if err := change(nil); err != nil || marks().Commits == before.Commits {
+		t.Fatalf("after the transaction: %v %+v, before %+v", err, marks(), before)
+	}
+
+	// Of changes made at once, each leaves another mark: a reader who knows
+	// one of them does not take it for the last.
+	var wait sync.WaitGroup
+	for number := 1; number <= 8; number++ {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			if err := st.PutRemotePull(ctx, repo, domain.RemotePull{Number: number, State: domain.RemotePullOpen, HeadRef: "topic", HeadSHA: remoteGitStoreSHA("a"), BaseRef: "main", UpdatedAt: remoteGitStoreTime(10)}); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	known := map[string]int{}
+	for done := false; !done; {
+		if err := st.WithinReadSnapshot(ctx, func(tx context.Context) error {
+			_, marks, err := st.GetMarkedRemoteGitState(tx, repo)
+			if err != nil {
+				return err
+			}
+			pulls, err := st.ListRemotePullTitles(tx, repo)
+			if held, again := known[marks.Pulls]; again && held != len(pulls) {
+				t.Fatalf("one mark for %d and for %d pull requests", held, len(pulls))
+			}
+			known[marks.Pulls], done = len(pulls), len(pulls) == 8
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if t.Failed() {
+			break
+		}
+	}
+	wait.Wait()
+
+	// A server from before the marks writes the state without them when its
+	// pass begins, and then changes the lists. What it wrote has no mark
+	// until a pass of a server that knows them begins.
+	before = marks()
+	if _, err := st.pool.Exec(ctx, `UPDATE remote_git_state SET body = body - 'marks', claimed_until = NULL, next_at = $2 WHERE repo_id=$1`, repo, remoteGitStoreTime(0)); err != nil {
+		t.Fatal(err)
+	}
+	if got := marks(); got != (domain.RemoteGitMarks{}) {
+		t.Fatalf("the marks after an older server: %+v", got)
+	}
+	state, err := st.ClaimRemoteGitSync(ctx, repo, remoteGitStoreOrigin+"-moved", remoteGitStoreTime(500), time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := marks(); got != got.Complete() || got.Pulls == before.Pulls || got.Branches == before.Branches || got.Commits == before.Commits {
+		t.Fatalf("the marks of the next pass: %+v, before %+v", got, before)
+	}
+	// It may also write the state while that pass runs.
+	if _, err := st.pool.Exec(ctx, `UPDATE remote_git_state SET body = body - 'marks' WHERE repo_id=$1`, repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishRemoteGitSync(ctx, state.Ended(remoteGitStoreTime(500), false, false)); err != nil {
+		t.Fatal(err)
+	}
+	if got := marks(); got != (domain.RemoteGitMarks{}) {
+		t.Fatalf("the end of a pass made marks: %+v", got)
+	}
+}
+
 func TestPGRemoteGitRequestsAreHeard(t *testing.T) {
 	st, ctx, repo := sessionArchivePG(t)
 	checkRemoteGitRequestsAreHeard(t, ctx, st, repo)
