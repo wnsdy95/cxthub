@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
+import { arriveAt } from '../arrival';
 import { useOrganizations } from '../hooks';
 import { useT } from '../i18n';
 import { spaceRoleLabel } from '../accountText';
@@ -19,26 +20,18 @@ const CHANGES_ID = 'group-changes';
 
 /**
  * Brings the reader to the changes once they are loaded, when the address asks for them. The sections above load on
- * their own and push them down again, so it is repeated while they do, until the reader does something.
+ * their own and push them down meanwhile.
  */
 function useArrival(ready: boolean) {
   const place = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     const node = place.current;
     if (!ready || !node || location.hash !== `#${CHANGES_ID}`) return;
-    const bring = () => node.scrollIntoView({ block: 'start' });
     node.focus({ preventScroll: true });
-    bring();
-    const watch = new ResizeObserver(bring);
-    if (node.closest('main')) watch.observe(node.closest('main')!);
-    const end = () => { watch.disconnect(); clearTimeout(timer); for (const kind of ACTS) removeEventListener(kind, end, true); };
-    const timer = setTimeout(end, 5000);
-    for (const kind of ACTS) addEventListener(kind, end, { capture: true, passive: true });
-    return end;
+    return arriveAt(node);
   }, [ready]);
   return place;
 }
-const ACTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
 
 /**
  * What the identity provider's groups give access to. Owners and admins of the enterprise see it. Mapping a group,

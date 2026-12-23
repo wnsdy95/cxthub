@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { arriveAtSection } from '../arrival';
 import { LocaleScope, useLocale, useOtherLanguage, usePageLanguage, useT, type Locale } from '../i18n';
 import { loadLocale } from '../i18n/messages';
 import { LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, OPERATOR, legalBlocks, legalDateVars, legalVars, type LegalDocument } from '../legal';
@@ -52,9 +53,9 @@ export function LegalPage({ doc, lang, onSignIn }: { doc: LegalDocument; lang?: 
   const { shown, state } = useOtherLanguage(lang ?? locale);
   usePageLanguage(shown);
   useEffect(() => {
-    const target = location.hash ? window.document.getElementById(location.hash.slice(1)) : null;
-    if (target) target.scrollIntoView();
-    else window.scrollTo({ top: 0, left: 0 });
+    const end = arriveAtSection();
+    if (!end) window.scrollTo({ top: 0, left: 0 });
+    return end;
   }, [doc, shown]);
   return (
     <div className="ds doc-page" lang={locale}>

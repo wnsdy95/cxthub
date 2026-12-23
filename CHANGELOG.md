@@ -37,6 +37,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   organization or a repository's settings no longer makes the page wider than
   the phone. Tables in a conversation scroll sideways and are not squeezed until
   their words break.
+- An address that names a section, such as section 13 of the terms, opens the page
+  at that section also on a slow connection. The typefaces arrived after the page
+  had moved there, wrapped the lines anew and left the reader some lines too low.
 
 ## [0.5.0] - 2026-12-23
 
