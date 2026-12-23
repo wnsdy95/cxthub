@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { endText } from '../src/components/Maintenance';
 import { windowText } from '../src/components/Notices';
-import { comingWindow, countdown, isHealthy, isServerAnswer, isServerError, nextCheck, outageAt, plannedWindows as readWindows, windowAt, windowsAfter } from '../src/maintenance';
+import { comingWindow, countdown, isHealthy, isServerAnswer, isServerError, nextCheck, nextSecond, outageAt, plannedWindows as readWindows, windowAt, windowsAfter } from '../src/maintenance';
 
 const at = (text: string) => Date.parse(text);
 const SITE = 'https://cxt.example.test';
@@ -74,7 +74,15 @@ test('of several windows the one that is on counts, before one that ended', () =
 });
 
 test('the time left counts whole seconds and never goes below zero', () => {
-  assert.deepEqual([20 * MINUTE, 545_000, 544_001, 1, 0, -5_000, 69 * MINUTE + 5_000].map(countdown), ['20:00', '9:05', '9:05', '0:01', '0:00', '0:00', '1:09:05']);
+  const shown = (left: number) => Object.values(countdown(left)).join(':');
+  assert.deepEqual([20 * MINUTE, 545_000, 544_001, 1, 0, -5_000, 69 * MINUTE + 5_000].map(shown), ['0:20:0', '0:9:5', '0:9:5', '0:0:1', '0:0:0', '0:0:0', '1:9:5']);
+});
+
+test('a clock whose every step comes late still shows every second', () => {
+  const seen: number[] = [];
+  for (let left = 60_400; left > 0; left -= nextSecond(left) + 70) seen.push(Math.ceil(left / 1000));
+  assert.deepEqual(seen, Array.from({ length: 61 }, (_, at) => 61 - at));
+  assert.equal(nextSecond(5_000), 1_000, 'a second that has just begun lasts one');
 });
 
 test('the planned end is shown in the reader\'s zone, which is named', () => {

@@ -17,7 +17,7 @@ import { Landing } from './components/Landing';
 import { Pricing } from './components/Pricing';
 import { LegalPage } from './components/Legal';
 import { NotFound } from './components/NotFound';
-import { MaintenanceBand, MaintenancePage, useServerStatus } from './components/Maintenance';
+import { MaintenanceBand, MaintenancePage, ServerBack, useServerStatus } from './components/Maintenance';
 import { Notices } from './components/Notices';
 import { AppLink } from './components/AppLink';
 import { EntryCard } from './components/EntryCard';
@@ -69,6 +69,7 @@ const queryClient = new QueryClient({
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      <ServerBack />
       <Root />
     </QueryClientProvider>
   );
@@ -183,8 +184,10 @@ function Root() {
 
   // The title, description, canonical address and robots rule of the page this render shows (see pageMeta.ts).
   // routedContent() notes whether it drew the sign-in card in place of the page; the boot loader keeps the route's own.
+  // The maintenance page writes a title of its own.
   const signInShown = useRef(false);
-  useEffect(() => { applyPageMeta(pageMeta(parseRoute(), signInShown.current)); });
+  const maintenanceShown = useRef(false);
+  useEffect(() => { if (!maintenanceShown.current) applyPageMeta(pageMeta(parseRoute(), signInShown.current)); });
 
   // Boot loader only during initial session check. Without isFetched, background re-fetches (status='pending' on no data) will unmount the entire subtree, causing a remount loop.
   // A profile address (/<name>) does not wait for it: the page asks for the name alongside /me and fills in its header when /me answers.
@@ -194,7 +197,8 @@ function Root() {
   const tab = route?.kind === 'repository' || route?.kind === 'repositoryId' ? route.tab ?? 'sessions' : '';
   const { phase, open } = useMaintenance(`${location.pathname}?${tab}${forceLogin ? '#sign-in' : ''}`, me.isFetched);
   const down = phase === 'down';
-  if (down && !own && !open) return <MaintenancePage />;
+  maintenanceShown.current = down && !own && !open;
+  if (maintenanceShown.current) return <MaintenancePage />;
   if (me.isLoading && !me.isFetched && route?.kind !== 'user' && !(own && phase !== 'up')) return <Booting />;
   const content = routedContent();
   return (

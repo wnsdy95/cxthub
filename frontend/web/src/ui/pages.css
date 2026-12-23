@@ -217,14 +217,30 @@ html { scroll-padding-bottom: var(--consent-height, 0px); }
 .consent-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: var(--space-3); }
 
 /* ---- The server is down: a band above a page that was open, first in the page and always in sight ---- */
-.maintenance-band { position: sticky; top: 0; z-index: calc(var(--z-menu) + 1); display: flex; flex: none; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-6); padding: var(--space-3) var(--space-6); border-bottom: var(--border-width-hairline) solid var(--color-ink); background: var(--color-panel); color: var(--color-ink); }
-.maintenance-left { font-weight: var(--font-weight-bold); }
-.maintenance-left time { font-variant-numeric: tabular-nums; }
+.maintenance-band { position: sticky; top: 0; z-index: calc(var(--z-menu) + 1); display: flex; flex: none; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-6); padding: var(--space-3) var(--space-6); border-bottom: var(--border-width-hairline) solid var(--color-ink); background: var(--color-panel); color: var(--color-ink); font-size: var(--font-size-13); line-height: var(--line-height-13); }
+.maintenance-unsaid { visibility: hidden; }
 @media (max-width: 960px) {
   .maintenance-band { padding: var(--space-3) var(--space-4); }
   /* What sticks to the top of the window sticks below the band. */
   .app-shell :is(.anchor-commits-head, .anchor-conversation-bar) { top: var(--band-height, 0px); }
 }
+@media (max-width: 600px) { .maintenance-band { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; } }
+
+/* ---- Countdown: how long something still takes. Large on a page, with a unit under each number; small in a band ---- */
+.ds-countdown { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); justify-items: start; }
+.ds-cd-label { font-size: var(--font-size-14); line-height: var(--line-height-14); }
+.ds-cd-time { display: flex; font-size: var(--font-size-72); line-height: var(--line-height-72); letter-spacing: var(--letter-spacing-display); font-variant-numeric: tabular-nums; }
+.ds-cd-part { display: grid; grid-template-columns: auto auto; justify-content: start; }
+.ds-cd-unit { grid-column: 1 / -1; font-size: var(--font-size-13); line-height: var(--line-height-13); letter-spacing: var(--letter-spacing-ui); color: var(--color-ink-soft); }
+.not-found > .ds-countdown { margin: var(--space-2) 0; }
+/* Small: one line. The zeros of the longest time it has shown hold its room, so what stands beside it stays. */
+.ds-countdown-s { display: inline-grid; grid-template-columns: auto auto; gap: 0 var(--space-1); flex: none; align-items: baseline; white-space: nowrap; }
+.ds-countdown-s :is(.ds-cd-label, .ds-cd-time), .ds-countdown-s::after { font-size: var(--font-size-13); line-height: var(--line-height-13); letter-spacing: var(--letter-spacing-ui); }
+.ds-countdown-s .ds-cd-time, .ds-countdown-s::after { grid-area: 1 / 2; font-weight: var(--font-weight-bold); font-variant-numeric: tabular-nums; }
+.ds-countdown-s .ds-cd-time { position: relative; display: block; }
+.ds-countdown-s::after { content: attr(data-room); visibility: hidden; }
+.ds-countdown-s .ds-cd-part { display: inline; }
+.ds-countdown-s .ds-cd-unit { position: absolute; width: var(--border-width-hairline); height: var(--border-width-hairline); overflow: hidden; clip-path: inset(50%); }
 
 /* ---- What is told above every page: a planned maintenance, and a change of the terms to people who are signed in ---- */
 .notices { flex: none; }

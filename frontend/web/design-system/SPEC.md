@@ -1,4 +1,4 @@
-# CXTHub component spec, v2.5
+# CXTHub component spec, v2.11
 
 This is the contract for every component the reference screens use. cxthub
 copies this file and `tokens/tokens.css` at a pinned commit of this
@@ -77,8 +77,11 @@ Contents
 55. [Session lists and search](#55-session-lists-and-search)
 56. [Forms: how they are put together](#56-forms-how-they-are-put-together)
 57. [Scrollbar](#57-scrollbar)
-58. [Left to cxthub on purpose](#58-left-to-cxthub-on-purpose)
-59. [Token index](#59-token-index)
+58. [E-mail](#58-e-mail)
+59. [Countdown](#59-countdown)
+60. [Maintenance](#60-maintenance)
+61. [Left to cxthub on purpose](#61-left-to-cxthub-on-purpose)
+62. [Token index](#62-token-index)
 
 ---
 
@@ -99,7 +102,7 @@ and the references between them.
 3. **Component tokens**: a knob one component needs, such as `--button-height`.
    Each points at a semantic token.
 
-Section 59 lists every token with its layer. **To choose a token for a new
+The last section, the token index, lists every token with its layer. **To choose a token for a new
 element:**
 
 1. Look for a semantic token whose *job* fits. A value that happens to match is not
@@ -246,7 +249,9 @@ something arrives, `--easing-in-out` when it moves within the page. Under
 `prefers-reduced-motion: reduce` every duration is zero, so never wait for
 `transitionend`. A wait is not motion and stays as it is: `--delay-intent` before
 something answers a pointer that may only be passing, `--delay-linger` before
-something that showed by itself goes away. On the landing page only, a figure may draw itself once as it
+something that showed by itself goes away. A script that reads a time from the style sheet
+has to expect both units: a production build may write milliseconds as seconds, and a
+number read without its unit is then a thousand times too small. On the landing page only, a figure may draw itself once as it
 comes into view: `--duration-reveal`, its parts `--duration-stagger` apart.
 
 ### Drawings on the public pages
@@ -348,7 +353,8 @@ Reference: `app.html`, `billing.html` (`.top-bar`, `.repo-tabs`).
    visibility badge (sections 5, 14, 32);
 4. search field (section 8), between `--layout-width-1` and `--layout-width-3`
    wide;
-5. theme toggle (section 10);
+5. theme toggle (section 10); on a phone, for someone who is signed in, it is in the
+   account menu instead (Breakpoints, below);
 6. create menu: a + icon button (section 9);
 7. account menu: a `--size-mark` `--color-on-slab` square and the person's name.
 
@@ -387,19 +393,23 @@ without a name in the bar, so the bar is the same everywhere; public pages and e
 cards keep it. At 600px and below the visibility badge is visually hidden (still read),
 so the name fits.
 
-*Where the theme toggle stands* at 960px and below follows one rule: a name in the bar
-decides. Reference: `repository.html`, "The bar on a phone".
+*Where the theme toggle stands* on a small screen. Reference: `repository.html`, "The bar
+on a phone".
+
+**Signed in, at 600px and below, it is not in the bar.** It is the last row of the account
+menu, under a hairline, with its words (sections 9 and 10), so it takes no row of a small
+screen. In every other case it is in the bar, and a name in the bar decides where:
 
 | The bar holds | First row | Second row |
 |---|---|---|
 | a name and a search field (Sessions) | menu button, logo, name, the two menus (or Sign in) | the search field, then the theme at its right end |
-| a name, no search field (repository settings) | logo, name, the two menus | the theme alone, at the right |
+| a name, no search field (repository settings) | logo, name, the two menus (or Sign in) | at 600px and below the theme alone, at the right; above that it is in the first row |
 | no name | logo, the theme, the two menus | none |
 | a public page or an entry card | logo and the word CXTHub, the theme | none |
 
-In the second case the theme goes to its own row at 600px and below only; above that
-the first row has room for it. Which pages have a name in the bar is cxthub's choice;
-the rule then follows.
+Signed in on a phone, the theme leaves its place in this table and nothing takes it: the
+search field has the second row to itself, and a row that held only the theme is gone.
+Which pages have a name in the bar is cxthub's choice; the rule then follows.
 
 ---
 
@@ -652,7 +662,9 @@ right of the bar, at `--z-menu`. Items are `--space-2` by `--space-4`,
 `--font-size-13`. The create menu holds New repository, New organization and
 New enterprise. The account menu opens with @username, then Profile,
 Organizations, Enterprises, GitHub connections, Billing, Account settings and,
-after a rule, Sign out. Both are drawn open on `repository.html`.
+after a rule, Sign out. At 600px and below the theme toggle is its last row, under a
+hairline `--color-hairline` rule, `--space-3` by `--space-4` around it (section 10). Both
+are drawn open on `repository.html`.
 
 **States.** Item hover and focus: ink fill, paper text. Button open: as hover
 (section 3).
@@ -664,33 +676,51 @@ after a rule, Sign out. Both are drawn open on `repository.html`.
 Space on the button opens and closes it; Tab moves through the links; Escape
 closes it and returns focus to the button. The items are plain links, read
 as a list. The button says what it opens ("Create new", visually hidden next
-to the +).
+to the +). The theme in the account menu is a radio group: Tab reaches the chosen one and
+the arrow keys belong to it.
 
-**Breakpoints.** None; the list stays inside the viewport at 375px.
+**Breakpoints.** The list stays inside the viewport at 375px. The theme is in the account
+menu at 600px and below only.
 
 ---
 
 ## 10. Theme toggle
 
-Reference: every page (`fieldset.theme`).
+Reference: every page (`fieldset.theme`); in a menu, `app.html` and `billing.html` at
+600px and below.
 
-**Anatomy.** A fieldset with the legend "Theme" (visually hidden) and three
-radios drawn as one mono segmented control: Auto, Light, Dark. On the slab:
-a hairline `--color-on-slab-soft` edge; the chosen one filled `--color-on-slab` with
-`--color-slab` text, bold.
+**Anatomy.** A fieldset with the legend "Theme" (visually hidden) and three radios drawn
+as one control, an icon each: a half-filled circle for Auto, a sun for Light, a moon for
+Dark. Each is `--size-control` wide and `--layout-target-min` tall; at 960px and below as
+tall as the other controls of the bar, `--size-control` with the edge. The icon is
+`--size-icon` with a hairline stroke. Its word is visually hidden, so a screen reader has
+it, and it is the tooltip. On the slab: a hairline `--color-on-slab-soft` edge; the chosen
+one is filled `--color-on-slab`, its icon `--color-slab`.
+
+*Inside a menu*, where there is room, each choice shows its icon and its word,
+`--space-2` apart, `--size-control` tall with `--space-3` at its sides, at
+`--font-size-13`. On paper the edge is ink, and the chosen one is filled with ink, its
+icon and word `--color-paper`.
 
 **States.** Default Auto. Focus ring `--color-mark`, inset (the chosen one is
-filled with on-slab). Choosing writes `data-theme` on `<html>` (or removes it
-for Auto) at once; the page does not reload or animate.
+filled with on-slab); in a menu `--color-ink`, outside. Choosing writes `data-theme` on
+`<html>` (or removes it for Auto) at once; the page does not reload or animate.
+
+*High contrast mode* (`forced-colors`) draws every ground alike, so there the chosen one
+takes the system's own pair for what is chosen, `Highlight` and `HighlightText`
+(`forced-color-adjust: none`).
 
 **Tokens.** `--color-on-slab`, `--color-on-slab-soft`, `--color-slab`,
-`--color-mark`, `--font-mono`, `--font-size-12`, `--line-height-12`,
-`--focus-offset-inset`.
+`--color-mark`, `--color-ink`, `--color-paper`, `--size-control`, `--size-icon`,
+`--layout-target-min`, `--border-width-hairline`, `--space-2`, `--space-3`,
+`--font-size-13`, `--line-height-13`, `--focus-offset`, `--focus-offset-inset`.
 
 **Keyboard and screen reader.** A radio group: Tab reaches the chosen radio,
 arrows move and choose. Read as "Theme, Auto, radio button, 1 of 3".
 
-**Breakpoints.** None; it stays in the bar at 375px.
+**Breakpoints.** At 960px and below it is as tall as the bar's other controls. At 600px and
+below, signed in, it is in the account menu and not in the bar; signed out it stays in the
+bar (section 3).
 
 ---
 
@@ -1085,7 +1115,8 @@ read as expanded or collapsed.
 ## 21. Notices and banners
 
 Reference: `swiss.css` (`.note`, `.note-info` and others), `app.html`
-(`.compare-bar`, `.state-note`), `billing.html` (`.notice`).
+(`.compare-bar`, `.state-note`), `billing.html` (`.notice`), `entry.html` (A notice above
+the page, `.above`).
 
 **Anatomy.**
 
@@ -1098,11 +1129,20 @@ Reference: `swiss.css` (`.note`, `.note-info` and others), `app.html`
 - **Banner** (the compare bar): a full-width row under the top bar with a
   hairline ink rule, a mono label (COMPARE), the state in words and its actions;
   `role="status"`.
+- **Notice above the page**: what everybody has to know and what is not about this page.
+  It is the first thing in the page, over the bar and over a public page's slab, as wide
+  as the window: `--color-panel` ground, a hairline ink rule below, `--space-3` by
+  `--space-6` padding. A title in bold and one sentence, then its links and a small
+  Close. Without links, Close stands at the right end of the text's row. It pushes the page
+  down and covers nothing. Two things use it: new terms (for people who are signed in,
+  with links to the terms and the refunds) and a maintenance planned for the coming days
+  (for everybody). Both can be there at once, one under the other.
 
 **States.** Static; a dismissible notice has a Close button (secondary,
-small) and does not come back for the same fact.
+small) and does not come back for the same fact. Another change of the terms, or another
+planned maintenance, is another fact.
 
-**Tokens.** `--color-ink`, `--color-paper`, `--status-*`,
+**Tokens.** `--color-ink`, `--color-paper`, `--color-panel`, `--status-*`,
 `--border-width-bar`, `--border-width-edge`, `--border-width-hairline`,
 `--font-size-13`, `--line-height-13`, `--font-size-14`,
 `--line-height-14-tight`.
@@ -1110,9 +1150,11 @@ small) and does not come back for the same fact.
 **Keyboard and screen reader.** A note is `role="note"` when it explains;
 `role="status"` when it reports a change; `role="alert"` only when it stops
 the person (a failed payment). The title word is part of the text, never
-color alone.
+color alone. A notice above the page is a `<section>` named by its title; it is there when
+the page opens, so it is not announced and takes no focus.
 
-**Breakpoints.** Actions wrap under the text at 600px and below.
+**Breakpoints.** Actions wrap under the text at 600px and below. At 960px and below a notice
+above the page has `--space-4` at its sides.
 
 ---
 
@@ -1126,6 +1168,12 @@ Reference: `app.html` (`pre.cmd`, the setup address with Copy),
 `--font-size-12`/`--line-height-12-read`, wrapping (`pre-wrap`, breaks
 anywhere), at most `--layout-width-5` wide. A copy button (secondary, small) sits next to
 the address or under the block.
+
+*Numbered steps* (`account.html`, `.steps`; `app.html`, A new repository) are how commands
+are given in an order: the number in bold mono in a column of its own, `--space-6` wide,
+and the step beside it, `--space-4` between two steps. A step may hold several parts, such
+as a sentence, a command, another sentence and another command. All of them stand beside
+the number, `--space-2` apart; nothing goes back under the number.
 
 **States.**
 
@@ -1425,6 +1473,22 @@ row. There are two kinds.
 | second button | the way out, primary; it says what stays ("Keep Pro") | the way out, secondary ("Cancel") |
 | focus on opening | the way out | the first field; never the button that pays |
 
+**Before something that cannot be undone, a sheet asks.** This is the one rule for every
+such question. The section of a screen says when it asks; how it asks is said here.
+
+- The title is the question and names the thing. The body says what stops or is lost, and
+  what is still possible afterwards.
+- The first button does it, in the words of the button that led here. It is a line button.
+- The second button is the safe answer, filled, and it has the focus. It says what stays,
+  not only "Cancel": "Keep Pro", "Keep the invitation", "Keep the link", "Stay here".
+- Escape, a press beside the sheet and Enter right after it opened all leave everything as
+  it is.
+- A row of a list may ask in place, in a box inside the row (section 45): the same words,
+  the same two buttons, the same focus.
+
+Leaving a page with unsaved changes loses something too, so it asks the same way
+(section 40).
+
 **A purchase is always a sheet**, not a fold in the page: it has its own beginning and
 end, and nothing behind it can change meanwhile. The checkout, in this order:
 
@@ -1441,7 +1505,9 @@ end, and nothing behind it can change meanwhile. The checkout, in this order:
 8. Pay with PayPal, Cancel.
 
 **States.** Opens over `--duration-slow` with `--easing-out` (at once under
-reduced motion). Scrolls inside itself when taller than the viewport. In the checkout the
+reduced motion). Scrolls inside itself when taller than the viewport. The page behind it
+does not scroll while it is open, and keeps the room of its scrollbar, so nothing moves
+sideways. In the checkout the
 amounts change with the interval and the seats, in an `aria-live="polite"` region; while
 the payment page opens, the first button is loading (section 6); a refusal is a note above
 the buttons and what was chosen stays.
@@ -1481,13 +1547,24 @@ a card) and keeps the region's heading, so the person knows where they are.
   wide, between hairline rules, `aria-hidden`.
 - The bars do not shimmer or pulse.
 
+**Asking again**
+
+- A server that stays silent is asked again before anything is said about it: a notice
+  must not flash up for a short break. Reference: `notfound.html` (`.checking`).
+- Meanwhile the page is the bar with the logo alone, and one quiet line in the middle,
+  "CXTHub is not answering. Trying again&hellip;", in `--color-ink-soft`, `--space-8` below
+  the bar, `role="status"`.
+- No button, no spinning icon and no count of the tries.
+- When the server stays silent, the maintenance page follows (section 60).
+
 **Empty**
 
 - What is missing, in bold ("No commits yet.").
 - Why, as a hint ("Commits appear once CXTHub has read this repository on
   GitHub.").
 - What to do: numbered steps with command blocks (section 22), or one
-  primary button.
+  primary button. A new repository shows first how to install cxt, on macOS and Linux and
+  on Windows, all in step 1, then the line to run.
 
 **Error**
 
@@ -1505,7 +1582,7 @@ a card) and keeps the region's heading, so the person knows where they are.
 - Navigation the person cannot use is removed, not disabled.
 
 **Tokens.** `--color-hairline`, `--color-ink`, `--color-ink-soft`,
-`--status-bad-text`, `--status-bad-bg`, `--status-bad-edge`,
+`--status-bad-text`, `--status-bad-bg`, `--status-bad-edge`, `--space-8`,
 `--border-width-edge`, `--font-size-24`, `--line-height-24`,
 `--font-size-14`, `--line-height-14-read`, `--layout-measure`.
 
@@ -1573,7 +1650,7 @@ switcher's states are on the rules page:
   the screen.
 
 This matches cxthub's own graph at `cc6c1f1`. What cxthub decides is in
-section 58.
+section 61.
 
 ---
 
@@ -1963,7 +2040,10 @@ left how it stands, at the right Save.
 - saving: "Saving&hellip;" on the button, `aria-busy="true"`;
 - refused: the bar stays as changed, and a note with `--status-bad-*` comes
   under the form; an error of one field shows at that field too;
-- leaving with changes: the browser's own question.
+- leaving with changes, by a link, a tab, Back or Forward: a sheet asks (section 27),
+  "Leave without saving? What you changed on this page is lost.", with "Leave without
+  saving" and "Stay here". Several forms with changes ask once. Only closing or reloading
+  the browser's tab shows the browser's own question, because no page may draw one there.
 
 One form, one bar. A switch and the danger zone's actions apply at once and have
 none; say so ("Each of these applies at once, without Save.").
@@ -1972,7 +2052,8 @@ none; say so ("Each of these applies at once, without Save.").
 `--space-3`, `--font-size-13`, and a primary button.
 
 **Keyboard and screen reader.** The text is a `role="status"` region. Save is a
-submit button, so Enter in a field saves. Focus stays on Save while it runs.
+submit button, so Enter in a field saves. Focus stays on Save while it runs. After "Stay
+here" it goes back to where it was.
 
 **Breakpoints.** None: text and button stay on one row at 375px.
 
@@ -2167,8 +2248,8 @@ with Copy, numbered steps on where to put it (a `<dl>` of host, header, prefix
 and value; a repository select; the line to run), and Done.
 
 **States.** None yet ("No upload tokens."); making; just made; could not be made
-(note, the name stays typed); Revoke asks first in place, naming the token and
-what stops; the row then goes. After Done, or a reload, the token cannot be shown
+(note, the name stays typed); Revoke asks first in place (section 27), naming the token
+and what stops; the row then goes. After Done, or a reload, the token cannot be shown
 again.
 
 **Tokens.** `--status-warn-text`, `--status-warn-bg`, `--status-warn-edge`,
@@ -2342,7 +2423,9 @@ the link then shows in a command block.
 *Rows.* Who, a badge (Pending info, Accepted ok, Cancelled plain, Expired warn),
 then role, date and what became of the email in words ("Email sent", "Email could
 not be sent. Copy the link instead."). A pending one has Copy link, Renew and
-resend, Cancel; an expired one only Renew.
+resend, Cancel; an expired one only Renew. Cancel asks first, and so does Revoke on a
+repository's invite link (section 27); the safe answers are "Keep the invitation" and
+"Keep the link".
 
 *Answering.* The inbox on your profile has Accept (primary) and Decline in the
 row. The link opens an entry card with the same two.
@@ -2628,9 +2711,13 @@ list or anywhere else. Opened, its only part is called "Whole sub-session".
 | Waiting | section 44 |
 | Repository details | section 52 |
 | Archived sessions | who archived it when, Restore |
-| Search | found things with a kind badge (PR, Branch, Commit, Segment, Note), the words marked with `--color-mark`, a snippet; more was found than is listed |
+| Search | hits with a kind badge (PR, Branch, Commit, Segment, Note), the words marked with `--color-mark`, a snippet; more was found than is listed |
 | Commit | section 18, and in it: compare with a base, merged, rebased and picked relations as a `<dl>`, Fork as a box with two commands, where it was pushed from as a badge, a manual note |
 | Branch, Worktree, Pull request | a small label for the kind, the name, badges, then its commits or sessions |
+
+*A search hit* is one link as a whole: where it is (a sha, a branch, the session and its
+segment) and its title are the same link, so the title can be pressed. The badge stands
+before the link; the time, the person and the snippet stand after or under it.
 
 **States.** Loading; empty, one line each; could not load, with "What the server
 said" in a disclosure; a search that is too short; not set up yet: two numbered
@@ -2663,8 +2750,7 @@ Reference: `repository.html` (Settings), `account.html`, `organization.html`.
 - A section may hold a single field. It looks the same: its name and line at the left, the
   one field at the right, nothing in place of the others. A section with no field left goes.
 - One form has one Save (section 40). What acts at once stands outside it.
-- Actions that cannot be undone come last, ask first, and keep the way out as the
-  primary button.
+- Actions that cannot be undone come last and ask first (section 27).
 - An optional field says "(optional)"; a required one says nothing.
 
 **States.** The save bar carries them (section 40): nothing changed, changed, saving,
@@ -2762,7 +2848,190 @@ thumb.
 
 ---
 
-## 58. Left to cxthub on purpose
+## 58. E-mail
+
+Reference: `emails/` (`layout.html`, `samples/`, `screenshots/`). Its README has the values
+written out, the subjects, and the rules of the markup.
+
+**Anatomy.** One column, at most as wide as the phone breakpoint, 600px, at the left of the
+window on `--color-paper`. No card and no box: an e-mail is a page. From the top:
+
+1. the logo's mark, alone, `--space-8` high, linked to cxthub.io;
+2. a strong ink rule, and under it the one heading, bold, `--font-size-24`;
+3. one to three short paragraphs, `--font-size-16`. A notice to everyone has a list below
+   them: one to four sentences, each with a square, indented by `--space-5`;
+4. the facts, when there are two or more, or the one date of a notice: the label in `--color-ink-soft` at the left, the
+   value in ink at the right, an ink hairline above the first and a `--color-hairline` rule
+   under each;
+5. one button, filled with ink, and under it "If the button does not work, open this
+   address:" with the full address;
+6. a note: what to do if the e-mail was not expected, or how to go on;
+7. after a hairline the footer: why the reader gets this, where to write, and links to
+   CXTHub, Terms and Refunds.
+
+**Variants.** *The date leads*: when a date is the message (the last notice before something
+is deleted for good), it stands first in the heading, regular, `--font-size-40`. *No
+action*: without the button and its address, when nothing can be done any more or the
+reader may have no access any more.
+
+**Words.**
+
+- The subject never holds a name that a person chose, so nobody can send their own message
+  through CXTHub. Names stand only in the body.
+- A person is named by their handle, "@alex", never by the display name, which is free text.
+- A button says what happens, also when it is read alone: "Review invitation", never "Click
+  here". A second action is a text link in the note.
+- A deletion is not red. Its words say what is lost, until when, and what can still be done.
+- What a machine printed (an endpoint, an error, a setting's value) is in `--font-mono`.
+- "December 29, 2026"; with a time, "December 29, 2026, 4:43 PM UTC".
+- No picture but the logo, no icon, no marketing, no "unsubscribe": these e-mails are part
+  of the service.
+
+**States.** Light and dark. An e-mail program may also ignore the dark theme or invert the
+colors by itself. All of them stay readable:
+
+- the button's edge is `--color-ink-muted`, not ink, so that it keeps its shape when only
+  the ground is darkened;
+- the logo is one picture for every ground: the mark in ink over a soft-white disc a little
+  wider than the mark;
+- with images off, the logo's alt text stands in its place as the wordmark. Nothing else is
+  a picture.
+
+**Tokens.** The values are written out, because e-mail programs drop custom properties;
+`scripts/emails.mjs` compares them with `tokens/tokens.css`. `--color-paper`, `--color-ink`,
+`--color-ink-soft`, `--color-ink-muted`, `--color-hairline`, `--font-size-40`,
+`--letter-spacing-display-small`, `--font-size-24`, `--letter-spacing-title`,
+`--font-size-18`, `--font-size-16`, `--line-height-16`, `--font-size-14`,
+`--line-height-14-read`, `--border-width-strong`, `--border-width-hairline`, `--space-2`,
+`--space-3`, `--space-4`, `--space-5`, `--space-6`, `--space-7`, `--space-8`, `--space-9`.
+Every line is at least one and a half times its size, so that Korean fits; the heading and
+the leading date have no token for that.
+
+**Keyboard and screen reader.** One `h1`. The layout tables are `role="presentation"`; the
+facts are a table with row headers. `lang` is on the column too, because some programs drop
+the document around it. The button is a link, higher than `--button-height-touch`.
+
+**Breakpoints.** At 600px and below the sides shrink from `--space-7` to `--space-4`.
+Nothing stacks or hides.
+
+---
+
+## 59. Countdown
+
+Reference: `maintenance.html` (`.countdown`), `app.html` with "Server down for maintenance"
+(`.countdown-s`). How long something still takes, to the second. Only for a time that is
+known: without an end there is no countdown.
+
+**Anatomy.** A label and the time. The label, "Time left", is always there, so that 14:32 is
+not read as a clock time.
+
+- *Large*, for a page whose one question is "how long?". The label at `--font-size-14`;
+  under it the digits, regular, at `--font-size-72` on every width; under each number its
+  unit, "h", "min" or "s", at `--font-size-13` in `--color-ink-soft`. All at the left. It is
+  the largest thing on its page, and there is one.
+- *Small*, for a band or a line. Label and digits in one line at `--font-size-13`,
+  `--space-1` apart, the digits bold. The units are there for a screen reader only.
+
+**The digits.**
+
+- 14:32, 9:05, 0:42. With an hour or more 1:09:05. The first number has no leading zero, the
+  others always have two digits.
+- All digits have one width (`font-variant-numeric: tabular-nums`).
+- They start at the same place whatever they say. When the hours go, the room they had stays
+  empty at the end, so nothing beside the countdown moves. The small one keeps the room of
+  the longest time it has shown, drawn with zeros and invisible.
+- A second that has started counts whole, so 0:01 is the last thing shown.
+- They change without an effect: no motion, no color that warns, no progress bar.
+
+**States.** *Running*. *Over*: the countdown goes, and a sentence says what is true now. It
+never stands at 0:00 and never counts below it.
+
+**Tokens.** `--font-size-72`, `--line-height-72`, `--letter-spacing-display`,
+`--font-size-14`, `--line-height-14`, `--font-size-13`, `--line-height-13`,
+`--letter-spacing-ui`, `--font-weight-bold`, `--color-ink`, `--color-ink-soft`, `--space-1`.
+
+**Keyboard and screen reader.** `<time role="timer" aria-live="off">`: it is read when a
+person goes there, as "Time left 14 min 32 s", and never by itself. The colons are hidden
+from a screen reader. It stands outside every live region, because a change inside one would
+be read each second. The time at which it ends is always written out near it as well.
+
+**Breakpoints.** None. The longest large one, 23:59:59, fits the narrowest phone.
+
+---
+
+## 60. Maintenance
+
+Reference: `maintenance.html`; the band above a page, `app.html` with "Server down for
+maintenance". What people see while the server is down. When it appears, and how the server
+is asked, is cxthub's.
+
+**Two forms.**
+
+- *The page* stands in place of the app when somebody opens CXTHub, or goes to another
+  screen, meanwhile. It is of the family of section 51.
+- *The band* stands above a page that was open already. The page below stays as it is and
+  can be read.
+
+Neither knows anything about the reader: no account menu, no avatar, no tabs, no search.
+
+**Anatomy of the page.** The bar with the logo alone. Then on paper, at the left and at most
+`--layout-measure` wide:
+
+1. the title;
+2. one sentence: when it is planned to be back, or why that is not said;
+3. the large countdown (section 59), only while there is a time to count to;
+4. "You do not need to reload. The page you wanted opens by itself when the server is back.";
+5. in `--color-ink-soft`, what becomes of what cxt records, and that a cloud session that ends
+   before then may not be sent.
+
+The title and the sentence keep their place in every state. There is no button, because
+nothing is left to do, and no drawing.
+
+**Anatomy of the band.** The first thing in the page, over everything else in it, notices
+included (section 21). `--color-panel` ground, a hairline ink rule below, `--space-3` by
+`--space-6` around it, text at `--font-size-13`. The title in bold, the sentence, and what
+becomes of this page; at the right end the small countdown. In a window
+1280 wide or wider it is one line.
+
+- It pushes the page down and covers nothing of it. It stays in sight when the page scrolls,
+  and what else sticks to the top stands below it.
+- It has no Close: it goes by itself when the server is back.
+- What the page says depends on whether it needs the server: "This page stays as it is and
+  goes on by itself when the server is back." or, on the landing page, the prices and the
+  legal pages, "You can read this page meanwhile. What needs the server works again by itself
+  when it is back."
+
+**States.**
+
+| State | Title | Sentence | Countdown |
+|---|---|---|---|
+| Planned, time left | CXTHub is down for maintenance | It is planned to be back by Dec 29, 1:30 PM UTC. | yes |
+| Planned, the time is up | CXTHub is down for maintenance | It is taking a little longer than planned. | no |
+| Not planned | CXTHub cannot be reached right now | This was not planned, so there is no time to give yet. | no |
+| Back | none | the page the reader wanted opens by itself; the band goes | no |
+
+The end is in the reader's own time zone, which is named. Before it is clear that the server
+is down, the page shows the quiet line of section 28. While the server is down the analytics
+banner is not shown (section 36). A press on something that needs the server is answered in
+its own place, in a note that says nothing was sent (section 21).
+
+**Tokens.** `--color-panel`, `--color-ink`, `--color-ink-soft`, `--border-width-hairline`,
+`--layout-measure`, `--font-size-13`, `--line-height-13`, `--font-size-24`, `--space-2`,
+`--space-3`, `--space-4`, `--space-6`, `--z-menu`, and those of section 59.
+
+**Keyboard and screen reader.** On the page the title is the `<h1>`, and the browser's tab
+says the title, without the time. The sentence is `role="status"`; in the band the whole text
+is, and the countdown stands outside it. So a change of state is announced once and the
+seconds never are. A status is announced only when it was in the page before its words, so
+the element comes first and the words follow. The band takes no focus.
+
+**Breakpoints.** At 960px and below the band has `--space-4` at its sides. At 600px and below
+the countdown is a line of its own under the text. On a phone the title, the end and the
+countdown of the page are visible without scrolling.
+
+---
+
+## 61. Left to cxthub on purpose
 
 The design system does not decide these:
 
@@ -2787,12 +3056,14 @@ The design system does not decide these:
   ink and lines) do not collide with the token names, so both can live side by side
   while screens move over.
 - **Cutting an uploaded picture to a square** (section 31): how, and how large.
+- **When a maintenance is said** (section 60): how the server is asked, how long a silence
+  is waited out, and where the planned times come from.
 - **When to announce** changes that arrive while a page is open (sections 44, 46,
   47): the reference draws the states, not the timing.
 
 ---
 
-## 59. Token index
+## 62. Token index
 
 Every semantic and component token. Primitives are not listed: nothing outside
 `tokens/tokens.css` names them. The values, and what each token points at, are in

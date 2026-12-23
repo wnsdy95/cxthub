@@ -142,6 +142,33 @@ for (const width of [360, 375, 390]) {
   });
 }
 
+for (const forced of [false, true]) {
+  test(`the ring of the chosen theme can be seen on the bar and in the account menu${forced ? ', in high contrast too' : ''}`, async ({ page }) => {
+    await ownerFixture(page);
+    if (forced) await page.emulateMedia({ forcedColors: 'active' });
+    const look = () => page.locator('.ds-theme label:has(:focus-visible)').evaluate((label) => {
+      const { outlineColor, outlineStyle, outlineOffset, color, backgroundColor } = getComputedStyle(label);
+      return { ring: outlineColor, drawn: outlineStyle, inside: outlineOffset.startsWith('-'), icon: color, ground: backgroundColor };
+    });
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto('/settings/account');
+      if (width === 390) await page.getByRole('button', { name: /Profile menu$/ }).click();
+      const theme = page.getByRole('group', { name: 'Theme' }).filter({ visible: true });
+      await theme.getByRole('radio', { name: 'Auto' }).focus();
+      for (const key of ['ArrowRight', 'ArrowRight', 'ArrowRight']) {
+        await page.keyboard.press(key);
+        const { ring, drawn, inside, icon, ground } = await look();
+        expect(drawn).toBe('solid');
+        expect(icon).not.toBe(ground);
+        // Inside the filled one it has the icon's color; around it, on the menu's paper, the color of the filling.
+        expect(inside).toBe(width === 1440 || forced);
+        expect(ring).toBe(inside ? icon : ground);
+      }
+    }
+  });
+}
+
 test('the visibility block names both choices, warns only when going public, and the danger zone sits apart', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   const errors = capturePageErrors(page);
