@@ -3,6 +3,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -30,7 +31,7 @@ func (f *spaceDeletionFixture) plan(person domain.User) AccountRemovalPlan {
 	return plan
 }
 
-// leaver is a person who set the code as the nickname.
+// leaver is a person with a name and a nickname of their own.
 func (f *spaceDeletionFixture) leaver(name string) domain.User {
 	f.t.Helper()
 	person := f.user(name)
@@ -41,8 +42,16 @@ func (f *spaceDeletionFixture) leaver(name string) domain.User {
 	return person
 }
 
+// recordedCancels stands in for PayPal.
+type recordedCancels struct{ cancelled []string }
+
+func (r *recordedCancels) CancelForDeletion(_ context.Context, id string) error {
+	r.cancelled = append(r.cancelled, id)
+	return nil
+}
+
 func removalOf(person domain.User) AccountRemovalRequest {
-	return AccountRemovalRequest{UserID: person.ID, Confirm: person.Username, Code: person.Nickname, Meeting: "2026-12-20", SignInDeletedAt: time.Now().Add(-3 * time.Hour)}
+	return AccountRemovalRequest{UserID: person.ID, Confirm: person.Username, Answered: "2026-12-19", Meeting: "2026-12-20", SignInDeletedAt: time.Now().Add(-3 * time.Hour)}
 }
 
 func (f *spaceDeletionFixture) subscription(person domain.User, subject domain.BillingSubject, environment string) domain.BillingSubscription {
@@ -187,31 +196,33 @@ func TestPGAccountRemoval(t *testing.T) {
 	if err := f.s.DeleteOrganization(ctx, person.ID, alone.ID, alone.Slug); err != nil {
 		t.Fatal(err)
 	}
+	f.exec(`UPDATE deletions SET deleted_at=now()-interval '1 day' WHERE subject_id=$1`, alone.ID)
 	ownPlan := f.subscription(person, domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: namespace}, "live")
 	theirPlan := f.subscription(person, domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: org.NamespaceID}, "live")
-	billing := &recordedDeletionBilling{}
-	f.s.SetSpaceDeletionBilling(billing)
+	billing := &recordedCancels{}
 
 	plan := f.plan(person)
-	if len(plan.Refusals) != 0 || len(plan.PersonalRepositories) != 1 || len(plan.Subscriptions) != 2 || len(plan.EndedDeletions) != 1 || plan.EndedDeletions[0].Name != alone.Slug {
+	if len(plan.Refusals) != 0 || len(plan.PersonalRepositories) != 1 || len(plan.Subscriptions) != 2 || !plan.MeetingNeeded || len(plan.EndedDeletions) != 1 || plan.EndedDeletions[0].Name != alone.Slug {
 		t.Fatalf("the plan: %+v", plan)
 	}
-	// Nothing happens before the wait is over, without the code, under
+	// Nothing happens before the wait is over, without proof, under
 	// another handle, or in the other environment of PayPal.
 	for name, change := range map[string]func(*AccountRemovalRequest){
-		"no time":  func(r *AccountRemovalRequest) { r.SignInDeletedAt = time.Time{} },
-		"too soon": func(r *AccountRemovalRequest) { r.SignInDeletedAt = time.Now().Add(-119 * time.Minute) },
-		"code":     func(r *AccountRemovalRequest) { r.Code += "x" },
-		"handle":   func(r *AccountRemovalRequest) { r.Confirm = other.Username },
-		"meeting":  func(r *AccountRemovalRequest) { r.Meeting = "" },
+		"no time":       func(r *AccountRemovalRequest) { r.SignInDeletedAt = time.Time{} },
+		"too soon":      func(r *AccountRemovalRequest) { r.SignInDeletedAt = time.Now().Add(-119 * time.Minute) },
+		"no proof":      func(r *AccountRemovalRequest) { r.Answered, r.Meeting = "", "" },
+		"a day to come": func(r *AccountRemovalRequest) { r.Answered = "2999-01-01" },
+		// The deleted organization ends with the account.
+		"handle":  func(r *AccountRemovalRequest) { r.Confirm = other.Username },
+		"meeting": func(r *AccountRemovalRequest) { r.Meeting = "" },
 	} {
 		request := removalOf(person)
 		change(&request)
-		if _, err := f.s.RemoveAccount(ctx, request, "live"); err == nil {
+		if _, err := f.s.RemoveAccount(ctx, request, billing, "live"); err == nil {
 			t.Fatalf("%s: not refused", name)
 		}
 	}
-	if _, err := f.s.RemoveAccount(ctx, removalOf(person), "sandbox"); !errors.Is(err, domain.ErrConflict) || len(billing.cancelled) != 0 {
+	if _, err := f.s.RemoveAccount(ctx, removalOf(person), billing, "sandbox"); !errors.Is(err, domain.ErrConflict) || len(billing.cancelled) != 0 {
 		t.Fatalf("the other environment: %v, cancelled %v", err, billing.cancelled)
 	}
 	if got := f.plan(person); len(got.PersonalRepositories) != 1 || len(got.Subscriptions) != 2 {
@@ -219,22 +230,20 @@ func TestPGAccountRemoval(t *testing.T) {
 	}
 
 	// What only the command could solve is said before Firebase.
-	if open := plan.NotReady(person.Nickname, true); len(open) != 0 {
+	if open := plan.NotReady(true); len(open) != 0 {
 		t.Fatalf("not ready: %v", open)
 	}
-	if open := plan.NotReady("something else", false); len(open) != 3 {
-		t.Fatalf("not ready without the code and with two live plans: %v", open)
+	if open := plan.NotReady(false); len(open) != 2 {
+		t.Fatalf("not ready with two live plans: %v", open)
 	}
-	f.s.SetSpaceDeletionBilling(nil)
-	if _, err := f.s.RemoveAccount(ctx, removalOf(person), ""); !errors.Is(err, domain.ErrBillingUnavailable) {
+	if _, err := f.s.RemoveAccount(ctx, removalOf(person), nil, ""); !errors.Is(err, domain.ErrBillingUnavailable) {
 		t.Fatalf("live plans without PayPal: %v", err)
 	}
 	if got := f.text(`SELECT count(*)::text FROM sessions WHERE user_id=$1`, person.ID); got != "1" {
 		t.Fatal("the refusal signed the person out")
 	}
-	f.s.SetSpaceDeletionBilling(billing)
 
-	handle, err := f.s.RemoveAccount(ctx, removalOf(person), "live")
+	handle, err := f.s.RemoveAccount(ctx, removalOf(person), billing, "live")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,8 +273,8 @@ func TestPGAccountRemoval(t *testing.T) {
 	if kept, err := f.st.GetReplacedAnchoredReport(ctx, report.RepoID, report.Provider, report.SessionID, 3); err != nil || kept.Session.BodyHash != read.BodyHash {
 		t.Fatalf("the replaced report: %+v, %v", kept, err)
 	}
-	if got := f.text(`SELECT count(*)::text FROM organization_audit_events t WHERE strpos(t::text,'2026-12-20')>0`); got != "0" {
-		t.Fatalf("an audit log tells the day of the meeting %s times", got)
+	if got := f.text(`SELECT count(*)::text FROM organization_audit_events t WHERE t::text ~ '2026-12-(19|20)'`); got != "0" {
+		t.Fatalf("an audit log tells how the person was checked %s times", got)
 	}
 	after := f.plan(person)
 	if len(after.Deleted) != 0 || len(after.PersonalRepositories) != 0 || len(after.Subscriptions) != 1 || after.Subscriptions[0].Own || len(after.OrganizationIDs) != 0 || !after.User.AccountRemoved() || after.User.Name != domain.DeletedAccountName {
@@ -293,7 +302,7 @@ func TestPGAccountRemoval(t *testing.T) {
 	}
 	// It is done once; a token that is still valid does not fill it again,
 	// and the handle can be taken by somebody else.
-	if _, err := f.s.RemoveAccount(ctx, removalOf(person), "live"); !errors.Is(err, domain.ErrConflict) {
+	if _, err := f.s.RemoveAccount(ctx, removalOf(person), billing, "live"); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("a second time: %v", err)
 	}
 	if _, _, err := f.s.authenticateVerified(ctx, person); !errors.Is(err, domain.ErrUnauthorized) {
@@ -324,7 +333,7 @@ func TestPGAccountRemovalRefusals(t *testing.T) {
 	if got := f.plan(person).Refusals; len(got) != 3 {
 		t.Fatalf("refused by %v", got)
 	}
-	if _, err := f.s.RemoveAccount(f.ctx, removalOf(person), ""); !errors.Is(err, domain.ErrConflict) {
+	if _, err := f.s.RemoveAccount(f.ctx, removalOf(person), nil, ""); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("the only owner: %v", err)
 	}
 	if user, err := f.st.GetUser(f.ctx, person.ID); err != nil || user.Email != person.Email {
@@ -339,24 +348,63 @@ func TestPGAccountRemovalRefusals(t *testing.T) {
 }
 
 // After an older backup was restored the deletion is repeated with the day
-// it was done, without the code that the backup may not have.
+// it was done, without any other proof.
 func TestPGAccountRemovalRepeated(t *testing.T) {
 	f := newSpaceDeletionPG(t)
 	person := f.user("again")
 	request := AccountRemovalRequest{UserID: person.ID, Confirm: person.Username, DoneOn: "2999-01-01"}
-	if _, err := f.s.RemoveAccount(f.ctx, request, ""); !errors.Is(err, domain.ErrValidation) {
+	if _, err := f.s.RemoveAccount(f.ctx, request, nil, ""); !errors.Is(err, domain.ErrValidation) {
 		t.Fatalf("a day to come: %v", err)
 	}
 	request.DoneOn = "2026-12-01"
-	if _, err := f.s.RemoveAccount(f.ctx, request, ""); !errors.Is(err, domain.ErrConflict) {
+	if _, err := f.s.RemoveAccount(f.ctx, request, nil, ""); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("an account made after that day: %v", err)
 	}
 	f.exec(`UPDATE users SET created_at='2026-11-30' WHERE id=$1`, person.ID)
-	if _, err := f.s.RemoveAccount(f.ctx, request, ""); err != nil {
+	if _, err := f.s.RemoveAccount(f.ctx, request, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if !f.plan(person).User.AccountRemoved() {
 		t.Fatal("the account is not empty")
+	}
+}
+
+// The answer from the account's address is enough for the personal
+// repositories, also when the command goes on after a failure; what was
+// deleted less than three months before needs the meeting.
+func TestPGAccountRemovalAfterAnAnswer(t *testing.T) {
+	f := newSpaceDeletionPG(t)
+	person := f.leaver("answered")
+	own, err := f.s.CreateRepository(f.ctx, person, "mine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := removalOf(person)
+	request.Meeting = ""
+	// As a run that failed after it deleted the repository.
+	if err := f.s.DeleteRepository(f.ctx, person.ID, own.ID, person.Username+"/mine"); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`UPDATE deletions SET deleted_at=$2 WHERE subject_id=$1`, own.ID, request.SignInDeletedAt.Add(-time.Hour))
+	if _, err := f.s.RemoveAccount(f.ctx, request, nil, ""); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("deleted before, without a meeting: %v", err)
+	}
+	if !f.plan(person).MeetingNeeded {
+		t.Fatal("the report does not ask for the meeting")
+	}
+	f.exec(`UPDATE deletions SET deleted_at=now()-interval '4 months' WHERE subject_id=$1`, own.ID)
+	if f.plan(person).MeetingNeeded {
+		t.Fatal("the report asks for a meeting after the three months")
+	}
+	f.exec(`UPDATE deletions SET deleted_at=now() WHERE subject_id=$1`, own.ID)
+	if _, err := f.s.CreateRepository(f.ctx, person, "second"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.RemoveAccount(f.ctx, request, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.text(`SELECT count(*)::text FROM deletions WHERE deleted_by=$1 AND state='finalizing'`, person.ID); got != "2" {
+		t.Fatalf("%s repositories go for good, want 2", got)
 	}
 }
 

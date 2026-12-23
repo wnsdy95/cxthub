@@ -726,6 +726,19 @@ enterprise, or the owner of an organization's repository (they hand it over or
 delete it first), while an operator contract pays for their own space, and
 while a legal hold keeps something only they could restore.
 
+### Who asks
+
+The person proves that the account is theirs by answering a message sent to
+the account's own e-mail address. That is enough for the account and its
+personal repositories, which are deleted for good at once. An online meeting
+takes its place only when the answer is not enough: there is none, the address
+is no longer the person's, or something in it raises a doubt.
+
+A repository, organization or enterprise that was deleted before, less than
+three months ago, ends with the account only after an online meeting. The
+report then says `meeting_needed`. Without the meeting the account is deleted
+once those three months are over.
+
 ### Steps
 
 Days count from the request.
@@ -747,23 +760,23 @@ the backup, and close it again right after.
 2. **Day 1.** Answer the person: what will be deleted, what stays, and what
    `refused_by` lists, with how to solve it. Say that commits in other
    people's repositories keep the name and address Git wrote into them. When
-   others use a personal repository, ask the person to tell them. Send a random code of at least
-   eight characters **to the account's own address**, whatever address the
-   request came from. The person signs in and sets it as their nickname, which
-   proves the address and the sign-in. Agree on the online meeting.
-   Somebody who can no longer sign in cannot do this and is refused for now.
-3. **Until day 7.** Hold the online meeting: content is deleted for good. Then
-   cancel each plan the report lists in PayPal's dashboard, and wait until the
-   webhook has set it to `CANCELLED` here, which the report shows. Check
-   everything:
+   others use a personal repository, ask the person to tell them. Send this
+   **to the account's own address**, whatever address the request came from,
+   with a random code of at least eight characters, and ask for an answer that
+   repeats the code. Never send the code to another address. Agree on an online
+   meeting when the report says `meeting_needed`.
+3. **Until day 7.** Compare the code in the answer: the sender's address alone
+   proves nothing. Hold the meeting when one is needed. Then cancel each plan
+   the report lists in PayPal's dashboard, and wait until the webhook has set it
+   to `CANCELLED` here, which the report shows. Check everything:
 
    ```sh
-   cxt-admin account --id ID --code CODE
+   cxt-admin account --id ID
    ```
 
-   Go on only when the last lines say `ready`, `refused_by` is empty and
-   `code_matches` is `true`. After `not ready: ...` solve what it names first:
-   once step 4 is done the person can no longer sign in to do it.
+   Go on only when the last lines say `ready` and `refused_by` is empty. After
+   `not ready: ...` solve what it names first: once step 4 is done the person
+   can no longer sign in to do it.
 4. **The same day.** Delete the account in Firebase and note the time. Wait two
    hours: a sign-in token stays valid for up to an hour, and a sign-in would
    fill the account again.
@@ -773,12 +786,15 @@ the backup, and close it again right after.
    it cancels them itself.
 
    ```sh
-   cxt-admin account --id ID --confirm NAME --code CODE --meeting 2026-12-31 --sign-in-deleted 2026-12-31T09:00:00Z --apply
+   cxt-admin account --id ID --confirm NAME --answered 2026-12-31 --sign-in-deleted 2026-12-31T09:00:00Z --apply
    ```
+
+   With a meeting, add `--meeting 2026-12-31`, or give it in place of
+   `--answered`.
 6. Write the line it prints (the account ID, the date, and the date of the
-   meeting) in the list of finished deletions, which is kept **outside the
-   database**. Nothing else belongs in that list. Audit logs of organizations
-   say only "account deleted on request".
+   answer or the meeting) in the list of finished deletions, which is kept
+   **outside the database**. Nothing else belongs in that list. Audit logs of
+   organizations say only "account deleted on request".
 7. **By day 10.** Tell the person that it is done. Say what still runs after
    that: backups hold the data for at most 30 more days, and a plan of another
    space ends with the period that was paid.
@@ -805,4 +821,5 @@ cxt-admin account --id ID --confirm NAME --done-on 2026-12-31 --apply
 A test fails for every new column that names an account, an address or a
 computer until `accountDeletedRows`
 (`backend/internal/adapters/store/postgres_account_removal.go`) or the test's
-list of what stays decides it.
+list of what stays decides it. A table of a migration that is not released yet
+is also named in `accountTablesToCome`, and left out until it is there.

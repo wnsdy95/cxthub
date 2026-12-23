@@ -17,17 +17,23 @@ type AccountRemovalRequest struct {
 	UserID string
 	// Confirm is the account's handle.
 	Confirm string
-	// Code was sent to the account's address, and its owner set it as the
-	// nickname: it proves the address and the sign-in.
-	Code string
-	// Meeting is the day of the online meeting: the repositories go for good.
+	// Answered is the day the person answered the message sent to the
+	// account's address.
+	Answered string
+	// Meeting is the day of an online meeting: needed when such an answer is
+	// not enough, and for what was deleted less than three months before.
 	Meeting string
 	// SignInDeletedAt is when the account was deleted at the identity
 	// provider.
 	SignInDeletedAt time.Time
 	// DoneOn repeats, after a backup was restored, a deletion that was done
-	// on that day. It stands for the code, the meeting and the time.
+	// on that day. It stands for the answer, the meeting and the time.
 	DoneOn string
+}
+
+// AccountRemovalBilling cancels at PayPal what a person pays for.
+type AccountRemovalBilling interface {
+	CancelForDeletion(ctx context.Context, subscriptionID string) error
 }
 
 // AccountRemovalPlan is what the deletion of an account does, and what
@@ -37,7 +43,9 @@ type AccountRemovalPlan struct {
 	// EndedDeletions are waiting deletions that nobody else could restore,
 	// deleted for good with the account.
 	EndedDeletions []AccountRemovalDeletion `json:"waiting_deletions_that_end"`
-	Refusals       []string                 `json:"refused_by"`
+	// MeetingNeeded says that one of them ends before its three months.
+	MeetingNeeded bool     `json:"meeting_needed"`
+	Refusals      []string `json:"refused_by"`
 }
 
 // AccountRemovalDeletion is a waiting deletion an account's removal ends.
@@ -45,7 +53,13 @@ type AccountRemovalDeletion struct {
 	ID         string           `json:"id"`
 	Kind       domain.SpaceKind `json:"kind"`
 	Name       string           `json:"name"`
+	DeletedAt  time.Time        `json:"deleted_at"`
 	LegalHolds int              `json:"legal_holds"`
+}
+
+// early says whether only an online meeting ends the deletion now.
+func (d AccountRemovalDeletion) early(now time.Time) bool {
+	return now.Before(domain.DeletionGraceEnds(d.DeletedAt))
 }
 
 func (s *IdentityService) accountRemovalStore() (outbound.AccountRemovalStore, outbound.SpaceDeletionStore, error) {
@@ -100,6 +114,7 @@ func (s *IdentityService) PlanAccountRemoval(ctx context.Context, userID string)
 	if plan.EndedDeletions, err = s.deletionsOnlyFor(ctx, deletions, userID, nil); err != nil {
 		return plan, err
 	}
+	plan.MeetingNeeded = slices.ContainsFunc(plan.EndedDeletions, func(d AccountRemovalDeletion) bool { return d.early(now) })
 	for _, d := range plan.EndedDeletions {
 		if d.LegalHolds > 0 {
 			refuse("a legal hold keeps %s %s", d.Kind, d.Name)
@@ -134,24 +149,16 @@ func (s *IdentityService) deletionsOnlyFor(ctx context.Context, store outbound.S
 				continue
 			}
 		}
-		ended = append(ended, AccountRemovalDeletion{ID: detail.ID, Kind: detail.Kind, Name: detail.Name, LegalHolds: len(detail.Holds)})
+		ended = append(ended, AccountRemovalDeletion{ID: detail.ID, Kind: detail.Kind, Name: detail.Name, DeletedAt: detail.DeletedAt, LegalHolds: len(detail.Holds)})
 	}
 	return ended, nil
-}
-
-// CodeMatches says whether the owner of the account set the code.
-func (p AccountRemovalPlan) CodeMatches(code string) bool {
-	return len(code) >= 8 && strings.TrimSpace(p.User.Nickname) == code
 }
 
 // NotReady answers what must be solved before the account is deleted at the
 // identity provider: the person cannot sign in to solve it afterwards.
 // cancels says whether the command can cancel at PayPal.
-func (p AccountRemovalPlan) NotReady(code string, cancels bool) []string {
+func (p AccountRemovalPlan) NotReady(cancels bool) []string {
 	open := slices.Clone(p.Refusals)
-	if !p.CodeMatches(code) {
-		open = append(open, "the nickname of the account is not the code")
-	}
 	for _, sub := range p.Subscriptions {
 		if !cancels && renewsAtPayPal(sub) {
 			open = append(open, fmt.Sprintf("subscription %s still renews: cancel it at PayPal", sub.ID))
@@ -179,14 +186,22 @@ func (r AccountRemovalRequest) check(plan AccountRemovalPlan, now time.Time) err
 		}
 		return nil
 	}
-	if meeting, err := time.Parse(time.DateOnly, r.Meeting); err != nil || meeting.After(now.AddDate(0, 0, 1)) {
-		return fmt.Errorf("%w: the date of the meeting is a past day, as 2026-12-31", domain.ErrValidation)
+	if r.Answered == "" && r.Meeting == "" {
+		return fmt.Errorf("%w: the person answers the message to the account's address, or comes to an online meeting", domain.ErrValidation)
+	}
+	for _, proof := range []string{r.Answered, r.Meeting} {
+		if day, err := time.Parse(time.DateOnly, proof); proof != "" && (err != nil || day.After(now.AddDate(0, 0, 1))) {
+			return fmt.Errorf("%w: the day of the answer or the meeting is a past day, as 2026-12-31", domain.ErrValidation)
+		}
 	}
 	if r.SignInDeletedAt.IsZero() || r.SignInDeletedAt.After(now.Add(-domain.AccountRemovalWait)) {
 		return fmt.Errorf("%w: delete the account at the identity provider first, and wait %s: a sign-in until then would fill it again", domain.ErrConflict, domain.AccountRemovalWait)
 	}
-	if !plan.CodeMatches(r.Code) {
-		return fmt.Errorf("%w: the nickname of the account is not the code", domain.ErrConfirmationMismatch)
+	// What was deleted later, this command deleted.
+	for _, d := range plan.EndedDeletions {
+		if r.Meeting == "" && d.early(now) && d.DeletedAt.Before(r.SignInDeletedAt) {
+			return fmt.Errorf("%w: %s %s was deleted less than three months ago: ending that needs an online meeting", domain.ErrConflict, d.Kind, d.Name)
+		}
 	}
 	return nil
 }
@@ -194,8 +209,9 @@ func (r AccountRemovalRequest) check(plan AccountRemovalPlan, now time.Time) err
 // RemoveAccount deletes an account: its payments end, its personal
 // repositories are deleted for good, and its row is emptied. Every step can
 // be repeated, so after a failure the same request goes on where it ended.
-// environment is the PayPal environment the deletion billing is of.
-func (s *IdentityService) RemoveAccount(ctx context.Context, request AccountRemovalRequest, environment string) (string, error) {
+// environment is the PayPal environment billing is of. Without billing a
+// subscription that still renews is refused.
+func (s *IdentityService) RemoveAccount(ctx context.Context, request AccountRemovalRequest, billing AccountRemovalBilling, environment string) (string, error) {
 	removals, deletions, err := s.accountRemovalStore()
 	if err != nil {
 		return "", err
@@ -208,7 +224,7 @@ func (s *IdentityService) RemoveAccount(ctx context.Context, request AccountRemo
 	if err := request.check(plan, now); err != nil {
 		return "", err
 	}
-	if err := s.endAccountSubscriptions(ctx, plan.Subscriptions, environment, now); err != nil {
+	if err := s.endAccountSubscriptions(ctx, plan.Subscriptions, billing, environment, now); err != nil {
 		return "", err
 	}
 	// Signed out first, so that no upload names a computer again.
@@ -218,8 +234,8 @@ func (s *IdentityService) RemoveAccount(ctx context.Context, request AccountRemo
 	if _, err := removals.ForgetAccountComputers(ctx, request.UserID); err != nil {
 		return "", err
 	}
-	// Owners of organizations read it: the day of the meeting is not theirs
-	// to know.
+	// Owners of organizations read it: how the person was checked is not
+	// theirs to know.
 	reason := "account deleted on request"
 	if request.DoneOn != "" {
 		reason += ", repeated after a backup was restored"
@@ -282,7 +298,7 @@ func (s *IdentityService) RemoveAccount(ctx context.Context, request AccountRemo
 // endAccountSubscriptions cancels at PayPal what the person pays for. A plan
 // of another space goes on until the period that was paid; one of the
 // person's own space ends now.
-func (s *IdentityService) endAccountSubscriptions(ctx context.Context, subscriptions []domain.AccountRemovalSubscription, environment string, now time.Time) error {
+func (s *IdentityService) endAccountSubscriptions(ctx context.Context, subscriptions []domain.AccountRemovalSubscription, billing AccountRemovalBilling, environment string, now time.Time) error {
 	if len(subscriptions) == 0 {
 		return nil
 	}
@@ -294,7 +310,7 @@ func (s *IdentityService) endAccountSubscriptions(ctx context.Context, subscript
 		if !renewsAtPayPal(sub) {
 			continue
 		}
-		if s.deletionBilling == nil {
+		if billing == nil {
 			return fmt.Errorf("%w: subscription %s still renews: cancel it at PayPal first", domain.ErrBillingUnavailable, sub.ID)
 		}
 		// PayPal does not know a subscription of its other environment, and
@@ -305,7 +321,7 @@ func (s *IdentityService) endAccountSubscriptions(ctx context.Context, subscript
 	}
 	for _, sub := range subscriptions {
 		if renewsAtPayPal(sub) {
-			if err := s.deletionBilling.CancelForDeletion(ctx, sub.ID); err != nil {
+			if err := billing.CancelForDeletion(ctx, sub.ID); err != nil {
 				return err
 			}
 		} else if !sub.Own {
