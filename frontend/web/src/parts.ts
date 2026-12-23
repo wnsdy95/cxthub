@@ -8,5 +8,6 @@ export const workspace = part(
   (route) => !heldByWeb(route) && route?.kind !== 'notFound' && route?.kind !== 'enterprise' && route?.kind !== 'enterpriseJoin',
   () => import('./workspace'),
 );
+export const accountEmail = part((route) => route?.kind === 'accountEmail', () => import('./components/AccountEmail'));
 export const enterprise = part((route) => route?.kind === 'enterprise', () => import('./components/EnterpriseProfile'));
 export const enterpriseJoin = part((route) => route?.kind === 'enterpriseJoin', () => import('./components/EnterpriseJoin'));

@@ -721,6 +721,11 @@ References: [Render free limits](https://render.com/docs/free),
    Do not set `VITE_API_BASE` for this same-origin deployment. Vercel rejects
    missing or identical API/MCP origins. Add the public domain to Firebase's
    authorized domains and configure GitHub provider callbacks separately.
+   Then let the links of Firebase's own e-mails (a forgotten password, a new
+   address) open this site: under Authentication > Templates, edit one template,
+   choose "Customize action URL" and enter `https://<your domain>/login/email`.
+   It holds for every template. Set it only once this version of the web is
+   live. Without it the links open Firebase's own page, which works too.
    The production CSP must also allow Firebase popup authentication's Google
    API bootstrap (`https://apis.google.com/js/api.js`) and iframe module path
    (`https://apis.google.com/_/scs/abc-static/`). The Vercel configuration permits

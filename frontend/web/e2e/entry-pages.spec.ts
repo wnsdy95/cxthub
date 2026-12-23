@@ -15,12 +15,18 @@ const FIREBASE = { VITE_FIREBASE_API_KEY: 'e2e-key', VITE_FIREBASE_AUTH_DOMAIN: 
 async function withBuildVariables(page: Page, variables: Record<string, string>): Promise<void> {
   expect(test.info().tags, 'a build has no modules to change').toContain('@source');
   await page.route(/\/src\/.*\.tsx?(\?|$)/, async (route) => {
-    const response = await route.fetch();
-    const body = (await response.text()).replace(/import\.meta\.env = (\{.*?\});/, (_, env: string) => `import.meta.env = ${JSON.stringify({ ...JSON.parse(env) as object, ...variables })};`);
-    await route.fulfill({ response, body });
+    const read = await route.fetch().then(async (response) => ({ response, text: await response.text() })).catch(() => null);
+    // The page left while it was still reading ahead. If it is there and misses a file, it says so itself.
+    if (!read) return route.abort().catch(() => undefined);
+    const body = read.text.replace(/import\.meta\.env = (\{.*?\});/, (_, env: string) => `import.meta.env = ${JSON.stringify({ ...JSON.parse(env) as object, ...variables })};`);
+    await route.fulfill({ response: read.response, body });
   });
   await page.route('https://ph.e2e.invalid/**', (route) => route.fulfill({ json: {} }));
 }
+
+/** An ID token as Firebase makes them, but signed by nobody. */
+const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+const UNSIGNED = `${part({ alg: 'none' })}.${part({ sub: 'fb-alex', user_id: 'fb-alex', iat: 1, exp: 4_102_444_800, email_verified: true })}.x`;
 
 const consentRequest = { client_name: 'An agent with quite a long name of its own', resource: 'https://cxthub.example.test/mcp', redirect_uri: 'http://localhost:3118/callback/with/a/long/path/that/must/be/read/in/full' };
 function answer(signedOut = false) {
@@ -161,21 +167,155 @@ for (const locale of ['en', 'ko'] as const) {
   });
 }
 
+type Does = 'PASSWORD_RESET' | 'VERIFY_EMAIL' | 'VERIFY_AND_CHANGE_EMAIL' | 'RECOVER_EMAIL';
+/** Firebase's answers about the code of an e-mail's link, which works once. `refuse` answers the next request with an error. */
+async function withLinkCode(page: Page, does: Does) {
+  const seen = { asked: [] as string[], used: 0, body: {} as Record<string, unknown>, refuse: '' };
+  await page.route('https://identitytoolkit.googleapis.com/**', (route) => {
+    const path = new URL(route.request().url()).pathname, body = route.request().postDataJSON() as Record<string, unknown> | null;
+    if (body?.oobCode !== 'one-time') return route.fulfill({ status: 400, json: { error: { code: 400, message: 'INVALID_OOB_CODE', errors: [] } } });
+    seen.asked.push(`${path.split(':').pop()}${body.newPassword ? ' with a password' : ''}`);
+    const refusal = seen.refuse || (seen.used > 0 ? 'INVALID_OOB_CODE' : '');
+    seen.refuse = '';
+    if (refusal) return route.fulfill({ status: 400, json: { error: { code: 400, message: refusal, errors: [] } } });
+    if (body.newPassword || path.endsWith(':update')) { seen.used += 1; seen.body = body; }
+    return route.fulfill({ json: { email: 'alex@example.test', ...(does === 'VERIFY_AND_CHANGE_EMAIL' ? { newEmail: 'new@example.test' } : {}), requestType: does } });
+  });
+  return seen;
+}
+const linkTo = (mode: string, code = 'one-time') => `/login/email?mode=${mode}&oobCode=${code}&apiKey=other&continueUrl=https%3A%2F%2Felsewhere.example.test%2F&lang=ko`;
+
+for (const locale of ['en', 'ko'] as const) {
+  test.describe(`an e-mail's link, with the browser in ${locale}`, () => {
+    test.use({ locale });
+    const texts = locale === 'ko' ? ko : en, words = texts.accountEmail;
+    const looksRight = async (page: Page, name: string) => {
+      for (const width of [375, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), `${name} at ${width}`).toBeLessThanOrEqual(width);
+      }
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+        await expectNoAxeViolations(page, `${name}, ${locale}, ${colorScheme}`);
+      }
+    };
+
+    test(`a new password is chosen on this site, in ${locale}`, { tag: '@source' }, async ({ page }) => {
+      await withBuildVariables(page, FIREBASE);
+      const unexpected = await installApiFixture(page, answer(true));
+      const seen = await withLinkCode(page, 'PASSWORD_RESET');
+      await page.goto(linkTo('resetPassword'));
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.choose);
+      await expect(page.getByLabel(texts.auth.emailAria, { exact: true })).toHaveValue('alex@example.test');
+      const field = page.getByLabel(words.password, { exact: true });
+      await expect(field).toBeFocused();
+      await expect(field).toHaveAttribute('autocomplete', 'new-password');
+      // Looking at the code does not use it up.
+      expect(seen.asked).toEqual(['resetPassword']);
+      await looksRight(page, 'a new password');
+
+      seen.refuse = 'WEAK_PASSWORD : Password should be at least 6 characters';
+      await field.fill('short');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('form [role="alert"]')).toHaveText(texts.auth.errWeakPassword);
+      await expect(field).toHaveValue('short');
+      await field.fill('a much longer one');
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.changed);
+      expect(seen.body).toMatchObject({ oobCode: 'one-time', newPassword: 'a much longer one' });
+      expect(seen.used).toBe(1);
+
+      // On to the sign-in card, over the start page: neither the code nor the e-mail's own next address is followed.
+      await page.getByRole('button', { name: texts.auth.tabLogin, exact: true }).click();
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(texts.auth.tagline);
+      expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe('/');
+      expect(unexpected).toEqual([]);
+    });
+
+    test(`a link that was used says what to do next, in ${locale}`, { tag: '@source' }, async ({ page }) => {
+      await withBuildVariables(page, FIREBASE);
+      await installApiFixture(page, answer(true));
+      await withLinkCode(page, 'PASSWORD_RESET');
+      await page.goto(linkTo('resetPassword', 'used-before'));
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.gone);
+      await expect(page.locator('main [role="status"]')).toHaveText(words.goneForPassword);
+      await looksRight(page, 'a used link');
+      await page.getByRole('button', { name: words.newLink, exact: true }).click();
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(texts.auth.resetTitle);
+      await page.goto(linkTo('verifyEmail', 'used-before'));
+      await expect(page.locator('main [role="status"]')).toHaveText(words.goneForAddress);
+      await expect(page.getByRole('button', { name: words.newLink, exact: true })).toHaveCount(0);
+      await page.goto('/login/email');
+      await expect(page.locator('main [role="status"]')).toHaveText(words.incomplete);
+    });
+
+    for (const [does, mode, title, next, email] of [
+      ['VERIFY_EMAIL', 'verifyEmail', words.confirmed, words.confirmedNext, 'alex@example.test'],
+      ['VERIFY_AND_CHANGE_EMAIL', 'verifyAndChangeEmail', words.confirmed, words.confirmedNext, 'new@example.test'],
+      ['RECOVER_EMAIL', 'recoverEmail', words.restored, words.restoredNext, 'alex@example.test'],
+    ] as const) {
+      test(`${mode} is carried out once, in ${locale}`, { tag: '@source' }, async ({ page }) => {
+        await withBuildVariables(page, FIREBASE);
+        await installApiFixture(page, answer(true));
+        const seen = await withLinkCode(page, does);
+        await page.goto(linkTo(mode));
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
+        await expect(page.locator('main [role="status"]')).toHaveText(next.replace('{email}', email));
+        expect(seen.asked).toEqual(['resetPassword', 'update']);
+        await looksRight(page, mode);
+        if (does !== 'RECOVER_EMAIL') return;
+        await page.getByRole('button', { name: words.newPassword, exact: true }).click();
+        await expect(page.getByLabel(texts.auth.emailAria, { exact: true })).toHaveValue(email);
+      });
+    }
+
+    test(`the e-mail that verifies an address is written in the reader's language, in ${locale}`, { tag: '@source' }, async ({ page }) => {
+      await withBuildVariables(page, FIREBASE);
+      await installApiFixture(page, answer(true));
+      const mails: (string | undefined)[] = [];
+      await page.route('https://identitytoolkit.googleapis.com/**', (route) => {
+        if (route.request().url().includes(':sendOobCode')) mails.push(route.request().headers()['x-firebase-locale']);
+        return route.fulfill({ json: route.request().url().includes('accounts:lookup') ? { users: [{ localId: 'fb-alex', email: 'alex@example.test', emailVerified: false, providerUserInfo: [] }] }
+          : { localId: 'fb-alex', email: 'alex@example.test', idToken: UNSIGNED, refreshToken: 'refresh', expiresIn: '3600' } });
+      });
+      await page.goto('/login/device?code=WDJB-MJHT');
+      await page.getByRole('radio', { name: texts.common.signUp, exact: true }).check();
+      await page.getByLabel(texts.auth.emailAria, { exact: true }).fill('alex@example.test');
+      await page.getByLabel(texts.auth.password, { exact: true }).fill('a long password');
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('status').filter({ hasText: texts.auth.verifySent })).toBeVisible();
+      expect(mails).toEqual([locale]);
+    });
+  });
+}
+
+test('an e-mail\'s link needs no server of ours, is tried again after a lost connection, and leads a signed-in person to their page', { tag: '@source' }, async ({ page }) => {
+  await withBuildVariables(page, FIREBASE);
+  await installApiFixture(page, answer(false));
+  await withLinkCode(page, 'VERIFY_EMAIL');
+  let lost = true;
+  await page.route('https://identitytoolkit.googleapis.com/**', (route) => (lost ? route.abort() : route.fallback()));
+  await page.goto(linkTo('verifyEmail'));
+  await expect(page.locator('main [role="alert"]')).toBeVisible();
+  lost = false;
+  await page.getByRole('button', { name: en.context.retryRead, exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(en.accountEmail.confirmed);
+  await expect(page.getByRole('link', { name: en.landing.goRepositories, exact: true })).toBeVisible();
+});
+
 /**
  * Firebase's answers for a person whose sign-in works. Google's or GitHub's window and the frame that reports it back are
  * stood in for by a script; the app's own Firebase code runs as it is.
  */
 async function withWorkingSignIn(page: Page, onSession: () => void): Promise<void> {
-  const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const token = `${part({ alg: 'none' })}.${part({ sub: 'fb-alex', user_id: 'fb-alex', iat: 1, exp: 4_102_444_800, email_verified: true })}.x`;
-  const signedIn = { localId: 'fb-alex', email: 'alex@example.test', emailVerified: true, idToken: token, refreshToken: 'refresh', expiresIn: '3600' };
+  const signedIn = { localId: 'fb-alex', email: 'alex@example.test', emailVerified: true, idToken: UNSIGNED, refreshToken: 'refresh', expiresIn: '3600' };
   await page.route('https://identitytoolkit.googleapis.com/**', (route) => {
     const url = route.request().url();
     if (url.includes('/projects')) return route.fulfill({ json: { projectId: 'e2e', authorizedDomains: ['127.0.0.1'] } });
     if (url.includes('accounts:lookup')) return route.fulfill({ json: { users: [{ localId: 'fb-alex', email: 'alex@example.test', emailVerified: true, providerUserInfo: [] }] } });
     return route.fulfill({ json: signedIn });
   });
-  await page.route('https://securetoken.googleapis.com/**', (route) => route.fulfill({ json: { id_token: token, access_token: token, refresh_token: 'refresh', expires_in: '3600', user_id: 'fb-alex' } }));
+  await page.route('https://securetoken.googleapis.com/**', (route) => route.fulfill({ json: { id_token: UNSIGNED, access_token: UNSIGNED, refresh_token: 'refresh', expires_in: '3600', user_id: 'fb-alex' } }));
   await page.route('https://apis.google.com/**', (route) => route.fulfill({ contentType: 'text/javascript', body: `
     const frame = { ping: (done) => { done(); return Promise.resolve(); }, restyle: () => {}, send: (type, message, done) => { setTimeout(() => { try { done([{ webStorageSupport: true }]); } catch { /* Firebase throws here after every answer. */ } }); }, register: (type, handler) => { window.e2eAuthEvent = handler; } };
     window.gapi = { load: (name, options) => (options.callback ?? options)(), iframes: { CROSS_ORIGIN_IFRAMES_FILTER: {}, Iframe: function () {}, getContext: () => ({ open: (options, done) => { const ready = Promise.resolve(frame); done?.(frame); return ready; } }) } };

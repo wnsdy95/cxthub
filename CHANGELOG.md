@@ -14,6 +14,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it. `frontend/web/public/maintenance.json` names the site it is for in
   `origin`; without that, or at another address, its windows are neither
   announced nor counted down to.
+- The links of the account e-mails that Firebase sends can open the web app
+  instead of Firebase's page: `/login/email` lets a person choose a new
+  password, verifies an address and takes a change of address back. They do so
+  once the Firebase project names that address (deploy/RENDER.md).
 
 ### Changed
 
@@ -28,6 +32,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The e-mails that verify an address come in the language the web app is in, as
+  the one for a forgotten password did already.
 - The notice a repository sends to its webhook when somebody joins names the
   username only. For a member without one it carried the e-mail address.
 - On a phone the menus of the landing and pricing pages opened past the left

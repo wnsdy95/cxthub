@@ -26,6 +26,7 @@ const cases: Array<[string, string]> = [
   ['/settings/repositories/new', '/settings/repositories/new'],
   ['/settings/requests/req_0123', '/settings/requests/:id'],
   ['/login/device?code=ABCD-EFGH', '/login/device'],
+  ['/login/email?mode=resetPassword&oobCode=abc123&apiKey=secret&lang=ko', '/login/email'],
   ['/connect/github', '/connect/github'],
   ['/connect/mcp?request=req_0123', '/connect/mcp'],
   ['/pricing', '/pricing'],

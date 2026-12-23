@@ -10,7 +10,7 @@ import { documentReadRetry } from './readRetry';
 import type { User } from './types';
 import { AuthFailure, firebaseEnabled, devIdpToken, firebaseEmailIdToken, firebaseEmailSignUp, firebasePasswordReset, firebaseSocialIdToken, firebaseVerification, firebaseSignOut } from './auth';
 import { AuthStepError } from './auth-flow';
-import { useLocale, useT } from './i18n';
+import { useT } from './i18n';
 import { useDocumentReadScope } from './documentReadScope';
 import { useDocumentEventReader } from './documentEventReader';
 import { documentBodyKey } from './documentPageCache';
@@ -718,8 +718,7 @@ export function useSignUp() {
 /** The e-mail with the link to choose a new password. It succeeds for every address, known or not. */
 export function usePasswordReset() {
   const t = useT();
-  const locale = useLocale();
-  return useMutation({ mutationFn: (email: string) => firebasePasswordReset(email, locale, t) });
+  return useMutation({ mutationFn: (email: string) => firebasePasswordReset(email, t) });
 }
 
 export function useLogout(surface: 'account_menu' | 'device_page' = 'account_menu') {

@@ -48,6 +48,8 @@ export type Route =
  | { kind: 'invite'; token: string }
  | { kind: 'settingRequest'; id: string }
  | { kind: 'device'; code: string }
+ /** Where the link of an account e-mail leads: a new password, or an address that is confirmed. */
+ | { kind: 'accountEmail'; code: string; forPassword: boolean }
  | { kind: 'mcpConsent'; request: string }
  | { kind: 'pricing' }
  /** `lang` shows the document in that language, whatever the browser's is; no other page reads it. */
@@ -138,7 +140,7 @@ export function repositoryCreationPath(): string { return '/settings/repositorie
 export function accountCreationPath(section: 'organizations' | 'enterprises'): string { return `${accountPath(section)}/new`; }
 export function invitePath(token: string): string { return `/invite/${encodeURIComponent(token)}`; }
 /** Pages the web holds itself. They open without the server. */
-export const heldByWeb = (route: Route): boolean => route === null || route.kind === 'pricing' || route.kind === 'legal';
+export const heldByWeb = (route: Route): boolean => route === null || route.kind === 'pricing' || route.kind === 'legal' || route.kind === 'accountEmail';
 export function parseRoute(pathname: string = location.pathname, search: string = typeof location === 'undefined' ? '' : location.search): Route {
  let segments: string[];
  try { segments = pathname.split('/').filter(Boolean).map(decodeURIComponent); }
@@ -163,6 +165,8 @@ export function parseRoute(pathname: string = location.pathname, search: string 
  if (segments[0] === 'enterprises' && segments.length === 3 && segments[2] === 'join') return { kind: 'enterpriseJoin', slug: segments[1] };
  if (segments[0] === 'invite' && segments.length === 2) return { kind: 'invite', token: segments[1] };
  if (segments[0] === 'login' && segments[1] === 'device' && segments.length === 2) return { kind: 'device', code: query.get('code') ?? '' };
+ // The query is Firebase's own: it adds the code to the address that its console names.
+ if (segments[0] === 'login' && segments[1] === 'email' && segments.length === 2) return { kind: 'accountEmail', code: query.get('oobCode') ?? '', forPassword: query.get('mode') === 'resetPassword' };
  if (segments[0] === 'connect' && segments[1] === 'github' && segments.length === 2) return { kind: 'githubConnections' };
  if (segments[0] === 'connect' && segments[1] === 'mcp' && segments.length === 2) return { kind: 'mcpConsent', request: query.get('request') ?? '' };
  const rawTab = query.get('tab');
