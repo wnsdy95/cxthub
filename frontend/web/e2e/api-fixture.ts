@@ -34,14 +34,15 @@ export function daysBefore(date: string, days: number): string {
 /**
  * The answer of GET /public/users/{username}/token-activity for the request's
  * zone and range: nobody's tokens unless a test gives some. Days outside the
- * range are left out, like the server leaves them out.
+ * range are left out, like the server leaves them out. `today` is the day the
+ * range ends when the request names none; the server takes the zone's own.
  */
 export function tokenActivityAnswer(
   request: ApiRequest,
-  options: { view?: 'uploader' | 'open'; days?: { date: string; tokens: number }[]; hidden?: boolean } = {},
+  options: { view?: 'uploader' | 'open'; days?: { date: string; tokens: number }[]; hidden?: boolean; today?: string } = {},
 ): ApiResponse {
   const tz = knownZone(request.searchParams.get('tz') || 'UTC');
-  const to = request.searchParams.get('to') || todayIn(tz);
+  const to = request.searchParams.get('to') || options.today || todayIn(tz);
   const from = daysBefore(to, Number(request.searchParams.get('days') || 371) - 1);
   const hidden = Boolean(options.hidden) && options.view !== 'uploader';
   const days = hidden ? [] : (options.days ?? []).filter((day) => day.tokens > 0 && day.date >= from && day.date <= to).sort((a, b) => a.date.localeCompare(b.date));
