@@ -58,7 +58,7 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
  const leave = leaveEnterpriseTab(tab, { roleLoaded: !members.isPending, canAdmin });
  useEffect(() => {
   if (leave) select('organizations');
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the tab may not be open; select is a new function in every render.
  }, [leave]);
  const assignments = useQuery({ queryKey: ['enterpriseAssignments', enterprise.id], queryFn: () => api.listEnterpriseAssignments(enterprise.id), enabled: canAdmin && tab === 'members' });
  // An organization's page opens only for its members: the others are named, not linked.

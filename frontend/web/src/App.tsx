@@ -157,8 +157,7 @@ function Root() {
           : t('app.joinedRepository', { name: w.name }) });
       },
     });
-    // accept is not a stable reference, so it only reacts to intentional authed changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- accept is not a stable reference; only signing in accepts.
   }, [authed]);
 
   // The title, description, canonical address and robots rule of the page this render shows (see pageMeta.ts).

@@ -383,6 +383,9 @@ so a repository name in it reaches neither.
 - Web `npm run check:architecture` uses the TypeScript parser and module resolver,
   including aliases and barrel exports, to reject runtime dependency cycles.
   Explicit type-only edges are exempt; mixed and side-effect imports are checked.
+- Web `npm run check:hooks` applies the two rules of React hooks (ESLint, no other
+  rules): the same hooks in every render, and an effect names what it reads. An
+  effect that leaves something out says why where it disables the rule.
 - Web `npm run check:styles` rejects a raw color, size, duration or weight, a
   breakpoint of its own and a design-system primitive in `src/ui/*.css` and in the
   components' inline styles; every value is a token of `design-system/tokens.css`.

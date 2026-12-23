@@ -138,10 +138,11 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   const lastCommit = useRef<string>();
   const stage = useRef<HTMLDivElement>(null);
   const opened = asked?.kind === 'commit' ? asked.sha : undefined;
+  const listOnly = narrow && !asked;
   useEffect(() => {
     if (opened) lastCommit.current = opened;
-    else if (narrow && !asked && lastCommit.current) stage.current?.querySelector(`[data-commit="${CSS.escape(lastCommit.current)}"]`)?.scrollIntoView({ block: 'center' });
-  }, [opened, narrow, asked]);
+    else if (listOnly && lastCommit.current) stage.current?.querySelector(`[data-commit="${CSS.escape(lastCommit.current)}"]`)?.scrollIntoView({ block: 'center' });
+  }, [opened, listOnly]);
 
   const notes = notesQ.data ?? [];
   const synced = remoteQ.data?.pages[0]?.synced_at;

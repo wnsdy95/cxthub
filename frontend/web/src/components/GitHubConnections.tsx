@@ -68,7 +68,7 @@ export function githubFailureCategory(result: string, reason: string | null): Er
 export function GitHubConnectionsPage() {
  const t = useT();
  const me = useMe().data;
- const params = new URLSearchParams(location.search), selected = params.get('namespace'), result = params.get('result'), resultKey = githubResultKey(result, params.get('reason'));
+ const params = new URLSearchParams(location.search), selected = params.get('namespace'), result = params.get('result'), reason = params.get('reason'), resultKey = githubResultKey(result, reason);
  // The installation's settings on GitHub open in a new tab. A click on a link to them starts reading the connections
  // every 5 seconds for 2 minutes: the repositories added there arrive with a webhook and a worker pass (about 20
  // seconds). A tab opened in the background, or a window side by side, never hides this page, so the polling does not
@@ -93,8 +93,8 @@ export function GitHubConnectionsPage() {
   if (result === 'updated') return; // A change of the installation's repositories is not a connection.
   if (result === 'connected') track('github_connected', { result: 'success' });
   else if (result === 'approval-required') track('github_connected', { result: 'pending' });
-  else track('github_connected', { result: 'failure', error_category: githubFailureCategory(result, params.get('reason')) });
- }, [result, resultKey, params]);
+  else track('github_connected', { result: 'failure', error_category: githubFailureCategory(result, reason) });
+ }, [result, resultKey, reason]);
  // The repository whose steps are shown: "owner/slug", as Settings and a new repository send it here.
  const repository = /^[^/\s]+\/[^/\s]+$/.test(params.get('repository') ?? '') ? params.get('repository') : null;
  const personal = query.data?.owners.find(o => o.namespace.kind === 'user') ?? null;

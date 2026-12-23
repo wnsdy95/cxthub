@@ -67,7 +67,7 @@ export function PublicBrowse({
   const notFound = !repositoryQuery.isLoading && !repositoryMetadata;
   useEffect(() => {
     if (notFound) onLogin?.('unavailable');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when nothing is found; onLogin is a new function in every render.
   }, [notFound]);
 
   if (repositoryQuery.isLoading || (notFound && onLogin)) return <main className="ds ds-wrap ds-page-main"><LoadingNote /></main>;

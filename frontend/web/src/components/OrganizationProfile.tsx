@@ -87,7 +87,6 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
   const leave = !account.isPending && leaveOrganizationTab(tab, { signedIn: Boolean(me), organizationsLoaded: roleFromName ? !nameRefreshing : !organizations.isPending, joined: Boolean(joinedId), roleLoaded: roleFromName || !members.isPending, canAdmin });
   useEffect(() => {
     if (leave) select('repositories');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leave]);
   const labels: Record<OrganizationTab, string> = {
     repositories: t('common.repositories'), teams: t('teams.title'), people: t('organization.people'), policies: t('organization.policies'),

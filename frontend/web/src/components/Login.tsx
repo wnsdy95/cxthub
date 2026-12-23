@@ -23,7 +23,7 @@ export function Login({ initialMode = 'login', source = 'gate', reason, onBack }
   const [resetting, setResetting] = useState(false);
   const [signedUp, setSignedUp] = useState(false); // show the email-verification notice after sign-up
   // Counted once each time the card opens (App gives it a new key for each opening).
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the card opens.
   useEffect(() => { track('auth_opened', { mode: initialMode, source }); }, []);
 
   const busy = login.isPending || signUp.isPending;
