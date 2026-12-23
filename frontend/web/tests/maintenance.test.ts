@@ -2,17 +2,45 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { endText } from '../src/components/Maintenance';
-import { countdown, isHealthy, isServerAnswer, isServerError, nextCheck, outageAt, plannedWindows, windowAt } from '../src/maintenance';
+import { windowText } from '../src/components/Notices';
+import { comingWindow, countdown, isHealthy, isServerAnswer, isServerError, nextCheck, outageAt, plannedWindows as readWindows, windowAt, windowsAfter } from '../src/maintenance';
 
 const at = (text: string) => Date.parse(text);
+const SITE = 'https://cxt.example.test';
+const plannedWindows = (file: unknown) => readWindows(file && typeof file === 'object' && !Array.isArray(file) ? { origin: SITE, ...file } : file, SITE);
 const file = { windows: [{ start: '2031-01-02T13:00:00Z', end: '2031-01-02T13:30:00Z' }] };
 const windows = plannedWindows(file);
 const MINUTE = 60_000;
 
 test('the published file holds only windows that can be read', () => {
-  const published = JSON.parse(readFileSync('public/maintenance.json', 'utf8')) as { windows: unknown[] };
+  const published = JSON.parse(readFileSync('public/maintenance.json', 'utf8')) as { origin: string; windows: unknown[] };
+  assert.equal(published.origin, new URL(published.origin).origin);
   assert.ok(Array.isArray(published.windows));
-  assert.equal(plannedWindows(published).length, published.windows.length);
+  assert.equal(readWindows(published, published.origin).length, published.windows.length);
+});
+
+test('a site that runs this code does not announce the maintenance of another one', () => {
+  assert.equal(readWindows({ origin: SITE, ...file }, SITE).length, 1);
+  for (const origin of ['https://other.example.test', `${SITE}/`, undefined, null]) assert.deepEqual(readWindows({ ...file, origin }, SITE), [], String(origin));
+});
+
+test('people are told about the next window, from a week before it until its end', () => {
+  const told = (text: string, among = windows) => comingWindow(among, at(text));
+  assert.equal(told('2030-12-26T12:59:59Z'), undefined);
+  assert.equal(told('2030-12-26T13:00:00Z'), windows[0]);
+  assert.equal(told('2031-01-02T13:29:59Z'), windows[0], 'it may start late');
+  assert.equal(told('2031-01-02T13:30:00Z'), undefined);
+  const two = plannedWindows({ windows: [{ start: '2031-01-05T15:00:00Z', end: '2031-01-05T15:20:00Z' }, ...file.windows] });
+  assert.equal(told('2031-01-01T00:00:00Z', two), two[1], 'the earlier one first');
+  assert.equal(told('2031-01-03T00:00:00Z', two), two[0]);
+  // Back before the planned end: that one is over, the other is still to come.
+  assert.deepEqual(windowsAfter(two, at('2031-01-02T13:12:00Z')), [two[0]]);
+  assert.deepEqual(windowsAfter(two, at('2031-01-02T12:52:00Z')), [two[0]], 'stopped, and back, a little early');
+});
+
+test('when it is planned is said in the reader\'s zone, which is named', () => {
+  assert.match(windowText(windows[0], 'en', 'America/New_York'), /^Thu, Jan 2, 8:00\s–\s8:30\sAM EST$/);
+  assert.match(windowText(windows[0], 'ko', 'Asia/Seoul'), /10:00~10:30 GMT\+9$/);
 });
 
 test('what is not a window is left out', () => {

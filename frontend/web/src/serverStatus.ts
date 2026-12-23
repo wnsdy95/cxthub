@@ -1,7 +1,7 @@
 // Whether our server answers. A request that got no answer of ours raises the question (api.ts); it is settled here by
 // asking the health endpoint, so one failed request, an error of our own or the reader's own network never count as an
 // outage. While the server is down it is asked again now and then, and whoever waits for it is told when it is back.
-import { isHealthy, nextCheck, outageAt, plannedWindows, type PlannedWindow } from './maintenance';
+import { isHealthy, nextCheck, outageAt, plannedWindows, windowsAfter, type PlannedWindow } from './maintenance';
 
 export interface ServerStatus {
   /** `checking`: a request got no answer of ours, and it is not known yet why. */
@@ -10,19 +10,25 @@ export interface ServerStatus {
 }
 
 const HEALTH = `${(import.meta.env.VITE_API_BASE as string | undefined) ?? '/api/v1'}/health`;
-/** Served by the web host, not by the server: it holds the planned times, and shows that the reader's network works. */
+/**
+ * Served by the web host, not by the server: it holds the planned times, and shows that the reader's network works. The
+ * app begins with what the file said when it was built, so that a notice is there from the first drawing on.
+ */
 const PLANNED = '/maintenance.json';
 /** Before each try. A restart answers with errors for a few seconds, and is no outage. */
 const TRIES = [0, 3_000, 5_000];
 const TIME_LIMIT = 5_000;
 /** A server that answered so shortly ago is up: what failed was the request. */
 const RECENT = 5_000;
+/** An open page reads the planned times again after so long. */
+const PLANNED_AGAIN = 60 * 60_000;
 
 let status: ServerStatus = { phase: 'up', windows: [] };
 let started = false;
 let since = 0;
 let answeredAt = -Infinity;
 let checkedAt = -Infinity;
+let plannedAt = 0;
 let timer = 0;
 /** What to wait before the next checks, before the usual pace begins. */
 let soon: number[] = [];
@@ -81,7 +87,8 @@ async function answers(): Promise<boolean> {
 async function readPlanned(): Promise<boolean> {
   const got = await ask(PLANNED);
   if (!got || got.response.status >= 500) return false;
-  set({ windows: got.response.ok ? plannedWindows(got.body) : [] });
+  plannedAt = performance.now();
+  set({ windows: got.response.ok ? plannedWindows(got.body, location.origin) : [] });
   return true;
 }
 
@@ -127,7 +134,7 @@ async function check(): Promise<void> {
   if (status.phase !== 'down') return;
   if (await answers()) {
     window.clearTimeout(timer);
-    set({ phase: 'up' });
+    set({ phase: 'up', windows: windowsAfter(status.windows, serverTime()) });
     return;
   }
   // The window may have been moved meanwhile.
@@ -154,7 +161,14 @@ export function serverBack(signal?: AbortSignal): Promise<void> {
 export function startServerStatus(): void {
   if (started) return;
   started = true;
+  set({ windows: plannedWindows(import.meta.env.VITE_PLANNED_MAINTENANCE, location.origin) });
+  plannedAt = performance.now();
+  const planned = () => {
+    if (status.phase === 'up' && !document.hidden && performance.now() - plannedAt > PLANNED_AGAIN) void readPlanned();
+  };
+  window.setInterval(planned, PLANNED_AGAIN / 4);
   const seen = () => {
+    planned();
     if (status.phase !== 'down') return;
     // Shown again, or connected again: soon, but not with everybody else.
     if (!document.hidden && performance.now() - checkedAt > 15_000) schedule(Math.random() * 3_000);

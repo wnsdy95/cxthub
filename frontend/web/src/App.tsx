@@ -18,7 +18,7 @@ import { Pricing } from './components/Pricing';
 import { LegalPage } from './components/Legal';
 import { NotFound } from './components/NotFound';
 import { MaintenanceBand, MaintenancePage, useServerStatus } from './components/Maintenance';
-import { TermsNotice } from './components/TermsNotice';
+import { Notices } from './components/Notices';
 import { AppLink } from './components/AppLink';
 import { EntryCard } from './components/EntryCard';
 import { Failure } from './components/Failure';
@@ -189,7 +189,7 @@ function Root() {
   return (
     <>
       {down && <MaintenanceBand own={own} />}
-      {authed && !down && <TermsNotice />}
+      {!down && <Notices signedIn={authed} />}
       {content}
       {notice && <Toast status message={notice.text} onClose={() => setNotice(null)} />}
     </>
