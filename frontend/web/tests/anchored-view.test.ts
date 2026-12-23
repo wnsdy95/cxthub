@@ -966,14 +966,14 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   assert.doesNotMatch(squash, /data-joined/);
   assert.doesNotMatch(row('c'), /ds-cg-link/, 'the branch\'s lane is solid down from where it was merged');
   const earlier = row('1');
-  assert.match(earlier, /<\/a><p class="anchor-commit-rel"><span class="[^"]*anchor-relation" data-relation="rebased"><span>Rebased as<\/span> <a [^>]*commit=3{40}"[^>]*><code>3{10}<\/code><\/a><\/span><\/p><\/li>/,
+  assert.match(earlier, /<\/a><p class="anchor-commit-rel"><span class="[^"]*anchor-relation" data-relation="rebased"><span>Rebased as<\/span> <span><a [^>]*commit=3{40}"[^>]*><code>3{10}<\/code><\/a><\/span><\/span><\/p><\/li>/,
     'the earlier version says what it was rebased as, with a link beside the row\'s own link');
   assert.match(row('3'), /<path class="ds-cg-line ds-cg-link"[^>]*data-joined="true"/, 'the copy is joined to the earlier version by a dotted line');
-  assert.match(row('9'), /data-relation="picked-as"><span>Cherry-picked as<\/span> <a [^>]*><code>4{10}<\/code><\/a>/);
-  assert.match(row('4'), /data-relation="picked-from"><span>Cherry-picked from<\/span> <a [^>]*><code>9{10}<\/code><\/a>/);
+  assert.match(row('9'), /data-relation="picked-as"><span>Cherry-picked as<\/span> <span><a [^>]*><code>4{10}<\/code><\/a>/);
+  assert.match(row('4'), /data-relation="picked-from"><span>Cherry-picked from<\/span> <span><a [^>]*><code>9{10}<\/code><\/a>/);
   assert.match(row('a'), /<circle class="ds-cg-node" cx="[^"]+" cy="25" r="[^"]+"><\/circle>/, 'a commit with one parent keeps the plain dot');
   // Opened, the copy names its earlier version.
-  assert.match(show({ kind: 'commit', sha: sha('3') }), /data-relation="earlier"><span>Earlier version:?<\/span> <a [^>]*><code>1{10}<\/code><\/a><\/span><\/p>/);
+  assert.match(show({ kind: 'commit', sha: sha('3') }), /data-relation="earlier"><span>Earlier version:?<\/span> <span><a [^>]*><code>1{10}<\/code><\/a><\/span><\/span><\/p>/);
   assert.match(show({ kind: 'commit', sha: sha('f') }), /<p class="anchor-meta-row">(?:(?!<\/p>).)*<span class="ds-cg-rel" data-merge="squash">Squash-merged #8 · 2 commits<\/span>/s);
   assert.match(earlier, /<line [^>]*y2="100%"/, 'the lanes go on down the whole row, however tall its text makes it');
   assert.doesNotMatch(html, /anchor-lanes"[^>]* height=/, 'no height is fixed: a row takes what its text needs');

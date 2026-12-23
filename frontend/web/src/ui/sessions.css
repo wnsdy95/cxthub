@@ -44,7 +44,7 @@ a.anchor-commit:hover .anchor-commit-subject { text-decoration: underline; text-
 .anchor-commit-held .anchor-origin { max-width: var(--layout-name-max-width); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .anchor-commit-held .anchor-none { color: var(--color-ink-soft); }
 .anchor-commit-rel { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-2) var(--space-5) var(--space-4) calc(var(--lanes) + var(--space-3)); }
-.anchor-relation { gap: var(--space-1); }
+.anchor-relation { flex-wrap: wrap; gap: 0 var(--space-1); max-width: 100%; }
 .anchor-relation a { display: inline-block; min-height: var(--layout-target-min); line-height: var(--layout-target-min); }
 .anchor-relation code { font-size: inherit; }
 
