@@ -70,6 +70,9 @@ function RepositoriesFailed({ error }: { error: Error }) {
   return <Failure message={t('dashboard.repositoriesFailed')} error={error} />;
 }
 
+/** While the list is not read. One list, so that an effect that reads it does not run in every render. */
+const NONE: Repository[] = [];
+
 export function Dashboard() {
   const t = useT();
   const locale = useLocale();
@@ -78,7 +81,7 @@ export function Dashboard() {
   const selectRepository = useUiStore((s) => s.selectRepository);
 
   const repositoriesQ = useRepositories();
-  const repositories = repositoriesQ.data ?? [];
+  const repositories = repositoriesQ.data ?? NONE;
   // Guard against null with [] (backend can return null for empty lists — destructuring defaults only cover undefined).
   const members = useMembers(selectedId).data ?? [];
   const repos = useRepos(selectedId).data ?? [];

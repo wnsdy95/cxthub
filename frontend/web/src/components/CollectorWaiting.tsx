@@ -84,15 +84,16 @@ function WaitDays({ days }: { days: number }) {
   const { repoId, manage: manager, write } = useContext(CollectorNaming);
   const manage = manager && write;
   const save = useSetPushOriginWait();
+  const { mutate } = save;
   const [draft, setDraft] = useState(days);
   const field = useId();
   useEffect(() => setDraft(days), [days]);
   // A value is saved once the slider rests: a drag or a run of arrow keys saves once.
   useEffect(() => {
     if (!manage || draft === days) return;
-    const timer = window.setTimeout(() => save.mutate({ repoId, days: draft }), 600);
+    const timer = window.setTimeout(() => mutate({ repoId, days: draft }), 600);
     return () => window.clearTimeout(timer);
-  }, [draft, days, manage, repoId]);
+  }, [draft, days, manage, repoId, mutate]);
   const said = draft === 0 ? t('anchored.waitDaysNone') : t('anchored.waitDays', { count: draft });
   return (
     <div className="collector-wait" data-wait-days={days}>
