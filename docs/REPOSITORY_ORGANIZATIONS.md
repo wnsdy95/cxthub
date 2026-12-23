@@ -350,8 +350,9 @@ the e-mails about a deletion link to.
   that is so when the payment is cancelled. Whoever leaves later is as before.
 - **What the owners are told.** The e-mail about a deletion names the plan of what
   was deleted, and the day before which a restore lets it go on, if it is paid by
-  PayPal, would renew, and that day is not today. Plans of repositories in it are
-  only on the page of deletions.
+  PayPal, would renew, and that day is not today. When an
+  organization or a repository in it has such a plan, the e-mail says that there
+  is one; which, and until when, is only on the page of deletions.
 - **Never after the next payment was due.** From an hour before the date on which
   the next payment would have been, a restored plan's payments are not started
   again but cancelled at PayPal, because it is not known whether PayPal would then

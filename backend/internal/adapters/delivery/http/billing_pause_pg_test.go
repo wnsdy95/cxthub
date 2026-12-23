@@ -812,7 +812,8 @@ func TestPGPauseEveryPlanOfAnEnterprise(t *testing.T) {
 }
 
 // The owners' e-mail about a deletion names the plan only when a restore on a
-// later day lets it go on, and only the plan of what was deleted itself.
+// later day lets it go on. Of plans of what is in it, it says only that there
+// are any, on the same condition.
 func TestPGPauseOwnersEmail(t *testing.T) {
 	f := newPauseFlow(t)
 	told := func(id string) string {
@@ -836,18 +837,76 @@ func TestPGPauseOwnersEmail(t *testing.T) {
 	if text := told(f.delete()); strings.Contains(text, " plan ") {
 		t.Fatalf("a cancelled plan: %s", text)
 	}
-	// Only a repository in it has a plan.
+	// Something in it has a plan.
+	const inner = " in it has a paid plan of its own"
+	for _, c := range []struct {
+		name          string
+		own           bool // the organization has one too
+		cancelled     bool // before the deletion
+		says, without []string
+	}{
+		{"one in it", false, false, []string{"At least one repository" + inner, "while the organization is deleted"}, []string{"Its ", "Paid until", "/paid"}},
+		{"one of its own and one in it", true, false, []string{"Its Pro plan is paused", "Paid until: ", "At least one repository" + inner}, []string{"/paid"}},
+		{"one in it that cannot go on any more", false, true, nil, []string{" plan "}},
+	} {
+		f = newPauseFlow(t)
+		org, space := f.organization(f.owner, "Holds A Plan")
+		repo, err := f.ids.CreateOrganizationRepository(f.ctx, f.owner, org.ID, "paid")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.sub = f.subscribe(f.token, repositoryOf(repo.ID), "basic", "monthly", 0)
+		if c.cancelled {
+			if status, out := f.call("POST", "/api/v1/billing/cancel", f.token, map[string]any{"subject": repositoryOf(repo.ID)}, nil); status != http.StatusOK {
+				t.Fatalf("cancel: %d %v", status, out)
+			}
+		}
+		if c.own {
+			f.subscribe(f.token, space, "pro", "monthly", 0)
+		}
+		if err := f.ids.DeleteOrganization(f.ctx, f.owner.ID, org.ID, org.Slug); err != nil {
+			t.Fatal(err)
+		}
+		if state := f.state(); state != "paused" {
+			t.Fatalf("%s: the plan in it is %s", c.name, state)
+		}
+		text := told(f.deletion())
+		for _, want := range c.says {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s lacks %q: %s", c.name, want, text)
+			}
+		}
+		for _, not := range c.without {
+			if strings.Contains(text, not) {
+				t.Errorf("%s has %q: %s", c.name, not, text)
+			}
+		}
+	}
+	// An organization and a repository in an enterprise.
 	f = newPauseFlow(t)
-	org, _ := f.organization(f.owner, "Without A Plan")
-	repo, err := f.ids.CreateOrganizationRepository(f.ctx, f.owner, org.ID, "paid")
+	enterprise, err := f.ids.CreateEnterprise(f.ctx, f.owner, "Holds Plans", "holds-"+domain.NewID("")[:10])
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.sub = f.subscribe(f.token, repositoryOf(repo.ID), "basic", "monthly", 0)
-	if err := f.ids.DeleteOrganization(f.ctx, f.owner.ID, org.ID, org.Slug); err != nil {
+	for _, own := range []bool{true, false} {
+		org, space := f.organization(f.owner, "In It")
+		if !own {
+			repo, err := f.ids.CreateOrganizationRepository(f.ctx, f.owner, org.ID, "paid")
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.subscribe(f.token, repositoryOf(repo.ID), "basic", "monthly", 0)
+		} else {
+			f.subscribe(f.token, space, "pro", "monthly", 0)
+		}
+		if err := f.ids.LinkEnterpriseOrganization(f.ctx, f.owner.ID, enterprise.ID, org.ID, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.ids.DeleteEnterprise(f.ctx, f.owner.ID, enterprise.ID, enterprise.Slug); err != nil {
 		t.Fatal(err)
 	}
-	if text := told(f.deletion()); strings.Contains(text, " plan ") || len(f.plans()) != 1 {
-		t.Fatalf("a plan of a repository in it: %s", text)
+	if text := told(f.deletion()); !strings.Contains(text, "At least one organization or repository"+inner) || strings.Contains(text, "Its ") {
+		t.Fatalf("plans in an enterprise: %s", text)
 	}
 }

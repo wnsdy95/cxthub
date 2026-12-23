@@ -676,10 +676,13 @@ func (s *IdentityService) deletionMessage(d domain.SpaceDeletion, kind domain.De
 	switch kind {
 	case domain.DeletionMailDeleted:
 		name = "deletion-deleted"
-		if plan != nil {
-			name = "deletion-deleted-paid"
-			maps.Copy(values, plan)
+		if plan["plan"] != "" {
+			name += "-paid"
 		}
+		if plan["inner"] != "" {
+			name += "-inner"
+		}
+		maps.Copy(values, plan)
 		values["a_kind_capital"], values["deleted"] = capitalized(spaceKindWords(string(d.Kind))), emailDay(d.DeletedAt)
 		values["from"], values["date"] = emailDay(domain.DeletionGraceEnds(d.DeletedAt)), emailDay(ends)
 	case domain.DeletionMailReady:

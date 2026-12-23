@@ -66,9 +66,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   account that pays has no access any more. `GET /api/v1/deletions` says in
   `plans` what comes back, and Settings > Deleted shows it before a restore.
   The account that pays is told by e-mail after a restore, the owners' e-mail
-  about a deletion names the plan it pauses, and `cxt-admin billing-pause` lets
-  the operator decide when PayPal would charge too early. Apply migration 0211
-  and run `schemas/db/runtime_rights/0211.sql` before starting the API.
+  about a deletion names the plan it pauses and says when something in it has a
+  paid plan too, and `cxt-admin billing-pause` lets the operator decide when
+  PayPal would charge too early. Apply migration 0211 and run
+  `schemas/db/runtime_rights/0211.sql` before starting the API.
 - `cxt-admin account` lets the operator delete an account on request: it shows
   what the deletion does, then cancels the plans the person pays for, deletes
   the personal repositories for good and empties the account, which others see
