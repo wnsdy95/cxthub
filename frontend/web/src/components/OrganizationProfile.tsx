@@ -1,7 +1,7 @@
 import { GitHubConnectionsLink } from './GitHubConnections';
 import { RenameSpace } from './NamespaceAdministration';
 import { DeleteOrganization } from './DeleteSpace';
-import { JoinRequestForm, JoinRequests } from './EnterpriseStructure';
+import { JoinRequestForm, JoinRequests } from './EnterpriseJoins';
 import { InvitationManager } from './CollaborationInvitations';
 import { OrganizationTeams } from './OrganizationTeams';
 import { StorageUsage } from './StorageUsage';

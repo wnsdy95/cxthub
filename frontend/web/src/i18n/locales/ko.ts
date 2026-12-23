@@ -938,6 +938,7 @@ export const ko = {
     errorTitle: '문제가 생겼습니다.',
     errorBody: '예기치 않은 오류로 이 페이지가 멈췄습니다. 새로고침해 다시 시도하세요.',
     reloadPage: '페이지 새로고침',
+    partFailed: '이 화면을 불러오지 못했습니다. 페이지를 새로고침해 다시 시도하세요.',
     publicView: '공개 열람',
     noPushedSessions: '이 레포지토리에 올라온 세션이 아직 없습니다.',
     currentLocation: '현재 위치',

@@ -935,6 +935,7 @@ export const en: Messages = {
     errorTitle: 'Something went wrong.',
     errorBody: 'An unexpected error stopped this page. Reload to try again.',
     reloadPage: 'Reload the page',
+    partFailed: 'This part of CXTHub could not be loaded. Reload the page to try again.',
     publicView: 'Public view',
     noPushedSessions: 'No sessions are uploaded for this repository yet.',
     currentLocation: 'Current location',

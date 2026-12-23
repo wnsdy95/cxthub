@@ -43,6 +43,9 @@ export function askBeforeLeaving(ask: Ask): () => void {
   };
 }
 
+/** Whether something typed is not saved. */
+export function unsaved(): boolean { return asking.size > 0; }
+
 /** Goes at once, or when the reader says so. Several forms with changes ask one question together. */
 export function leave(go: () => void): void {
   const [ask] = asking;

@@ -10,12 +10,15 @@ import { spaceRoleLabel } from '../accountText';
 import { ACCOUNT_PAGES, AccountShell } from './AccountShell';
 import { AppLink } from './AppLink';
 import { AvatarSpace } from './Avatar';
-import { BillingSettings } from './BillingSettings';
+import { BillingWaiting } from './BillingWaiting';
 import { Deletions } from './Deletions';
 import { Failure } from './Failure';
 import { Field, useFocusRefused } from './Form';
+import { onDemand } from './OnDemand';
 import { AccountSettings } from './Settings';
 import { ErrorText } from './SpaceParts';
+
+const BillingSettings = onDemand((route) => route?.kind === 'account' && route.section === 'billing', () => import('./BillingSettings').then((file) => file.BillingSettings), BillingWaiting);
 
 export function AccountPage({ user, section, create = false }: { user: User; section: AccountSection; create?: boolean }) {
   const t = useT();

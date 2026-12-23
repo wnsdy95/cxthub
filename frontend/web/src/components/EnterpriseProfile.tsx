@@ -19,24 +19,23 @@ import { replacePath } from '../route';
 import { safeAvatarUrl } from '../urls';
 import { auditActionLabel, ENTERPRISE_TABS, enterpriseTabFromSearch, leaveEnterpriseTab, ORGANIZATION_ROLES, spaceRoleLabel, type EnterpriseTab } from '../accountText';
 import type { Enterprise, EnterpriseMembership, EnterprisePolicy } from '../types';
-import { AppBar } from './AppBar';
 import { AvatarSpace, AvatarSquare } from './Avatar';
 import { Check, Field, SaveBar, Section, SectionList, Select } from './Form';
 import { PictureUpload } from './PictureUpload';
 import { useAsk } from './Sheet';
 import { DangerSection, SpaceShell } from './SpaceShell';
 import { AppLink } from './AppLink';
-import { HeaderActions } from './HeaderActions';
 import { AuditList, downloadAudit, ErrorText, LoadingNote, SpaceNotFound } from './SpaceParts';
-import { EnterpriseUsage, JoinRequestForm, JoinRequests, MemberAssignment } from './EnterpriseStructure';
+import { EnterpriseWaiting } from './EnterpriseFrame';
+import { JoinRequestForm, JoinRequests } from './EnterpriseJoins';
+import { EnterpriseUsage, MemberAssignment } from './EnterpriseStructure';
 
 
 export function EnterpriseProfile({ slug }: { slug: string }) {
- const t = useT(); const me = useMe().data;
+ const t = useT();
  const query = useQuery({ queryKey: ['enterprise', slug], queryFn: () => api.getEnterprise(slug), retry: false });
- return <div className="app ds"><AppBar home={me ? `/${encodeURIComponent(me.username)}` : '/'}>{me && <HeaderActions user={me} />}</AppBar>
-  {query.isLoading ? <div className="ds-wrap ds-page-main"><LoadingNote /></div> : query.data ? <EnterpriseBody key={query.data.id} enterprise={query.data} /> : <SpaceNotFound title={t('enterprise.unavailable')} detail={slug} />}
- </div>;
+ if (query.isLoading) return <EnterpriseWaiting />;
+ return query.data ? <EnterpriseBody key={query.data.id} enterprise={query.data} /> : <SpaceNotFound title={t('enterprise.unavailable')} detail={slug} />;
 }
 
 function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {

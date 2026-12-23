@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { askBeforeLeaving, unsaved } from '../src/leaving.ts';
+import { mayReload, part, warm, type Deployed } from '../src/onDemand.ts';
+
+function browser(over: Partial<Deployed> = {}): Deployed {
+  const kept = new Map<string, string>();
+  return {
+    build: '/assets/index-old.js',
+    page: async () => '<div id="root"></div><script src="/assets/index-new.js"></script>',
+    store: () => ({ getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => { kept.set(key, value); } }),
+    unsaved: () => false,
+    ...over,
+  };
+}
+
+test('a page of an older build may be loaded again, once for that build', async () => {
+  const old = browser();
+  assert.equal(await mayReload(old), true);
+  assert.equal(await mayReload(old), false);
+  assert.equal(await mayReload({ ...old, build: '/assets/index-later.js' }), true);
+});
+
+test('a page is not loaded again without a new build, without an answer, or where that cannot be remembered', async () => {
+  assert.equal(await mayReload(browser({ build: '/assets/index-new.js' })), false);
+  assert.equal(await mayReload(browser({ page: async () => 'Bad gateway' })), false);
+  assert.equal(await mayReload(browser({ page: async () => { throw new TypeError('offline'); } })), false);
+  assert.equal(await mayReload(browser({ store: () => { throw new Error('denied'); } })), false);
+});
+
+test('a page with changes that are not saved is not loaded again', async () => {
+  Object.assign(globalThis, { window: { addEventListener() {}, removeEventListener() {} }, location: { pathname: '/', search: '' } });
+  try {
+    const old = browser({ unsaved });
+    const end = askBeforeLeaving(() => undefined);
+    assert.equal(await mayReload(old), false);
+    end();
+    assert.equal(await mayReload(old), true);
+  } finally {
+    Reflect.deleteProperty(globalThis, 'window');
+    Reflect.deleteProperty(globalThis, 'location');
+  }
+});
+
+test('a file is read once, early for the addresses that show it, and again after a failure', async () => {
+  let read = 0;
+  let gone = true;
+  const billing = part((route) => route?.kind === 'account' && route.section === 'billing', async () => {
+    read++;
+    if (gone) throw new Error('gone');
+    return 'page';
+  });
+  warm('/settings/account');
+  warm('https://example.com/settings/billing');
+  assert.equal(read, 0);
+  warm('/settings/billing?tier=pro#plans');
+  assert.equal(read, 1);
+  await assert.rejects(billing.load());
+  gone = false;
+  assert.equal(await billing.load(), 'page');
+  assert.equal(billing.now, 'page');
+  await billing.load();
+  assert.equal(read, 2);
+});

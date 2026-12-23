@@ -46,7 +46,7 @@ import { RoleCapabilities } from './RoleCapabilities';
 import { myRole, atLeast, ROLES, type Role } from '../roles';
 import { gitWebUrl, sanitizeRemoteUrl } from '../urls';
 import { AccessDenied } from './AccessDenied';
-import { EnterpriseAccessBanner } from './EnterpriseAccessPolicy';
+import { EnterpriseAccessBanner } from './EnterpriseAccessBanner';
 import { repositorySettingChoices, SettingChangeRequest } from './SettingChangeRequest';
 import { RepositoryDetails } from './RepositoryDetails';
 import { SessionSearch } from './SessionSearch';

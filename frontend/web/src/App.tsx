@@ -2,7 +2,7 @@ import { Toast } from './components/Toast';
 import { Booting } from './components/Booting';
 import { SettingChangeRequestPage } from './components/SettingChangeRequest';
 import { GitHubConnectionsPage, GitHubSettingsSaved } from './components/GitHubConnections';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider, QueryObserver, useIsFetching, type Query } from '@tanstack/react-query';
 import { enterpriseAccessRefusal } from './api';
 import { useUiStore } from './store';
@@ -10,8 +10,9 @@ import { repositoryPath, parseRoute, replacePath, findByRoute, navigate } from '
 import { useMe, useAcceptInvite, useRepositories } from './hooks';
 import { useT } from './i18n';
 import { Login } from './components/Login';
-import { EnterpriseProfile } from './components/EnterpriseProfile';
-import { EnterpriseJoinPage } from './components/EnterpriseJoin';
+import { EnterpriseFrame, EnterpriseWaiting } from './components/EnterpriseFrame';
+import { onDemand } from './components/OnDemand';
+import { LoadingNote } from './components/SpaceParts';
 import { Dashboard } from './components/Dashboard';
 import { PublicBrowse } from './components/PublicBrowse';
 import { UserProfile } from './components/UserProfile';
@@ -34,6 +35,14 @@ import { loginReason, markSignIn, signInEntry, type SignInMode } from './signIn'
 import { repositoryRoleLabel } from './accountText';
 import { applyPageMeta, pageMeta } from './pageMeta';
 import type { AuthSource } from './telemetry/events';
+
+const EnterpriseProfile = onDemand((route) => route?.kind === 'enterprise', () => import('./components/EnterpriseProfile').then((file) => file.EnterpriseProfile), EnterpriseWaiting);
+const EnterpriseJoinPage = onDemand((route) => route?.kind === 'enterpriseJoin', () => import('./components/EnterpriseJoin').then((file) => file.EnterpriseJoinPage), EnterpriseJoinWaiting);
+
+function EnterpriseJoinWaiting({ children }: { children?: ReactNode }) {
+  const t = useT();
+  return <EntryCard title={t('enterpriseJoin.titleGeneric')}>{children || <LoadingNote />}</EntryCard>;
+}
 
 // A request an Enterprise's Require SSO policy refused, from any query or mutation, is
 // announced once on the page with the link to verify, instead of only as each part's error.
@@ -242,7 +251,7 @@ function Root() {
     if (r?.kind === 'mcpConsent') return <MCPConsent requestId={r.request} />;
     if (r?.kind === 'pricing') return <Pricing />;
     if (r?.kind === 'legal') return <LegalPage key={r.doc} doc={r.doc} lang={r.lang} />;
-    if (r?.kind === 'enterprise') return <EnterpriseProfile slug={r.slug} />;
+    if (r?.kind === 'enterprise') return <EnterpriseFrame><EnterpriseProfile slug={r.slug} /></EnterpriseFrame>;
     if (r?.kind === 'enterpriseJoin') return <EnterpriseJoinPage key={r.slug} slug={r.slug} />;
     if (r?.kind === 'repository') return <AuthenticatedRepository route={r} />;
     // Home (/) shows landing even in login state — clicking logo does not redirect to repository. (Dashboard mounts only in repository paths, so automatic redirects do not occur)

@@ -4,6 +4,7 @@ import { App } from './App';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { ConsentBanner } from './components/ConsentBanner';
 import { I18nProvider, startLanguage } from './i18n';
+import { warm } from './onDemand';
 import { upgradeLegacyHash } from './route';
 import { startServerStatus } from './serverStatus';
 import { startAnalytics } from './telemetry/analytics';
@@ -26,6 +27,8 @@ startAnalytics();
 
 // Convert old hash links (#/…) to actual paths (bookmark and share link compatibility).
 upgradeLegacyHash();
+// Alongside the question who is signed in, not after it.
+warm(location.pathname);
 
 const el = document.getElementById('root');
 if (!el) throw new Error('#root not found');
