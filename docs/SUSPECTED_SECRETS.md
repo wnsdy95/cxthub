@@ -3,7 +3,8 @@
 Status: phase 0, the count (`cxt secrets suspected --count`), and phase 1 are
 built: the setting, the masking step, the list of questions, answers in a
 terminal, asking in a Claude Code conversation, and adding to the team keys. Of
-phase 2, asking in a Codex conversation is built; see [Phasing](#phasing). Baseline: `3f4ea2d`, 2026-12-21. The decisions below were
+phase 2, asking in a Codex conversation and answers in a Windows terminal are
+built; see [Phasing](#phasing). Baseline: `3f4ea2d`, 2026-12-21. The decisions below were
 made by the owner; the open points are listed under [Open points](#open-points).
 
 cxt masks a conversation before it leaves the computer: the values listed in
@@ -594,7 +595,8 @@ have read it. The command says to revoke the key.
 - Clones keep their state apart under their own Git directory; the worktrees of
   one clone share it.
 - On Windows `.cxtsecrets` may be UTF-16 (`LoadSecrets`); `add` keeps a file
-  readable as it was. Terminal answers are tested with the Windows console.
+  readable as it was. Answers in a terminal are tested in a real Windows
+  console (`TestWindowsAPersonAnswersSuspectedInAConsole`).
 - Offline, masking and questions work as usual; adding a team key fails and
   the string stays masked on this computer.
 
@@ -686,7 +688,7 @@ The text for the later web setting:
       team keys".
 2. In three parts:
    1. Built: asking in a Codex conversation.
-   2. Terminal answers on Windows.
+   2. Built: answers in a Windows terminal.
    3. `--scan-uploaded`.
 3. The web setting, synced answers, counts and audit records (a server change).
 

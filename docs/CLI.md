@@ -2005,7 +2005,8 @@ of it. In a terminal the command then asks:
   what the server holds already is not sent again.
 
 In that way answers are taken only in a terminal of your own, not from a coding
-agent's shell or a pipe, and not yet on Windows.
+agent's shell or a pipe. On Windows that is a console (Windows Terminal,
+PowerShell, `cmd`) or the window of Git Bash.
 
 **In a Claude Code conversation** the agent asks you. A hook tells it that
 strings wait; it runs `cxt secrets suspected`, which then also prints the exact

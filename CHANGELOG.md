@@ -14,6 +14,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   question tool in Plan mode, in a message otherwise. There you can keep a string
   masked; "Not a secret" and adding to the team keys take your own terminal,
   because Codex's records do not show whether a person answered.
+- `cxt secrets suspected` takes your answers in a Windows terminal too.
 - The web app announces a planned maintenance: from a week before it, every page
   says at its top when it is, in the reader's time zone, until the reader closes
   it. `frontend/web/public/maintenance.json` names the site it is for in
