@@ -12,9 +12,10 @@ import { Breadcrumb } from './Breadcrumb';
 import { HeaderActions } from './HeaderActions';
 import { AppLink } from './AppLink';
 import { Failure } from './Failure';
-import { RepositoryCards } from './RepositoryCards';
+import { CardsShape, RepositoryCards } from './RepositoryCards';
 import { OrganizationProfile } from './OrganizationProfile';
-import { LoadingNote, SpaceNotFound } from './SpaceParts';
+import { SpaceNotFound } from './SpaceParts';
+import { Count, HeadShape, Read } from './Skeleton';
 import { TokenActivity, useTokenActivity } from './TokenActivity';
 import type { PublicProfile, PublicRepository, PublicUser, Repository, User } from '../types';
 
@@ -50,17 +51,15 @@ export function UserProfile({ username, onLogin }: { username: string; onLogin?:
     if (answeredSlug && answeredSlug !== username) replacePath(`/${encodeURIComponent(answeredSlug)}${location.search}`);
   }, [answeredSlug, username]);
 
-  if (namespace.isPending) return <div className="app ds" lang={locale}><AppBar home={me ? `/${encodeURIComponent(me.username)}` : '/'} /><div className="ds-wrap ds-page-main"><LoadingNote /></div></div>;
-
   const data = namespace.data;
   const canonicalSlug = !data ? username : data.kind === 'user' ? data.user.username : data.slug;
   return (
-    <div className="app ds" lang={locale}>
+    <div className="app ds" lang={locale} aria-busy={namespace.isPending || undefined}>
       <AppBar home={me ? `/${encodeURIComponent(me.username)}` : '/'} crumb={<Breadcrumb owner={canonicalSlug} />}>
         {account.isPending ? null : me ? <HeaderActions user={me} /> : <button type="button" className="app-bar-btn" onClick={() => onLogin?.()}>{t('common.signIn')}</button>}
       </AppBar>
 
-      {!data ? (
+      {namespace.isPending ? <HeadShape name={username} /> : !data ? (
         <SpaceNotFound title={t('profile.namespaceNotFound')} detail={username} />
       ) : data.kind === 'organization' ? (
         <OrganizationProfile data={data} />
@@ -112,13 +111,15 @@ function ProfileBody({
         {isSelf && <InvitationInbox />}
         <section className="ds-stack ds-wide" aria-labelledby="profile-repositories">
           <div className="ds-row ds-row-end">
-            <h2 id="profile-repositories">{t('common.repositories')} {!repositoriesLoading && !repositoriesError && <span className="ds-count">{repositories.length}</span>}</h2>
+            <h2 id="profile-repositories">{t('common.repositories')} {!repositoriesError && <Count of={repositoriesLoading ? undefined : repositories.length} />}</h2>
+            {isSelf && repositoriesLoading && <span className="ds-btn ds-sk ds-sk-box" aria-hidden="true">{t('profile.newRepository')}</span>}
             {isSelf && repositories.length > 0 && <AppLink className="ds-btn ds-btn-1" href={repositoryCreationPath()}>{t('profile.newRepository')}</AppLink>}
           </div>
-          {repositoriesLoading ? <LoadingNote />
-            : repositoriesError ? <Failure message={t('profile.repositoriesLoadError')} error={joinedRepositories.error} retry={joinedRepositories.isFetching ? undefined : () => void joinedRepositories.refetch()} />
+          <Read pending={repositoriesLoading} shape={<CardsShape />}>
+            {repositoriesError ? <Failure message={t('profile.repositoriesLoadError')} error={joinedRepositories.error} retry={joinedRepositories.isFetching ? undefined : () => void joinedRepositories.refetch()} />
               : repositories.length === 0 ? (isSelf ? <FirstRepository username={u.username} /> : <p className="ds-soft">{t('profile.noRepositoriesPublic')}</p>)
                 : <RepositoryCards<Repository | PublicRepository> repositories={repositories} />}
+          </Read>
         </section>
         {heatmapDrawn && <TokenActivity username={u.username} isSelf={isSelf} />}
       </main>

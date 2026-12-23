@@ -1,0 +1,159 @@
+// While something is read its shape stands in its place (SPEC.md section 28): the same room before and after the answer,
+// nothing seen before the delay, one status for the page, and no 0 and no empty state before the answer is there.
+import { expect, test, type Page } from '@playwright/test';
+import { installApiFixture, type ApiRequest, type ApiResponse } from './api-fixture';
+import { NOW, spacePagesAnswer } from './space-pages-fixture';
+import { en } from '../src/i18n/locales/en';
+import { ko } from '../src/i18n/locales/ko';
+
+/** What says who is here and which space the address names: the parts of a page wait for more than this. */
+const HEAD = /\/(me|health)$|\/public\/namespaces\/[^/]+$|\/enterprises\/[^/]+$/;
+const DELAY = 300;
+
+/** Holds every answer that `held` names until the returned function is called. */
+async function slow(page: Page, held: (pathname: string) => boolean = (pathname) => !HEAD.test(pathname), answer?: (request: ApiRequest) => ApiResponse | undefined) {
+  await page.clock.setFixedTime(new Date(NOW));
+  await installApiFixture(page, (request) => {
+    const own = answer?.(request) ?? spacePagesAnswer(request);
+    // As the server answers: the reader's role comes with the organization's name, and an owner may delete the enterprise.
+    if (/\/public\/namespaces\/acme-labs$/.test(request.pathname)) return { body: { ...(own!.body as object), viewer_role: 'owner' } };
+    if (/\/enterprises\/acme-group$/.test(request.pathname)) return { body: { ...(own!.body as object), can_delete: true } };
+    return own;
+  });
+  let release = () => {};
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/api/v1/**', async (route) => {
+    if (held(new URL(route.request().url()).pathname)) await released;
+    await route.fallback();
+  });
+  return release;
+}
+
+const status = (page: Page) => page.locator('#reading');
+const shapes = (page: Page) => page.locator('main .ds-sk:not(.is-done)');
+
+/** The tops of these headings, and the height of the first row of each list: of its shape if that stands there, or its own. */
+async function room(page: Page, headings: readonly string[], rows: readonly string[]) {
+  return page.evaluate(({ headings, rows }) => {
+    const all = [...document.querySelectorAll<HTMLElement>('main :is(h1, h2, h3)')].filter((each) => !each.closest('.is-done'));
+    return {
+      tops: headings.map((text) => {
+        const found = all.find((each) => each.textContent!.trim().startsWith(text));
+        return [text, found ? Math.round(found.getBoundingClientRect().top + scrollY) : 'missing'];
+      }),
+      rows: rows.map((selector) => {
+        const found = [...document.querySelectorAll(selector)].find((each) => !each.closest('.is-done'));
+        return [selector, found ? Math.round(found.getBoundingClientRect().height) : 'missing'];
+      }),
+    };
+  }, { headings, rows });
+}
+
+type Words = typeof en;
+const PLACES: { path: string; headings?: (t: Words) => string[]; rows?: string[] }[] = [
+  { path: '/settings/account', headings: (t) => [t.settings.webSessions, t.settings.cliTokens, t.uploadTokens.title, t.mcpApplications.title] },
+  { path: '/settings/organizations', rows: ['main .ds-cards > li'] },
+  { path: '/acme-labs', headings: (t) => [t.common.repositories] },
+  { path: '/acme-labs?tab=teams', headings: (t) => [t.teams.title] },
+  { path: '/acme-labs?tab=policies', headings: (t) => [t.organization.policies], rows: ['main .ds-form'] },
+  { path: '/acme-labs?tab=audit', headings: (t) => [t.organization.audit], rows: ['main .ds-rows > li'] },
+  { path: '/acme-labs?tab=storage', headings: (t) => [t.storage.title], rows: ['main .ds-stats'] },
+  { path: '/enterprises/acme-group?tab=settings', headings: (t) => [t.enterpriseDomains.title], rows: ['#scim .ds-rows > li', '#domains article', '#groups .ds-rows > li'] },
+];
+
+for (const [locale, words] of [['en', en], ['ko', ko as unknown as Words]] as const) {
+  test.describe(`the browser is in ${locale}`, () => {
+    test.use({ locale });
+    for (const width of [1440, 390]) {
+      for (const { path, headings, rows } of PLACES) {
+        test(`${path} keeps its room at ${width} px when the answer comes`, async ({ page }) => {
+          await page.setViewportSize({ width, height: 900 });
+          const release = await slow(page);
+          await page.goto(path);
+          await expect(shapes(page).first()).toBeVisible();
+          const before = await room(page, headings?.(words) ?? [], rows ?? []);
+          expect(JSON.stringify(before)).not.toContain('missing');
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+          release();
+          await expect(shapes(page)).toHaveCount(0);
+          expect(await room(page, headings?.(words) ?? [], rows ?? [])).toEqual(before);
+        });
+      }
+    }
+  });
+}
+
+test('nothing of a shape is seen before the delay, and it does not move', async ({ page }) => {
+  await slow(page);
+  await page.goto('/settings/account');
+  await shapes(page).first().waitFor({ state: 'attached' });
+  const seen = await shapes(page).first().evaluate((shape, delay) => {
+    const [appear, ...others] = shape.getAnimations({ subtree: true });
+    appear!.pause();
+    const at = (time: number) => { appear!.currentTime = time; return getComputedStyle(shape).visibility; };
+    return { before: at(delay - 1), after: at(delay), others: others.length };
+  }, DELAY);
+  expect(seen).toEqual({ before: 'hidden', after: 'visible', others: 0 });
+});
+
+test('the page says once that it loads, after the delay, and is silent when all is there', async ({ page }) => {
+  await page.addInitScript(() => {
+    const said: { text: string; at: number }[] = [];
+    let since = 0;
+    Object.assign(window, { said });
+    new MutationObserver(() => {
+      if (!since && document.querySelector('[aria-busy="true"]')) since = performance.now();
+      const text = document.querySelector('#reading')?.textContent ?? '';
+      if (text !== (said.at(-1)?.text ?? '')) said.push({ text, at: performance.now() - since });
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
+  // The lists are answered one after another: the page still says it once.
+  const release = await slow(page, (pathname) => pathname.endsWith('/me/audit') || pathname.endsWith('/me/cli-tokens'));
+  await page.goto('/settings/account');
+  await expect(status(page)).toHaveText(en.common.loadingLabel);
+  await expect(page.locator('#reading')).toHaveCount(1);
+  await expect(page.getByRole('status').filter({ hasText: en.common.loadingLabel })).toHaveCount(1);
+  await expect(page.locator('[aria-busy="true"]').first()).toBeVisible();
+  release();
+  await expect(status(page)).toHaveText('');
+  await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+  const said = await page.evaluate(() => (window as unknown as { said: { text: string; at: number }[] }).said);
+  expect(said.map((each) => each.text)).toEqual([en.common.loadingLabel, '']);
+  expect(said[0]!.at).toBeGreaterThanOrEqual(DELAY - 20); // The clock of the wait starts a frame before its first shape is in the page.
+});
+
+test('no number is 0 and no list is empty before it is read', async ({ page }) => {
+  const release = await slow(page, undefined, (request) => (
+    /\/(organizations|members|repositories|invitations|tokens|upload-tokens|sessions|cli-tokens|mcp-applications)$/.test(request.pathname) && request.method === 'GET' ? { body: [] } : undefined
+  ));
+  const empty: string[] = [en.organization.noRepositories, en.uploadTokens.empty, en.settings.noSessions];
+  for (const path of ['/settings/account', '/settings/organizations', '/acme-labs', '/acme-labs?tab=people', '/acme-labs?tab=storage', '/enterprises/acme-group', '/enterprises/acme-group?tab=members', '/enterprises/acme-group?tab=settings']) {
+    await page.goto(path);
+    await expect(shapes(page).first()).toBeVisible();
+    const text = await page.locator('main').last().innerText();
+    for (const each of empty) expect(text, path).not.toContain(each);
+    await expect(page.locator('main .ds-count').filter({ hasText: /\d/ }), path).toHaveCount(0);
+    expect(text, path).not.toMatch(/\(0\)|(^|\s)0(\s|$)/);
+  }
+  release();
+});
+
+test('an answer that is an error takes the shape away and says so', async ({ page }) => {
+  await slow(page, () => false, (request) => (request.pathname.endsWith('/me/upload-tokens') ? { status: 500, body: { error: { message: 'no' } } } : undefined));
+  await page.goto('/settings/account');
+  const section = page.locator('section').filter({ has: page.getByRole('heading', { name: en.uploadTokens.title }) });
+  await expect(section.getByRole('alert')).toBeVisible({ timeout: 15_000 }); // After the last of the tries.
+  await expect(section.locator('.ds-sk:not(.is-done)')).toHaveCount(0);
+  await expect(section.getByText(en.uploadTokens.empty)).toHaveCount(0);
+});
+
+test('the page of a name in the address goes on with one wait from its file to its lists', async ({ page }) => {
+  const release = await slow(page, () => true);
+  await page.goto('/acme-labs');
+  await expect(status(page)).toHaveText(en.common.loadingLabel);
+  // The name of the address is known; what the server calls it is not.
+  await expect(page.locator('.acct-cols.ds-sk')).toContainText('acme-labs');
+  release();
+  await expect(page.getByRole('heading', { level: 1, name: 'Acme Labs' })).toBeVisible();
+  await expect(status(page)).toHaveText('');
+});

@@ -14,7 +14,9 @@ import { useUiStore } from '../store';
 import { Failure } from './Failure';
 import { Check, Field, Note, useFocusRefused } from './Form';
 import { Sheet, useAsk } from './Sheet';
-import { LoadingNote, useDateFormat } from './SpaceParts';
+import { useDateFormat } from './SpaceParts';
+import { ButtonShape, RowsShape } from './Shapes';
+import { Read } from './Skeleton';
 
 const QUERY = ['deletions'];
 const KINDS: Record<DeletedKind, MsgKey> = { repository: 'deletions.repository', organization: 'deletions.organization', enterprise: 'deletions.enterprise' };
@@ -46,7 +48,7 @@ export function Deletions() {
   const close = () => setOpen(null);
   return <div className="ds-stack ds-wide">
     {done && <div ref={said} tabIndex={-1} className="ds-focus-quiet"><Note level={done.leftOut ? 'warn' : 'ok'} word={t('common.noteWord')} role="status"><p>{t(done.text, { name: done.name })}</p>{done.leftOut && <p>{t('deletions.leftOut')}</p>}</Note></div>}
-    {query.isPending ? <LoadingNote />
+    {query.isPending ? <Read pending shape={<RowsShape rows={8} top name={['ds-h3 ds-any', 'ledger-core']} lines={[`${t('deletions.repository')} · ${t('deletions.deletedOn', { date: 'Dec 22, 2026' })}`, ['ds-small ds-read', t('deletions.finalBy', { date: 'Dec 22, 2026' })]]} acts={<><ButtonShape>{t('deletions.restore')}</ButtonShape><ButtonShape>{t('deletions.forGood')}</ButtonShape></>} />} />
       : query.error && !query.data ? <Failure error={query.error} retry={() => void query.refetch()} />
       : list.length === 0 ? <p className="ds-soft ds-read">{t('deletions.empty')}</p>
       : <ul className="ds-rows ds-rows-top">{list.map((deletion) => <DeletionRow key={deletion.id} deletion={deletion}

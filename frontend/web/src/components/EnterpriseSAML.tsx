@@ -8,7 +8,14 @@ import { useAskToVerifyAgain, useSsoAtStake } from './EnterpriseAccessPolicy';
 import { ConnectionState } from './EnterpriseConnectionState';
 import { Check, CopyField, Details, Field, Section, useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
-import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
+import { ErrorText, useDateFormat } from './SpaceParts';
+import { Read, Said } from './Skeleton';
+
+/** What the section holds while it is only a shape. */
+const UNREAD: SAMLView = {
+ available: true, configured: true, linked: false, entity_id: '', acs: '', connection: { enterprise_id: '', domain: '', issuer: 'https://id.acme.example', revision: '', certificate: '' },
+ signing_certificate: { fingerprint: '0'.repeat(64), not_before: '', not_after: '2026-12-22T09:12:00Z', status: 'valid' },
+};
 
 export function EnterpriseSAML({ id, owner }: { id: string; owner: boolean }) {
  const t = useT(); const qc = useQueryClient(); const key = ['enterpriseSAML', id];
@@ -20,9 +27,12 @@ export function EnterpriseSAML({ id, owner }: { id: string; owner: boolean }) {
  const view = query.data; const error = query.error || verify.error || disable.error;
  return <Section title={t('enterpriseSAML.title')}><div className="ds-stack ds-wide">
   <ErrorText error={error} />
-  {query.isPending && <LoadingNote />}
   {view && !view.available && <p className="ds-soft">{t('enterpriseIdentity.unavailable')}</p>}
-  {view?.available && <>
+  <Read pending={query.isPending} shape={body(UNREAD)}>{view?.available && body(view)}</Read>
+  {sheet}
+ </div></Section>;
+
+ function body(view: SAMLView) { return <>
    <ConnectionState issuer={view.configured ? view.connection?.issuer : undefined} verifiedUntil={view.verified_until} />
    {(view.configured || view.connection) && <div className="ds-row">
     {view.configured && <button type="button" className="ds-btn ds-btn-1" disabled={verify.isPending} onClick={() => verify.mutate()}>{t('enterpriseSAML.verify')}</button>}
@@ -33,9 +43,7 @@ export function EnterpriseSAML({ id, owner }: { id: string; owner: boolean }) {
     {view.connection && <SAMLSigning key={`signing:${view.connection.revision}`} id={id} view={view} onSaved={refresh} />}
     <SAMLEditor key={`editor:${view.connection?.revision ?? 'new'}`} id={id} view={view} onSaved={refresh} />
    </>}
-  </>}
-  {sheet}
- </div></Section>;
+  </>; }
 }
 function SAMLSigning({ id, view, onSaved }: { id: string; view: SAMLView; onSaved: () => Promise<unknown> }) {
  const t = useT(); const [confirmed, setConfirmed] = useState(false); const { dateTime } = useDateFormat();
@@ -49,7 +57,7 @@ function SAMLSigning({ id, view, onSaved }: { id: string; view: SAMLView; onSave
  return <section className="ds-stack ds-wide" aria-label={t('enterpriseSAML.signing')}>
   <h3>{t('enterpriseSAML.signing')}</h3>
   {(view.signing_certificate || view.alternate_certificate) && <dl className="ds-dl">
-   {view.signing_certificate && <><dt>{t('enterpriseSAML.current')}</dt><dd>{t(`enterpriseSAML.${view.signing_certificate.status}`)} · <time dateTime={view.signing_certificate.not_after}>{dateTime(view.signing_certificate.not_after)}</time><br /><code>{view.signing_certificate.fingerprint}</code></dd></>}
+   {view.signing_certificate && <><dt>{t('enterpriseSAML.current')}</dt><dd><Said>{t(`enterpriseSAML.${view.signing_certificate.status}`)} · <time dateTime={view.signing_certificate.not_after}>{dateTime(view.signing_certificate.not_after)}</time></Said><br /><code><Said>{view.signing_certificate.fingerprint}</Said></code></dd></>}
    {view.alternate_certificate && <><dt>{r?.state === 'prepared' ? t('enterpriseSAML.upcoming') : t('enterpriseSAML.previous')}</dt><dd><time dateTime={view.alternate_certificate.not_after}>{dateTime(view.alternate_certificate.not_after)}</time><br /><code>{view.alternate_certificate.fingerprint}</code></dd></>}
   </dl>}
   <ErrorText error={change.error} />

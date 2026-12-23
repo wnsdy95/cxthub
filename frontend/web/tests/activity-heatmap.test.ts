@@ -377,7 +377,8 @@ test('the profile section hides itself for visitors with nothing to see, and hel
 
   const loading = render({});
   assert.match(loading, /aria-busy="true"/);
-  assert.match(loading, /class="ds-sk" aria-hidden="true"/);
+  assert.match(loading, /class="ds-sk [^"]*" aria-hidden="true"/);
+  assert.doesNotMatch(text(loading), /\b0\b/, 'a number that is not read is never 0');
   assert.doesNotMatch(loading, /role="(status|alert)"/);
 
   const empty = render({ body: answer({ days: [], total: 0 }) });

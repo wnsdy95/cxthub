@@ -7,7 +7,8 @@ import { auditSinkHeaderValueNeeded, auditSinkPending, auditSinkReason, type Aud
 import { CopyField, Details, Field, Note, SecretInput, Section, useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
 import { ShownOnce } from './ShownOnce';
-import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
+import { ErrorText, useDateFormat } from './SpaceParts';
+import { Read } from './Skeleton';
 
 /**
  * Delivery of the enterprise's audit log to an HTTPS endpoint. Owners change it;
@@ -45,9 +46,24 @@ export function EnterpriseAuditSink({ id, owner }: { id: string; owner: boolean 
  if (data && !data.available) return <Section anchor="audit-delivery" title={t('enterpriseAuditSink.title')}><p className="ds-soft">{t('enterpriseAuditSink.unavailable')}</p></Section>;
  const endpoint = data?.configured ? `${data.origin ?? ''}${data.url_hint ?? ''}` : '';
  const state = data?.state ?? 'ok';
+ const editor = owner && <form className="ds-form" onSubmit={(event) => { event.preventDefault(); save.mutate(false); }}>
+   <Field label={t('enterpriseAuditSink.url')} hint={data?.configured ? t('enterpriseAuditSink.urlKept', { endpoint }) : undefined}>{control => <input {...control} className="ds-input" type="url" value={form.url} onChange={(event) => edit({ url: event.target.value })} required={!data?.configured} maxLength={2048} placeholder="https://" autoComplete="off" disabled={busy} />}</Field>
+   <Field label={t('enterpriseAuditSink.headerName')}>{control => <input {...control} className="ds-input" value={form.header_name} onChange={(event) => edit({ header_name: event.target.value })} maxLength={64} placeholder="Authorization" disabled={busy} />}</Field>
+   <Field label={t('enterpriseAuditSink.headerValue')} hint={headerNeeded === 'host' ? t('enterpriseAuditSink.headerAgain') : headerNeeded === 'name' ? t('enterpriseAuditSink.headerRenamed') : data?.configured && data.header_name ? t('enterpriseAuditSink.headerKept') : undefined}>{control => <SecretInput {...control} name={t('enterpriseAuditSink.headerValue')} value={form.header_value} onChange={(event) => edit({ header_value: event.target.value })} maxLength={4096} required={headerNeeded !== ''} disabled={busy} />}</Field>
+   <div className="ds-row">
+    <button className="ds-btn ds-btn-1" disabled={busy || (!data?.configured && !form.url.trim()) || (headerNeeded !== '' && !form.header_value)}>
+     {t(data?.state === 'suspended' ? 'enterpriseAuditSink.resume' : data?.configured ? 'enterpriseAuditSink.save' : 'enterpriseAuditSink.create')}
+    </button>
+    {data?.configured && <>
+     <button type="button" className="ds-btn" disabled={busy} onClick={() => test.mutate()}>{t('enterpriseAuditSink.test')}</button>
+     <button type="button" className="ds-btn" disabled={busy} onClick={() => ask({ text: t('enterpriseAuditSink.rotateConfirm'), action: t('enterpriseAuditSink.rotate'), keep: t('enterpriseAuditSink.rotateKeep'), run: () => save.mutate(true) })}>{t('enterpriseAuditSink.rotate')}</button>
+     <button type="button" className="ds-btn" disabled={busy} onClick={() => ask({ text: t('enterpriseAuditSink.removeConfirm'), action: t('enterpriseAuditSink.remove'), keep: t('enterpriseAuditSink.removeKeep'), run: () => remove.mutate() })}>{t('enterpriseAuditSink.remove')}</button>
+    </>}
+   </div>
+  </form>;
  return <Section anchor="audit-delivery" title={t('enterpriseAuditSink.title')} lead={t('enterpriseAuditSink.note')} className="enterprise-audit-sink"><div className="ds-stack ds-wide">
   <Details title={t('enterpriseAuditSink.details')}><p>{t('enterpriseAuditSink.detailsFormat')}</p><p>{t('enterpriseAuditSink.detailsSignature')}</p><p>{t('enterpriseAuditSink.detailsStorage')}</p></Details>
-  {view.isPending && <LoadingNote />}
+  <Read pending={view.isPending} shape={editor}>
   {data?.state === 'suspended' && <Note level="bad" word={t('common.warningWord')} role="status">
    <p>{t('enterpriseAuditSink.suspended', { since: data.failing_since ? dateTime(data.failing_since) : '\u2014' })}{owner ? ` ${t('enterpriseAuditSink.suspendedResume')}` : ''}</p>
   </Note>}
@@ -63,21 +79,8 @@ export function EnterpriseAuditSink({ id, owner }: { id: string; owner: boolean 
    {data.last_error && <p className="ds-err">{t('enterpriseAuditSink.lastError', { reason: auditSinkReason(t, data.last_error, data.last_status) })}</p>}
   </div>}
   {secret && <ShownOnce title={t('enterpriseAuditSink.secret')} note={t('enterpriseAuditSink.secretOnce')} done={t('enterpriseAuditSink.secretSaved')} onDone={() => setSecret('')}><CopyField label={t('enterpriseAuditSink.secret')} value={secret} /></ShownOnce>}
-  {owner && <form className="ds-form" onSubmit={(event) => { event.preventDefault(); save.mutate(false); }}>
-   <Field label={t('enterpriseAuditSink.url')} hint={data?.configured ? t('enterpriseAuditSink.urlKept', { endpoint }) : undefined}>{control => <input {...control} className="ds-input" type="url" value={form.url} onChange={(event) => edit({ url: event.target.value })} required={!data?.configured} maxLength={2048} placeholder="https://" autoComplete="off" disabled={busy} />}</Field>
-   <Field label={t('enterpriseAuditSink.headerName')}>{control => <input {...control} className="ds-input" value={form.header_name} onChange={(event) => edit({ header_name: event.target.value })} maxLength={64} placeholder="Authorization" disabled={busy} />}</Field>
-   <Field label={t('enterpriseAuditSink.headerValue')} hint={headerNeeded === 'host' ? t('enterpriseAuditSink.headerAgain') : headerNeeded === 'name' ? t('enterpriseAuditSink.headerRenamed') : data?.configured && data.header_name ? t('enterpriseAuditSink.headerKept') : undefined}>{control => <SecretInput {...control} name={t('enterpriseAuditSink.headerValue')} value={form.header_value} onChange={(event) => edit({ header_value: event.target.value })} maxLength={4096} required={headerNeeded !== ''} disabled={busy} />}</Field>
-   <div className="ds-row">
-    <button className="ds-btn ds-btn-1" disabled={busy || (!data?.configured && !form.url.trim()) || (headerNeeded !== '' && !form.header_value)}>
-     {t(data?.state === 'suspended' ? 'enterpriseAuditSink.resume' : data?.configured ? 'enterpriseAuditSink.save' : 'enterpriseAuditSink.create')}
-    </button>
-    {data?.configured && <>
-     <button type="button" className="ds-btn" disabled={busy} onClick={() => test.mutate()}>{t('enterpriseAuditSink.test')}</button>
-     <button type="button" className="ds-btn" disabled={busy} onClick={() => ask({ text: t('enterpriseAuditSink.rotateConfirm'), action: t('enterpriseAuditSink.rotate'), keep: t('enterpriseAuditSink.rotateKeep'), run: () => save.mutate(true) })}>{t('enterpriseAuditSink.rotate')}</button>
-     <button type="button" className="ds-btn" disabled={busy} onClick={() => ask({ text: t('enterpriseAuditSink.removeConfirm'), action: t('enterpriseAuditSink.remove'), keep: t('enterpriseAuditSink.removeKeep'), run: () => remove.mutate() })}>{t('enterpriseAuditSink.remove')}</button>
-    </>}
-   </div>
-  </form>}
+  {editor}
+  </Read>
   {test.data && <p className={test.data.delivered ? 'ds-soft' : 'ds-err'} role="status">
    {test.data.delivered ? t('enterpriseAuditSink.testDelivered', { status: String(test.data.status ?? '') }) : t('enterpriseAuditSink.testFailed', { reason: auditSinkReason(t, test.data.error, test.data.status) })}
   </p>}

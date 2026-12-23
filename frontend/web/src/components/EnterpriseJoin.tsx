@@ -5,7 +5,8 @@ import { enterprisePath } from '../route';
 import { AppLink } from './AppLink';
 import { EntryCard } from './EntryCard';
 import { Failure } from './Failure';
-import { ErrorText, LoadingNote } from './SpaceParts';
+import { ErrorText } from './SpaceParts';
+import { LoadingNote } from './Skeleton';
 
 /**
  * The page a person the enterprise's identity provider provisioned opens: they verify

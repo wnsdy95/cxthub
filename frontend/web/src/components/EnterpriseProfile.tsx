@@ -25,10 +25,12 @@ import { PictureUpload } from './PictureUpload';
 import { useAsk } from './Sheet';
 import { DangerSection, SpaceShell } from './SpaceShell';
 import { AppLink } from './AppLink';
-import { AuditList, downloadAudit, ErrorText, LoadingNote, SpaceNotFound } from './SpaceParts';
+import { AuditList, downloadAudit, ErrorText, SpaceNotFound } from './SpaceParts';
+import { ADDRESS, ButtonShape, RoleShape, RowsShape } from './Shapes';
+import { Count, LoadingNote, Read } from './Skeleton';
 import { EnterpriseWaiting } from './EnterpriseFrame';
 import { JoinRequestForm, JoinRequests } from './EnterpriseJoins';
-import { EnterpriseUsage, MemberAssignment } from './EnterpriseStructure';
+import { AssignmentShape, EnterpriseUsage, MemberAssignment } from './EnterpriseStructure';
 
 
 export function EnterpriseProfile({ slug }: { slug: string }) {
@@ -43,7 +45,8 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
  const members = useQuery({ queryKey: ['enterpriseMembers', enterprise.id], queryFn: () => api.listEnterpriseMembers(enterprise.id) });
  const organizations = useQuery({ queryKey: ['enterpriseOrganizations', enterprise.id], queryFn: () => api.listEnterpriseOrganizations(enterprise.id) });
  const mine = useOrganizations();
- const role = members.data?.find((member) => member.user_id === me?.id)?.role;
+ // Only an owner may delete the enterprise, so an owner is known before the member list is read.
+ const role = members.data ? members.data.find((member) => member.user_id === me?.id)?.role : enterprise.can_delete ? 'owner' : undefined;
  const canAdmin = role === 'owner' || role === 'admin';
  const [tab, setTab] = useState<EnterpriseTab>(() => enterpriseTabFromSearch(location.search));
  const address = (next: EnterpriseTab) => {
@@ -97,12 +100,11 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
    {tab === 'identity' && <EnterpriseIdentity id={enterprise.id} owner={role === 'owner'} admin={canAdmin} />}
    <ErrorText error={error} />
    {tab === 'organizations' && <>
-    <section className="ds-stack ds-wide" aria-labelledby="enterprise-organizations"><h2 id="enterprise-organizations">{t('enterprise.organizations')} {organizations.data && <span className="ds-count">{organizations.data.length}</span>}</h2>
-    {organizations.isPending && <LoadingNote />}
+    <section className="ds-stack ds-wide" aria-labelledby="enterprise-organizations"><h2 id="enterprise-organizations">{t('enterprise.organizations')} {!organizations.isError && <Count of={organizations.data?.length} />}</h2>
     {stayed && <p className="ds-small" role="status">{t('enterprise.unlinkStayed', { name: stayed.name, count: String(stayed.count) })}</p>}
-    {Boolean(organizations.data?.length) && <ul className="ds-rows enterprise-organizations">{organizations.data!.map((organization) => <li key={organization.id}>{named(organization)}
+    <Read keep pending={organizations.isPending || members.isPending} shape={<RowsShape name="Acme Labs" lines={[[ADDRESS, '/acme-labs']]} acts={canAdmin && <ButtonShape>{t('enterprise.unlink')}</ButtonShape>} />}>{Boolean(organizations.data?.length) && <ul className="ds-rows enterprise-organizations">{organizations.data!.map((organization) => <li key={organization.id}>{named(organization)}
      <div className="ds-acts">{role === 'owner' && !memberOf.has(organization.id) && (['member', 'owner'] as const).map((as) => <button key={as} type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => ask({ text: t('enterprise.joinConfirm', { name: organization.name, role: spaceRoleLabel(t, as) }), action: t(as === 'owner' ? 'enterprise.joinAsOwner' : 'enterprise.joinAsMember'), run: () => mutation.mutate(() => api.joinEnterpriseOrganization(enterprise.id, organization.id, as)) })}>{t(as === 'owner' ? 'enterprise.joinAsOwner' : 'enterprise.joinAsMember')}<span className="ds-vh"> {organization.name}</span></button>)}
-     {canAdmin && <button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => ask({ text: t('enterprise.unlinkConfirm', { name: organization.name }), action: t('enterprise.unlink'), run: () => mutation.mutate(async () => { const { group_people_kept: count = 0 } = await api.unlinkEnterpriseOrganization(enterprise.id, organization.id); setStayed(count > 0 ? { name: organization.name, count } : null); }) })}>{t('enterprise.unlink')}<span className="ds-vh"> {organization.name}</span></button>}</div></li>)}</ul>}
+     {canAdmin && <button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => ask({ text: t('enterprise.unlinkConfirm', { name: organization.name }), action: t('enterprise.unlink'), run: () => mutation.mutate(async () => { const { group_people_kept: count = 0 } = await api.unlinkEnterpriseOrganization(enterprise.id, organization.id); setStayed(count > 0 ? { name: organization.name, count } : null); }) })}>{t('enterprise.unlink')}<span className="ds-vh"> {organization.name}</span></button>}</div></li>)}</ul>}</Read>
     {role === 'owner' && <p className="ds-meta ds-read">{t('enterprise.joinOwnerHint')}</p>}
     <EnterpriseGitHubConnections id={enterprise.id} />
     </section>
@@ -111,16 +113,16 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
     {canAdmin && <EnterpriseUsage enterpriseId={enterprise.id} memberOf={memberOf} />}
    </>}
    {tab === 'members' && <>
-    <section className="ds-stack ds-wide" aria-labelledby="enterprise-members"><h2 id="enterprise-members">{t('enterprise.members')} {members.data && <span className="ds-count">{members.data.length}</span>}</h2>
+    <section className="ds-stack ds-wide" aria-labelledby="enterprise-members"><h2 id="enterprise-members">{t('enterprise.members')} {!members.isError && <Count of={members.data?.length} />}</h2>
     {canAdmin && <p className="ds-meta ds-read">{t('enterprise.assignHint')}</p>}
-    {members.isPending && <LoadingNote />}
-    <ul className="ds-rows">{members.data?.map((member) => <li key={member.user_id}><div className="ds-row"><AvatarSquare size="m" user={member.user ?? { username: member.user_id }} /><div className="ds-row-text"><p className="ds-name">{memberLabel(member)}</p>{role === 'owner' && onlyOwner(member) && <p className="ds-meta" id="enterprise-only-owner">{t('enterprise.lastOwnerRequired')}</p>}</div></div>
+    <Read keep pending={members.isPending} shape={<RowsShape avatar name="Alex Park" acts={enterprise.can_delete ? <><Select small><option>{spaceRoleLabel(t, 'member')}</option></Select><ButtonShape>{t('common.remove')}</ButtonShape></> : <RoleShape />} full={enterprise.can_delete && <AssignmentShape />} />}><ul className="ds-rows">{members.data?.map((member) => <li key={member.user_id}><div className="ds-row"><AvatarSquare size="m" user={member.user ?? { username: member.user_id }} /><div className="ds-row-text"><p className="ds-name">{memberLabel(member)}</p>{role === 'owner' && onlyOwner(member) && <p className="ds-meta" id="enterprise-only-owner">{t('enterprise.lastOwnerRequired')}</p>}</div></div>
      <div className="ds-acts">{role === 'owner' || role === 'admin' && member.role === 'member' ? <><Select small aria-label={`${memberLabel(member)} ${t('dashboard.roleChangeAria')}`} value={member.role} disabled={busy || onlyOwner(member)} aria-describedby={onlyOwner(member) ? 'enterprise-only-owner' : undefined} onChange={(event) => { const value = event.target.value as EnterpriseMembership['role']; mutation.mutate(() => api.setEnterpriseMember(enterprise.id, member.user_id, value)); }}>{(role === 'owner' ? ORGANIZATION_ROLES : ['member'] as const).map((item) => <option key={item} value={item}>{spaceRoleLabel(t, item)}</option>)}</Select><button type="button" className="ds-btn ds-btn-s" disabled={busy || onlyOwner(member)} aria-describedby={onlyOwner(member) ? 'enterprise-only-owner' : undefined} onClick={() => ask({ text: t('enterprise.removeMemberConfirm', { name: memberLabel(member) }), action: t('common.remove'), run: () => mutation.mutate(() => api.removeEnterpriseMember(enterprise.id, member.user_id)) })}>{t('common.remove')}<span className="ds-vh"> {memberLabel(member)}</span></button></> : <span className="ds-b">{spaceRoleLabel(t, member.role)}</span>}</div>
-     {canAdmin && <MemberAssignment enterpriseId={enterprise.id} userId={member.user_id} organizations={organizations.data ?? []} assignment={assignments.data?.find((a) => a.user_id === member.user_id)} label={memberLabel(member)} assignable={member.role === 'member' && member.user_id !== me?.id} />}</li>)}</ul>
+     {canAdmin && <MemberAssignment enterpriseId={enterprise.id} userId={member.user_id} organizations={organizations.data ?? []} pending={assignments.isPending} assignment={assignments.data?.find((a) => a.user_id === member.user_id)} label={memberLabel(member)} assignable={member.role === 'member' && member.user_id !== me?.id} />}</li>)}</ul></Read>
     </section>
     {canAdmin && <InvitationManager kind="enterprise" spaceId={enterprise.id} owner={role === 'owner'} />}
    </>}
    {tab === 'policies' && <EnterprisePolicies key={JSON.stringify(enterprise.policy)} value={enterprise.policy} disabled={!canAdmin || busy} canEdit={canAdmin} saving={busy} onSave={(policy) => mutation.mutate(countedRun('enterprise_setting_changed', { setting: 'policy', action: 'configured' }, () => api.updateEnterprise(enterprise.id, { policy })))} />}
+   {(tab === 'audit' || tab === 'settings') && !canAdmin && members.isPending && <LoadingNote />}
    {tab === 'audit' && canAdmin && <AuditList
     title={t('enterprise.audit')}
     loading={audit.isLoading}

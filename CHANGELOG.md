@@ -75,6 +75,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   deleted for good; before, it was kept without an end. A legal hold keeps it.
   Apply migration 0214 and run `schemas/db/runtime_rights/0214.sql` before
   starting the API.
+- While the pages of an account, an organization, an enterprise and billing are
+  read, the shape of what comes stands in its place, so little moves when it is
+  there. It shows only after 300 ms; until a list is read, the page no longer
+  shows a count of 0 or says that there is nothing. A screen reader hears
+  "Loading" once for the page.
 - A table that is wider than the page fades at the edge that hides more of it and
   says "More columns" above its right end, until the end is reached. Before,
   nothing told a reader on a phone that there was more.

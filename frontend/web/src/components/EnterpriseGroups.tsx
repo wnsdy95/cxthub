@@ -13,7 +13,9 @@ import { AskRow } from './AskRow';
 import { Leavers, LostGitHubTeams, MapGitHubTeam, UnprovisionedPeople, useGitHubTeams } from './EnterpriseGitHubTeams';
 import { Field, Section, Select } from './Form';
 import { useAsk } from './Sheet';
-import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
+import { ErrorText, useDateFormat } from './SpaceParts';
+import { ButtonShape, RowsShape } from './Shapes';
+import { Line, Read } from './Skeleton';
 
 const CHANGES_FIRST = 10;
 
@@ -93,7 +95,12 @@ export function EnterpriseGroups({ id, owner, organizations }: { id: string; own
   const nameOf = (organization: string) => names.get(organization) ?? organization;
   const busy = removal.isPending || askRemoval.isPending || settle.isPending;
   return <Section anchor="groups" title={t('enterpriseGroups.title')} lead={t('enterpriseGroups.note')} className="enterprise-groups"><div className="ds-stack ds-stack-l ds-wide">
-    {view.isPending && <LoadingNote />}
+    {view.isPending && <Read pending className="ds-stack ds-stack-l ds-wide" shape={<>
+      <div className="ds-stack ds-wide"><h3>{t('enterpriseGroups.mappings')}</h3><p className="ds-meta"><Line>{t('enterpriseGroups.mapped', { count: '3', total: '12' })}</Line></p>
+        <RowsShape name={['ds-name ds-any', 'Engineering']} lines={[['ds-meta ds-any', t('enterpriseGroups.gives', { target: 'Acme Labs' })]]} acts={owner && <ButtonShape>{t('enterpriseGroups.unmap')}</ButtonShape>} /></div>
+      <div className="ds-stack ds-wide"><h3>{t('enterpriseGroups.changes')}</h3><p className="ds-meta ds-read">{t('enterpriseGroups.changesNote')}</p>
+        <RowsShape name="Engineering" lines={['Dec 22, 2026, 9:12 AM']} /></div>
+    </>} />}
     <ErrorText error={view.error ?? removal.error ?? askRemoval.error ?? settle.error} />
     {data?.sources && <LostGitHubTeams sources={data.sources} name={nameOf} />}
     {data && <div className="ds-stack ds-wide">

@@ -280,13 +280,14 @@ paper and panel.
 
 ### Motion
 
-Motion answers an action; nothing moves on its own except a loading state's
-words. `--duration-fast` for hover and press, `--duration-base` for a menu or
+Motion answers an action; nothing moves on its own, a loading state included.
+`--duration-fast` for hover and press, `--duration-base` for a menu or
 a disclosure, `--duration-slow` for a drawer or a sheet; `--easing-out` when
 something arrives, `--easing-in-out` when it moves within the page. Under
 `prefers-reduced-motion: reduce` every duration is zero, so never wait for
 `transitionend`. A wait is not motion and stays as it is: `--delay-intent` before
-something answers a pointer that may only be passing, `--delay-linger` before
+something answers a pointer that may only be passing, `--delay-loading` before a wait is
+shown at all (section 28), `--delay-linger` before
 something that showed by itself goes away. A script that reads a time from the style sheet
 has to expect both units: a production build may write milliseconds as seconds, and a
 number read without its unit is then a thousand times too small. On the landing page only, a figure may draw itself once as it
@@ -1008,7 +1009,10 @@ rules in `graph.html`.
    commits";
 3. meta: author, time, "on retry-queue";
 4. sessions: segment count and agent marks ("3 segments", "Claude Code on a
-   computer", "Codex").
+   computer", "Codex"), on the meta's line, at its right end. They never take a second line:
+   what finds no room is cut with an ellipsis, and the open commit shows all of it. At 600px
+   and below they have a line of their own, also while they are still read. So a row keeps its
+   height when the sessions come after the commits (section 28).
 
 A one-line row is `--graph-row-height`; a two-line row
 `--graph-row-height-two-line`; a line that names an earlier version or a pick
@@ -1230,7 +1234,10 @@ away with it.
 **A planned maintenance** is one line: "**Planned maintenance: Tue, Dec 29, 10:00 &ndash;
 10:30 PM GMT+9.** CXTHub cannot be reached meanwhile." The time is in the reader's own time
 zone, which is named; the day and the zone are written once. To people who are signed in it
-also says what becomes of what cxt records.
+says one thing more: "A cloud session that ends meanwhile may not be sent." That helps only
+before the maintenance, when they can still wait with it. What becomes of the rest that cxt
+records is not said here: the maintenance page says it (section 60). So the notice is one line
+on a laptop, Close included.
 
 **A change of the terms** is one sentence with its date, then the links to the documents, then
 Close: "The terms of service change on March 1, 2027." What changes is said on the page the
@@ -1578,6 +1585,9 @@ such question. The section of a screen says when it asks; how it asks is said he
 - The first button does it, in the words of the button that led here. It is a line button.
 - The second button is the safe answer, filled, and it has the focus. It says what stays,
   not only "Cancel": "Keep Pro", "Keep the invitation", "Keep the link", "Stay here".
+- *Deleting for good* also wants the name typed. Then the focus begins in that field and not
+  on the safe answer: the first button is off until the name matches, so nothing can happen by
+  accident. What can be restored needs no typing (section 48).
 - Escape, a press beside the sheet and Enter right after it opened all leave everything as
   it is.
 - A row of a list may ask in place, in a box inside the row (section 45): the same words,
@@ -1630,7 +1640,7 @@ At 800px and below its padding is `--space-6` by `--space-4` and its buttons are
 
 ## 28. Page states: loading, empty, error, no access
 
-Reference: `app.html` (`.state-view`, `.pane-state`, the page-state
+Reference: `loading.html`, `app.html` (`.state-view`, `.pane-state`, the page-state
 switch), `billing.html` (`.state-loading`, `.state-error`, `.state-denied`).
 
 Each state replaces the content of the region it belongs to (a page, a pane,
@@ -1638,11 +1648,95 @@ a card) and keeps the region's heading, so the person knows where they are.
 
 **Loading**
 
-- The region has `aria-busy="true"` and a `role="status"` line, "Loading
-  sessions&hellip;".
-- Skeleton bars sit under it: `--space-3` tall, `--color-hairline`, 70% and 40%
-  wide, between hairline rules, `aria-hidden`.
-- The bars do not shimmer or pulse.
+Reference: `loading.html` (every piece and shape beside its content), `app.html` (Show this
+page: Everything is read, Only the commits are there, Nothing is there yet).
+
+*Which of the two.* A page or a part that is being opened, and whose shape is known, gets a
+**skeleton**. It gets **one line of text** when the shape is not known, because the answer
+decides what will stand there (a link from an account e-mail, an invitation, a connection
+request, a request to change a setting). A wait that the person has started (Save, Refresh,
+Load more) is told by the button (section 6). What is there already is never replaced by a
+skeleton: while it is read again, the old stays until the new has come.
+
+*When.* Before `--delay-loading` is over nothing shows, neither the skeleton nor the line, but
+the room is held from the start. There is no least time: what has come shows at once, and never
+waits for the sake of bars. Prefers-reduced-motion does not change the wait.
+
+*The pieces.* A skeleton is the content's own markup with pieces in place of the words. So it
+takes the content's room at every width, it follows when a size of the content changes, and a
+new page needs no new drawing.
+
+| Piece | Stands for | How |
+|---|---|---|
+| `.sk` | the skeleton | on the content's own element (a list, a row, a head), or on one piece alone; `aria-hidden="true"`; holds the wait |
+| `.sk-line` | a line of words, a number | as high as a line of the text it stands in; the bar fills its middle half. As wide as the likely words it holds, which are not seen, or a percentage given on the piece |
+| `.sk-text` | running text | on the paragraph; each `.sk-line` in it is a line |
+| `.sk-box` | what has an edge: a badge, a button, a field, a card, a switch, a meter | beside the part's own class, with its real words inside, unseen, so that it is as wide as it will be in every language |
+| `.sk-full` | what is filled: an avatar, a branch's square | beside `.sk-box` |
+
+All are `--color-hairline`; on the slab `--color-slab-rule`. On a
+chosen commit row they are a quiet part of `--color-ink-muted`.
+
+*What is known is written.* Headings, labels, hints, the column heads of a table, and the names
+that are in the address (the owner, the repository, the user name) are text from the start.
+Only what the server has to say is a piece. A number that is still being counted is a
+`.sk-line` of two digits, never a 0: a 0 is an answer. "No branches" and every other empty
+state wait for the answer too.
+
+*The shapes.*
+
+| Shape | Made of |
+|---|---|
+| Commit row and list | one lane, straight, with a node on every row, in the hairline color; subject, sha, author and time, sessions; the first row has a label. No branches are invented |
+| Session row | title; agent; person, time and commands |
+| Row of a settings page | name, line, button |
+| Person | avatar, name, role |
+| Conversation | a person's message of two lines, an answer of three, once more with one and four |
+| Table | its real head; a line or a badge in every cell. Columns may settle sideways when the words come, rows do not move |
+| Card in a grid | name and badge, address, a line, a line |
+| Form section | real labels and hints; the field, the switch and the button as frames |
+| Head of a profile, an organization, an enterprise | avatar, name, address, badge or button |
+| Head of a repository | both names; the visibility as a frame. Tabs that depend on the role come with the role |
+| Numbers | the real labels, a line for each number; a meter is its track, not filled |
+| Token activity | the numbers, and one bar for each day of the week in place of the days |
+
+*How many rows.* As many as the number says, when it is known (a tab's count), at most eight. A
+list that fills its pane or ends the page: eight; what finds no room is cut off, and a skeleton
+is never scrolled. A list of unknown length with something under it: three. Cards: one row of
+the grid, at most three. Of the segments of a commit one is drawn, since most commits have one.
+
+*When fewer come*, the region keeps the skeleton's room for as long as the page is open, if
+something stands under it (`.sk-room`), so that this does not move up; an empty state stands in
+that room too. A list with nothing under it just ends. *When more come*, the list grows once,
+downward.
+
+*When a part comes late.* Each part shows as soon as its own answer is there, in its own room.
+
+- What is there does not change its size. A commit row holds the place of its sessions from the
+  start (section 17).
+- The row that is chosen or has the focus, and the first row in sight of a list that was
+  scrolled, stay where they are on the screen: measure the row before and after, and scroll the
+  list, or the page where the page scrolls, by the difference. Do not leave it to the browser:
+  not every browser holds the scrolled place, and at the top of a list none does.
+- "Committed, not pushed yet" comes with the sessions, above the commits. It pushes the list
+  down only while nobody has chosen a row, focused one or scrolled.
+
+*Movement.* None: no shimmer, no pulse, no fade. A page can show finished rows beside a part
+that is still read, and movement would pull the eye to the part with nothing in it.
+
+*Screen readers.*
+
+- One `role="status"` for the page. It is in the page from the start, and empty. "Loading
+  sessions&hellip;" goes into it once `--delay-loading` is over, and it is emptied when the last part
+  is there. Nothing is said for each part that arrives.
+- Each region that has nothing yet carries `aria-busy="true"`, and loses it with its own
+  answer. A list that is there is not busy because its sessions are still read.
+- With a skeleton **the words are for screen readers only** (`.vh`). This replaces the earlier
+  rule, that the words are visible as well: a visible line takes room that the content does not
+  take, so the content would jump, and the headings and shapes already say it. Where there is
+  one line of text, the line is visible and is itself the status.
+
+*Forced colors.* Lines and frames are drawn in `GrayText` and the words inside stay unseen.
 
 **Asking again**
 
@@ -1678,8 +1772,8 @@ a card) and keeps the region's heading, so the person knows where they are.
   or change this." (en.ts).
 - Navigation the person cannot use is removed, not disabled.
 
-**Tokens.** `--color-hairline`, `--color-ink`, `--color-ink-soft`,
-`--status-bad-text`, `--status-bad-bg`, `--status-bad-edge`, `--space-8`,
+**Tokens.** `--delay-loading`, `--color-hairline`, `--color-slab-rule`, `--color-ink-muted`,
+`--color-ink`, `--color-ink-soft`, `--status-bad-text`, `--status-bad-bg`, `--status-bad-edge`, `--space-8`,
 `--border-width-edge`, `--font-size-24`, `--line-height-24`,
 `--font-size-14`, `--line-height-14-read`, `--layout-measure`.
 
@@ -1761,7 +1855,7 @@ switcher's states are on the rules page:
 - At 960px and below the lanes keep their distances and the list takes
   the screen.
 
-This matches cxthub's own graph at `16340f8`. What cxthub decides is in
+This matches cxthub's own graph at `2112bcf`. What cxthub decides is in
 section 61.
 
 ---
@@ -1796,7 +1890,7 @@ the tip. Never use the heat levels for anything but an amount.
 - hover or focus on a day: the tip shows above the cell, or below it when the
   top bar is in the way: an ink box, the amount in bold, then the date in
   `--color-on-ink-soft`; focus also draws the ring;
-- loading: "Loading token activity&hellip;" and skeleton bars (section 28);
+- loading: the numbers as lines, and one bar for each day of the week (section 28);
 - error: a note with "Retry token activity";
 - empty: "No tokens" and, on your own profile only, how the counts appear;
 - hidden from others: only you see it, with a line that says so and a link to
@@ -2014,7 +2108,7 @@ title, who asks (bold), who is signed in, a `<dl>` with the permission, the
 connection target and the return destination (both in mono), what the connection
 can never do, a warning note, then Cancel and "Connect read-only" side by side.
 
-**States.** Checking the request (skeleton); waiting; connecting (both buttons
+**States.** Checking the request (one line, section 28); waiting; connecting (both buttons
 hold, the primary says so); a request that cannot be used (error note and how to
 start again, no buttons).
 
@@ -2247,8 +2341,8 @@ the storage of a space, the comparison of the plans, a table in Markdown.
 - Where the first column stays in sight, only the right edge fades: the names at the left are
   not to be blurred.
 
-**States.** Loading and failed as in section 28 (a line that says what is loading, then
-the bars; the error note with "Try again"); nothing to show (no table at all: the text
+**States.** Loading and failed as in section 28 (the real head over rows of pieces; the
+error note with "Try again"); nothing to show (no table at all: the text
 above it stays); more than is shown ("Showing the first 3 of 41." under it). No sorting and no row selection: the server gives the order,
 and the text above says which.
 
@@ -2563,9 +2657,12 @@ the button stays disabled.
 - *Removing a person* opens in their row: what happens to their access as a
   select that starts empty, a hint, Remove (disabled until chosen) and Cancel.
 - *The last owner*: the select and Remove are off, and a line says why.
-- *Deleting a space*: a box that lists what goes with it, then "Type
-  &quot;acme-labs&quot; to confirm"; Delete permanently is off until it matches.
-  The way out is the primary button.
+- *Deleting a space* or a repository: the row says "Once deleted, nobody can see it. It is
+  kept for at least three months and can be restored.", and its button, Delete, opens a sheet.
+  The sheet says what is kept, until when, and what becomes of a paid plan, and lists what goes
+  with it, five names at most ("and 3 more"). Its buttons are "I agree" and Cancel; Cancel is
+  the primary one and has the focus. No name is typed, because this can be undone: see Deleted,
+  below.
 - *A change that could lock you out* needs its own checkbox that says so.
 - Emergency access: a warning note over the whole page for as long as it lasts.
 - Empty tabs: one line each. No access: the tab is not there.
@@ -2596,6 +2693,66 @@ screen of a phone:
   It closes when it is pressed again, on Escape, and when another page is there; each time the
   focus is on the line, not lost. It is a `<button>` with `aria-expanded` and
   `aria-controls`. The bar and the page's title name the page that is open.
+
+### Deleted: what can still be restored
+
+Reference: `deletions.html`. The last page of the account area, and where the e-mails about a
+deletion lead (section 58). It lists the repositories, organizations and enterprises that the
+reader could have deleted and that are still kept.
+
+**Anatomy.** The title, one line on what the page is for, then rows (`.rows` with
+`.rows-top`). In a row, from the top:
+
+1. the name, a heading;
+2. what it is and when it was deleted, for a repository also whether it counts toward storage;
+3. *one* reason why something cannot be done now, the one that lasts longest;
+4. the day it is deleted for good if nobody decides; not under a legal hold, and not when it
+   cannot be restored now;
+5. where it is so: that only its content comes back, and that an e-mail was refused;
+6. two folds (section 20), closed: what comes back with it, and who gets access back.
+
+At the right **Restore** (primary) and **Delete for good** (secondary), and under a legal hold,
+for those who may, **Release the legal hold**. The buttons stand at the top of the row, so they
+do not move when a fold opens.
+
+| It is so | The reason | Restore | Delete for good |
+|---|---|---|---|
+| less than three months ago | Can be deleted for good from, with day and time | on | off |
+| more than three months ago | none | on | on |
+| the reader is not an owner | Only an owner can delete it for good. | on | off |
+| a legal hold | Kept by a legal hold, and that it can still be restored | on | off |
+| what it belongs to is deleted too | Restore that first. | off | off |
+| the enterprise's access policy refuses | says so, and that it is this sign-in or this network | off | off |
+| already being deleted for good | Being deleted for good. It cannot be restored. | not there | not there |
+
+**The sheets** (section 27).
+
+- *Restore* brings something back, so its button is the primary one and Cancel the secondary.
+  Everybody who had access is ticked; who should not get it back is unticked (`.choices`,
+  section 37). An organization or enterprise needs an owner: without one the button is off and a
+  line says "At least one owner has to come back." A name that somebody took meanwhile has a field for a new one, first in the
+  sheet. Last, small, what does not come back: a paid plan, invitations, join requests.
+- *Delete for good* takes something away: the name is typed, the first button is a line button,
+  and the primary one says "Keep it".
+- *Release the legal hold* asks the same way, without typing: "Keep the legal hold".
+- While one runs, everything in it is off, the button says so ("Restoring&hellip;"), and the sheet
+  does not close.
+
+**States.** Loading: rows in this shape, eight (section 28). Nothing there: "Nothing is
+deleted." Could not load: a note with "Try again". Done: a note over the list, ok, or warn when
+something did not come back that nobody left out. An error stands where the action was: in the
+sheet over its buttons, at the field, or in the row.
+
+**Tokens.** Those of the rows, the sheet and the notes; `--layout-target-min` for the words of
+a fold.
+
+**Keyboard and screen reader.** The buttons of a row name the thing ("Restore harbor-tools"). A
+button that is off points to its reason with `aria-describedby`. After Restore the row is gone
+with its button, so the focus goes to the note over the list (`tabindex="-1"`); after Delete
+for good, which leaves the row without buttons, too. After the hold is released its button is
+gone, and the focus goes to Restore in the same row. After Cancel it goes back to the button.
+
+**Breakpoints.** At 600px and below the buttons go under the row's text, and wrap.
 
 ---
 
@@ -2759,7 +2916,7 @@ sentence, "Sign in with another account".
 
 *Settings.* Links to the sections under the title (section 56), then the sections with the
 name at the left and the form at the right, in this order: first what is set, then what only
-reports, last what cannot be undone.
+reports, last the danger zone.
 
 | Section | Holds |
 |---|---|
@@ -2781,7 +2938,7 @@ Cancel.
 visibility badge, address in mono, description, meta. The whole card is one link;
 hover underlines the name.
 
-**States.** Storage loading, could not load, not measured, near the limit, full;
+**States.** Storage loading (a line and an empty track, section 28), could not load, not measured, near the limit, full;
 archived; visibility locked by GitHub sync; nothing connected yet; no invites;
 creating at the old address of a moved repository (a note and a button that takes it
 over), a name that is taken (an error at the field), or where you may not create one
@@ -2907,13 +3064,11 @@ list or anywhere else. Opened, its only part is called "Whole sub-session".
 | Commit | section 18, and in it: compare with a base, merged, rebased and picked relations as a `<dl>`, Fork as a box with two commands, where it was pushed from as a badge, a manual note |
 | Branch, Worktree, Pull request | a small label for the kind, the name, badges, then its commits or sessions |
 
-*A search hit* can be pressed as a whole, the excerpt included. It holds one link, stretched
-over it (its `::after` fills the hit). The link's words are where the hit is (a sha, a branch,
-the session and its segment) and its title, and they alone are its name: a screen reader hears
-a short link, then the badge, the time, the person and the excerpt as text. Hover anywhere on
-the hit underlines the title. The focus ring goes around the whole hit, between its rules and
-`--space-2` out at both sides, so that it does not cut into the words.
-The words of the excerpt cannot be selected with a pointer, because the link lies over them.
+*A search hit* holds one link: where it is (a sha, a branch, the session and its segment) and
+its title, in one. The badge stands before the link; the time, the person and the excerpt stand
+after or under it. The excerpt is plain text and never part of the link: a link stretched over
+the whole hit was tried, and nobody could select a line of the excerpt to copy it. The ring
+stands around the link as on any other, not around the hit.
 
 **States.** Loading; empty, one line each; could not load, with "What the server
 said" in a disclosure; a search that is too short; not set up yet: two numbered
@@ -3281,8 +3436,8 @@ Every semantic and component token. Primitives are not listed: nothing outside
 
 | Layer | Tokens |
 |---|---|
-| Primitives | 131 |
-| Semantic | 202 |
+| Primitives | 132 |
+| Semantic | 203 |
 | Component | 44 |
 
 ### Semantic tokens
@@ -3302,7 +3457,7 @@ Every semantic and component token. Primitives are not listed: nothing outside
 | Line widths and styles | `--border-width-hairline`, `--border-width-strong`, `--border-width-edge`, `--border-width-bar`, `--border-style-pending`, `--border-style-link` |
 | The focus ring | `--focus-width`, `--focus-offset`, `--focus-offset-inset` |
 | Shadows | `--shadow-none` (every surface), `--shadow-selected` (the bar of the chosen row) |
-| Motion | `--duration-fast`, `--duration-base`, `--duration-slow`, `--duration-reveal` (landing figure, once), `--duration-stagger` (between its parts), `--delay-intent`, `--delay-linger` (waits: they stay under reduced motion), `--easing-out`, `--easing-in-out` |
+| Motion | `--duration-fast`, `--duration-base`, `--duration-slow`, `--duration-reveal` (landing figure, once), `--duration-stagger` (between its parts), `--delay-intent`, `--delay-loading`, `--delay-linger` (waits: they stay under reduced motion), `--easing-out`, `--easing-in-out` |
 | Stacking | `--z-sticky` (sticky heads, the scrollbar's thumb, the divider and the consent banner), `--z-menu` (menus and tips), `--z-drawer` (the drawer), `--z-sheet` (sheets), `--z-toast` (toasts) |
 | Page widths and fixed measures | `--layout-max-width`, `--layout-max-width-public`, `--layout-measure`, `--layout-name-max-width`, `--layout-top-bar-height`, `--layout-menu-width`, `--layout-drawer-width`, `--layout-pane-min-width`, `--layout-split-default`, `--layout-target-min`, `--layout-row-min-height`, `--layout-width-1`, `--layout-width-2`, `--layout-width-3`, `--layout-width-4`, `--layout-width-5`, `--layout-width-6` |
 

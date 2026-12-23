@@ -7,9 +7,13 @@ import type { EnterpriseDomain } from '../enterpriseDomains';
 import { useSsoAtStake } from './EnterpriseAccessPolicy';
 import { CopyField, Field, Section } from './Form';
 import { useAsk } from './Sheet';
-import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
+import { ErrorText, useDateFormat } from './SpaceParts';
+import { Read, Said } from './Skeleton';
 
 const DOMAIN_ACTIONS = { request: 'requested', verify: 'verified', release: 'released' } as const;
+
+/** What a domain's box holds while it is only a shape. */
+const UNREAD: EnterpriseDomain = { enterprise_id: '', domain: 'acme.example', challenge: '', revision: '', challenge_expires_at: '2026-12-22T09:12:00Z', verified_at: '', verified_until: '2026-12-22T09:12:00Z', record_name: '', state: 'verified' };
 
 export function EnterpriseDomains({ id, owner }: { id: string; owner: boolean }) {
  const t = useT(); const qc = useQueryClient(); const [name, setName] = useState(''); const { dateTime } = useDateFormat();
@@ -39,20 +43,21 @@ export function EnterpriseDomains({ id, owner }: { id: string; owner: boolean })
    </div>}</Field>
   </form>}
   <ErrorText error={error} />
-  {list.isPending && <LoadingNote />}
   {list.data?.length === 0 && <p className="ds-soft">{t('enterpriseDomains.empty')}</p>}
-  {list.data?.map((row) => <article className="ds-box" key={row.domain}>
-   <div className="ds-row"><h3 className="ds-any">{row.domain}</h3><span className={`ds-b${row.state === 'verified' ? ' ds-b-ok' : ' ds-b-warn'}`}>{t(`enterpriseDomains.${row.state}`)}</span></div>
+  <Read pending={list.isPending} shape={[UNREAD].map(box)}>{list.data?.map(box)}</Read>
+  {sheet}
+ </div></Section>;
+
+ function box(row: EnterpriseDomain) { return <article className="ds-box" key={row.domain}>
+   <div className="ds-row"><h3 className="ds-any"><Said>{row.domain}</Said></h3><span className={`ds-b${row.state === 'verified' ? ' ds-b-ok' : ' ds-b-warn'}`}>{t(`enterpriseDomains.${row.state}`)}</span></div>
    <CopyField label={t('enterpriseDomains.recordName')} value={row.record_name} />
    <CopyField label={t('enterpriseDomains.recordValue')} value={row.challenge} />
-   <p className="ds-meta">{t('enterpriseDomains.challengeExpiry')} <time dateTime={row.challenge_expires_at}>{dateTime(row.challenge_expires_at)}</time></p>
-   {row.state === 'verified' && <p className="ds-meta">{t('enterpriseDomains.verifiedUntil')} <time dateTime={row.verified_until}>{dateTime(row.verified_until)}</time></p>}
+   <p className="ds-meta">{t('enterpriseDomains.challengeExpiry')} <time dateTime={row.challenge_expires_at}><Said>{dateTime(row.challenge_expires_at)}</Said></time></p>
+   {row.state === 'verified' && <p className="ds-meta">{t('enterpriseDomains.verifiedUntil')} <time dateTime={row.verified_until}><Said>{dateTime(row.verified_until)}</Said></time></p>}
    {owner && <div className="ds-row">
     <button type="button" className="ds-btn ds-btn-1" disabled={mutation.isPending} onClick={() => renews('verify', row)}>{t('enterpriseDomains.verify')}</button>
     <button type="button" className="ds-btn" disabled={mutation.isPending} onClick={() => renews('request', row)}>{t('enterpriseDomains.renew')}</button>
     <button type="button" className="ds-btn" disabled={mutation.isPending} onClick={() => ask({ text: t(endsAccess(row) ? 'enterpriseDomains.releaseConfirmSso' : 'enterpriseDomains.releaseConfirm', { domain: row.domain }), action: t('enterpriseDomains.release'), run: () => run('release', row) })}>{t('enterpriseDomains.release')}</button>
    </div>}
-  </article>)}
-  {sheet}
- </div></Section>;
+  </article>; }
 }

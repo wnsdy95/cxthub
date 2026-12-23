@@ -36,7 +36,7 @@ for (const kind of ['organization', 'enterprise'] as const) {
    // Merely opening the URL must not accept.
    expect((await(await recipient.get('/api/v1/me/invitations')).json())).toHaveLength(1);
    await other.getByRole('button',{name:'Accept invitation',exact:true}).click();
-   await expect(other.getByRole('status')).toContainText('Membership confirmed');
+   await expect(other.getByRole('main').getByRole('status')).toContainText('Membership confirmed');
    expect((await(await recipient.get('/api/v1/me/invitations')).json())).toHaveLength(0);
    const after=await(await owner.get(`/api/v1/${kind}s/${space.id}/members`)).json();
    expect(after.find((m:{user_id:string})=>m.user_id===guest.id)?.role).toBe('member');

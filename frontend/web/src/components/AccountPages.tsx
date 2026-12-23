@@ -19,6 +19,7 @@ import { GitHubConnections } from './GitHubConnections';
 import { onDemand } from './OnDemand';
 import { AccountSettings } from './Settings';
 import { LeftOrganizations, useLeaveFromAddress, useLeaveOrganization } from './LeaveOrganization';
+import { Read, Said } from './Skeleton';
 import { ErrorText } from './SpaceParts';
 
 const BillingSettings = onDemand(billing, (file) => file.BillingSettings, BillingWaiting);
@@ -46,6 +47,9 @@ function AccountSectionPage({ user, section, create }: { user: User; section: Ac
   </main>;
 }
 
+/** The cards while they are only shapes: one row of them. */
+const UNREAD: Space[] = ['Acme Labs', 'Harbor Tools', 'Field Notes'].map((name) => ({ id: name, name, slug: name.toLowerCase().replace(' ', '-'), effective_role: 'member' }));
+
 type Space = { id: string; name: string; slug: string; logo?: string; effective_role?: string };
 
 function SpaceDirectory({ section, spaces, loading, error, retry }: {
@@ -56,20 +60,22 @@ function SpaceDirectory({ section, spaces, loading, error, retry }: {
   retry: () => void;
 }) {
   const t = useT();
-  if (loading) return <div className="ds-stack ds-wide" aria-busy="true"><p role="status">{t('accountNav.loading')}</p><div className="ds-sk" aria-hidden="true"><i /><i /></div></div>;
+  if (loading) return <Read pending shape={list(UNREAD)} />;
   if (error) return <Failure error={error} retry={retry} />;
   if (spaces.length === 0) return <p className="ds-soft ds-read">{t(section === 'organizations' ? 'accountNav.noOrganizations' : 'enterprise.empty')}</p>;
-  return <div className="ds-stack ds-wide">
-    <p className="ds-meta">{t(section === 'organizations' ? 'accountNav.organizationCount' : 'accountNav.enterpriseCount', { count: spaces.length })}</p>
+  return <div className="ds-stack ds-wide">{list(spaces)}</div>;
+
+  function list(spaces: Space[]) { return <>
+    <p className="ds-meta"><Said>{t(section === 'organizations' ? 'accountNav.organizationCount' : 'accountNav.enterpriseCount', { count: spaces.length })}</Said></p>
     <ul className="ds-cards">{spaces.map((space) => {
       const href = section === 'organizations' ? `/${encodeURIComponent(space.slug)}` : enterprisePath(space.slug);
       return <li key={space.id} className="ds-stack ds-wide"><AppLink className="ds-card" href={href}>
-        <span className="ds-row"><AvatarSpace size="m" name={space.name} logo={space.logo} /><span className="ds-name ds-row-text">{space.name}</span></span>
-        <span className="ds-mono ds-soft ds-any">{href}</span>
-        {space.effective_role && <span className="ds-meta">{spaceRoleLabel(t, space.effective_role)}</span>}
+        <span className="ds-row"><AvatarSpace size="m" name={space.name} logo={space.logo} /><span className="ds-name ds-row-text"><Said>{space.name}</Said></span></span>
+        <span className="ds-mono ds-soft ds-any"><Said>{href}</Said></span>
+        {space.effective_role && <span className="ds-meta"><Said>{spaceRoleLabel(t, space.effective_role)}</Said></span>}
       </AppLink></li>;
     })}</ul>
-  </div>;
+  </>; }
 }
 
 function OrganizationDirectory() {

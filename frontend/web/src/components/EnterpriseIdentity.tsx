@@ -11,7 +11,8 @@ import { EnterpriseAccessPolicy, useAskToVerifyAgain, useSsoAtStake } from './En
 import { ConnectionState } from './EnterpriseConnectionState';
 import { CopyField, Field, SecretInput, Section, Select, useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
-import { ErrorText, LoadingNote } from './SpaceParts';
+import { ErrorText } from './SpaceParts';
+import { Read } from './Skeleton';
 
 export function EnterpriseIdentity({ id, owner, admin = owner }: { id: string; owner: boolean; admin?: boolean }) {
  return <div className="ds-wide"><IdentityIntro /><OIDCIdentity id={id} owner={owner} /><EnterpriseSAML id={id} owner={owner} /><EnterpriseCredentialAssurances id={id} owner={owner} />{admin && <EnterpriseAccessPolicy key={`access-${id}`} id={id} owner={owner} />}{owner && <EnterpriseOwnerRecovery key={id} id={id} />}</div>;
@@ -21,6 +22,9 @@ function IdentityIntro() {
  const t = useT();
  return <p className="ds-read enterprise-identity-intro">{t('enterpriseIdentity.intro')}</p>;
 }
+/** What the section holds while it is only a shape. */
+const UNREAD: OIDCView = { available: true, configured: true, linked: false, callback_uri: '', connection: { enterprise_id: '', domain: '', issuer: 'https://id.acme.example', client_id: '', auth_method: 'client_secret_basic', revision: '' } };
+
 function OIDCIdentity({ id, owner }: { id: string; owner: boolean }) {
  const t = useT(); const qc = useQueryClient();
  const key = ['enterpriseOIDC', id];
@@ -33,18 +37,19 @@ function OIDCIdentity({ id, owner }: { id: string; owner: boolean }) {
  const view = query.data;
  return <Section title={t('enterpriseIdentity.title')}><div className="ds-stack ds-wide">
   <ErrorText error={error} />
-  {query.isPending && <LoadingNote />}
   {view && !view.available && <p className="ds-soft">{t('enterpriseIdentity.unavailable')}</p>}
-  {view?.available && <>
+  <Read pending={query.isPending} shape={body(UNREAD)}>{view?.available && body(view)}</Read>
+  {sheet}
+ </div></Section>;
+
+ function body(view: OIDCView) { return <>
    <ConnectionState issuer={view.configured ? view.connection?.issuer : undefined} verifiedUntil={view.verified_until} />
    {(view.configured || view.connection) && <div className="ds-row">
     {view.configured && <button type="button" className="ds-btn ds-btn-1" disabled={verify.isPending} onClick={() => verify.mutate()}>{t('enterpriseIdentity.verify')}</button>}
     {owner && view.connection && <button type="button" className="ds-btn" disabled={disable.isPending} onClick={() => ask({ text: t(atStake ? 'enterpriseIdentity.disableConfirmSso' : 'enterpriseIdentity.disableConfirm'), action: t('enterpriseIdentity.disable'), run: () => disable.mutate(view.connection!.revision) })}>{t('enterpriseIdentity.disable')}</button>}
    </div>}
    {owner && <OIDCEditor key={view.connection?.revision ?? 'new'} id={id} view={view} onSaved={refresh} />}
-  </>}
-  {sheet}
- </div></Section>;
+  </>; }
 }
 
 function OIDCEditor({ id, view, onSaved }: { id: string; view: OIDCView; onSaved: () => Promise<unknown> }) {

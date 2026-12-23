@@ -12,7 +12,9 @@ import { Check, Field, Note, Section, Select } from './Form';
 import { useAsk } from './Sheet';
 import { useMe } from '../hooks';
 import { copiedSetup, errorCategory, track, type ErrorCategory } from '../telemetry/events';
-import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
+import { ErrorText, useDateFormat } from './SpaceParts';
+import { ButtonShape } from './Shapes';
+import { Line, Read } from './Skeleton';
 import { CopyCommand } from './CopyCommand';
 import { OutMark } from './OutMark';
 import { useGitHubConnection } from '../hooks';
@@ -109,10 +111,14 @@ export function GitHubConnections() {
     {resultText && (result === 'failed' || result === 'cancelled'
      ? <Note level="bad" word={t('common.errorWord')} role="status"><p>{resultText}</p></Note>
      : <Note level={result === 'approval-required' ? 'warn' : 'info'} word={t('common.noteWord')} role="status"><p>{resultText}</p></Note>)}
-    {query.isPending && <LoadingNote />}
     <ErrorText error={query.error} />
     {query.data && !query.data.enabled && <Note word={t('common.noteWord')} role="status"><p>{t('github.notConfigured')}</p></Note>}
    </div>
+   {query.isPending && <><Section title={t('github.identity')} lead={t('github.identityHint')}><Read pending shape={<div className="ds-row"><p className="ds-name"><Line>@alex-park</Line></p><ButtonShape>{t('github.identityUnlink')}</ButtonShape></div>} /></Section>
+    <Read pending className="" shape={<section className="ds-sec ds-sec-2">
+     <header><h2 className="ds-any">{selected || !me ? <Line>/acme-labs</Line> : `/${me.username}`}</h2><p><span className="ds-b">{t('github.connected')}</span></p><p className="ds-meta ds-any"><Line>{`GitHub: acme-labs · ${t('github.checked')} Dec 22, 2026`}</Line></p></header>
+     <div className="ds-row"><button type="button" className="ds-btn">{t('github.refresh')}</button><button type="button" className="ds-btn">{t('github.disconnect')}</button></div>
+    </section>} /></>}
    {query.data?.enabled && <GitHubIdentitySection overview={query.data} />}
    {query.data?.owners.filter(o => !selected || o.namespace.id === selected).map(owner => <OwnerConnection key={owner.namespace.id} owner={owner} personal={personal} repository={repository} me={me?.username} paired={paired} onOpenGitHub={onOpenGitHub} />)}
    {selected && <p><button type="button" className="ds-btn" onClick={() => navigate('/connect/github')}>{t('github.allOwners')}</button></p>}
@@ -289,7 +295,7 @@ function RepositoryGitHubRow({ repo, label, address }: { repo: Repo; label: stri
  const q = useGitHubConnection(repo.id);
  return <div className="ds-stack ds-wide">
   {label && <p className="ds-mono ds-any">{label}</p>}
-  {q.isPending && <LoadingNote />}
+  {q.isPending && <Read pending shape={<p><Line>{t('github.settingsPaired', { github: 'acme-labs/ledger-core' })}</Line></p>} />}
   <ErrorText error={q.error} />
   {q.data?.state === 'not_configured' && <p>{t('github.settingsNotConfigured')}</p>}
   {q.data?.state === 'connected' && <p>

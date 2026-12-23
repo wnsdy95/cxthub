@@ -12,7 +12,7 @@ import { EnterpriseFrame, EnterpriseWaiting } from './components/EnterpriseFrame
 import { onDemand } from './components/OnDemand';
 import { onPageShows, onPartsRead, pageShows, partsRead } from './onDemand';
 import { accountEmail, enterprise, enterpriseJoin, guide, workspace } from './parts';
-import { LoadingNote } from './components/SpaceParts';
+import { LoadingNote, ReadingStatus } from './components/Skeleton';
 import { Landing } from './components/Landing';
 import { Pricing } from './components/Pricing';
 import { LegalPage } from './components/Legal';
@@ -76,6 +76,7 @@ const queryClient = new QueryClient({
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      <ReadingStatus />
       <ServerBack />
       <Root />
     </QueryClientProvider>

@@ -99,7 +99,7 @@ for (const [language, back] of [['en', 'CXTHub is back.'], ['ko', 'CXTHub\uac00 
     test.use({ locale: language });
     test(`${language}: a screen reader hears once that the server is back, in a status that was there before its words`, async ({ page }) => {
       const state = await setUp(page, { fail: signedOut });
-      const status = page.locator('#root > [role="status"].ds-vh');
+      const status = page.locator('#root > [role="status"].ds-vh:not(#reading)');
       // An ordinary start says nothing.
       await page.goto('/pricing');
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
@@ -322,7 +322,7 @@ test('in a planned window the page comes after the first failed try, and the nex
 test('without a window the page says that it tries again until that is settled', async ({ page }) => {
   await setUp(page, { down: true, now: '2031-03-01T00:00:00Z' });
   await page.goto('/alice/app?tab=members');
-  await expect(page.getByRole('status')).toHaveText('CXTHub is not answering. Trying again\u2026');
+  await expect(page.locator('.app-checking[role="status"]')).toHaveText('CXTHub is not answering. Trying again\u2026');
   await expect(page.locator(PAGE)).toHaveCount(0);
   await untilDown(page, PAGE);
 });

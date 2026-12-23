@@ -5,13 +5,14 @@
 import { useId, useMemo, useState } from 'react';
 import { queryOptions, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../api';
-import { dayNumber, HEATMAP_VIEWS, type HeatmapView } from '../activityHeatmap';
+import { dateOf, dayNumber, HEATMAP_VIEWS, type HeatmapView } from '../activityHeatmap';
 import { meQuery, useMe } from '../hooks';
 import { Rich, useLocale, useT } from '../i18n';
 import { accountPath } from '../route';
 import type { User } from '../types';
 import { ActivityHeatmap, heatmapFormats } from './ActivityHeatmap';
 import { AppLink } from './AppLink';
+import { Line, Read } from './Skeleton';
 
 /** A year of days: the calendar's 53 columns hold exactly this range, so "in the last year" is what it sums. */
 export const TOKEN_ACTIVITY_DAYS = 365;
@@ -106,6 +107,9 @@ export function useTokenActivity(username: string, holder: NameHolder = 'person'
   return useQuery({ ...tokenActivityQuery(username, tz, account), enabled: sectionMayAsk(holder, account.isPending, early) });
 }
 
+/** The day it is here, as a day number: the last day the server counts for this zone. */
+const today = () => Math.floor((Date.now() - new Date().getTimezoneOffset() * 60_000) / 86_400_000);
+
 function storedView(): HeatmapView {
   try {
     const saved = localStorage.getItem(VIEW_KEY);
@@ -135,15 +139,21 @@ export function TokenActivity({ username, isSelf }: { username: string; isSelf: 
   const values = useMemo(() => (query.data?.days ?? []).map((day) => ({ date: day.date, value: day.tokens, estimated: day.estimated })), [query.data]);
 
   const heading = <h2 id={headingId}>{t('profile.tokens.heading')}</h2>;
+  const ownNote = (
+    <p className="ds-meta heatmap-note">
+      {t(me?.show_token_activity === false ? 'profile.tokens.scopeHidden' : 'profile.tokens.scopeSelf')}{' '}
+      <AppLink href={accountPath('account')}>{t('profile.tokens.settings')}</AppLink>
+    </p>
+  );
 
   if (query.isPending) {
     // Only the person's own page holds the place: a visitor may have nothing to see.
     if (!isSelf) return null;
     return (
-      <section className="ds-stack ds-wide heatmap-section" aria-labelledby={headingId} aria-busy="true">
-        {heading}
-        <p className="ds-soft">{t('profile.tokens.loading')}</p>
-        <div className="ds-sk" aria-hidden="true"><i /><i /><i /><i /></div>
+      <section className="ds-stack ds-wide heatmap-section" aria-labelledby={headingId}>
+        <div className="ds-hm">{heading}
+        <Read pending shape={<ActivityHeatmap days={values} from={dateOf(today() - TOKEN_ACTIVITY_DAYS + 1)} to={dateOf(today())} view={view} label="" describeValue={() => ''}
+          summary={<p className="heatmap-summary"><Line>{t('profile.tokens.summary', { count: 2, tokens: '34,800,000' })}</Line></p>} note={ownNote} />} /></div>
       </section>
     );
   }
@@ -176,12 +186,7 @@ export function TokenActivity({ username, isSelf }: { username: string; isSelf: 
     from: formats.mediumDate(from),
     to: formats.mediumDate(to),
   });
-  const note = self ? (
-    <p className="ds-meta heatmap-note">
-      {t(me?.show_token_activity === false ? 'profile.tokens.scopeHidden' : 'profile.tokens.scopeSelf')}{' '}
-      <AppLink href={accountPath('account')}>{t('profile.tokens.settings')}</AppLink>
-    </p>
-  ) : (
+  const note = self ? ownNote : (
     <p className="ds-meta heatmap-note">{t('profile.tokens.scopeOther')}</p>
   );
 

@@ -8,7 +8,9 @@ import { AskRow } from './AskRow';
 import { CopyCommand } from './CopyCommand';
 import { Field, Section, Select } from './Form';
 import { ShownOnce } from './ShownOnce';
-import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
+import { ErrorText, useDateFormat } from './SpaceParts';
+import { ButtonShape, RowsShape } from './Shapes';
+import { Read } from './Skeleton';
 import { copiedCommand, errorCategory, track } from '../telemetry/events';
 
 /** Upload tokens: make one (shown once), list, revoke. A token only uploads sessions. */
@@ -57,8 +59,7 @@ export function UploadTokens() {
           )}</Field>
         </form>
         {made && <MadeToken token={made} repositories={repositories.data ?? []} onDone={() => { setMade(null); nameField.current?.focus(); }} />}
-        {tokens.isPending && <LoadingNote />}
-        {list.length > 0 && <ul className="ds-rows">
+        <Read keep pending={tokens.isPending} shape={<RowsShape name="CI: ledger-core …cd01" lines={[`${t('uploadTokens.made', { at: 'Dec 22, 2026, 9:12 AM' })} · ${t('uploadTokens.neverUsed')}`]} acts={<ButtonShape>{t('uploadTokens.revoke')}</ButtonShape>} />}>{list.length > 0 && <ul className="ds-rows">
           {list.map((token) => (
             <AskRow key={token.id} action={t('uploadTokens.revoke')} name={token.name} question={t('uploadTokens.revokeConfirm', { name: token.name })} keep={t('settings.keepToken')} busy={revoke.isPending} onDo={() => revoke.mutate(token.id)}>
               <div>
@@ -74,7 +75,7 @@ export function UploadTokens() {
             </AskRow>
           ))}
         </ul>}
-        {tokens.isSuccess && list.length === 0 && !made && <p className="ds-soft">{t('uploadTokens.empty')}</p>}
+        {tokens.isSuccess && list.length === 0 && !made && <p className="ds-soft">{t('uploadTokens.empty')}</p>}</Read>
         <ErrorText error={tokens.error ?? create.error ?? revoke.error} />
       </div>
     </Section>

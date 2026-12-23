@@ -6,6 +6,10 @@ import { formatDate, formatDateTime } from '../accountText';
 import { useMe } from '../hooks';
 import { AppLink } from './AppLink';
 import { Failure } from './Failure';
+import { RowsShape } from './Shapes';
+import { Read } from './Skeleton';
+
+export { LoadingNote } from './Skeleton';
 
 /** Formats dates in the reader's language: `dateTime` with the minute, `date` alone. */
 export function useDateFormat() {
@@ -19,11 +23,6 @@ export function useDateFormat() {
 /** A failed request in words the reader can act on; the server's own words are folded away under them. */
 export function ErrorText({ error }: { error: unknown }) {
   return error ? <Failure error={error} /> : null;
-}
-
-export function LoadingNote() {
-  const t = useT();
-  return <p className="ds-soft" role="status">{t('common.loadingLabel')}</p>;
 }
 
 /** The address names nothing this person can see. It says so and offers a way back. */
@@ -41,10 +40,12 @@ export function SpaceNotFound({ title, detail }: { title: string; detail?: strin
 export interface AuditEntry { id: string; label: string; action: string; actor: string; actorId: string; target?: string; targetId?: string; reason?: string; correlation?: string; createdAt: string }
 
 /** One audit list for organizations and enterprises: who did what, to what, and when. */
-export function AuditList({ title, entries, loading, error, onExport, more }: {
+export function AuditList({ title, entries, loading, correlated, error, onExport, more }: {
   title: string;
   entries: AuditEntry[];
   loading: boolean;
+  /** Whether its records name the request they came from. */
+  correlated?: boolean;
   error: unknown;
   onExport: () => void;
   more?: { pending: boolean; load: () => void };
@@ -56,7 +57,7 @@ export function AuditList({ title, entries, loading, error, onExport, more }: {
     <div className="ds-row ds-row-end"><h2 id={id}>{title}</h2>
       <button type="button" className="ds-btn ds-btn-s" disabled={!entries.length} onClick={onExport}>{t('organization.auditExport')}</button></div>
     <ErrorText error={error} />
-    {loading ? <LoadingNote /> : entries.length === 0 ? !error && <p className="ds-soft">{t('organization.noAudit')}</p> : <ul className="ds-rows">
+    <Read pending={loading} shape={<RowsShape rows={8} name="organization.member.updated" lines={['Actor: Alex Park · Target: Mina Lee', ...(correlated ? [['ds-meta', 'req_00000000000000000000', 'code'] as const] : [])]} end="Dec 22, 2026, 9:12 AM" />}>{entries.length === 0 ? !error && <p className="ds-soft">{t('organization.noAudit')}</p> : <ul className="ds-rows">
       {entries.map((entry) => <li key={entry.id}>
         <div>
           <p className="ds-name" title={entry.action}>{entry.label}</p>
@@ -66,7 +67,7 @@ export function AuditList({ title, entries, loading, error, onExport, more }: {
         </div>
         <time className="ds-mono ds-soft" dateTime={entry.createdAt}>{dateTime(entry.createdAt)}</time>
       </li>)}
-    </ul>}
+    </ul>}</Read>
     {more && <p><button type="button" className="ds-btn" disabled={more.pending} onClick={more.load}>{t('organization.auditMore')}</button></p>}
   </section>;
 }
