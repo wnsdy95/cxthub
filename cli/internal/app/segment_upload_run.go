@@ -76,6 +76,159 @@ type uploadRun struct {
 	result    domain.SegmentPushResult
 }
 
+// uploadStep says how a run goes on after a step of one session. An error
+// stops the run.
+type uploadStep int
+
+const (
+	goOn uploadStep = iota
+	// nextSession: the session is done, and said in the result.
+	nextSession
+	// takeAgain: the reports were built again, and the session is taken up
+	// from its start with the new one.
+	takeAgain
+)
+
+// sessionUpload is the upload of one session of a run.
+type sessionUpload struct {
+	index  int
+	id     domain.SessionUploadKey
+	key    string // CollectorSessionKey of id
+	held   heldSession
+	upload domain.AnchoredSessionUpload
+	// session is what the run's result says of it.
+	session domain.SegmentPushSession
+	// remembered is what the collector keeps of it; heldBack names the
+	// records it was held back with by the last run.
+	remembered domain.CollectorSessionState
+	heldBack   string
+}
+
+func (r *uploadRun) sessionUpload(index int) *sessionUpload {
+	upload := r.plan.Uploads[index]
+	return &sessionUpload{
+		index: index, id: domain.SessionUploadKey{Provider: upload.Provider, SessionID: upload.SessionID}, key: domain.CollectorSessionKey(upload.Provider, upload.SessionID),
+		upload: upload, session: domain.SegmentPushSession{Provider: upload.Provider, ID: upload.SessionID},
+	}
+}
+
+// sentName is what an automatic run remembers of the report it sent.
+func (r *uploadRun) sentName(u *sessionUpload) string {
+	if r.auto == nil {
+		return ""
+	}
+	return domain.Fingerprint(u.upload.Body)
+}
+
+// serverHolds reports whether the report is, as far as an automatic run
+// remembers, the one the server stored last. The memory of what was sent says
+// nothing once another run sent the session: the server may hold that run's
+// report by now.
+func (r *uploadRun) serverHolds(u *sessionUpload) bool {
+	if r.auto == nil || u.held.newer {
+		return false
+	}
+	if sent := r.sentName(u); sent == "" || u.remembered.Sent != sent {
+		return false
+	}
+	// The usage is pinned to the server's hash of the report, which an
+	// earlier cxt did not keep: the report is sent again, unchanged, and the
+	// server names it.
+	return u.remembered.BodyHash != "" || !r.usage.wants(r.records[u.index])
+}
+
+// admit is asked once, before the first thing of the session is sent: its
+// conversation, or else its report. It says whether the session may go up, and
+// records in the result why not.
+func (r *uploadRun) admit(ctx context.Context, u *sessionUpload) (uploadStep, error) {
+	if r.paused(ctx, u) || r.heldAgain(ctx, u) {
+		return nextSession, nil
+	}
+	if rebuilt, err := r.consider(ctx); err != nil {
+		return goOn, err
+	} else if rebuilt {
+		return takeAgain, nil
+	}
+	removal, gone, err := r.removalOf(ctx, u.key)
+	if err != nil {
+		return goOn, err
+	}
+	if gone {
+		r.notSent(ctx, u.session, u.key, removal)
+		return nextSession, nil
+	}
+	guard, err := r.guarded(ctx, u.index, true)
+	if err != nil {
+		return goOn, err
+	}
+	lack, err := r.service.lackOnServer(ctx, r.cwd, r.repoID, u.upload, guard, u.heldBack, r.reports)
+	if err != nil {
+		return goOn, err
+	}
+	lack.newer = u.held.newer
+	if lack.lacking.Records == 0 {
+		return goOn, nil
+	}
+	if !r.replacing(u) {
+		r.notReplaced(ctx, u.session, lack)
+		return nextSession, nil
+	}
+	// The person named the session and asked for it: the report is replaced,
+	// and what that drops is said.
+	lacking := lack.lacking
+	u.session.Lacking = &lacking
+	return goOn, nil
+}
+
+func (r *uploadRun) replacing(u *sessionUpload) bool {
+	return r.dropMissing && r.only != nil && r.only[u.key]
+}
+
+// paused holds the session back when the run is automatic and the session's
+// log says the server refused its report for a reason another upload meets
+// again: uploading its conversation again would only leave documents on the
+// server that no report names (domain.PausedByRefusal).
+func (r *uploadRun) paused(ctx context.Context, u *sessionUpload) bool {
+	if r.auto == nil || r.service.uploadRecords == nil {
+		return false
+	}
+	kept, err := r.service.uploadRecords.ReadSessionUpload(ctx, r.cwd, u.id, false)
+	if err != nil {
+		return false
+	}
+	entry, until, ok := domain.PausedByRefusal(kept.Log, r.service.timeNow(), r.service.version)
+	if !ok {
+		return false
+	}
+	u.session.State, u.session.Reason = domain.SegmentPushRefused, domain.PausedReason(u.id, entry, until)
+	r.result.Refused++
+	r.result.Paused++
+	r.refusedForGood[u.key] = true
+	r.result.Sessions = append(r.result.Sessions, u.session)
+	return true
+}
+
+// heldAgain holds the session back again, before the server is asked
+// anything, when the run is automatic and reads the very records the run that
+// last held it back read, as its log line says: nothing it could send is new.
+// Which sessions are removed is taken from a list this run already read, if
+// any; a removal made since is found by the run that next finds the session
+// changed.
+func (r *uploadRun) heldAgain(ctx context.Context, u *sessionUpload) bool {
+	if u.heldBack == "" || r.replacing(u) {
+		return false
+	}
+	guard, err := r.guarded(ctx, u.index, false)
+	if err != nil {
+		return false
+	}
+	lack, again := r.service.heldBackAgain(ctx, r.cwd, u.upload, guard, u.heldBack)
+	if again {
+		r.notReplaced(ctx, u.session, lack)
+	}
+	return again
+}
+
 // wanted names the sessions the run reads again. An automatic run reads
 // a session again only when its records changed since it was sent.
 // Records a removed session held change the report of the session that
@@ -329,7 +482,6 @@ func (r *uploadRun) guarded(ctx context.Context, index int, ask bool) (recordGua
 // memory and in the session's log.
 func (r *uploadRun) notSent(ctx context.Context, session domain.SegmentPushSession, key string, removal domain.AnchoredSessionRemoval) {
 	session.State, session.Reason = domain.SegmentPushRemoved, removedSessionReason(removal)
-	session.Content, session.ContentReason = "", ""
 	r.result.Removed++
 	if r.auto != nil {
 		// What was sent is no longer on the server.
@@ -362,10 +514,6 @@ func (r *uploadRun) notReplaced(ctx context.Context, session domain.SegmentPushS
 	if lack.newer {
 		session.Reason = domain.NewerReportReason(lacking)
 	}
-	if session.Content == domain.SegmentContentNotUploaded {
-		r.result.ContentNotUploaded--
-	}
-	session.Content, session.ContentReason = "", ""
 	r.result.Protected++
 	if r.service.uploadRecords != nil && r.service.clock != nil {
 		_ = r.service.uploadRecords.LogSessionAction(context.WithoutCancel(ctx), r.cwd, domain.SessionUploadKey{Provider: session.Provider, SessionID: session.ID},
