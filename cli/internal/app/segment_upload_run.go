@@ -112,6 +112,184 @@ func (r *uploadRun) sessionUpload(index int) *sessionUpload {
 	}
 }
 
+// uploadSession takes one session through the steps of its upload. It alone
+// acts on what a step answers. The session's lock is held until it returns.
+func (r *uploadRun) uploadSession(ctx context.Context, u *sessionUpload) (uploadStep, error) {
+	if err := ctx.Err(); err != nil {
+		return goOn, err
+	}
+	if next := r.choose(u); next != goOn {
+		return next, nil
+	}
+	next, err := r.lock(ctx, u)
+	defer u.held.unlock()
+	if err != nil {
+		return goOn, r.stopped(err)
+	}
+	if next != goOn {
+		return next, nil
+	}
+	r.recall(u)
+	attached, reused := r.sentConversation(u)
+	known := reused && r.serverHolds(u)
+	if !known {
+		// The conversation or the report is about to be sent.
+		if next, err := r.admit(ctx, u); err != nil {
+			return goOn, r.stopped(err)
+		} else if next != goOn {
+			return next, nil
+		}
+	}
+	if !reused {
+		if attached, err = r.sendConversation(ctx, u); err != nil {
+			return goOn, r.stopped(err)
+		}
+		known = r.serverHolds(u)
+	}
+	u.session.Content, u.session.ContentReason = attached.state, attached.reason
+	if attached.state == domain.SegmentContentNotUploaded {
+		r.result.ContentNotUploaded++
+	}
+	var receipt domain.AnchoredSessionReceipt
+	if !known {
+		receipt, err = r.sendReport(ctx, u)
+	}
+	refusal, err := r.settle(u, known, receipt, err)
+	if err != nil {
+		return goOn, r.stopped(err)
+	}
+	if err := r.sendExtras(ctx, u, attached, known, receipt); err != nil {
+		return goOn, err
+	}
+	r.remember(u)
+	r.keep(ctx, u, attached, receipt, refusal)
+	r.result.Sessions = append(r.result.Sessions, u.session)
+	return nextSession, nil
+}
+
+// choose passes over a session the run is not for, and one that the server
+// cannot name.
+func (r *uploadRun) choose(u *sessionUpload) uploadStep {
+	if r.only != nil && !r.only[u.key] {
+		return nextSession
+	}
+	if r.auto != nil && !domain.InAutomaticScope(r.report.Sessions[u.index], r.auto.enabledAt) {
+		r.result.BeforeAutomatic++
+		return nextSession
+	}
+	if !domain.ValidAnchoredSessionID(u.id.SessionID) {
+		u.session.State, u.session.Reason = domain.SegmentPushRefused, "the tool's session identifier cannot be used as a key on the server"
+		r.result.Refused++
+		r.refusedForGood[u.key] = true
+		r.result.Sessions = append(r.result.Sessions, u.session)
+		return nextSession
+	}
+	return goOn
+}
+
+// lock takes the session for this run. Nothing of it is compared, sent or
+// kept while another run of this computer is on it. One that sent it after
+// this run read the records makes all this run learned of it before stale:
+// the server is asked again.
+func (r *uploadRun) lock(ctx context.Context, u *sessionUpload) (uploadStep, error) {
+	var err error
+	if u.held, err = r.service.lockSession(ctx, r.locks, u.id, r.auto == nil); err != nil {
+		return goOn, err
+	}
+	if u.held.waited {
+		u.session.State, u.session.Reason = domain.SegmentPushKept, lockWaitReason()
+		r.result.Kept++
+		r.result.Busy++
+		r.result.Sessions = append(r.result.Sessions, u.session)
+		return nextSession, nil
+	}
+	if u.held.newer {
+		// Reached by no test: here the run has not read the server's
+		// report of the session it is about to compare.
+		r.reports.forget(u.id)
+	}
+	return goOn, nil
+}
+
+// recall takes up what the collector remembers of the session.
+func (r *uploadRun) recall(u *sessionUpload) {
+	if r.auto != nil {
+		u.remembered = r.auto.state.Sessions[u.key]
+	}
+	// A server that refused where reports were worked is sent them
+	// without it, and they are remembered so, until it is asked again.
+	if r.withoutOrigin {
+		u.upload.Body = u.upload.Body.WithoutOrigin()
+	}
+	// Whether the last run held the session back is for the guard only:
+	// a run that does not hold it back forgets it. After another run sent
+	// the session it says nothing.
+	if !u.held.newer {
+		u.heldBack = u.remembered.HeldBack
+	}
+	u.remembered.HeldBack = ""
+}
+
+// contentKey names, in an automatic run, the records of the session and the
+// epoch their conversation is built in.
+func (r *uploadRun) contentKey(u *sessionUpload) string {
+	if r.auto == nil {
+		return ""
+	}
+	return domain.SessionContentKey(r.records[u.index], r.auto.epoch)
+}
+
+// sentConversation takes the conversation the last run sent as it is, while
+// its records and the epoch are the same. It says whether there is nothing to
+// read.
+func (r *uploadRun) sentConversation(u *sessionUpload) (attachedContent, bool) {
+	if r.service.contentRemote == nil {
+		return attachedContent{}, true
+	}
+	if r.auto != nil && u.remembered.ContentKey == r.contentKey(u) && !u.held.newer {
+		switch {
+		case u.remembered.Content == nil:
+			return attachedContent{state: domain.SegmentContentNone}, true
+		case u.upload.Body.AttachContent(u.remembered.Content.Parts, u.remembered.FirstEvent, u.remembered.Events):
+			return attachedContent{state: domain.SegmentContentStored}, true
+		}
+	}
+	return attachedContent{}, false
+}
+
+// sendConversation reads the conversation back and sends what the server does
+// not hold of it.
+func (r *uploadRun) sendConversation(ctx context.Context, u *sessionUpload) (attachedContent, error) {
+	// The parts sealed in an earlier run hold while the epoch is
+	// the same: the masking and the document identity.
+	var sealed []domain.SessionPartState
+	if r.auto != nil && u.remembered.PartsEpoch == r.auto.epoch {
+		sealed = u.remembered.Parts
+	}
+	attached, err := r.service.attachContent(ctx, r.repoID, r.inputs.Git.Root, r.records[u.index], &u.upload.Body, sealed)
+	if err != nil {
+		return attached, err
+	}
+	u.remembered.ContentKey, u.remembered.Content, u.remembered.FirstEvent, u.remembered.Events = "", nil, nil, nil
+	switch attached.state {
+	case domain.SegmentContentStored:
+		u.remembered.ContentKey, u.remembered.Content, u.remembered.FirstEvent, u.remembered.Events = r.contentKey(u), u.upload.Body.Content, attached.first, attached.count
+		u.remembered.PartsEpoch, u.remembered.Parts = "", attached.sealed
+		if r.auto != nil {
+			u.remembered.PartsEpoch = r.auto.epoch
+		}
+	case domain.SegmentContentNone:
+		u.remembered.ContentKey = r.contentKey(u)
+	}
+	if attached.whole != nil && r.service.summaryRemote != nil && r.service.summarizer != nil && domain.AnchoredSummaryOwed(u.upload.Body, u.remembered.Summarized) {
+		// Until its summaries are settled the conversation is one the
+		// next run reads again, however this one ends: they are
+		// written only by a run that reads it.
+		attached.owedKey, u.remembered.ContentKey = u.remembered.ContentKey, ""
+	}
+	return attached, nil
+}
+
 // sentName is what an automatic run remembers of the report it sent.
 func (r *uploadRun) sentName(u *sessionUpload) string {
 	if r.auto == nil {
@@ -336,6 +514,89 @@ func (r *uploadRun) settle(u *sessionUpload, known bool, receipt domain.Anchored
 func (r *uploadRun) remember(u *sessionUpload) {
 	if r.auto != nil {
 		r.auto.state.Sessions[u.key] = u.remembered
+	}
+}
+
+// sendExtras sends what goes with a report: its token usage and the summaries
+// at its commits. An error stops the run.
+func (r *uploadRun) sendExtras(ctx context.Context, u *sessionUpload, attached attachedContent, known bool, receipt domain.AnchoredSessionReceipt) error {
+	// The report is on the server: its token usage goes with it, pinned
+	// to the report the server holds.
+	if (u.session.State == domain.SegmentPushStored || u.session.State == domain.SegmentPushUnchanged) && r.usage.wants(r.records[u.index]) {
+		bodyHash := receipt.BodyHash
+		if known {
+			bodyHash = u.remembered.BodyHash
+		}
+		if err := r.service.sendUsage(ctx, r.repoID, u.upload, r.records[u.index].Usage, bodyHash, &u.remembered, r.auto != nil, r.usage, &u.session); err != nil {
+			r.remember(u)
+			return err
+		}
+	}
+	// The report is on the server: its summaries can be stored. They are
+	// made from the conversation read in this run.
+	if r.service.summaryRemote != nil && r.service.summarizer != nil && attached.whole != nil && u.session.State != domain.SegmentPushRefused {
+		folder := r.folders[u.key]
+		if folder == "" {
+			folder = r.inputs.Git.Root
+		}
+		written, reason, again, err := r.service.pushSummaries(ctx, r.repoID, folder, u.upload, attached.whole, &u.remembered, r.auto != nil)
+		u.session.Summaries, u.session.SummaryReason = written, reason
+		r.result.Summaries += written
+		if err != nil {
+			r.remember(u)
+			return r.stopped(err)
+		}
+		if attached.owedKey != "" && !again {
+			u.remembered.ContentKey = attached.owedKey
+		}
+	}
+	return nil
+}
+
+// keep writes the session's log line and its copy under .cxt/sessions.
+func (r *uploadRun) keep(ctx context.Context, u *sessionUpload, attached attachedContent, receipt domain.AnchoredSessionReceipt, refusal string) {
+	if r.service.uploadRecords == nil || r.service.clock == nil {
+		return
+	}
+	entry := domain.SessionUploadLogEntry{
+		At: r.service.clock().UTC().Format(time.RFC3339Nano), Automatic: r.auto != nil,
+		Report: u.session.State, Revision: u.session.Revision, ReportHash: domain.Fingerprint(u.upload.Body), ServerHash: receipt.BodyHash, Reason: u.session.Reason,
+		Content: u.session.Content, ContentReason: u.session.ContentReason, Summaries: u.session.Summaries, SummaryReason: u.session.SummaryReason,
+	}
+	if refusal != "" {
+		entry.Refusal, entry.Cxt = refusal, r.service.version
+	}
+	if u.session.Lacking != nil && (u.session.State == domain.SegmentPushStored || u.session.State == domain.SegmentPushUnchanged) {
+		// What replacing the report dropped from the server.
+		entry.Lacking = *u.session.Lacking
+	}
+	if u.session.State == domain.SegmentPushStored || u.session.State == domain.SegmentPushUnchanged {
+		// What the report leaves out between the ends of its ranges,
+		// so that a later run does not take it for records the report
+		// holds. No test reaches that a refused report's entry has none.
+		entry.LeftOut = domain.ReportLeavesOut(u.upload.Body, r.records[u.index].Read)
+	}
+	if content := u.upload.Body.Content; content != nil {
+		entry.Doc, entry.Parts, entry.Events = content.Last(), len(content.Parts), content.Events
+	}
+	if r.result.LocalRecords == nil {
+		r.result.LocalRecords = &domain.SegmentPushLocalRecords{}
+	}
+	if err := r.service.uploadRecords.KeepSessionUpload(context.WithoutCancel(ctx), r.cwd, u.upload, attached.built, entry); err != nil {
+		if r.result.LocalRecords.NotKept == "" {
+			r.result.LocalRecords.NotKept = err.Error()
+		}
+		// The copy is not whole. An automatic run builds only what
+		// follows the sealed parts, so they are forgotten: the next
+		// run that reads this conversation builds all of it, and
+		// with it the copy.
+		if r.auto != nil {
+			forgotten := r.auto.state.Sessions[u.key]
+			forgotten.Parts = nil
+			r.auto.state.Sessions[u.key] = forgotten
+		}
+	} else {
+		r.result.LocalRecords.Kept++
 	}
 }
 
