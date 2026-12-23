@@ -142,7 +142,7 @@ func checkLegacySessionRevocationOrders(test *testing.T, storage outbound.Reposi
 	if err := storage.UpsertUser(ctx, user); err != nil {
 		test.Fatal(err)
 	}
-	for _, mode := range []string{"logout", "web-inventory", "cli-inventory"} {
+	for _, mode := range []string{"logout", "web-inventory", "cli-inventory", "other-browsers"} {
 		test.Run(mode, func(test *testing.T) {
 			prefix := "sess_"
 			if mode == "cli-inventory" {
@@ -161,6 +161,8 @@ func checkLegacySessionRevocationOrders(test *testing.T, storage outbound.Reposi
 				err = identity.RevokeWebSession(ctx, user.ID, domain.TokenHint(token))
 			case "cli-inventory":
 				err = identity.RevokeCLIToken(ctx, user.ID, domain.TokenHint(token))
+			case "other-browsers":
+				err = identity.EndOtherWebSessions(ctx, user.ID, domain.NewID("sess_"))
 			}
 			if err != nil {
 				test.Fatal(err)

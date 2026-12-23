@@ -737,6 +737,26 @@ func (s *IdentityService) revokeSession(ctx context.Context, userID, suffix stri
 	return domain.ErrNotFound
 }
 
+// EndOtherWebSessions signs the user out of every browser but the one whose
+// session token is kept. The CLI's tokens and the applications connected
+// through MCP stay: they are listed and ended on their own.
+func (s *IdentityService) EndOtherWebSessions(ctx context.Context, userID, kept string) error {
+	sessions, err := s.repositories.ListSessionsForUser(ctx, userID)
+	if err != nil {
+		return err
+	}
+	keep := domain.HashToken(kept)
+	for _, sess := range sessions {
+		if sessionKind(sess) != "web" || sess.Token == keep || sess.Token == kept {
+			continue
+		}
+		if err := s.repositories.DeleteSession(ctx, sess.Token); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // cliTokenTTL is the lifespan of a CLI token (time-to-live).
 const cliTokenTTL = 365 * 24 * time.Hour
 

@@ -50,6 +50,8 @@ type IdentityBackend interface {
 	RevokeCLIToken(ctx context.Context, userID, suffix string) error
 	ListWebSessions(ctx context.Context, userID string) ([]app.CLITokenInfo, error)
 	RevokeWebSession(ctx context.Context, userID, suffix string) error
+	// EndOtherWebSessions signs the user out of every browser but the one whose session token is kept.
+	EndOtherWebSessions(ctx context.Context, userID, kept string) error
 	ReadableRepository(ctx context.Context, namespace, slug, viewerID string) (domain.Repository, error)
 	PublicUser(ctx context.Context, username, viewerID string) (domain.User, []domain.Repository, error)
 	PublicNamespace(ctx context.Context, name, viewerID string) (app.PublicNamespace, error)
@@ -404,13 +406,17 @@ func (s *Server) admitLogin(path string) func(context.Context, string) error {
 // AccountCreated is true, and only present, when this sign-in created the
 // account, so that the web app can count a first sign-in with Google or GitHub
 // as a sign-up. It names nothing but that fact.
+//
+// OthersEnded is true, and only present, when the sign-in asked for it
+// (?others=end) and the account's other browsers were signed out.
 type sessionResponse struct {
 	User           domain.User `json:"user"`
 	ExpiresAt      time.Time   `json:"expires_at"`
 	AccountCreated bool        `json:"account_created,omitempty"`
+	OthersEnded    bool        `json:"others_ended,omitempty"`
 }
 
-// createSession exchanges an IDP token (Authorization: Bearer) for a server session and stores it as an HttpOnly cookie (for login). If relogging (if the request includes a previous session cookie), the previous session is discarded — the cookie is overwritten by the new token, leaving an orphan session on the server without creating a new one. Other device sessions are not affected.
+// createSession exchanges an IDP token (Authorization: Bearer) for a server session and stores it as an HttpOnly cookie (for login). If relogging (if the request includes a previous session cookie), the previous session is discarded — the cookie is overwritten by the new token, leaving an orphan session on the server without creating a new one. Other device sessions are not affected, unless the request asks to end them with ?others=end, as after a new password.
 func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	idp := bearerToken(r) // Bearer token for exchange IDP is received only from the header (to prevent confusion with cookies).
 	if idp == "" {
@@ -441,8 +447,10 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	if replaced != "" && replaced != sess.Token {
 		_ = s.id.Logout(r.Context(), replaced) // clean up replaced previous session (idempotent — no-op if invalid cookie)
 	}
+	// A failure to end them is not one of this sign-in: the answer then does not say that they were ended.
+	othersEnded := r.URL.Query().Get("others") == "end" && s.id.EndOtherWebSessions(r.Context(), u.ID, sess.Token) == nil
 	s.setSessionCookie(w, sess.Token, sess.ExpiresAt)
-	s.respond(w, sessionResponse{User: u.WithTokenActivitySetting(), ExpiresAt: sess.ExpiresAt, AccountCreated: created}, nil)
+	s.respond(w, sessionResponse{User: u.WithTokenActivitySetting(), ExpiresAt: sess.ExpiresAt, AccountCreated: created, OthersEnded: othersEnded}, nil)
 }
 
 // logout deletes the current session and expires the cookie.

@@ -18,6 +18,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   instead of Firebase's page: `/login/email` lets a person choose a new
   password, verifies an address and takes a change of address back. They do so
   once the Firebase project names that address (deploy/RENDER.md).
+- A new password signs its owner in at once and signs every other browser of the
+  account out. cxt on their computers and the applications connected through MCP
+  stay connected; the page leads to the account settings, where each can be
+  disconnected. With a server from before this the page says that other browsers
+  may still be signed in.
 
 ### Changed
 

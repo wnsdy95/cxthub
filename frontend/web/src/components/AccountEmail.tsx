@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { AccountLinkGone, AuthFailure, openAccountLink, setNewPassword } from '../auth';
-import { useMe } from '../hooks';
+import { useLogin, useMe } from '../hooks';
 import { useT } from '../i18n';
 import { AppLink } from './AppLink';
 import { EntryCard } from './EntryCard';
@@ -21,7 +21,14 @@ export function AccountEmail({ code, forPassword, onSignIn }: { code: string; fo
   const [asking, setAsking] = useState(false);
   // Opened once, whatever is drawn again: a code works a single time.
   const link = useQuery({ queryKey: ['accountLink', code], queryFn: () => openAccountLink(code, t), enabled: code !== '', retry: false, staleTime: Infinity, gcTime: Infinity });
-  const change = useMutation({ mutationFn: () => setNewPassword(code, password, t) });
+  const login = useLogin();
+  const change = useMutation({
+    mutationFn: async () => {
+      await setNewPassword(code, password, t);
+      // The password is changed, whatever becomes of the sign-in: the reader can do that one again.
+      return login.mutateAsync({ mode: 'email', email: link.data?.email ?? '', password, changed: true }).catch(() => null);
+    },
+  });
   const said = change.error instanceof AuthFailure && change.error.known ? change.error.message : undefined;
 
   function submit(event: FormEvent) {
@@ -40,8 +47,16 @@ export function AccountEmail({ code, forPassword, onSignIn }: { code: string; fo
   if (asking) return <PasswordReset email={email} onEmail={setEmail} onBack={onSignIn} />;
   if (change.isSuccess) return (
     <EntryCard title={t('accountEmail.changed')}>
-      <p role="status">{t('accountEmail.changedNext')}</p>
-      {signIn()}
+      {change.data ? <>
+        <div role="status" className="ds-stack ds-stack-s">
+          <p>{t('accountEmail.signedIn')} {t(change.data.others_ended ? 'accountEmail.othersEnded' : 'accountEmail.othersLeft')}</p>
+          <p className="ds-meta">{t('accountEmail.connected')}</p>
+        </div>
+        <div className="ds-stack ds-wide">
+          {signIn()}
+          <AppLink className="ds-btn ds-btn-l" href="/settings/account">{t('settings.account')}</AppLink>
+        </div>
+      </> : <><p role="status">{t('accountEmail.changedNext')}</p>{signIn()}</>}
     </EntryCard>
   );
   if (code === '' || link.error instanceof AccountLinkGone || change.error instanceof AccountLinkGone) return (
