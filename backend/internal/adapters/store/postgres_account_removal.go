@@ -45,6 +45,7 @@ var accountDeletedRows = slices.Concat(accountSignInRows, []accountRows{
 	{"group roles", "identity_group_grants", `user_id=$1`},
 	{"group roles", "identity_group_ended", `user_id=$1`},
 	{"group roles", "identity_group_pending", `user_id=$1`},
+	{"group roles", "identity_group_leavers", `user_id=$1`},
 	{"roles", "organization_break_glass_grants", `user_id=$1`},
 	{"roles", "team_memberships", `user_id=$1`},
 	{"roles", "organization_memberships", `user_id=$1`},
@@ -87,6 +88,25 @@ var accountKeptRows = []accountRows{
 	{"events in the audit logs of organizations", "organization_audit_events", `actor_id=$1 OR target_id=$1`},
 	{"events in the audit logs of enterprises", "enterprise_audit_events", `actor_id=$1 OR target_id=$1`},
 	{"users a company's directory sent (only the link goes)", "enterprise_scim_users", `linked_user_id=$1`},
+}
+
+// accountTablesToCome are listed above and made by a later migration (0212):
+// they are left out while the database does not have them. Every other table
+// that is missing is an error.
+var accountTablesToCome = []string{"identity_group_leavers"}
+
+func (s *PostgresStore) presentAccountRows(ctx context.Context, kinds []accountRows) ([]accountRows, error) {
+	var missing []string
+	if err := s.db(ctx).QueryRow(ctx, `SELECT coalesce(array_agg(name), '{}') FROM unnest($1::text[]) name WHERE to_regclass(name) IS NULL`, accountTablesToCome).Scan(&missing); err != nil {
+		return nil, err
+	}
+	present := make([]accountRows, 0, len(kinds))
+	for _, kind := range kinds {
+		if !slices.Contains(missing, kind.table) {
+			present = append(present, kind)
+		}
+	}
+	return present, nil
 }
 
 func (s *PostgresStore) ReadAccountRemoval(ctx context.Context, userID string) (domain.AccountRemoval, error) {
@@ -185,6 +205,10 @@ const accountRowArguments = `$1::text IS NOT NULL AND $2::text IS NOT NULL AND $
 func (s *PostgresStore) countAccountRows(ctx context.Context, kinds []accountRows, account, address, namespace string) ([]domain.AccountRemovalRows, error) {
 	counted := []domain.AccountRemovalRows{}
 	at := map[string]int{}
+	kinds, err := s.presentAccountRows(ctx, kinds)
+	if err != nil {
+		return nil, err
+	}
 	for _, kind := range kinds {
 		var count int64
 		if err := s.db(ctx).QueryRow(ctx, `SELECT count(*) FROM `+kind.table+` t WHERE `+accountRowArguments+`(`+kind.where+`)`, account, address, namespace).Scan(&count); err != nil {
@@ -204,6 +228,10 @@ func (s *PostgresStore) countAccountRows(ctx context.Context, kinds []accountRow
 }
 
 func (s *PostgresStore) deleteAccountRows(ctx context.Context, kinds []accountRows, account, address, namespace string) error {
+	kinds, err := s.presentAccountRows(ctx, kinds)
+	if err != nil {
+		return err
+	}
 	for _, kind := range kinds {
 		if _, err := s.db(ctx).Exec(ctx, `DELETE FROM `+kind.table+` t WHERE `+accountRowArguments+`(`+kind.where+`)`, account, address, namespace); err != nil {
 			return fmt.Errorf("delete from %s: %w", kind.table, mapPGConstraint(err))

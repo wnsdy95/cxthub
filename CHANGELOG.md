@@ -56,9 +56,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   what the deletion does, then cancels the plans the person pays for, deletes
   the personal repositories for good and empties the account, which others see
   as "Deleted account". The names of the person's computers go out of the
-  session reports that stay in other people's repositories. It refuses while the person is the only owner of an
-  organization or enterprise. Nobody can take a handle that looks like a
-  deleted account's. The steps are in `docs/INSTALLATION.md`.
+  session reports that stay in other people's repositories. It refuses while the
+  person is the only owner of an organization or enterprise. An answer from the
+  account's e-mail address proves who asks; ending what was deleted less than
+  three months before also needs an online meeting. Nobody can take a handle
+  that looks like a deleted account's. The steps are in `docs/INSTALLATION.md`.
 
 ### Changed
 
