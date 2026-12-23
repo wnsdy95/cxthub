@@ -54,11 +54,11 @@ export function restoreBlock(deletion: Deletion): RestoreBlock | undefined {
 }
 
 /** Why it cannot be deleted for good now, or undefined when it can. The reason that lasts longest comes first. */
-export type FinalBlock = RestoreBlock | 'owner' | 'held' | 'early';
+export type FinalBlock = RestoreBlock | 'right' | 'held' | 'early';
 export function finalBlock(deletion: Deletion, now: number): FinalBlock | undefined {
   const blocked = restoreBlock(deletion);
   if (blocked) return blocked;
-  if (!deletion.can_delete_for_good) return 'owner';
+  if (!deletion.can_delete_for_good) return 'right';
   if (deletion.holds.length > 0) return 'held';
   // A time that cannot be read is not a time that has passed.
   return now >= Date.parse(deletion.final_from) ? undefined : 'early';

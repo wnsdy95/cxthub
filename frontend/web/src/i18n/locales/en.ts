@@ -83,7 +83,7 @@ export const en: Messages = {
  },
  deletions: {
   /* In the delete dialog. */
-  wait: 'It is kept for at least three months. After that an owner can delete it for good. If nobody decides, that happens a year after the deletion, and the owners get an e-mail a month before.',
+  wait: 'It is kept for at least three months. After that, whoever could delete it can also delete it for good. If nobody decides, that happens a year after the deletion, and the owners get an e-mail a month before.',
   title: 'Deleted',
   lead: 'Deleted repositories, organizations and enterprises that you can restore.',
   empty: 'Nothing is deleted.',
@@ -103,7 +103,7 @@ export const en: Messages = {
   storageCounted: 'It counts toward storage.',
   bare: 'It was deleted before members and settings were kept, so only its content comes back.',
   accessRefused: 'Your enterprise’s access policy does not allow restoring it or deleting it for good with this sign-in or from this network.',
-  ownersOnly: 'Only an owner can delete it for good.',
+  notAllowed: 'You cannot delete it for good, but you can restore it.',
   emailRefused: 'Your e-mail address refused a message about this deletion. Check the dates here.',
   inside: 'Comes back with it: {count} item|Comes back with it: {count} items',
   people: '{count} person gets access back|{count} people get access back',

@@ -1,5 +1,5 @@
 // Settings > Deleted: what the reader could have deleted and is still there. They restore it, take people out of it, or,
-// as an owner after three months, delete it for good. The e-mails about a deletion link here.
+// after three months and if the server lets them, delete it for good. The e-mails about a deletion link here.
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
@@ -79,7 +79,7 @@ function DeletionRow({ deletion, onRestore, onFinal }: { deletion: Deletion; onR
   const whose = <span className="ds-vh"> {deletion.name}</span>;
   const reasons: Record<FinalBlock, string> = {
     finalizing: t('deletions.finalizing'), access: t('deletions.accessRefused'), parent: t('deletions.parentDeleted'),
-    owner: t('deletions.ownersOnly'), held: t('deletions.held'), early: t('deletions.finalFrom', { date: dateTime(deletion.final_from) }),
+    right: t('deletions.notAllowed'), held: t('deletions.held'), early: t('deletions.finalFrom', { date: dateTime(deletion.final_from) }),
   };
   return <li>
     <div>

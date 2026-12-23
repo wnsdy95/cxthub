@@ -28,11 +28,11 @@ function render(...deletions: Deletion[]): string {
 }
 const disabled = (html: string, label: string) => new RegExp(`<button[^>]* disabled=""[^>]*>${label}<`).test(html);
 
-test('deleting for good opens with its time, for an owner, without a hold', () => {
+test('deleting for good opens with its time, for who may, without a hold', () => {
   assert.equal(finalBlock(deletion, from - 1), 'early');
   assert.equal(finalBlock(deletion, from), undefined);
   assert.equal(finalBlock({ ...deletion, final_from: '' }, from), 'early', 'an unreadable time has not passed');
-  assert.equal(finalBlock({ ...deletion, can_delete_for_good: false }, from), 'owner');
+  assert.equal(finalBlock({ ...deletion, can_delete_for_good: false }, from), 'right');
   assert.equal(finalBlock({ ...deletion, holds: [hold] }, from), 'held');
   assert.equal(finalBlock({ ...deletion, holds: [hold] }, from - 1), 'held', 'the hold outlasts the date');
 });
@@ -120,9 +120,11 @@ test('the list says why a button cannot be used', () => {
   assert.equal(disabled(held, 'Delete for good'), true);
   assert.doesNotMatch(render({ ...deletion, holds: [hold] }), /Release the legal hold/);
 
-  const admin = render({ ...deletion, can_delete_for_good: false });
-  assert.match(admin, /Only an owner can delete it for good/);
-  assert.equal(disabled(admin, 'Delete for good'), true);
+  // The server decides who may; the page does not look at a role.
+  const refusedFinal = render({ ...deletion, can_delete_for_good: false });
+  assert.match(refusedFinal, /You cannot delete it for good, but you can restore it/);
+  assert.equal(disabled(refusedFinal, 'Restore'), false);
+  assert.equal(disabled(refusedFinal, 'Delete for good'), true);
 
   const parent = render({ ...deletion, parent_deleted: true });
   assert.match(parent, /Restore that first/);
