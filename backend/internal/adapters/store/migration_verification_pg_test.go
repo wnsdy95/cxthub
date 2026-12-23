@@ -74,14 +74,7 @@ func migrationVerificationReaderPG(test *testing.T, fixture *processAdmissionPGF
 		if reader != nil {
 			reader.Close()
 		}
-		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, err := fixture.observer.Exec(cleanup, "DROP OWNED BY "+quotedRole); err != nil {
-			test.Error("verification role privileges were not cleaned up", err)
-		}
-		if _, err := fixture.observer.Exec(cleanup, "DROP ROLE "+quotedRole); err != nil {
-			test.Error("verification LOGIN role was not cleaned up", err)
-		}
+		dropTestAccount(test, fixture, quotedRole)
 	})
 	quotedDatabase := pgx.Identifier{fixture.config.ConnConfig.Database}.Sanitize()
 	for _, statement := range []string{
@@ -398,14 +391,7 @@ func TestPGVerifyMigrationsNamespaceAndAuthorityMismatch(test *testing.T) {
 		test.Fatal("could not create the owned mismatched-owner control", err)
 	}
 	test.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, err := fixture.observer.Exec(cleanup, "DROP OWNED BY "+quotedMismatchOwner); err != nil {
-			test.Error(err)
-		}
-		if _, err := fixture.observer.Exec(cleanup, "DROP ROLE "+quotedMismatchOwner); err != nil {
-			test.Error(err)
-		}
+		dropTestAccount(test, fixture, quotedMismatchOwner)
 	})
 	var originalOwner, ownershipReceipt string
 	if err := fixture.observer.QueryRow(fixture.ctx, `SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid='public.schema_migrations'::regclass`).Scan(&originalOwner); err != nil {
