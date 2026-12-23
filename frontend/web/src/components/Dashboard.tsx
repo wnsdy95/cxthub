@@ -310,7 +310,7 @@ function InvitePanel({ repositoryId }: { repositoryId: string }) {
   const invites = useInvites(repositoryId, true).data ?? [];
   const [role, setRole] = useState('member');
   const [email, setEmail] = useState('');
-  const [expDays, setExpDays] = useState(0); // 0 = never
+  const [expDays, setExpDays] = useState(1); // 0 = never
   const [made, setMade] = useState<Invite | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [ask, sheet] = useAsk();
@@ -334,8 +334,8 @@ function InvitePanel({ repositoryId }: { repositoryId: string }) {
               {ROLES.map((entry) => <option key={entry} value={entry}>{roleLabel[entry]}</option>)}
             </Select>}</Field>
             <Field narrow label={t('dashboard.inviteExpiryAria')}>{(control) => <Select {...control} value={expDays} onChange={(event) => setExpDays(Number(event.target.value))}>
-              <option value={0}>{t('dashboard.expNever')}</option>
               {[1, 7, 30].map((count) => <option key={count} value={count}>{t('dashboard.expInDays', { count })}</option>)}
+              <option value={0}>{t('dashboard.expNever')}</option>
             </Select>}</Field>
           </div>
           <Field label={t('common.optional', { label: t('dashboard.inviteEmailAria') })} hint={t('dashboard.inviteEmailHint')}>{(control) => (
