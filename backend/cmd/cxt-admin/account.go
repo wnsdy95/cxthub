@@ -145,7 +145,7 @@ func runAccount(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	}
 	ready := "ready"
 	if plan.MeetingNeeded {
-		ready = "ready after an online meeting: something deleted less than three months ago ends with the account"
+		ready = "ready after an online meeting: an organization or enterprise deleted less than three months ago ends with the account"
 	}
 	if open := plan.NotReady(environment != ""); len(open) > 0 {
 		ready = "not ready: " + strings.Join(open, "; ")
