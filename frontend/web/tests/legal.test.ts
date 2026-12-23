@@ -11,7 +11,7 @@ import { LegalPage } from '../src/components/Legal.tsx';
 import { MarketingFooter } from '../src/components/MarketingChrome.tsx';
 import { SignUpTerms } from '../src/components/SignUpTerms.tsx';
 import { TermsNotice } from '../src/components/TermsNotice.tsx';
-import { termsNoticeShown } from '../src/termsNotice.ts';
+import { TERMS_NOTICE, termsNoticeShown } from '../src/termsNotice.ts';
 
 const DOCUMENTS: LegalDocument[] = ['terms', 'refund', 'privacy'];
 const LOCALES: Locale[] = ['ko', 'en'];
@@ -154,7 +154,8 @@ test('the change is announced to people who are signed in, where the terms are t
   const before = Date.parse('2026-12-23T00:00:00Z');
   assert.ok(termsNoticeShown(own, null, before, origin));
   assert.ok(termsNoticeShown(own, '2026-12-28', before, origin), 'closing an earlier notice does not close this one');
-  assert.equal(termsNoticeShown(own, DELETION_EFFECTIVE_DATE, before, origin), false, 'closed');
+  assert.ok(termsNoticeShown(own, DELETION_EFFECTIVE_DATE, before, origin), 'a text that says more is shown once more to those who closed the one before');
+  assert.equal(termsNoticeShown(own, TERMS_NOTICE, before, origin), false, 'closed');
   assert.equal(termsNoticeShown('', null, before, origin), false, 'no terms published');
   assert.equal(termsNoticeShown('https://example.com/terms', null, before, origin), false, 'another operator\'s terms');
   assert.ok(termsNoticeShown(own, null, Date.parse('2027-01-20T00:00:00Z'), origin), 'for those who come later');

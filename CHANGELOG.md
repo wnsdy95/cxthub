@@ -78,6 +78,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The terms say that an admin of the organization or enterprise above a
   repository can confirm its permanent deletion too (article 10), and how an
   account is deleted (article 13).
+- The announcement of the change of the terms also names the deletion of an
+  account and the new privacy policy, with a link to it. People who closed the
+  announcement before see it once more.
 - The legal documents are read with the legal pages and no longer with the first
   page: about 8 kB less for everybody else.
 
