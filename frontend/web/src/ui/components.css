@@ -299,7 +299,7 @@ body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-
 .ds-sk.ds-sk.ds-sk :is(.ds-sk-box, .ds-b, .ds-btn, .ds-input, .ds-sel, .ds-check input, .ds-switch, .ds-switch i, .ds-meter, .ds-cmd, .ds-card, .ds-choices, .ds-note, .ds-box, .ds-seg, .ds-seg label) { border-color: var(--sk-color, var(--color-hairline)); background: none; box-shadow: none; }
 .ds-sk-box.ds-sk-box.ds-sk-box.ds-sk { border-color: var(--sk-color, var(--color-hairline)); background: none; color: transparent; }
 .ds-sk.ds-sk.ds-sk :is(.ds-sk-box, .ds-b, .ds-btn, .ds-input, .ds-switch, .ds-note > b, .ds-seg label) { color: transparent; }
-.ds-sk.ds-sk.ds-sk :is(.ds-sk-full, .ds-av) { background: var(--sk-color, var(--color-hairline)); box-shadow: none; color: transparent; }
+.ds-sk.ds-sk.ds-sk.ds-sk :is(.ds-sk-full, .ds-av) { background: var(--sk-color, var(--color-hairline)); box-shadow: none; color: transparent; }
 .ds-sk :is(.ds-sel, .ds-btn) > svg, .ds-sk .ds-savebar > span, .ds-sk .ds-meter > i { visibility: hidden; }
 .ds-sk.ds-sk.ds-sk :is(.ds-check input, .ds-switch i)::before { content: none; }
 .app-bar .ds-sk { --sk-color: var(--color-slab-rule); }

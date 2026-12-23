@@ -60,11 +60,11 @@ async function hold(page: Page, late: Late[], responder: (request: ApiRequest) =
 const failing = (name: Late, state: { failed: boolean }) => (request: ApiRequest) =>
   state.failed && request.pathname === `/api/v1/repos/repo/${name}` ? { status: 500, body: { error: { code: 'internal', message: 'no answer' } } } : answers(request);
 
-const rows = (page: Page) => page.locator('.anchor-commit');
+const rows = (page: Page) => page.locator('a.anchor-commit');
 const row = (page: Page, n: number) => page.locator(`[data-commit="${sha(n)}"]`);
 const pane = (page: Page) => page.getByRole('region', { name: 'Selected item' });
 const menu = (page: Page) => page.locator('.app-side');
-const status = (page: Page) => page.locator('.app-stage > [role="status"]');
+const status = (page: Page) => page.locator('#reading');
 /** What may be said only once it is known. */
 const EMPTY = /No session|No context|Nothing has been uploaded|No commits|Commits appear once|No worktree holds|No branches|No pushed sessions|not on GitHub/i;
 
@@ -76,11 +76,11 @@ test('the commits come first: they show at once, nothing is said to be missing, 
   await page.goto('/alex/app');
   await expect(rows(page)).toHaveCount(100);
   await expect(pane(page).getByRole('heading', { level: 2, name: 'Pushed change 1' })).toBeVisible();
-  await expect(pane(page).locator('.ds-sk')).toBeVisible();
+  await expect(pane(page).locator('.ds-sk').first()).toBeVisible();
   await expect(page.locator('body')).not.toContainText(EMPTY);
   await expect(menu(page).getByRole('link', { name: 'All sessions' })).toHaveText('All sessions');
-  await expect(page.locator('.anchor-commits-head .ds-count')).toHaveCount(0);
-  await expect(status(page)).toHaveText('Loading sessions\u2026');
+  await expect(page.locator('.anchor-commits-head .ds-count')).toHaveText('');
+  await expect(status(page)).toHaveText(/^Loading/);
   await expectAccessible(page, 'the commits without the sessions');
 
   release('anchored-sessions');
@@ -103,7 +103,7 @@ test('the sessions come first: what they give shows, and the commit they opened 
   await expect(rows(page)).toHaveCount(8);
   await expect(pane(page).getByRole('heading', { level: 2, name: 'Kept change 1' })).toBeVisible();
   await expect(page.locator('body')).not.toContainText(/not on the remote|has not been read|No branches|Commits appear once/);
-  await expect(status(page)).toHaveText('Loading sessions\u2026');
+  await expect(status(page)).toHaveText(/^Loading/);
   release('remote-git');
   await expect(row(page, 50)).toBeAttached();
   await expect(page.locator('.anchor-commit.on')).toHaveAttribute('data-commit', sha(900));
@@ -144,14 +144,14 @@ test('a repository with nothing on GitHub waits for its sessions before it says 
   const { release } = await hold(page, ['repos', 'anchored-sessions'], (request) => (
     request.pathname.endsWith('/remote-git') ? { body: { commits: [] } } : request.pathname.endsWith('/anchored-sessions') ? { body: [] } : answers(request)));
   await page.goto('/alex/app');
-  await expect(page.locator('.ds-sk')).toBeVisible();
+  await expect(page.locator('.ds-sk').first()).toBeVisible();
   await expect(page.locator('main')).not.toContainText(/cxt|No session|appear/);
   await expect(page.locator('.app-tabs').getByRole('link', { name: /^Code repositories/ })).toHaveText('Code repositories');
   const read = page.waitForResponse((response) => response.url().endsWith('/remote-git'));
   release('repos');
   await read;
-  await expect(status(page)).toHaveText('Loading sessions\u2026');
-  await expect(page.locator('.app-stage .ds-sk')).toBeVisible();
+  await expect(status(page)).toHaveText(/^Loading/);
+  await expect(page.locator('.app-stage .ds-sk').first()).toBeVisible();
   await expect(page.locator('.app-stage')).not.toContainText(/cxt|No commits|appear/);
   release('anchored-sessions');
   await expect(page.locator('.anchor-setup')).toBeVisible();
@@ -241,9 +241,12 @@ test('a link to a session opens its conversation before the list, reads it once,
   await expect(page.getByText('The parser is written.')).toBeVisible();
   await expect(page.locator('body')).not.toContainText(EMPTY);
   await expect(page.getByRole('button', { name: 'Archive' })).toHaveCount(0);
-  await expect(page.locator('.app-stage [role="status"]:not(:empty)')).toHaveCount(0);
+  // The side menu is still read, and the page says so in one place.
+  await expect(status(page)).toHaveText(/^Loading/);
+  await expect(page.getByRole('status').filter({ hasText: /\S/ })).toHaveCount(1);
   release('anchored-sessions');
   release('remote-git');
+  await expect(status(page)).toHaveText('');
   await expect(page.getByRole('heading', { level: 2, name: 'Pushed change 1' })).toBeVisible();
   await expect(page.getByText('The parser is written.')).toBeVisible();
   await expect.poll(() => asked.filter((path) => path.endsWith('/session-one/calls')).length).toBe(1);
@@ -343,4 +346,124 @@ test('a visitor of a public repository gets the same early start', async ({ page
   release('repos');
   await expect(row(page, 1)).toContainText('1 segment');
   expect(reads(asked)).toEqual([...FIRST_READS].sort());
+});
+
+/** Where the parts of the page stand and how high a row is, whether their words are there or still read. */
+const room = (page: Page) => page.evaluate(() => {
+  const box = (selector: string) => [...document.querySelectorAll(selector)].find((each) => !each.closest('.is-done') && each.getClientRects().length > 0)?.getBoundingClientRect();
+  const top = (selector: string) => Math.round(box(selector)?.top ?? -1);
+  return {
+    list: top('.anchor-commit-list'), row: [2, 3, 4].map((n) => Math.round(box(`.anchor-commit-row:nth-child(${n})`)?.height ?? -1)),
+    commit: top('.anchor-commit-title'), actions: top('.anchor-actions'), bar: top('.anchor-conversation-bar'), stream: top('.anchor-stream'),
+    menu: [...document.querySelectorAll<HTMLElement>('.app-side h2')].filter((each) => each.offsetParent).map((each) => Math.round(each.getBoundingClientRect().top)),
+  };
+});
+/** Every pushed commit has a session, and there is a pull request: the shapes hold the place of what comes, whatever that says. */
+const full = (request: ApiRequest): ApiResponse | undefined => (request.method !== 'GET' ? undefined
+  : request.pathname.endsWith('/remote-git') ? { body: { ...remote, commits: remote.commits.slice(0, 12), branches: ['main', 'parser', 'docs'].map((name, i) => ({ name, sha: sha(i + 1) })) } }
+  : request.pathname.endsWith('/anchored-sessions') ? { body: [summary('session-one', [1, 2, 3, 4].map((n) => ({ sha: sha(n), subject: `Pushed change ${n}`, hoursAgo: n, pushed: true })))] }
+  : answers(request));
+
+for (const locale of ['en', 'ko']) for (const width of [1440, 390]) {
+  test(`at ${width} px in ${locale} the commits, and then their sessions, take the place that was held for them`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const own = (request: ApiRequest) => (request.pathname === '/api/v1/me' ? { body: { id: 'member', username: 'alex', locale } } : full(request));
+    const { release } = await hold(page, ['repos', 'remote-git', 'anchored-sessions'], own);
+    await page.goto('/alex/app');
+    await expect(page.locator('.app-stage .ds-sk').first()).toBeVisible();
+    const waiting = await room(page);
+    expect(waiting.list).toBeGreaterThan(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    release('repos');
+    await expect(page.locator('.app-stage .ds-sk').first()).toBeVisible();
+    expect(await room(page)).toEqual(waiting);
+    release('remote-git');
+    await expect(rows(page)).toHaveCount(12);
+    const commits = await room(page);
+    expect(commits.list).toBe(waiting.list);
+    // The first commit of the shape has a label; the others are rows of two lines.
+    expect(commits.row.slice(2)).toEqual(waiting.row.slice(2));
+    release('anchored-sessions');
+    await expect(row(page, 4).locator('.anchor-commit-held')).toHaveText(/1/);
+    await expect(status(page)).toHaveText('');
+    const all = await room(page);
+    expect(all.list).toBe(commits.list);
+    expect(all.row).toEqual(commits.row);
+    expect({ commit: all.commit, actions: all.actions }).toEqual({ commit: commits.commit, actions: commits.actions });
+    if (width > 960) {
+      expect(Math.abs(all.bar - commits.bar)).toBeLessThanOrEqual(1);
+      expect(all.menu.slice(0, 2)).toEqual(waiting.menu.slice(0, 2));
+    }
+  });
+}
+
+test('the sessions of a commit row stay on one line, and have their own at 600 px and below', async ({ page }) => {
+  const name = 'A session with a very long name that no row of the list has the room for, however wide the pane is made by its reader';
+  await installApiFixture(page, (request) => (request.pathname.endsWith('/anchored-sessions') ? { body: [{ ...sessions[0], summary: name, origin: { kind: 'cloud' },
+    commits: [{ ...sessions[0]!.commits[0]!, origin: { kind: 'cloud', session: 'https://example.test/s' } }] }] } : full(request)));
+  await page.goto('/alex/app');
+  const held = row(page, 1).locator('.anchor-commit-held');
+  await expect(held).toContainText('1 segment');
+  const lines = () => held.evaluate((element) => ({ height: element.getBoundingClientRect().height, line: parseFloat(getComputedStyle(element).lineHeight),
+    below: element.getBoundingClientRect().top >= element.previousElementSibling!.parentElement!.firstElementChild!.getBoundingClientRect().bottom - 1 }));
+  let at = await lines();
+  expect(at.height).toBeLessThanOrEqual(at.line + 2);
+  expect(at.below).toBe(false);
+  await page.setViewportSize({ width: 600, height: 900 });
+  at = await lines();
+  expect(at.height).toBeLessThanOrEqual(at.line + 2);
+  expect(at.below).toBe(true);
+});
+
+test('members and code repositories are not counted, nor said to be none, before they are read', async ({ page }) => {
+  const { release } = await hold(page, ['repos']);
+  let go = () => {};
+  const held = new Promise<void>((resolve) => { go = resolve; });
+  await page.route('**/repositories/repository/members', async (route) => { await held; await route.fallback(); });
+  for (const [tab, heading] of [['members', /^Members/], ['connections', /repositories/i]] as const) {
+    await page.goto(`/alex/app?tab=${tab}`);
+    await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
+    await expect(page.locator('main .ds-sk').first()).toBeVisible();
+    await expect(page.locator('main h1')).not.toContainText(/\d/);
+    await expect(page.locator('.app-tabs')).not.toContainText(/\d/);
+    await expect(page.locator('main')).not.toContainText(EMPTY);
+  }
+  release('repos');
+  await expect(page.locator('main h1')).toContainText('1');
+  await page.goto('/alex/app?tab=members');
+  go();
+  await expect(page.locator('main h1')).toHaveText('Members 1');
+});
+
+test('the page of a session keeps its room when the session, and then the list, are there', async ({ page }) => {
+  const { release } = await hold(page, ['anchored-sessions']);
+  let go = () => {};
+  const held = new Promise<void>((resolve) => { go = resolve; });
+  await page.route('**/anchored-sessions/claude/session-one', async (route) => { await held; await route.fallback(); });
+  await page.goto('/alex/app?tab=sessions&session=claude%3Asession-one');
+  const parts = page.locator('.anchor-parts');
+  await expect(parts).toBeVisible();
+  const top = () => parts.evaluate((element) => Math.round(element.getBoundingClientRect().top));
+  const before = await top();
+  go();
+  await expect(page.getByText('The parser is written.')).toBeVisible();
+  release('anchored-sessions');
+  await expect(page.getByRole('button', { name: 'Archive' })).toBeVisible();
+  await expect(status(page)).toHaveText('');
+  expect(Math.abs(await top() - before)).toBeLessThanOrEqual(1);
+});
+
+test('the page is not drawn anew when its repository is known: what has the focus keeps it', async ({ page }) => {
+  let go = () => {};
+  const held = new Promise<void>((resolve) => { go = resolve; });
+  const { release } = await hold(page, ['repos']);
+  await page.route((url) => url.pathname === '/api/v1/repositories', async (route) => { await held; await route.fallback(); });
+  await page.goto('/alex/app');
+  const divider = page.getByRole('separator', { name: /./ });
+  await divider.focus();
+  go();
+  await expect(page.locator('.app-tabs').getByRole('link', { name: /^Members/ })).toBeVisible();
+  release('repos');
+  await expect(rows(page)).toHaveCount(100);
+  await expect(divider).toBeFocused();
 });

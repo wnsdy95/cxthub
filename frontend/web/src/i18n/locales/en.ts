@@ -1958,7 +1958,6 @@ export const en: Messages = {
     compareBanner: 'is the compare base. Every commit you open is compared with it.',
     clearFilter: 'Clear {name}',
     sameSegment: 'same segment',
-    heldHint: 'Commit and push to open these to the team.',
     archiveFailed: 'The session was not changed. Try again in a moment.',
     segmentsHere: 'Segments at this commit',
     segmentWhat: 'A session is cut at each commit it makes. A segment is the part of the session that ends at a commit.',

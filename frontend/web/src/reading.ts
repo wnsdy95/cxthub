@@ -34,7 +34,7 @@ function onChange(listener: () => void): () => void {
 
 const reading = () => waits.size > 0;
 
-/** Counts one wait while `on`. `text` is said if nothing else is waited for; otherwise the page's own words are. */
+/** Counts one wait while `on`. `text` is said if no other part has words of its own; otherwise the page's own words are. */
 export function useReading(on: boolean, text = ''): void {
   useEffect(() => (on ? start(text) : undefined), [on, text]);
 }
@@ -51,7 +51,7 @@ export function useReadingText(general: string): string {
   useEffect(() => {
     if (!on) return;
     const timer = window.setTimeout(() => {
-      const texts = new Set(waits.values());
+      const texts = new Set([...waits.values()].filter(Boolean));
       setOwn(texts.size === 1 ? [...texts][0]! : '');
     }, LOADING_DELAY);
     return () => { window.clearTimeout(timer); setOwn(null); };

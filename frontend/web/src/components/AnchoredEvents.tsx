@@ -10,6 +10,8 @@ import { DocumentReadScope } from '../documentReadScope';
 import { DocumentEventReaderContext, type DocumentEventReader } from '../documentEventReader';
 import { useT } from '../i18n';
 import { EventStream } from './EventStream';
+import { ConversationShape, Part } from './RepositoryShapes';
+import { LoadingNote } from './Skeleton';
 import { AgentExchangeContext, type AgentExchangeLinks } from './AgentExchangeRow';
 import { conversationItems, type ConversationMode } from '../conversationView';
 import { delegateResultCandidates, messageText, notificationName, taskNotificationCall, workflowMessage } from '../agentExchange';
@@ -125,7 +127,9 @@ export function AnchoredEvents({ repoId, provider, sessionId, revision, total, p
     const item = prompt ? items.get(prompt.event_index!) : undefined;
     return prompt ? promptLead(item?.exchange?.text ?? messageText(prompt)) : undefined;
   }, [start, events, context]);
-  useEffect(() => onLead?.(lead), [lead, onLead]);
+  // Not before the first page is there, or cannot be read: until then the lead is unknown.
+  const known = pages !== undefined || Boolean(query.error);
+  useEffect(() => { if (known) onLead?.(lead); }, [known, lead, onLead]);
   // A link to one event reads the conversation as far as it, then brings it into view once.
   const reached = target === undefined || events.some(event => event.event_index! >= target);
   useEffect(() => {
@@ -166,7 +170,7 @@ export function AnchoredEvents({ repoId, provider, sessionId, revision, total, p
         ? !alone && <PartDivider key={`divider:${item.part.kind}:${item.part.no}`} part={item.part} restLabel={restLabel} />
         : <EventStream key={`events:${item.part.kind}:${item.part.no}`} events={item.events} repoId={repoId} hash={hash} mode={mode}
           continues={item.part.firstEvent > 0} target={target} />)}
-      {isFetching && <p role="status">{t('context.loadingEvents')}</p>}
+      {isFetching && (pages ? <LoadingNote text={t('context.loadingEvents')} /> : <Part shape={<ConversationShape />} />)}
       {query.error && (
         <p role="alert" className="ds-err" title={query.error.message}>
           {t('anchored.conversationReadFailed')} <button type="button" className="ds-btn ds-btn-s" onClick={() => void (runs.length ? fetchNextPage() : query.refetch())}>{t('context.retryRead')}</button>

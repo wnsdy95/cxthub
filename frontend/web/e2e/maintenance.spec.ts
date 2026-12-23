@@ -439,7 +439,7 @@ for (const shown of [true, false]) {
     await nextAsk(page);
     await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
     await expect(page.locator('.anchor-commit')).toHaveCount(1);
-    await expect(page.locator('.app-stage > [role="status"]')).toHaveText('');
+    await expect(page.locator('#reading')).toHaveText('');
   });
 }
 

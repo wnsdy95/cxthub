@@ -25,8 +25,9 @@ export const useUnread = () => useContext(Unread);
 
 /** Words or a number inside a line whose other words are known. */
 export function Word({ children, className = '' }: { children: string; className?: string }) {
+  const waited = useWaited();
   useReading(true);
-  return <span className={`ds-sk${className ? ` ${className}` : ''}`} aria-hidden="true"><Line>{children}</Line></span>;
+  return <span className={`ds-sk${className ? ` ${className}` : ''}`} aria-hidden="true" style={waitedStyle(waited)}><Line>{children}</Line></span>;
 }
 
 /** A number beside a heading; two digits wide while it is counted. Never 0: that is an answer. */

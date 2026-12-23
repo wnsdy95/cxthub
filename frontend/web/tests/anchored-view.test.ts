@@ -351,8 +351,8 @@ assert.match(overview, /href="\/alice\/app\?tab=sessions&amp;show=held"[^>]*><sp
   'the list counts the uncommitted parts while no commit is known to be missing from the remote');
 const held = render({ kind: 'held' }, true, waiting);
 // The Waiting item sits right below On Hold, for every reader, counted once the push origins are read: here they are
-// not, so it has no count.
-assert.match(overview, /show=held"(?:(?!<li>).)*<\/li><li><a class="app-side-item" data-nav="waiting" href="\/alice\/app\?tab=sessions&amp;show=waiting"><span class="app-side-name">Waiting<\/span><\/a>/s);
+// not, so a piece without a number holds its place.
+assert.match(overview, /show=held"(?:(?!<li>).)*<\/li><li><a class="app-side-item" data-nav="waiting" href="\/alice\/app\?tab=sessions&amp;show=waiting"><span class="app-side-name">Waiting<\/span><span class="ds-sk ds-count" aria-hidden="true"[^>]*><i class="ds-sk-line" data-words="00"><\/i><\/span><\/a>/s);
 {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   client.setQueryData(['anchored-sessions', repo.id], summaries);
@@ -446,8 +446,7 @@ assert.doesNotMatch(noBranchList, /ref-badge branch|branch=/, 'neither part name
 assert.doesNotMatch(noBranchList, /push of|push(es)? (a|the|its) branch/i);
 // Nothing waits, though something is set aside: the list says so above the fold.
 const setAside = render({ kind: 'held' }, true, [{ ...markedList[0], commits: markedList[0].commits.filter(commit => commit.sha !== sha('9')), uncommitted: undefined }]);
-assert.match(overview, /Commit and push to open these to the team\./);
-assert.doesNotMatch(setAside, /Commit and push to open these/, 'nothing waits, so nothing is said about how to open it');
+assert.doesNotMatch(overview, /Commit and push to open these/, 'the list itself says how its work is opened, not the menu');
 assert.match(setAside, /show=held"><span class="app-side-name">On Hold <span class="ds-meta">only you<\/span><\/span><span class="ds-count">0<\/span>.*?Nothing of yours is waiting to be committed or pushed\..*?data-held="stale"/s);
 // A root session's card shows ten parts, and the rest when asked; root sessions come twenty at a time.
 const manyParts = render({ kind: 'held' }, true, [summaries[0], ...Array.from({ length: 12 }, (_, at) => ({ ...child, session_id: `child-${at}` }))]);

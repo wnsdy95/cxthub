@@ -1961,7 +1961,6 @@ export const ko = {
     compareBanner: '커밋이 비교 기준입니다. 이제 여는 커밋마다 이 커밋과 비교합니다.',
     clearFilter: '{name} 해제',
     sameSegment: '같은 조각',
-    heldHint: '커밋하고 푸시하면 팀에 열립니다.',
     archiveFailed: '세션이 바뀌지 않았습니다. 잠시 뒤 다시 시도하세요.',
     segmentsHere: '이 커밋의 조각',
     segmentWhat: '세션은 커밋할 때마다 나뉩니다. 조각은 그중 한 커밋에서 끝나는 부분입니다.',

@@ -80,6 +80,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   there. It shows only after 300 ms; until a list is read, the page no longer
   shows a count of 0 or says that there is nothing. A screen reader hears
   "Loading" once for the page.
+- A repository's page stands at once with the names in its address, and its
+  commits, menu and conversation hold their place while they are read. The
+  sessions of a commit stay on one line of its row, or on a line of their own on
+  a phone; the open commit shows all of them. The menu no longer explains On
+  Hold; the page On Hold does.
 - A table that is wider than the page fades at the edge that hides more of it and
   says "More columns" above its right end, until the end is reached. Before,
   nothing told a reader on a phone that there was more.

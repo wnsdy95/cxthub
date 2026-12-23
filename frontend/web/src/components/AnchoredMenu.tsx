@@ -10,6 +10,7 @@ import { useT } from '../i18n';
 import type { AnchoredReading } from './AnchoredParts';
 import { AppLink } from './AppLink';
 import { CopyButton } from './CopyCommand';
+import { Count, Line, Read } from './Skeleton';
 
 type AnchoredHref = (selection?: AnchoredSelection) => string;
 
@@ -29,6 +30,13 @@ export function AnchoredMenu({ index, shown, href, member, waiting, countSession
 }) {
   const t = useT();
   const machines = new Set(index.worktrees.map(worktree => worktree.machine)).size;
+  const count = (of: number) => (countSessions ? <Count of={of} /> : reading.sessions && <Count of={undefined} />);
+  /** The names of a list that is still read; its room stays, since more stands under it. */
+  const names = (pending: boolean, likely: string[], swatch: boolean, list: ReactNode) => (
+    <Read page keep pending={pending} className="" shape={<ul>{likely.map(name => (
+      <li key={name}><span className="app-side-item">{swatch && <span className="app-side-swatch ds-sk-box ds-sk-full" />}<span className="app-side-name"><Line>{name}</Line></span></span></li>
+    ))}</ul>}>{list}</Read>
+  );
   const item = (selection: AnchoredSelection, on: boolean, children: ReactNode, more?: { title?: string; nav?: string }) => (
     <AppLink className="app-side-item" href={href(selection)} aria-current={on ? 'page' : undefined} title={more?.title} data-nav={more?.nav}>{children}</AppLink>
   );
@@ -36,24 +44,24 @@ export function AnchoredMenu({ index, shown, href, member, waiting, countSession
     <>
       <section>
         <ul>
-          <li>{item({ kind: 'all' }, shown?.kind === 'all', <><span className="app-side-name">{t('anchored.allSessions')}</span>{countSessions && <span className="ds-count">{index.roots.length}</span>}</>)}</li>
+          <li>{item({ kind: 'all' }, shown?.kind === 'all', <><span className="app-side-name">{t('anchored.allSessions')}</span>{count(index.roots.length)}</>)}</li>
           {member && (
             <li>
               {/* Only what the caller can open counts, a commit by a push and a part by a commit and a push: what is still being worked on, set aside or not yet stored as open by the server does not. */}
               {item({ kind: 'held' }, shown?.kind === 'held', <><span className="app-side-name">{t('anchored.held')} <span className="ds-meta">{t('anchored.heldOnlyYou')}</span></span>
-                {countSessions && <span className="ds-count">{index.held.counted}</span>}</>)}
-              {countSessions && index.held.counted > 0 && <p className="app-side-hint">{t('anchored.heldHint')}</p>}
+                {count(index.held.counted)}</>)}
             </li>
           )}
           {/* The pushes without a session that still wait for a computer with cxt to report them; counted once they were read. */}
           <li>{item({ kind: 'waiting' }, shown?.kind === 'waiting', <><span className="app-side-name">{t('anchored.waitingTitle')}</span>
-            {waiting !== undefined && <span className="ds-count"><span aria-hidden="true">{waiting}</span><span className="ds-vh">{t('anchored.waitingCount', { count: waiting })}</span></span>}</>, { nav: 'waiting' })}</li>
+            {waiting === undefined ? reading.origins && <Count of={undefined} /> : <span className="ds-count"><span aria-hidden="true">{waiting}</span><span className="ds-vh">{t('anchored.waitingCount', { count: waiting })}</span></span>}</>, { nav: 'waiting' })}</li>
         </ul>
       </section>
       {member && (
         <section>
           <h2>{t('anchored.worktrees')}</h2>
-          {index.worktrees.length === 0 && countSessions && !reading.worktrees && <p className="app-side-hint">{t('anchored.noWorktrees')}</p>}
+          {names(index.worktrees.length === 0 && (reading.sessions || reading.worktrees), ['checkout-service', 'checkout-service-main'], false, <>
+          {index.worktrees.length === 0 && countSessions && <p className="app-side-hint">{t('anchored.noWorktrees')}</p>}
           <ul>
             {index.worktrees.map(worktree => {
               const on = shown?.kind === 'worktree' && shown.name === worktree.name && (shown.machine ?? '') === worktree.machine;
@@ -71,12 +79,13 @@ export function AnchoredMenu({ index, shown, href, member, waiting, countSession
                 </li>
               );
             })}
-          </ul>
+          </ul></>)}
         </section>
       )}
       <section>
         <h2>{t('anchored.branches')}</h2>
-        {index.branches.length === 0 && countSessions && !reading.remote && !reading.lifetimes && <p className="app-side-hint">{t('anchored.noBranches')}</p>}
+        {names(index.branches.length === 0 && (reading.sessions || reading.remote || reading.lifetimes), ['main', 'retry-queue', 'retry-backoff'], true, <>
+        {index.branches.length === 0 && countSessions && <p className="app-side-hint">{t('anchored.noBranches')}</p>}
         <ul>
           {index.branches.map(branch => {
             const lane = branch.head ? lanes.get(branch.head) : undefined;
@@ -94,8 +103,16 @@ export function AnchoredMenu({ index, shown, href, member, waiting, countSession
               </li>
             );
           })}
-        </ul>
+        </ul></>)}
       </section>
+      {index.pulls.length === 0 && reading.remote && (
+        <section>
+          <h2>{t('anchored.pulls')}</h2>
+          <Read page pending className="" shape={<ul>{['Make retries safe', 'Back off between tries', 'Sign webhooks'].map(title => (
+            <li key={title}><span className="app-side-item"><code><Line>#00</Line></code><span className="app-side-name"><Line>{title}</Line></span></span></li>
+          ))}</ul>} />
+        </section>
+      )}
       {index.pulls.length > 0 && (
         <section>
           <h2>{t('anchored.pulls')}</h2>
