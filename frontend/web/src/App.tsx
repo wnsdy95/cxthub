@@ -11,7 +11,7 @@ import { Login } from './components/Login';
 import { EnterpriseFrame, EnterpriseWaiting } from './components/EnterpriseFrame';
 import { onDemand } from './components/OnDemand';
 import { onPartsRead, partsRead } from './onDemand';
-import { enterprise, enterpriseJoin, workspace } from './parts';
+import { accountEmail, enterprise, enterpriseJoin, workspace } from './parts';
 import { LoadingNote } from './components/SpaceParts';
 import { Landing } from './components/Landing';
 import { Pricing } from './components/Pricing';
@@ -28,6 +28,7 @@ import { repositoryRoleLabel } from './accountText';
 import { applyPageMeta, pageMeta } from './pageMeta';
 import type { AuthSource } from './telemetry/events';
 
+const AccountEmail = onDemand(accountEmail, (file) => file.AccountEmail, AccountEmailWaiting);
 const AccountPage = onDemand(workspace, (file) => file.AccountPage, Booting);
 const CreateRepositoryPage = onDemand(workspace, (file) => file.CreateRepositoryPage, Booting);
 const Dashboard = onDemand(workspace, (file) => file.Dashboard, Booting);
@@ -41,6 +42,11 @@ const SettingChangeRequestPage = onDemand(workspace, (file) => file.SettingChang
 const UserProfile = onDemand(workspace, (file) => file.UserProfile, Booting);
 const EnterpriseProfile = onDemand(enterprise, (file) => file.EnterpriseProfile, EnterpriseWaiting);
 const EnterpriseJoinPage = onDemand(enterpriseJoin, (file) => file.EnterpriseJoinPage, EnterpriseJoinWaiting);
+
+function AccountEmailWaiting({ children }: { children?: ReactNode }) {
+  const t = useT();
+  return <EntryCard title={t('accountEmail.title')}>{children || <LoadingNote />}</EntryCard>;
+}
 
 function EnterpriseJoinWaiting({ children }: { children?: ReactNode }) {
   const t = useT();
@@ -138,6 +144,11 @@ function Root() {
     setSignInSource(source);
     setForceLogin(mode);
   }
+  /** From the page of an e-mail's link, whose address has done its work: the card stands over the start page. */
+  function openSignInFromStart() {
+    replacePath('/');
+    openSignIn('login', 'gate');
+  }
   function openSignInForUnavailable() {
     markSignIn('replaced', history, location.href);
     setSignInSource('gate');
@@ -212,6 +223,7 @@ function Root() {
       />
     );
     if (r?.kind === 'notFound') return !authed && forceLogin ? signIn() : <NotFound onSignIn={openSignIn} />;
+    if (r?.kind === 'accountEmail') return <AccountEmail key={r.code} code={r.code} forPassword={r.forPassword} onSignIn={openSignInFromStart} />;
     // The same element before /me answers, signed in and signed out, so that /me answering does not draw the page again.
     if (r?.kind === 'user' && (authed || !forceLogin)) return <UserProfile username={r.username} onLogin={() => openSignIn('login', 'profile')} />;
     // The tab GitHub sends back after its App settings were saved: a short note, signed in or not, not a second copy of the connections page.

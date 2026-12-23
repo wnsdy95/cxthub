@@ -34,6 +34,7 @@ function templateOfRoute(route: Route): string {
     case 'invite': return '/invite/:token';
     case 'settingRequest': return '/settings/requests/:id';
     case 'device': return '/login/device';
+    case 'accountEmail': return '/login/email';
     case 'mcpConsent': return '/connect/mcp';
     case 'pricing': return '/pricing';
     case 'legal': return `/legal/${route.doc}`;

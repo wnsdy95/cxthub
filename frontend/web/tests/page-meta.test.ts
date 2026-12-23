@@ -28,7 +28,7 @@ for (const page of ['/', '/pricing', '/legal/terms', '/alex/notes']) {
 // Screens for one signed-in person, and the sign-in card drawn over a page, are not indexed and name no canonical address.
 for (const [path, search] of [
   ['/settings/account', ''], ['/settings/billing', ''], ['/settings/deletions', ''], ['/settings/organizations/new', ''], ['/settings/repositories/new', ''],
-  ['/settings/requests/r1', ''], ['/invite/ci_0123', ''], ['/login/device', '?code=ABCD'], ['/connect/github', ''],
+  ['/settings/requests/r1', ''], ['/invite/ci_0123', ''], ['/login/device', '?code=ABCD'], ['/login/email', '?mode=resetPassword&oobCode=abc'], ['/connect/github', ''],
   ['/connect/mcp', '?request=x'], ['/w/0123456789abcdef', ''], ['/enterprises/acme/join', ''], ['/settings', ''],
   ['/alex/notes', '?tab=settings'], ['/alex/notes', '?tab=members'], ['/alex/notes', '?tab=connections'],
 ] as const) {

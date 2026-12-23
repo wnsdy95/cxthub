@@ -9,6 +9,9 @@ import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
   sendPasswordResetEmail,
+  applyActionCode,
+  checkActionCode,
+  confirmPasswordReset,
   GoogleAuthProvider,
   GithubAuthProvider,
   linkWithCredential,
@@ -22,7 +25,8 @@ import {
   type AuthCredential,
 } from 'firebase/auth';
 import type { FirebaseError } from 'firebase/app';
-import type { Locale, MsgKey, Vars } from './i18n';
+import type { MsgKey, Vars } from './i18n';
+import { readerLocale } from './i18n/messages';
 import { AuthFlow, AuthStepError } from './auth-flow';
 import type { ErrorCategory } from './telemetry/events';
 
@@ -42,11 +46,14 @@ if (firebaseEnabled) {
   auth = getAuth(initializeApp({ apiKey: cfg.apiKey, authDomain: cfg.authDomain, projectId: cfg.projectId }));
 }
 
+/** Firebase writes the next e-mail in the language the app is in. */
+function writeInReadersLanguage(): void { if (auth) auth.languageCode = readerLocale(); }
+
 const flow = new AuthFlow<FirebaseUser, AuthCredential>({
   link: async (user, credential) => (await linkWithCredential(user, credential)).user,
   refresh: async (user) => { await reload(user); return user; },
-  verify: sendEmailVerification,
-  verifyEmail: verifyBeforeUpdateEmail,
+  verify: (user) => { writeInReadersLanguage(); return sendEmailVerification(user); },
+  verifyEmail: (user, email) => { writeInReadersLanguage(); return verifyBeforeUpdateEmail(user, email); },
   token: (user) => user.getIdToken(true),
 });
 
@@ -141,6 +148,7 @@ export async function firebaseEmailSignUp(email: string, password: string, t: (k
   if (!auth) throw new Error(t('auth.firebaseNotConfigured'));
   try {
     const cred = await createUserWithEmailAndPassword(auth, email, password);
+    writeInReadersLanguage();
     await sendEmailVerification(cred.user);
     await fbSignOut(auth); // Do not keep login state before authentication
   } catch (e) {
@@ -163,15 +171,55 @@ export async function firebaseEmailIdToken(email: string, password: string, t: (
  * Asks Firebase to e-mail a link for choosing a new password, in the reader's language. Whether the address has an
  * account is never told, also where Firebase itself says so.
  */
-export async function firebasePasswordReset(email: string, locale: Locale, t: (k: MsgKey, v?: Vars) => string): Promise<void> {
+export async function firebasePasswordReset(email: string, t: (k: MsgKey, v?: Vars) => string): Promise<void> {
   if (!auth) throw new Error(t('auth.firebaseNotConfigured'));
-  auth.languageCode = locale;
+  writeInReadersLanguage();
   try {
-    // Firebase's page leads back here once the password is changed. Never the address the reader is at: it may hold a code.
+    // Where Firebase's own page leads back to, on a site whose e-mails open that one. Never the address the reader is at:
+    // it may hold a code.
     await sendPasswordResetEmail(auth, email, { url: `${window.location.origin}/` });
   } catch (e) {
     if ((e as Partial<FirebaseError>)?.code === 'auth/user-not-found') return;
     throw fbError(e, t);
+  }
+}
+
+/** What the link of an account e-mail is for: choosing a password, confirming an address, or taking a change of address back. */
+export interface AccountLink { does: 'password' | 'address' | 'restore'; email: string }
+
+/** A link that was used, is too old, or is for something this app does not do. */
+export class AccountLinkGone extends Error {}
+
+const LINK_DOES: Partial<Record<string, AccountLink['does']>> = {
+  PASSWORD_RESET: 'password', VERIFY_EMAIL: 'address', VERIFY_AND_CHANGE_EMAIL: 'address', RECOVER_EMAIL: 'restore',
+};
+
+function accountLinkError(e: unknown, t: (k: MsgKey, v?: Vars) => string): Error {
+  if (e instanceof AccountLinkGone) return e;
+  const code = (e as Partial<FirebaseError>)?.code;
+  return code === 'auth/invalid-action-code' || code === 'auth/expired-action-code' ? new AccountLinkGone(code) : fbError(e, t);
+}
+
+/** Carries out what the code of a link is for. For a password it only looks: setNewPassword() uses the code. */
+export async function openAccountLink(code: string, t: (k: MsgKey, v?: Vars) => string): Promise<AccountLink> {
+  if (!auth) throw new Error(t('auth.firebaseNotConfigured'));
+  try {
+    const { operation, data } = await checkActionCode(auth, code);
+    const does = LINK_DOES[operation];
+    if (!does) throw new AccountLinkGone(operation);
+    if (does !== 'password') await applyActionCode(auth, code);
+    return { does, email: data.email ?? '' };
+  } catch (e) {
+    throw accountLinkError(e, t);
+  }
+}
+
+export async function setNewPassword(code: string, password: string, t: (k: MsgKey, v?: Vars) => string): Promise<void> {
+  if (!auth) throw new Error(t('auth.firebaseNotConfigured'));
+  try {
+    await confirmPasswordReset(auth, code, password);
+  } catch (e) {
+    throw accountLinkError(e, t);
   }
 }
 
