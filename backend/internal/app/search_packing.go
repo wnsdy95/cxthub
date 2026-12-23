@@ -35,10 +35,14 @@ const (
 	searchPackGrowth = 4
 	searchPackTiers  = 4
 	// searchPackDeadKept is how long a pack may keep words of conversations
-	// that are not searched any more: ones that went on, and ones that were
-	// archived or removed. When they are a quarter of its events it is made
-	// again at once.
+	// that are not searched any more: ones that went on, ones that were
+	// archived or removed, and ones that newer ones took the place of. When
+	// they are a quarter of its events it is made again at once.
 	searchPackDeadKept = 6 * time.Hour
+	// searchPackedBytes bounds what is searched in the packs of a
+	// repository. With the quarter that is not they stay under
+	// searchPackBytes, past which a search would read none of them.
+	searchPackedBytes = searchPackBytes / 8 * 5
 	// searchReportsKept is how old the stored reports are, when some changed
 	// since, before they are stored again.
 	searchReportsKept = 15 * time.Minute
@@ -64,9 +68,11 @@ type SearchPacking struct {
 	service *Service
 	store   outbound.SearchIndexStore
 	// rest waits after a piece of work that took some time, and turn is
-	// searchPackingTurn; a test lowers both.
-	rest func(ctx context.Context, took time.Duration) error
-	turn time.Duration
+	// searchPackingTurn; a test lowers both. So it does with packBytes and
+	// reportBytes, which are searchPackedBytes and storedSearchReportsBytes.
+	rest                   func(ctx context.Context, took time.Duration) error
+	turn                   time.Duration
+	packBytes, reportBytes int
 }
 
 // NewSearchPacking answers the worker; on a store without packs (the
@@ -75,7 +81,7 @@ func NewSearchPacking(config SearchPackingConfig) (*SearchPacking, error) {
 	if !rootAdapterPresent(config.Metadata) || config.Blobs != nil && !rootAdapterPresent(config.Blobs) || config.Repositories != nil && !rootAdapterPresent(config.Repositories) {
 		return nil, domain.ErrValidation
 	}
-	worker := &SearchPacking{turn: searchPackingTurn, rest: func(ctx context.Context, took time.Duration) error {
+	worker := &SearchPacking{turn: searchPackingTurn, packBytes: searchPackedBytes, reportBytes: storedSearchReportsBytes, rest: func(ctx context.Context, took time.Duration) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -156,10 +162,13 @@ func (w *SearchPacking) Process(ctx context.Context) (more bool, err error) {
 // searchPackingTurnOf is the work on one repository.
 type searchPackingTurnOf struct {
 	*SearchPacking
-	repo   domain.ContentHash
-	ends   time.Time
-	packs  *searchPackSet
+	repo  domain.ContentHash
+	ends  time.Time
+	packs *searchPackSet
+	// wanted is what is to be in packs (choose), and size about how much of
+	// the packs there are is that.
 	wanted map[domain.ContentHash]struct{}
+	size   int
 	// again is how long from now there is more to do, or nil.
 	again *time.Duration
 	// documents, events, made and merged count what was done.
@@ -195,20 +204,13 @@ func (w *SearchPacking) repository(ctx context.Context, repo domain.ContentHash)
 	}
 	// What a search looks in: the documents of the sessions that are not
 	// archived, the newest first.
-	var missing []domain.AnchoredContentPart
+	var searched []domain.AnchoredContentPart
 	for _, report := range directory.reports {
 		if content := report.session.Body.Content; !report.missing && !report.session.Archived() && content != nil {
-			for _, part := range content.Parts {
-				if _, twice := turn.wanted[part.Doc]; twice || part.Events == 0 {
-					continue
-				}
-				turn.wanted[part.Doc] = struct{}{}
-				if !turn.packs.holds(part.Doc) {
-					missing = append(missing, part)
-				}
-			}
+			searched = append(searched, content.Parts...)
 		}
 	}
+	missing := turn.choose(searched)
 	if err := w.rest(ctx, time.Since(began)); err != nil {
 		return false, err
 	}
@@ -238,11 +240,50 @@ func (t *searchPackingTurnOf) list(ctx context.Context) error {
 	return err
 }
 
+// choose says which of the documents, given the newest first, are to be in
+// packs, and answers those that are in none. Of a repository with more than
+// packBytes the oldest conversations are left out, to be searched as they are,
+// and tidy takes them out of the packs again as newer ones come. How large a
+// document is in a pack is told by its events, and before it is in one by what
+// the events of the others take.
+func (t *searchPackingTurnOf) choose(parts []domain.AnchoredContentPart) (missing []domain.AnchoredContentPart) {
+	events, size := 0, 0
+	for _, kept := range t.packs.packs {
+		if kept.pack != nil {
+			events, size = events+kept.pack.Events(), size+kept.pack.Size()
+		}
+	}
+	chosen := 0
+	for _, part := range parts {
+		if _, twice := t.wanted[part.Doc]; twice || part.Events == 0 {
+			continue
+		}
+		held, isHeld := t.packs.docs[part.Doc]
+		takes := 0
+		if isHeld {
+			pack := t.packs.packs[held.pack].pack
+			takes = pack.Size() * held.doc.Events / max(1, pack.Events())
+		} else if events > 0 {
+			takes = size * part.Events / events
+		}
+		if chosen += takes; chosen > t.packBytes {
+			break
+		}
+		t.wanted[part.Doc] = struct{}{}
+		if isHeld {
+			t.size += takes
+		} else {
+			missing = append(missing, part)
+		}
+	}
+	return missing
+}
+
 // add puts documents that are in no pack in new ones, until the turn ends.
 // What is not indexed is left to be searched as it is.
 func (t *searchPackingTurnOf) add(ctx context.Context, missing []domain.AnchoredContentPart) error {
 	var packer domain.ConversationPacker
-	text, size := 0, t.packs.bytes()
+	text, size := 0, t.size
 	store := func() error {
 		if packer.Events() == 0 {
 			return nil
@@ -262,9 +303,8 @@ func (t *searchPackingTurnOf) add(ctx context.Context, missing []domain.Anchored
 			t.after(0)
 			break
 		}
-		if size > searchPackBytes/4*3 {
-			// A search would read no pack of a repository with more: the
-			// older conversations are left out.
+		if size > t.packBytes {
+			// The ones after it are older (choose).
 			break
 		}
 		texts, marks, err := t.read(ctx, part)
@@ -469,7 +509,9 @@ func (t *searchPackingTurnOf) merge(ctx context.Context, packs []int) error {
 }
 
 // keepReports stores what the turn came to, and the reports when they changed
-// since they were stored and that is a while ago.
+// since they were stored and that is a while ago. Of a repository with too
+// many none are stored, nor are older ones kept: those of another format or
+// database would have the repository looked at for ever.
 func (t *searchPackingTurnOf) keepReports(ctx context.Context, directory *anchoredSearchDirectory) error {
 	age, kept, err := t.store.SearchReportsAge(ctx, t.repo, storedSearchReportsFormat())
 	if err != nil {
@@ -483,8 +525,8 @@ func (t *searchPackingTurnOf) keepReports(ctx context.Context, directory *anchor
 	if err := t.store.PutSearchState(ctx, t.repo, directory.revision, t.again); err != nil || !store {
 		return err
 	}
-	reports, err := directory.stored()
-	if err != nil || reports == nil {
+	reports, err := directory.stored(t.reportBytes)
+	if err != nil {
 		return err
 	}
 	return t.store.PutSearchReports(ctx, t.repo, reports)

@@ -587,6 +587,111 @@ func TestPGStoredSearchReports(t *testing.T) {
 	if due() {
 		t.Fatal("the repository is looked at for ever")
 	}
+	// Reports of another version of the server are replaced, and dropped when
+	// the new ones are too many to store: nothing would end that they are
+	// looked at otherwise.
+	fixture.exec(t, `UPDATE search_repositories SET reports='\x00' WHERE repo_id=$1`, string(repo))
+	if !due() {
+		t.Fatal("reports of another format are not replaced")
+	}
+	worker.reportBytes = 1
+	fixture.pack(t, worker)
+	if due() {
+		t.Fatal("a repository with too many reports is looked at for ever")
+	}
+	same("with too many reports to store", 5)
+	worker.reportBytes = storedSearchReportsBytes
+	put("session-6", 6)
+	fixture.pack(t, worker)
+	same("after there are fewer again", 0)
+}
+
+// Of a repository whose conversations are more than fit, the newest are in
+// the packs, also those that come after the packs are full, and the packs stay
+// small enough for a search to read them.
+func TestPGSearchPacksKeepTheNewestConversations(t *testing.T) {
+	fixture := newPGSearchFixture(t)
+	storage, repo := fixture.storage, fixture.repo
+	alice := anchoredActor(fixture.users["member-a"])
+	plain := NewService(storage, storage, storage)
+	plain.searchUnkept.Store(true)
+	var parts [][]domain.AnchoredContentPart
+	put := func() {
+		t.Helper()
+		name := fmt.Sprintf("session-%d", len(parts))
+		body := fixture.report(t, name, 30)
+		if _, err := fixture.service.PutAnchoredSession(alice, repo, domain.ProviderClaude, name, body); err != nil {
+			t.Fatal(err)
+		}
+		parts = append(parts, body.Content.Parts)
+	}
+	// packed is how many of the sessions are in the packs, which are the
+	// newest, and the size of the packs.
+	packed := func(when string) (count, size int) {
+		t.Helper()
+		set, err := NewService(storage, storage, storage).searchPacks(systemTestContext(), repo, nil)
+		if err != nil || set == nil {
+			t.Fatal(when, set, err)
+		}
+		ended := false
+		for number := len(parts) - 1; number >= 0; number-- {
+			held := true
+			for _, part := range parts[number] {
+				held = held && set.holds(part.Doc)
+			}
+			if held && ended {
+				t.Fatalf("%s: session %d of %d is in the packs, and a newer one is not", when, number, len(parts))
+			}
+			if ended = !held; held {
+				count++
+			}
+		}
+		return count, set.bytes()
+	}
+	worker := fixture.packing(t)
+	for range 8 {
+		put()
+	}
+	fixture.pack(t, worker)
+	count, size := packed("with room for all")
+	if count != 8 {
+		t.Fatalf("%d of 8 sessions are in the packs", count)
+	}
+	worker.packBytes = size
+	most := size * searchPackBytes / searchPackedBytes
+	for range 12 {
+		put()
+		fixture.pack(t, worker)
+		when := fmt.Sprintf("with %d sessions", len(parts))
+		if count, size = packed(when); count < 3 || count > 9 || size > most {
+			t.Fatalf("%s: %d are in packs of %d bytes, of at most %d", when, count, size, most)
+		}
+		for _, query := range []string{"lexer", "of session-1", fmt.Sprintf("event 1 of session-%d talks", len(parts)-1), "event 1 of session-0 talks"} {
+			got, err := NewService(storage, storage, storage).SearchAnchored(alice, repo, query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := plain.SearchAnchored(alice, repo, query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			said, _ := json.Marshal(got.Hits)
+			if meant, _ := json.Marshal(want.Hits); string(said) != string(meant) || len(want.Hits) == 0 {
+				t.Fatalf("%s: %q is answered with\n%s\nwant\n%s", when, query, said, meant)
+			}
+		}
+	}
+	if more, err := worker.repository(systemTestContext(), repo); err != nil || more {
+		t.Fatal("full packs are never up to date", more, err)
+	}
+	// From nothing, how much a conversation takes is known only once some
+	// are in a pack, which here has room for all.
+	fixture.exec(t, `DELETE FROM search_packs WHERE repo_id=$1`, string(repo))
+	fixture.pack(t, worker)
+	fixture.pack(t, worker)
+	if count, size = packed("from nothing"); count < 3 || size > most {
+		t.Fatalf("from nothing: %d are in packs of %d bytes, of at most %d", count, size, most)
+	}
 }
 
 // packRows says how many packs and stored states the fixture's repository has.
