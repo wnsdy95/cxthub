@@ -2,6 +2,8 @@ import { expect, test } from '@playwright/test';
 import { installApiFixture } from './api-fixture';
 import { expectNoAxeViolations } from './axe';
 import { en } from '../src/i18n/locales/en';
+import { guide as guideEn } from '../src/i18n/locales/guide.en';
+import { guide as guideKo } from '../src/i18n/locales/guide.ko';
 import { ko } from '../src/i18n/locales/ko';
 
 const signedOut = ({ pathname }: { pathname: string }) =>
@@ -11,15 +13,15 @@ const signedOut = ({ pathname }: { pathname: string }) =>
 for (const locale of ['en', 'ko'] as const) {
   test.describe(`the browser is in ${locale}`, () => {
     test.use({ locale });
-    for (const [width, height] of [[1440, 900], [768, 1024], [375, 812]] as const) test(`the public pages fit ${width} px in ${locale}, and the legal pages pass axe in both colour schemes`, async ({ page }) => {
+    for (const [width, height] of [[1440, 900], [768, 1024], [375, 812]] as const) test(`the public pages fit ${width} px in ${locale}, and the guide and the legal pages pass axe in both colour schemes`, async ({ page }) => {
       const words = locale === 'en' ? en : ko;
       const unexpected = await installApiFixture(page, signedOut);
       await page.setViewportSize({ width, height });
-      for (const [path, title] of [['/', words.landing.heroTitle1], ['/pricing', words.pricing.title], ['/legal/terms', words.legal.terms.title], ['/legal/refund', words.legal.refund.title]] as const) {
+      for (const [path, title] of [['/', words.landing.heroTitle1], ['/pricing', words.pricing.title], ['/guide', (locale === 'en' ? guideEn : guideKo).title], ['/legal/terms', words.legal.terms.title], ['/legal/refund', words.legal.refund.title]] as const) {
         await page.goto(path);
         await expect(page.locator('h1')).toContainText(title);
         expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} at ${width}`).toBeLessThanOrEqual(width);
-        if (!path.startsWith('/legal')) continue;
+        if (path === '/' || path === '/pricing') continue;
         for (const colorScheme of ['light', 'dark'] as const) {
           await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
           await expectNoAxeViolations(page, `${path}, ${colorScheme}, ${width}`);
@@ -29,6 +31,24 @@ for (const locale of ['en', 'ko'] as const) {
     });
   });
 }
+
+test('the guide opens from the footer, its contents lead to its sections, and a command is copied as it is written', async ({ page, context, baseURL }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseURL });
+  const unexpected = await installApiFixture(page, signedOut);
+  await page.goto('/pricing');
+  await page.getByRole('contentinfo').getByRole('link', { name: en.landing.guide }).click();
+  await expect(page).toHaveURL(/\/guide$/);
+  await expect(page.locator('h1')).toHaveText(guideEn.title);
+  await expect(page.getByRole('contentinfo').getByRole('link', { name: en.landing.guide })).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('.doc h2')).toHaveText(guideEn.sections.map(({ title }) => title));
+  await page.getByRole('navigation', { name: guideEn.contents }).getByRole('link', { name: 'Secrets, and taking a session out' }).click();
+  await expect(page.locator('#secrets')).toBeInViewport();
+  await page.getByRole('button', { name: 'Copy: cxt doctor' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('cxt doctor');
+  await page.goto('/guide#habits');
+  await expect(page.locator('#habits')).toBeInViewport();
+  expect(unexpected).toEqual([]);
+});
 
 test('the contents of a legal page lead to its sections, from the keyboard and from an address', async ({ page }) => {
   await installApiFixture(page, signedOut);

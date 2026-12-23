@@ -27,6 +27,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the end of its settings. The page says first what they lose and what stays.
   GitHub teams do not add them again until they accept an invitation or choose to
   come back.
+- A guide for teams at `/guide`, in English and Korean: what CXTHub keeps and
+  what stays private, set-up for Claude Code and Codex, a day in a team, the MCP
+  tools and prompts for them, reading the history, handing over and reviewing,
+  and secrets. The footer of the public pages and a repository without sessions
+  lead to it. `guide` can no longer be taken as the name of an account or an
+  organization.
 - The web app announces a planned maintenance: from a week before it, every page
   says at its top when it is, in the reader's time zone, until the reader closes
   it. `frontend/web/public/maintenance.json` names the site it is for in

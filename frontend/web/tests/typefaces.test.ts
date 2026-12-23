@@ -36,8 +36,8 @@ assert.deepEqual([...missing], [], 'signs no served typeface has: add them to SI
 // The app's own Korean texts are in the first of the files. New syllables are drawn out of one more file each; when there
 // are many, a page reads several files where one would do.
 const own = within(rangesOf(hangul.split('\n').filter((line) => line.includes('hangul-app-400')).join('\n')));
-const later = [...new Set(read('src/i18n/locales/ko.ts'))].filter((sign) => isHangul(sign.codePointAt(0)!) && !own(sign.codePointAt(0)!));
-assert.ok(later.length <= 30, `${later.length} syllables of ko.ts are not in hangul-app: run scripts/hangul-fonts.py again (${later.join('')})`);
+const later = [...new Set(read('src/i18n/locales/ko.ts') + read('src/i18n/locales/guide.ko.ts'))].filter((sign) => isHangul(sign.codePointAt(0)!) && !own(sign.codePointAt(0)!));
+assert.ok(later.length <= 30, `${later.length} syllables of the Korean texts are not in hangul-app: run scripts/hangul-fonts.py again (${later.join('')})`);
 
 // The sheets and the folder name the same files, and a cut of Pretendard does not carry its name.
 const named = new Set([...(hangul + signs).matchAll(/url\('\.\/([\w-]+\.woff2)/g)].map((match) => match[1]));

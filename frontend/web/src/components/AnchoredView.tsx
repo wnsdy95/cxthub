@@ -180,6 +180,7 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
       <p>{t('anchored.emptySetupLead')}</p>
       <SetupSteps address={setupAddress ?? '<address>'} place="setup_guide" />
       <p><Rich>{t('anchored.emptyPushHint')}</Rich></p>
+      <p><AppLink href="/guide">{t('anchored.emptyGuide')}</AppLink></p>
     </div>
   ) : <p className="anchor-empty">{t('anchored.emptyOpen')}</p>);
   const ofSessions = shown?.kind === 'all' || shown?.kind === 'held' || shown?.kind === 'archived';

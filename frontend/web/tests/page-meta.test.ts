@@ -17,7 +17,8 @@ assert.deepEqual(meta('/alex/notes', '?tab=sessions&session=claude:abc'), {
   noindex: false,
 });
 assert.equal(meta('/alex').canonical, 'https://cxthub.io/alex');
-for (const page of ['/', '/pricing', '/legal/terms', '/alex/notes']) {
+assert.equal(meta('/guide').canonical, 'https://cxthub.io/guide');
+for (const page of ['/', '/pricing', '/guide', '/legal/terms', '/alex/notes']) {
   const { title, description } = meta(page);
   assert.ok(description.length >= 50 && description.length <= 170, `${page}: description length ${description.length}`);
   assert.ok(title.length <= 70, `${page}: title length ${title.length}`);
