@@ -132,7 +132,7 @@ var reservedUsernames = map[string]bool{
 	"api": true, "invite": true, "w": true, "login": true, "settings": true,
 	"assets": true, "public": true, "admin": true, "static": true, "cxt": true,
 	"pricing": true, "legal": true, "connect": true, "oauth": true, "mcp": true, "enterprises": true,
-	"install": true, "landing": true,
+	"install": true, "landing": true, "guide": true,
 }
 
 // reservedHandle says whether no account or organization can take a slug: a

@@ -165,7 +165,7 @@
 .pub-foot :is(li a, .consent-link):hover { text-decoration: underline; }
 .pub-foot li a[aria-current] { font-weight: var(--font-weight-bold); }
 
-/* ---- A legal document: its sections at the left, the text at reading width ---- */
+/* ---- A legal document or the guide: its sections at the left, the text at reading width ---- */
 .doc-page { min-height: calc(100dvh - var(--consent-height, 0px) - var(--band-height, 0px) - var(--notice-height, 0px)); }
 .doc-body { display: grid; grid-template-columns: var(--layout-menu-width) minmax(0, 1fr); gap: var(--space-7); max-width: calc(var(--layout-max-width-public) + var(--pub-gutter) * 2); margin: 0 auto; padding: var(--space-7) var(--pub-gutter) var(--space-9); }
 .doc-toc { align-self: start; font-size: var(--font-size-13); line-height: var(--line-height-13); }
@@ -180,6 +180,12 @@
 .doc h2 { scroll-margin-top: var(--space-6); }
 .doc section:not(.doc-operator) :is(p, li) { font-size: var(--font-size-14); line-height: var(--line-height-14-read); }
 .doc section ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding-left: var(--space-5); list-style: square; }
+.doc section h3 { margin-top: var(--space-4); }
+/* A flag or a short command goes to the next line whole; only one wider than the text wraps inside. */
+.doc :is(p, li) > code, .doc :is(p, li) > strong > code { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+.doc-command { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.doc .ds-tbl { min-width: 0; }
+.doc .ds-tbl th code { white-space: nowrap; }
 .doc .consent-link { text-decoration: underline; }
 
 @media (max-width: 1199px) {
@@ -209,6 +215,7 @@
   .pub, .pub-foot, .doc-page { --pub-gutter: var(--space-4); }
   .pub { font-size: var(--font-size-15); line-height: var(--line-height-15); }
   :is(.pub, .doc-page) :is(.pub-btn, .ds-btn, .app-bar-btn) { min-height: var(--button-height-touch); }
+  .doc .ds-note { grid-template-columns: minmax(0, 1fr); }
   .pub-h { font-size: var(--font-size-22); line-height: var(--line-height-22); }
   .pub-wordmark { font-size: var(--font-size-20); line-height: var(--line-height-20-tight); }
   .pub-nav, .pub-bar-do { grid-column: 1 / -1; }

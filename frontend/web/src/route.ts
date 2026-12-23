@@ -5,7 +5,7 @@ import type { Locale } from './i18n';
 import type { LegalDocument } from './legal';
 
 type RepositoryAddress = Pick<Repository, 'id' | 'owner_username' | 'slug'>;
-const RESERVED = new Set(['invite', 'w', 'login', 'settings', 'pricing', 'legal', 'api', 'assets', 'public', 'admin', 'static', 'cxt', 'connect', 'oauth', 'mcp', 'enterprises', 'install', 'landing']);
+const RESERVED = new Set(['invite', 'w', 'login', 'settings', 'pricing', 'legal', 'api', 'assets', 'public', 'admin', 'static', 'cxt', 'connect', 'oauth', 'mcp', 'enterprises', 'install', 'landing', 'guide']);
 /** The tabs of a repository. An address that names none shows the sessions tab. */
 type RepositoryTab = 'members' | 'connections' | 'sessions' | 'settings';
 export type AccountSection = 'organizations' | 'enterprises' | 'account' | 'billing' | 'deletions';
@@ -51,7 +51,7 @@ export type Route =
  /** Where the link of an account e-mail leads: a new password, or an address that is confirmed. */
  | { kind: 'accountEmail'; code: string; forPassword: boolean }
  | { kind: 'mcpConsent'; request: string }
- | { kind: 'pricing' }
+ | { kind: 'pricing' } | { kind: 'guide' }
  /** `lang` shows the document in that language, whatever the browser's is; no other page reads it. */
  | { kind: 'legal'; doc: LegalDocument; lang?: Locale }
  | { kind: 'notFound' }
@@ -140,7 +140,7 @@ export function repositoryCreationPath(): string { return '/settings/repositorie
 export function accountCreationPath(section: 'organizations' | 'enterprises'): string { return `${accountPath(section)}/new`; }
 export function invitePath(token: string): string { return `/invite/${encodeURIComponent(token)}`; }
 /** Pages the web holds itself. They open without the server. */
-export const heldByWeb = (route: Route): boolean => route === null || route.kind === 'pricing' || route.kind === 'legal' || route.kind === 'accountEmail';
+export const heldByWeb = (route: Route): boolean => route === null || route.kind === 'pricing' || route.kind === 'guide' || route.kind === 'legal' || route.kind === 'accountEmail';
 export function parseRoute(pathname: string = location.pathname, search: string = typeof location === 'undefined' ? '' : location.search): Route {
  let segments: string[];
  try { segments = pathname.split('/').filter(Boolean).map(decodeURIComponent); }
@@ -157,6 +157,7 @@ export function parseRoute(pathname: string = location.pathname, search: string 
   return { kind: 'notFound' };
  }
  if (segments[0] === 'pricing' && segments.length === 1) return { kind: 'pricing' };
+ if (segments[0] === 'guide' && segments.length === 1) return { kind: 'guide' };
  if (segments[0] === 'legal' && segments.length === 2 && (segments[1] === 'terms' || segments[1] === 'refund')) {
   const lang = query.get('lang');
   return { kind: 'legal', doc: segments[1], ...(lang === 'ko' || lang === 'en' ? { lang } : {}) };

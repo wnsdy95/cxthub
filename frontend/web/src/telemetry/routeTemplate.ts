@@ -37,6 +37,7 @@ function templateOfRoute(route: Route): string {
     case 'accountEmail': return '/login/email';
     case 'mcpConsent': return '/connect/mcp';
     case 'pricing': return '/pricing';
+    case 'guide': return '/guide';
     case 'legal': return `/legal/${route.doc}`;
     case 'notFound': return UNMATCHED_ROUTE;
   }

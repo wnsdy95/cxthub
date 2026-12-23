@@ -380,7 +380,7 @@ for (const width of [1440, 375]) {
   test(`at ${width} px the pages the web holds itself open without the server, and say that it is down`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await setUp(page, { down: true });
-    for (const address of ['/', '/pricing', '/legal/terms']) {
+    for (const address of ['/', '/pricing', '/guide', '/legal/terms']) {
       await page.goto(address);
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
       await untilDown(page, BAND);
