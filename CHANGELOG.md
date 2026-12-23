@@ -28,6 +28,17 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   stay connected; the page leads to the account settings, where each can be
   disconnected. With a server from before this the page says that other browsers
   may still be signed in.
+- A deletion pauses the paid plans of what it deletes instead of cancelling
+  them: the payments are suspended at PayPal at once, and a restore within the
+  period already paid for lets the plan and its automatic payment go on until
+  and from the same day. Once that period is over, or when it is deleted for
+  good, the subscription is cancelled. The payments do not go on when the
+  account that pays has no access any more. `GET /api/v1/deletions` says in
+  `plans` what comes back, the account that pays is told by e-mail after a
+  restore, the owners' e-mail about a deletion names the plan it pauses, and
+  `cxt-admin billing-pause` lets the operator decide when PayPal would charge
+  too early. Apply migration 0211 and run `schemas/db/runtime_rights/0211.sql`
+  before starting the API.
 
 ### Changed
 
@@ -82,6 +93,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   each 100,000 messages. It needs the rights script
   `schemas/db/runtime_rights/0210.sql`; without it the search works as before.
   See `docs/DATABASE_MIGRATIONS.md`.
+- Whoever could delete a repository, its admins too, may delete it for good after
+  the three months. Organizations and enterprises stay with their owners.
 
 ### Fixed
 
@@ -137,17 +150,6 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - "Forgot your password?" on the sign-in card: people who signed up with an
   e-mail address and a password get a link to choose a new one. The answer is
   the same for every address, so it never tells whether there is an account.
-- A deletion pauses the paid plans of what it deletes instead of cancelling
-  them: the payments are suspended at PayPal at once, and a restore within the
-  period already paid for lets the plan and its automatic payment go on until
-  and from the same day. Once that period is over, or when it is deleted for
-  good, the subscription is cancelled. The payments do not go on when the
-  account that pays has no access any more. `GET /api/v1/deletions` says in
-  `plans` what comes back, the account that pays is told by e-mail after a
-  restore, the owners' e-mail about a deletion names the plan it pauses, and
-  `cxt-admin billing-pause` lets the operator decide when PayPal would charge
-  too early. Apply migration 0211 and run `schemas/db/runtime_rights/0211.sql`
-  before starting the API.
 - The server learns what became of its e-mails from a webhook in Resend
   (`RESEND_WEBHOOK_SECRET`, optional). An invitation whose e-mail bounced shows
   it, and the last notice before a deletion's year ends counts only if it did
@@ -155,8 +157,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   0209 and run `schemas/db/runtime_rights/0209.sql` before starting the API.
 - Deleted repositories, organizations and enterprises can be restored, with
   everybody who had access, by whoever could delete them, until they are
-  deleted for good. That is possible for the same people from three calendar
-  months after the deletion, a repository's admins among them, and happens by itself after a year, a month after the owners were
+  deleted for good. That is possible for its owners from three calendar
+  months after the deletion, and happens by itself after a year, a month after the owners were
   told by e-mail; a legal hold stops it. The storage of a deleted repository
   does not count for the three months. Settings > Deleted in the web app
   (`/settings/deletions`) lists them, restores them without the people taken
