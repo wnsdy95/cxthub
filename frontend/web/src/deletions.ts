@@ -68,6 +68,17 @@ export const chosenNames = (deletion: Deletion, names: Readonly<Record<string, s
   Object.fromEntries(deletion.names.filter((name) => name.taken).map((name) => [name.id, (names[name.id] ?? '').trim()]));
 
 /**
+ * Which new names a refusal for a taken name is about, after the list was read again: one that nobody was asked about
+ * yet, or the only one that was sent. The server does not say which of several it is; then this is empty.
+ */
+export function refusedNames(deletion: Deletion, sent: Readonly<Record<string, string>>): string[] {
+  const unasked = deletion.names.filter((name) => name.taken && !Object.hasOwn(sent, name.id)).map((name) => name.id);
+  if (unasked.length > 0) return unasked;
+  const asked = Object.keys(sent);
+  return asked.length === 1 ? asked : [];
+}
+
+/**
  * Whether a restore left out something the person did not ask for. The counts do not say whose rows they are, so once
  * people were taken out only the GitHub connections, which belong to nobody, tell it.
  */

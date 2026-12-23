@@ -1,15 +1,16 @@
 // Settings > Deleted: what the reader could have deleted and is still there. They restore it, take people out of it, or,
 // as an owner after three months, delete it for good. The e-mails about a deletion link here.
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT, type MsgKey } from '../i18n';
 import { spaceRoleLabel } from '../accountText';
 import {
-  chosenNames, deletionErrorKey, finalBlock, leftOutUnasked, namesReady, ownerStays, restoreBlock,
+  chosenNames, deletionErrorKey, finalBlock, leftOutUnasked, namesReady, ownerStays, refusedNames, restoreBlock,
   type DeletedKind, type Deletion, type FinalBlock,
 } from '../deletions';
 import { serverTime } from '../serverStatus';
+import { useUiStore } from '../store';
 import { Failure } from './Failure';
 import { Check, Field, Note, useFocusRefused } from './Form';
 import { Sheet, useAsk } from './Sheet';
@@ -29,17 +30,26 @@ export function Deletions() {
   const query = useQuery({ queryKey: QUERY, queryFn: api.listDeletions });
   const [open, setOpen] = useState<{ id: string; action: 'restore' | 'final' } | null>(null);
   const [done, setDone] = useState<{ text: MsgKey; name: string; leftOut?: boolean } | null>(null);
+  const said = useRef<HTMLDivElement>(null);
+  const { justDeleted, setJustDeleted } = useUiStore();
+  useEffect(() => {
+    if (justDeleted === null) return;
+    setDone({ text: 'deletions.deleted', name: justDeleted });
+    setJustDeleted(null);
+  }, [justDeleted, setJustDeleted]);
+  // The button that was pressed goes with what it did: the words that say so take the focus, after the sheet gave it back.
+  useEffect(() => { if (done) said.current?.focus(); }, [done]);
   const list = query.data?.deletions ?? [];
   // Read from the list, so that a name found taken on the way shows in the open sheet.
   const chosen = open && list.find((deletion) => deletion.id === open.id);
   const start = (id: string, action: 'restore' | 'final') => { setDone(null); setOpen({ id, action }); };
   const close = () => setOpen(null);
   return <div className="ds-stack ds-wide">
-    {done && <Note level={done.leftOut ? 'warn' : 'ok'} word={t('common.noteWord')} role="status"><p>{t(done.text, { name: done.name })}</p>{done.leftOut && <p>{t('deletions.leftOut')}</p>}</Note>}
+    {done && <div ref={said} tabIndex={-1} className="ds-focus-quiet"><Note level={done.leftOut ? 'warn' : 'ok'} word={t('common.noteWord')} role="status"><p>{t(done.text, { name: done.name })}</p>{done.leftOut && <p>{t('deletions.leftOut')}</p>}</Note></div>}
     {query.isPending ? <LoadingNote />
       : query.error && !query.data ? <Failure error={query.error} retry={() => void query.refetch()} />
       : list.length === 0 ? <p className="ds-soft ds-read">{t('deletions.empty')}</p>
-      : <ul className="ds-rows">{list.map((deletion) => <DeletionRow key={deletion.id} deletion={deletion}
+      : <ul className="ds-rows ds-rows-top">{list.map((deletion) => <DeletionRow key={deletion.id} deletion={deletion}
           onRestore={() => start(deletion.id, 'restore')} onFinal={() => start(deletion.id, 'final')} />)}</ul>}
     {chosen && open?.action === 'restore' && <RestoreSheet deletion={chosen} onClose={close}
       onDone={(leftOut) => { close(); setDone({ text: 'deletions.restored', name: chosen.name, leftOut }); }} />}
@@ -52,6 +62,14 @@ function DeletionRow({ deletion, onRestore, onFinal }: { deletion: Deletion; onR
   const t = useT(); const qc = useQueryClient(); const { date, dateTime } = useDateFormat(); const reasonId = useId();
   const [ask, sheet] = useAsk();
   const release = useMutation({ mutationFn: () => api.releaseDeletionHolds(deletion.id), onSettled: () => qc.invalidateQueries({ queryKey: QUERY }) });
+  // The button that released the hold is gone with it, or was off while it could not: the focus goes on in the same row.
+  const buttons = useRef<HTMLDivElement>(null);
+  const released = release.isSuccess && deletion.holds.length === 0;
+  useEffect(() => {
+    if ((released || release.isError) && (!document.activeElement || document.activeElement === document.body)) {
+      buttons.current?.querySelector<HTMLElement>(released ? 'button:enabled' : 'button:last-child')?.focus();
+    }
+  }, [released, release.isError]);
   const blocked = restoreBlock(deletion);
   const final = finalBlock(deletion, serverTime());
   const inside = deletion.names.filter((name) => name.id !== deletion.subject_id);
@@ -74,11 +92,11 @@ function DeletionRow({ deletion, onRestore, onFinal }: { deletion: Deletion; onR
       {deletion.people.length > 0 && <details className="ds-small acct-more"><summary>{t('deletions.people', { count: deletion.people.length })}</summary>
         <ul className="ds-subs">{deletion.people.map((person) => <li key={person.user_id}>{person.name || person.username} <span className="ds-soft">@{person.username} · {spaceRoleLabel(t, person.role)}</span></li>)}</ul></details>}
     </div>
-    {deletion.state === 'waiting' && <div className="ds-acts">
+    {deletion.state === 'waiting' && <div className="ds-acts" ref={buttons}>
       <button type="button" className="ds-btn ds-btn-s ds-btn-1" disabled={Boolean(blocked)} aria-describedby={blocked ? reasonId : undefined} onClick={onRestore}>{t('deletions.restore')}{whose}</button>
       <button type="button" className="ds-btn ds-btn-s" disabled={Boolean(final)} aria-describedby={final ? reasonId : undefined} onClick={onFinal}>{t('deletions.forGood')}{whose}</button>
       {deletion.holds.length > 0 && deletion.can_release_holds && !deletion.access_refused && <button type="button" className="ds-btn ds-btn-s" disabled={release.isPending} aria-busy={release.isPending || undefined}
-        onClick={() => ask({ text: t('deletions.releaseConfirm', { name: deletion.name }), action: t('deletions.release'), run: () => release.mutate() })}>{t('deletions.release')}{whose}</button>}
+        onClick={() => ask({ text: t('deletions.releaseConfirm', { name: deletion.name }), action: t('deletions.release'), keep: t('deletions.releaseKeep'), run: () => release.mutate() })}>{t('deletions.release')}{whose}</button>}
     </div>}
     {release.error && <div className="ds-full"><DeletionError error={release.error} /></div>}
     {sheet}
@@ -90,22 +108,23 @@ function RestoreSheet({ deletion, onClose, onDone }: { deletion: Deletion; onClo
   const [without, setWithout] = useState<ReadonlySet<string>>(new Set());
   const [names, setNames] = useState<Record<string, string>>({});
   const restore = useMutation({
-    mutationFn: () => api.restoreDeletion(deletion.id, chosenNames(deletion, names), [...without]),
+    mutationFn: (sent: Record<string, string>) => api.restoreDeletion(deletion.id, sent, [...without]),
     // What is back shows in every list of the app.
     onSuccess: (restored) => { onDone(leftOutUnasked(restored, without.size)); void qc.invalidateQueries(); },
     onError: () => qc.invalidateQueries({ queryKey: QUERY }),
   });
-  const taken = deletionErrorKey(restore.error) === 'deletions.errorNameTaken' && deletion.names.some((name) => name.taken);
+  const refused = deletionErrorKey(restore.error) === 'deletions.errorNameTaken' ? refusedNames(deletion, restore.variables ?? {}) : [];
+  const taken = refused.length > 0;
   const form = useFocusRefused(taken);
   const owner = ownerStays(deletion, without);
   const ready = owner && namesReady(deletion, names) && !restore.isPending;
   const close = () => { if (!restore.isPending) onClose(); };
-  function submit(event: FormEvent) { event.preventDefault(); if (ready) restore.mutate(); }
+  function submit(event: FormEvent) { event.preventDefault(); if (ready) restore.mutate(chosenNames(deletion, names)); }
   function toggle(id: string, back: boolean) {
     setWithout((before) => { const next = new Set(before); if (back) next.delete(id); else next.add(id); return next; });
   }
   return <Sheet title={t('deletions.restoreTitle', { name: deletion.name })} onClose={close}><form ref={form} className="ds-form" onSubmit={submit}>
-    {deletion.names.filter((name) => name.taken).map((name) => <Field key={name.id} label={t('deletions.nameTaken', { name: name.name })} error={taken && t('deletions.errorNameTaken')}>{(control) => (
+    {deletion.names.filter((name) => name.taken).map((name) => <Field key={name.id} label={t('deletions.nameTaken', { name: name.name })} error={refused.includes(name.id) && t('deletions.errorNameTaken')}>{(control) => (
       <input {...control} className="ds-input" value={names[name.id] ?? ''} disabled={restore.isPending} autoComplete="off" spellCheck={false}
         onChange={(event) => { restore.reset(); setNames({ ...names, [name.id]: event.target.value }); }} />)}</Field>)}
     {deletion.people.length > 0 ? <>
@@ -141,7 +160,7 @@ function FinalSheet({ deletion, onClose, onDone }: { deletion: Deletion; onClose
     <DeletionError error={remove.error} />
     <div className="ds-row">
       <button className="ds-btn ds-btn-l" disabled={!ready} aria-busy={remove.isPending || undefined}>{t(remove.isPending ? 'namespace.deleting' : 'deletions.forGood')}</button>
-      <button type="button" className="ds-btn ds-btn-1 ds-btn-l" disabled={remove.isPending} onClick={close}>{t('common.cancel')}</button>
+      <button type="button" className="ds-btn ds-btn-1 ds-btn-l" disabled={remove.isPending} onClick={close}>{t('deletions.keep')}</button>
     </div>
   </form></Sheet>;
 }
