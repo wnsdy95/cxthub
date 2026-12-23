@@ -183,6 +183,14 @@ test('the privacy policy says what the terms say about keeping data, and where t
   }
   assert.match(filled('en', 'legal.privacy.s2Body'), /at least three months and normally up to a year/);
   assert.match(filled('en', 'legal.terms.s10Body'), /at least three months/);
+  // Each company abroad has an address for questions beside its name.
+  for (const locale of LOCALES) {
+    const companies = legalBlocks(filled(locale, 'legal.privacy.s5Body')).find((block) => block.list)!.lines;
+    assert.equal(companies.length, 7);
+    for (const line of companies) assert.match(line.split(':')[0]!, /[\w-]+@[\w.-]+\.\w+/, `${locale} ${line}`);
+  }
+  // The number a Korean text refers to is the one its heading has.
+  for (let n = 1; n <= 12; n++) assert.match(translate('ko', `legal.privacy.s${n}Title` as Parameters<typeof translate>[1]), new RegExp(`^\\D${n}\\D \\(`));
   const page = (doc: LegalDocument) => render(createElement(LegalPage, { doc, lang: 'en' }));
   const article = page('terms').split('id="s11"')[1]!.split('<section')[0]!;
   assert.ok(article.includes(`href="${LEGAL_PATHS.privacy}"`), 'article 11 leads to the policy');
