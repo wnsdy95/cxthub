@@ -7,6 +7,9 @@
 // Read: every sheet in src/ui, and the inline styles and drawings in the components. It follows scripts/layers.mjs of
 // the design system. Not raw: 0, percentages, fr, viewport units, unitless numbers and a media query at a breakpoint of
 // design-system/tokens.css. A drawing's geometry (SVG attributes other than its colors) is not a style.
+//
+// Nor may a grid's column grow with its content: without minmax(0, ...) one long word (a path, a name, an address) makes
+// the column, and with it the whole page, wider than a phone.
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -41,6 +44,14 @@ export function readTokens(css) {
 export function sheetProblems(text, { names, widths }, locals = new Set()) {
   const found = [];
   const clean = text.replace(/\/\*[\s\S]*?\*\//g, blank);
+  for (const match of clean.matchAll(/(?<=[{;]\s*)display\s*:\s*(?:inline-)?grid\b/g)) {
+    const rule = clean.slice(clean.lastIndexOf('{', match.index) + 1, clean.indexOf('}', match.index));
+    if (!/grid-template(?:-columns|-areas)?\s*:|grid-auto-flow\s*:|place-(?:items|content)\s*:/.test(rule)) found.push([lineOf(text, match.index), 'a grid without columns grows with its longest word: add grid-template-columns: minmax(0, 1fr)']);
+  }
+  for (const match of clean.matchAll(/(?<=[{;]\s*)grid-template(?:-columns)?\s*:\s*([^;{}]+)/g)) {
+    const track = match[1].replace(/minmax\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g, '').match(/\d*\.?\d+fr\b/);
+    if (track) found.push([lineOf(text, match.index), `a column of ${track[0]} grows with its longest word: write minmax(0, ${track[0]})`]);
+  }
   for (const match of clean.matchAll(/--ref-[\w-]+/g)) found.push([lineOf(text, match.index), `names the primitive ${match[0]}`]);
   for (const match of clean.matchAll(/@(?:media|container)([^{]*)\{/g)) {
     for (const [width] of match[1].matchAll(/\d+(?:\.\d+)?(?:px|em|rem)/g)) if (!widths.has(width)) found.push([lineOf(text, match.index), `a query at ${width}, which is no breakpoint of tokens.css`]);

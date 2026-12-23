@@ -48,7 +48,7 @@ export function MemberAssignment({ enterpriseId, userId, organizations, assignme
   const open = organizations.filter((o) => !held.some((h) => h.organization_id === o.id));
   return <div className="ds-full ds-stack ds-stack-s enterprise-assignment" role="group" aria-label={`${label} ${t('enterprise.assigned')}`}>
     {held.length === 0 ? <p className="ds-meta">{t('enterprise.notAssigned')}</p> : <ul className="ds-row">{held.map((h) => <li key={h.organization_id} className="ds-row">
-      <span className="ds-b">{name(h.organization_id)}</span>{assignable && h.role === 'member' && <button type="button" className="ds-btn ds-btn-s" disabled={change.isPending} aria-label={`${t('enterprise.unassign')} ${name(h.organization_id)}`} onClick={() => change.mutate({ organization: h.organization_id, assign: false })}>{t('enterprise.unassign')}</button>}
+      <span className="ds-b ds-b-name">{name(h.organization_id)}</span>{assignable && h.role === 'member' && <button type="button" className="ds-btn ds-btn-s" disabled={change.isPending} aria-label={`${t('enterprise.unassign')} ${name(h.organization_id)}`} onClick={() => change.mutate({ organization: h.organization_id, assign: false })}>{t('enterprise.unassign')}</button>}
     </li>)}</ul>}
     {assignable && open.length > 0 && <div className="ds-row">
       <Select small aria-label={`${label} ${t('enterprise.chooseAssign')}`} value={choice} onChange={(event) => setChoice(event.target.value)}><option value="">{t('enterprise.chooseAssign')}</option>{open.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</Select>

@@ -15,6 +15,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `origin`; without that, or at another address, its windows are neither
   announced nor counted down to.
 
+### Fixed
+
+- On a phone the menus of the landing and pricing pages opened past the left
+  side of the screen for people who were signed in. They stand at the right end
+  of the bar now, and a menu that would pass the left side opens to the right.
+- A long word (a path, an address, a name) in a pull request's title, a member's
+  organization or a repository's settings no longer makes the page wider than
+  the phone. Tables in a conversation scroll sideways and are not squeezed until
+  their words break.
+
 ## [0.5.0] - 2026-12-23
 
 ### Added

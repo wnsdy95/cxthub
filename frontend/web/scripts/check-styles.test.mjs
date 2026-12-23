@@ -18,6 +18,14 @@ test('a raw value is found where it stands', () => {
     ['.a { --color-ink: var(--own); }', 'redefines the token --color-ink'], ['@media (max-width: 700px) { .a { width: 0; } }', '700px, which is no breakpoint'],
   ]) assert.match(sheet(`.b { width: 0; }\n${css}`).join('\n'), new RegExp(`^2 .*${said.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), css);
 });
+test('a column that grows with its longest word is found', () => {
+  for (const css of ['.a { display: grid; gap: 0; }', '.a { gap: 0; display: inline-grid; }', '.a { display: grid; grid-template-rows: auto 1fr; }',
+    '.a { grid-template-columns: auto 1fr; }', '.a { grid-template-columns: minmax(0, 1fr) 2.5fr; }', '.a { grid-template-columns: repeat(3, 1fr); }'])
+    assert.match(sheet(css).join('\n'), /^1 .*longest word/, css);
+  for (const css of ['.a { display: grid; grid-template-columns: minmax(0, 1fr); }', '.a { display: grid; place-items: center; }', '.a { display: grid; grid-auto-flow: column; }',
+    '.a { grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--own)), 1fr)); }', '.a { grid-template-rows: auto 1fr; }'])
+    assert.deepEqual(sheet(css), [], css);
+});
 test('a component draws with tokens too', () => {
   assert.deepEqual(component(`<i style={{ width: \`\${n}%\` }} /><path fill="none" stroke="var(--color-ink)" />`), []);
   assert.equal(component(`<i style={{ color: '#fff' }} />`).length, 1);

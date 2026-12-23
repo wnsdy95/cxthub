@@ -723,6 +723,22 @@ test('the graph holds commits no session made, and a note can be written where n
   expect(unexpected).toEqual([]);
 });
 
+test.describe('on a phone', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 360, height: 740 } });
+
+  test('a pull request whose title is one long word leaves the page of its merge as wide as the screen', async ({ page }) => {
+    const base = fixture('member', [], true);
+    const title = 'https://example.com/a/path/without/a/place/to/break/'.repeat(3);
+    const first = remotePages[''] as { pulls: object[] };
+    const named = { ...first, pulls: first.pulls.map(pull => ({ ...pull, title })) };
+    await installApiFixture(page, request => (
+      !request.searchParams.has('before') && decodeURIComponent(request.pathname) === '/api/v1/repos/repo/remote-git' ? { body: named } : base(request)));
+    await page.goto(`/alice/app?tab=sessions&commit=${sha('e')}`);
+    await expect(page.locator('.anchor-use')).toContainText(title);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  });
+});
+
 test('a pull request merged by squash is drawn merged into the commit it became; a merge commit keeps its own line', async ({ page }) => {
   const errors = capturePageErrors(page);
   const base = fixture('member', [], true);

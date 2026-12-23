@@ -48,7 +48,7 @@
 .diff-line.add { background: var(--status-ok-bg); }
 .diff-line.del { background: var(--status-bad-bg); }
 .diff-line.more { color: var(--color-ink-soft); }
-.event-fragment { display: grid; gap: var(--space-2); }
+.event-fragment { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
 
 /* ---- What is nobody's message: where a part begins, where the context was compacted ---- */
 .session-divider, .compaction-divider { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: var(--space-4) 0; font-family: var(--font-mono); font-size: var(--font-size-12); line-height: var(--line-height-12); font-weight: var(--font-weight-bold); letter-spacing: 0; }
@@ -62,7 +62,7 @@
 .agent-label { font-weight: var(--font-weight-bold); }
 .agent-kind, .agent-missing, .agent-note { color: var(--color-ink-soft); font-size: var(--font-size-12); line-height: var(--line-height-12); }
 .agent-children { display: inline-flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
-.agent-report { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: var(--border-width-hairline) solid var(--color-ink); }
+.agent-report { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding: var(--space-3) var(--space-4); border: var(--border-width-hairline) solid var(--color-ink); }
 .agent-text.clamped { max-height: var(--layout-width-1); overflow: hidden; border-bottom: var(--border-width-hairline) var(--border-style-pending) var(--color-ink); }
 .agent-more { justify-self: start; min-height: var(--layout-target-min); font-size: var(--font-size-13); text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
 
@@ -75,4 +75,5 @@
 .md p { white-space: pre-wrap; }
 /* Its table heads too keep the letters they were written with. */
 .md .ds-tbl thead th { text-transform: none; }
-.md :is(p, li, th, td) { word-break: keep-all; overflow-wrap: anywhere; }
+.md :is(p, li, th, td) { word-break: keep-all; }
+.md :is(p, li) { overflow-wrap: anywhere; }
