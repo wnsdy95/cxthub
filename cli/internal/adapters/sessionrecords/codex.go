@@ -268,9 +268,12 @@ func (r *CodexRecords) ReadSessionRecords(ctx context.Context, scope domain.Sess
 		inScope := newScopeMemo(scope)
 		batch, _, err := r.read(ctx, scope, inScope)
 		inScope.giveAliases(&batch)
+		r.addRollouts(&batch)
 		return batch, err
 	}
-	return r.readWithCache(ctx, scope, state, latestVersionedFile(r.home, "thread_history_", ".sqlite"))
+	batch, err := r.readWithCache(ctx, scope, state, latestVersionedFile(r.home, "thread_history_", ".sqlite"))
+	r.addRollouts(&batch)
+	return batch, err
 }
 
 // codexCacheKey names the one cache entry of a repository's clone on this

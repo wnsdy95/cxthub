@@ -176,6 +176,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - On the members page of an Enterprise, empty boxes no longer stay under the
   members once their organizations are read.
+- A session continued in Codex with `cxt fork … --to codex` is uploaded, with the
+  commits made in it. cxt wrote the session in a form of which Codex lists
+  nothing, so `cxt doctor` said that the thread keeps its history in an older
+  rollout file. Sessions that cxt 0.5.0 made are read too, from their file; do
+  not run `codex migrate-rollouts` on them before, as it leaves out the commands.
+- A Codex session made from a Claude Code conversation no longer shows Claude
+  Code's own lines, such as the caveat after `/clear`, as your messages. The
+  model is still given them.
 - Under Settings > Deleted, the keyboard's focus no longer gets lost when
   something is restored, deleted for good or released from a legal hold. When one
   of several new names is taken, the others are not marked as wrong, and the

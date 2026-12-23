@@ -33,7 +33,13 @@ func (m *CodexMaterializer) Materialize(ctx context.Context, raw []byte, cwd str
 	}
 	// codex resume finds the rollout by session_meta.id — the internal id must be rewritten to a new id
 	// so that the materialized version actually resumes (if the original id is unchanged, it will not be found or conflict with the original session).
-	if err := providerfs.WriteRegularFileAtomic(path, rewriteCodexSessionID(raw, id), 0o644); err != nil {
+	raw = rewriteCodexSessionID(raw, id)
+	if codexKeepsPages(filepath.Dir(root)) {
+		if raw, err = pagedCodexSession(raw, id); err != nil {
+			return "", "", err
+		}
+	}
+	if err := providerfs.WriteRegularFileAtomic(path, raw, 0o644); err != nil {
 		return "", "", err
 	}
 	return path, "codex resume " + id, nil

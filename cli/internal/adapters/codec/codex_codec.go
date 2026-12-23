@@ -229,7 +229,7 @@ func (c *CodexCodec) Encode(_ context.Context, doc domain.CIRDocument, _ domain.
 				if !ok {
 					return nil, fmt.Errorf("codex encode replacement display: unsupported %s event", replacementEvent.Kind)
 				}
-				if err := emitCodexDisplayCompanion(enc, lineTime(replacementEvent.Ts), item); err != nil {
+				if err := emitCodexDisplayCompanion(enc, lineTime(replacementEvent.Ts), replacementEvent, item, full); err != nil {
 					return nil, err
 				}
 			}
@@ -246,7 +246,7 @@ func (c *CodexCodec) Encode(_ context.Context, doc domain.CIRDocument, _ domain.
 		if err := enc.Encode(codexLine{Timestamp: lineTime(ev.Ts), Type: "response_item", Payload: payload}); err != nil {
 			return nil, fmt.Errorf("codex encode: %w", err)
 		}
-		if err := emitCodexDisplayCompanion(enc, lineTime(ev.Ts), it); err != nil {
+		if err := emitCodexDisplayCompanion(enc, lineTime(ev.Ts), ev, it, full); err != nil {
 			return nil, err
 		}
 	}
@@ -270,7 +270,11 @@ func (c *CodexCodec) Encode(_ context.Context, doc domain.CIRDocument, _ domain.
 // compacted.replacement_history), while the TUI reconstructs visible transcript
 // rows from event_msg. Decode intentionally ignores these companions, so they do
 // not duplicate canonical CIR events on the next capture.
-func emitCodexDisplayCompanion(enc *json.Encoder, ts string, item codexResponseItem) error {
+//
+// What another tool wrote on the user's side has no companion: the model is
+// given it, as that tool's model was, but it is not shown as words of the
+// person.
+func emitCodexDisplayCompanion(enc *json.Encoder, ts string, ev domain.Event, item codexResponseItem, full bool) error {
 	if item.Type != "message" || len(item.Content) == 0 {
 		return nil
 	}
@@ -280,6 +284,9 @@ func emitCodexDisplayCompanion(enc *json.Encoder, ts string, item codexResponseI
 	text := ""
 	for _, content := range item.Content {
 		text += content.Text
+	}
+	if item.Role == "user" && !full {
+		text = personsWords(ev, text)
 	}
 	if text == "" {
 		return nil
@@ -298,6 +305,27 @@ func emitCodexDisplayCompanion(enc *json.Encoder, ts string, item codexResponseI
 		return fmt.Errorf("codex encode event_msg: %w", err)
 	}
 	return nil
+}
+
+// personsWords gives what a person typed of a message on the user's side of
+// another tool's conversation, and nothing for what that tool or another agent
+// wrote there. cxt's own note on what was left out stays.
+func personsWords(ev domain.Event, text string) string {
+	if ev.Role == "system" || ev.AgentMessage || domain.HarnessText(text) {
+		return ""
+	}
+	if _, forwarded := domain.ForwardedAgentMessage(text); forwarded {
+		return ""
+	}
+	command, ok := domain.SlashCommandText(text)
+	switch {
+	case !ok:
+		return text
+	case command == "/clear":
+		// It ended the conversation before this one.
+		return ""
+	}
+	return command
 }
 
 func needsCodexCompactedWrapper(events []domain.Event) bool {

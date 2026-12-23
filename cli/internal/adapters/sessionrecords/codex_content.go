@@ -188,6 +188,9 @@ type codexContentRow struct {
 func (c *CodexContent) threadItems(ctx context.Context, threadID string) (map[string]codec.CodexItem, error) {
 	history := latestVersionedFile(c.home, "thread_history_", ".sqlite")
 	if history == "" {
+		if items, err := rolloutItems(c.home, threadID); err != nil || items != nil {
+			return items, err
+		}
 		return nil, errCodexHistoryMissing
 	}
 	items := map[string]codec.CodexItem{}
@@ -205,6 +208,11 @@ func (c *CodexContent) threadItems(ctx context.Context, threadID string) (map[st
 	})
 	if err != nil {
 		return nil, err
+	}
+	if len(items) == 0 {
+		if kept, err := rolloutItems(c.home, threadID); err != nil || kept != nil {
+			return kept, err
+		}
 	}
 	return items, nil
 }
