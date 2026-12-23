@@ -12,8 +12,6 @@ export const guide: GuideText = {
       blocks: [
         'When you work with Claude Code or Codex, the reasons for a change are in the conversation, and the conversation stays on your computer. CXTHub keeps it with the Git commits it led to, so that your team can read it.',
         'The program on your computer is called cxt. At each commit it cuts the session: the part since the commit before is a **segment** and belongs to the new commit. Open a commit on CXTHub, and you read the conversation that made it.',
-        'You can look at this before you set anything up. The repository below is public; no account is needed. Choose a commit in its list to read the session behind it.',
-        { link: 'Open the public example: dlyks/demo-design-system', to: '/dlyks/demo-design-system' },
         { title: 'What is uploaded, and when others can read it' },
         'cxt uploads by itself while you work: when a turn of the conversation ends, and when you commit or push. Uploading does not show anything to others. A segment opens only when its commit is on GitHub.',
         { table: {
