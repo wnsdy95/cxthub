@@ -5,6 +5,7 @@ import { useT } from '../i18n';
 import { askBeforeLeaving } from '../leaving';
 import { CopyButton } from './CopyCommand';
 import { useAsk } from './Sheet';
+import { useUnread } from './Skeleton';
 
 export function Chevron() {
   return <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2 4 4 4 4-4" /></svg>;
@@ -69,9 +70,10 @@ export function Switch({ label, hint, error, checked, busy, disabled, onChange }
   );
 }
 
-/** Asks before the page is left while a form holds what was typed and not saved. Draw what it returns: the question. */
-export function useLeaveGuard(dirty: boolean): ReactNode {
+/** Asks before the page is left while a form holds what was typed and not saved. Draw what it returns: the question. A form that is only a shape holds nothing. */
+export function useLeaveGuard(typed: boolean): ReactNode {
   const t = useT();
+  const dirty = !useUnread() && typed;
   const [ask, sheet] = useAsk();
   useEffect(() => {
     if (!dirty) return;

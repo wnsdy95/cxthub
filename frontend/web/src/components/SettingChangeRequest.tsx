@@ -11,7 +11,8 @@ import { AppLink } from './AppLink';
 import { EntryCard } from './EntryCard';
 import { Failure } from './Failure';
 import { Field, Select } from './Form';
-import { LoadingNote, useDateFormat } from './SpaceParts';
+import { useDateFormat } from './SpaceParts';
+import { LoadingNote } from './Skeleton';
 
 /** The most characters a note may hold; the server refuses more. */
 export const SETTING_CHANGE_MESSAGE_LIMIT = 500;

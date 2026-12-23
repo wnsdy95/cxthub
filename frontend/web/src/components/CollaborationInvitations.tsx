@@ -12,7 +12,8 @@ import { EntryCard } from './EntryCard';
 import { Failure } from './Failure';
 import { Field, Note, Select } from './Form';
 import { useAsk } from './Sheet';
-import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
+import { ErrorText, useDateFormat } from './SpaceParts';
+import { LoadingNote } from './Skeleton';
 import { trackedOutcome } from '../telemetry/events';
 
 function useInvitationAction() {

@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react';
 import { useMe } from '../hooks';
+import { useT } from '../i18n';
+import { parseRoute } from '../route';
 import { AppBar } from './AppBar';
 import { HeaderActions } from './HeaderActions';
-import { LoadingNote } from './SpaceParts';
+import { HeadShape } from './Skeleton';
 
 /** The bar over an enterprise's page. It stays while the page's file and its data are read. */
 export function EnterpriseFrame({ children }: { children: ReactNode }) {
@@ -11,5 +13,7 @@ export function EnterpriseFrame({ children }: { children: ReactNode }) {
 }
 
 export function EnterpriseWaiting({ children }: { children?: ReactNode }) {
-  return <div className="ds-wrap ds-page-main">{children || <LoadingNote />}</div>;
+  const t = useT();
+  const route = parseRoute();
+  return children ? <div className="ds-wrap ds-page-main">{children}</div> : <HeadShape name={route?.kind === 'enterprise' ? route.slug : ''} badge={t('enterprise.label')} />;
 }

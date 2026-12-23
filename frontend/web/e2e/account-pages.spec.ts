@@ -158,7 +158,7 @@ for (const section of ['organizations', 'enterprises'] as const) {
     const fixture = await accountFixture(page, { empty: true });
     const isOrganization = section === 'organizations';
     await page.goto(`/settings/${section}`);
-    await expect(page.locator('main .ds-soft')).toBeVisible();
+    await expect(page.locator('main p.ds-soft')).toBeVisible();
     await page.getByRole('link', { name: isOrganization ? 'Create organization' : 'Create enterprise', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/settings/${section}/new$`));
     await page.reload();

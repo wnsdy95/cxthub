@@ -117,7 +117,7 @@ test('profile plus menu opens a dedicated repository page and preserves creation
   await expect(page.locator('.app-switch form')).toHaveCount(0);
   await page.getByRole('combobox', { name: 'Search repositories' }).press('Escape');
   await page.getByRole('link', { name: 'alice', exact: true }).click();
-  await expect(page.locator('.ds-card .ds-mono').filter({ hasText: 'new-project' })).toBeVisible();
+  await expect(page.locator('.ds-card:not(.ds-sk *) .ds-mono').filter({ hasText: 'new-project' })).toBeVisible();
   expect(errors).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
 });

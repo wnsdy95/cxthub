@@ -251,7 +251,7 @@ test('the real server: a hold is released and a deletion older than three months
   await card(page, name).getByRole('button', { name: 'Delete for good' }).click();
   await page.getByRole('dialog').getByRole('textbox').fill(name);
   await page.getByRole('dialog').getByRole('button', { name: 'Delete for good' }).click();
-  await expect(page.getByRole('status')).toContainText(`${name} is being deleted for good.`);
+  await expect(page.getByRole('main').getByRole('status')).toContainText(`${name} is being deleted for good.`);
   // The content goes in the background: until then it is listed without a button, afterwards not at all.
   await expect(card(page, name).getByRole('button')).toHaveCount(0);
 });

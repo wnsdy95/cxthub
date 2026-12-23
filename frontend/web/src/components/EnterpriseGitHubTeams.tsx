@@ -22,7 +22,7 @@ export function useGitHubTeams(organizations: Organization[], enabled: boolean) 
     return connection?.enabled && connection.installation.kind === 'Organization' ? [{ organization, teams: connection.teams }] : [];
   });
   // Without the GitHub App on this server there is nothing to map.
-  return { offered: enabled && github.data?.enabled !== false, loaded: github.isSuccess, connected, error: github.error };
+  return { offered: enabled && github.data?.enabled !== false, loaded: github.isSuccess, reading: github.isLoading, connected, error: github.error };
 }
 
 /** Maps a GitHub team, for an owner of both sides: the organization first, because it says which teams there are. */

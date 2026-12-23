@@ -2,9 +2,9 @@ import { Component, type RefObject } from 'react';
 
 /** What the reader can have a place in: where it is, its items, and what stands over them at the top. */
 const LISTS = [
-  { items: '.app-stage .anchor-commit', head: '.anchor-commits-head', picks: true },
+  { items: '.app-stage a.anchor-commit', head: '.anchor-commits-head', picks: true },
   { items: '.app-stage [data-event-index]', head: '.anchor-conversation-bar', picks: false },
-  { items: '.app-side .app-side-item', head: undefined, picks: false },
+  { items: '.app-side a.app-side-item', head: undefined, picks: false },
 ] as const;
 
 interface Place { scroller: Element; items: { item: HTMLElement; top: number }[]; focused?: HTMLElement }

@@ -16,11 +16,12 @@ import { useT } from '../i18n';
 import { AppLink } from './AppLink';
 import { CopyCommand } from './CopyCommand';
 import { WorkedIn } from './WorkedIn';
-import { Reading, restTitle, sessionTitle } from './AnchoredParts';
+import { Member, Reading, restTitle, sessionTitle } from './AnchoredParts';
 import { AnchoredEvents } from './AnchoredEvents';
 import { Failure } from './Failure';
 import { ProviderMark } from './ProviderMark';
-import { Skeleton } from './Skeleton';
+import { Part, SessionShape } from './RepositoryShapes';
+import { Word } from './Skeleton';
 import { DEFAULT_CONVERSATION_MODE, viewOf, type ConversationMode } from '../conversationView';
 import { ConversationModes } from './ConversationModes';
 import { copiedCommand } from '../telemetry/events';
@@ -44,8 +45,8 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   const [confirming, setConfirming] = useState(false);
   // The conversation opens with only what was said; the work behind an answer opens on demand. The address keeps another choice.
   const mode: ConversationMode = view ?? DEFAULT_CONVERSATION_MODE;
-  // The session's first prompt, once the conversation is read from its beginning: what the session is about.
-  const [lead, setLead] = useState<string>();
+  // The session's first prompt, once the conversation is read from its beginning: what the session is about. Null while it is read.
+  const [lead, setLead] = useState<string | null | undefined>(null);
   const [allParts, setAllParts] = useState(false);
   const heading = useId();
   const sessionQ = useAnchoredSession(repo.id, provider, sessionId, listed?.revision);
@@ -58,12 +59,13 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   const reports = useMemo(() => [...index.sessions.values()].reduce((sum, summary) => sum + summary.revision, index.sessions.size), [index.sessions]);
   // Whose session it is comes with the list: until then the calls are not asked for.
   const { sessions: unlisted } = useContext(Reading);
+  const member = useContext(Member);
   const own = !shared && !unlisted;
   const callsQ = useAnchoredSessionCalls(repo.id, own ? provider : null, own ? sessionId : null, String(reports));
   const partners = useMemo(() => anchoredPartners(sessionId, callsQ.data ?? body?.agent_calls ?? []), [sessionId, callsQ.data, body]);
   const shows = Boolean(body);
   useEffect(() => (shows ? showsPage() : undefined), [shows]);
-  if (sessionQ.isLoading) return <Skeleton label={t('anchored.loading')} />;
+  if (sessionQ.isLoading) return <Part shape={<SessionShape provider={provider} id={sessionId} />} />;
   if (sessionQ.error || !body) {
     // A session the server does not have cannot come back by reading it again; a failed read can.
     const missing = !sessionQ.error || (sessionQ.error instanceof ApiError && sessionQ.error.status === 404);
@@ -81,7 +83,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   const summary = listed;
   // The page is headed by the name the lists give the session; its first prompt, when read, says what it began with.
   const title = sessionTitle(index, summary, t);
-  const name = title ?? lead;
+  const name = title ?? lead ?? undefined;
   // All parts are of this one session: where it was worked is said once, and again only for a part worked elsewhere.
   const place = anchoredMainPlace(parts);
   const archivedAt = sessionQ.data?.archived_at ?? listed?.archived_at;
@@ -95,6 +97,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   const first = anchoredPartIndex(parts, segment, rest);
   // There is a conversation to show from the first part on.
   const readable = Boolean(body.content) && anchoredStart(parts, first) !== undefined;
+  const leadUnread = lead === null && readable && first === 0;
   const session = (part?: AnchoredPart): Extract<AnchoredSelection, { kind: 'session' }> => ({
     kind: 'session', provider, id: sessionId,
     ...(part?.kind === 'segment' ? { segment: part.no } : part?.kind === 'uncommitted' ? { rest: true as const } : {}),
@@ -117,8 +120,9 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
           <ProviderMark provider={provider} />{' '}
           <code title={sessionId}>{name ? anchoredShortId(sessionId) : sessionId}</code>
         </p>
-        {name && <h2 className="ds-h1">{name}</h2>}
+        {name ? <h2 className="ds-h1">{name}</h2> : (leadUnread || unlisted) && <h2 className="ds-h1"><span className="ds-vh">{anchoredShortId(sessionId)}</span><Word>Make retries safe to repeat</Word></h2>}
         {lead && lead !== name && <p className="anchor-card-meta anchor-session-lead">{t('anchored.firstPrompt', { text: lead })}</p>}
+        {leadUnread && title && <p className="anchor-card-meta anchor-session-lead"><Word>{t('anchored.firstPrompt', { text: 'Make retries safe to repeat' })}</Word></p>}
         {shared && (
           <p className="anchor-card-meta anchor-shared">{t('anchored.sharedBy', { name: listed?.uploader_name || t('anchored.aMember') })}</p>
         )}
@@ -156,6 +160,8 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
             {t('anchored.archivedNote')} <time dateTime={archivedAt}>{when(archivedAt)}</time>
           </p>
         )}
+        {/* Most sessions a member opens can be archived; whose this one is comes with the list. */}
+        {unlisted && member && <p className="anchor-archive-ask"><span className="ds-sk ds-sk-box ds-btn" aria-hidden="true">{t('anchored.archiveSession')}</span></p>}
         {mayArchive && (confirming ? (
           <p className="anchor-archive-confirm" role="group" aria-label={t(archivedAt ? 'anchored.restoreSession' : 'anchored.archiveSession')}>
             {t(archivedAt ? 'anchored.restoreWarning' : 'anchored.archiveWarning')}{' '}

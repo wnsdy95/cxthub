@@ -8,7 +8,9 @@ import type { Team, TeamMembership } from '../types';
 import { repositoryRoleLabel } from '../accountText';
 import { Field, Select } from './Form';
 import { useAsk } from './Sheet';
-import { ErrorText, LoadingNote } from './SpaceParts';
+import { ErrorText } from './SpaceParts';
+import { ADDRESS, ButtonShape, RoleShape, RowsShape } from './Shapes';
+import { Read } from './Skeleton';
 import { countedRun, trackedOutcome } from '../telemetry/events';
 
 export function OrganizationTeams({ organizationId, canCreate }: { organizationId: string; canCreate: boolean }) {
@@ -52,11 +54,11 @@ export function OrganizationTeams({ organizationId, canCreate }: { organizationI
   <div className="ds-stack ds-wide"><h2>{t('teams.title')}</h2>
   <p className="ds-meta ds-read">{t('teams.note')}</p>
   <ErrorText error={error} />
-  {teams.isLoading ? <LoadingNote /> : teams.data?.length === 0 ? <p className="ds-soft">{t('teams.empty')}</p> :
+  <Read keep pending={teams.isLoading} shape={<RowsShape name="Platform" lines={[[ADDRESS, 'platform']]} acts={<ButtonShape>{t('common.show')}</ButtonShape>} />}>{teams.data?.length === 0 ? <p className="ds-soft">{t('teams.empty')}</p> :
    <ul className="ds-rows" aria-label={t('teams.title')}>
     {teams.data?.map((item) => <li key={item.id}><div><p className="ds-name">{item.name}</p><p className="ds-mono ds-soft ds-any">{item.slug}</p></div>
      <div className="ds-acts"><button type="button" className="ds-btn ds-btn-s" aria-pressed={teamId === item.id} onClick={() => setSelected(item.id)}>{t('common.show')}<span className="ds-vh"> {item.name}</span></button></div></li>)}
-   </ul>}
+   </ul>}</Read>
   {canCreate && <details className="ds-stack-details"><summary>{t('teams.create')}</summary><form className="ds-form" onSubmit={(event) => {
    event.preventDefault(); mutation.mutate(countedRun('team_changed', { action: 'created' }, async () => { const created = await api.createTeam(organizationId, name, slug, description); setSelected(created.id); setName(''); setSlug(''); setDescription(''); }));
   }}>
@@ -78,7 +80,7 @@ export function OrganizationTeams({ organizationId, canCreate }: { organizationI
       <Field label={t('teams.role')} narrow>{control => <Select {...control} value={memberRole} onChange={(event) => setMemberRole(event.target.value as TeamMembership['role'])}>{roleOptions}</Select>}</Field>
       <button className="ds-btn" disabled={busy || !person}>{t('teams.addMember')}</button>
      </form>}
-     {Boolean(members.data?.length) && <ul className="ds-rows">{members.data!.map((member) => { const label = personLabel(member.user_id); return <li key={member.user_id}><p className="ds-row"><span className="ds-name">{label}</span>{member.source === 'github' && <span className="ds-b" title={t('teams.syncedFromGitHub')}>GitHub</span>}</p><div className="ds-acts">{team.can_manage ? <Select small aria-label={`${label} ${t('dashboard.roleChangeAria')}`} value={member.role} disabled={busy} onChange={(event) => { const role = event.target.value as TeamMembership['role']; mutation.mutate(countedRun('team_changed', { action: 'updated' }, () => api.setTeamMember(organizationId, teamId, member.user_id, role))); }}>{roleOptions}</Select> : <span className="ds-b">{t(member.role === 'maintainer' ? 'teams.maintainer' : 'teams.member')}</span>}{team.can_manage && member.source !== 'github' && remove(label, () => mutation.mutate(countedRun('team_changed', { action: 'member_removed' }, () => api.removeTeamMember(organizationId, teamId, member.user_id))))}</div></li>; })}</ul>}
+     <Read keep pending={members.isPending || people.isPending} shape={<RowsShape name="Alex Park" acts={<>{team.can_manage ? <Select small>{roleOptions}</Select> : <RoleShape />}{team.can_manage && <ButtonShape>{t('common.remove')}</ButtonShape>}</>} />}>{Boolean(members.data?.length) && <ul className="ds-rows">{members.data!.map((member) => { const label = personLabel(member.user_id); return <li key={member.user_id}><p className="ds-row"><span className="ds-name">{label}</span>{member.source === 'github' && <span className="ds-b" title={t('teams.syncedFromGitHub')}>GitHub</span>}</p><div className="ds-acts">{team.can_manage ? <Select small aria-label={`${label} ${t('dashboard.roleChangeAria')}`} value={member.role} disabled={busy} onChange={(event) => { const role = event.target.value as TeamMembership['role']; mutation.mutate(countedRun('team_changed', { action: 'updated' }, () => api.setTeamMember(organizationId, teamId, member.user_id, role))); }}>{roleOptions}</Select> : <span className="ds-b">{t(member.role === 'maintainer' ? 'teams.maintainer' : 'teams.member')}</span>}{team.can_manage && member.source !== 'github' && remove(label, () => mutation.mutate(countedRun('team_changed', { action: 'member_removed' }, () => api.removeTeamMember(organizationId, teamId, member.user_id))))}</div></li>; })}</ul>}</Read>
     </section>
     <section className="ds-stack ds-wide" aria-labelledby="team-repositories"><h3 id="team-repositories">{t('teams.repository')}</h3>
      {team.can_manage && <form className="ds-form" onSubmit={(event) => { event.preventDefault(); mutation.mutate(countedRun('team_changed', { action: 'updated' }, () => api.setTeamRepository(organizationId, teamId, repositoryId, grantRole))); }}>
@@ -86,11 +88,11 @@ export function OrganizationTeams({ organizationId, canCreate }: { organizationI
       <Field label={t('teams.role')} narrow>{control => <Select {...control} value={grantRole} onChange={(event) => setGrantRole(event.target.value as Role)}>{ROLES.map((role) => <option key={role} value={role}>{repositoryRoleLabel(t, role)}</option>)}</Select>}</Field>
       <button className="ds-btn" disabled={busy || !repositoryId}>{t('teams.grant')}</button>
      </form>}
-     {Boolean(grants.data?.length) && <ul className="ds-rows">{grants.data!.map((grant) => {
+     <Read pending={grants.isPending || repositories.isPending} shape={<RowsShape name="acme-labs/ledger-core" acts={<><RoleShape />{team.can_manage && <ButtonShape>{t('common.remove')}</ButtonShape>}</>} />}>{Boolean(grants.data?.length) && <ul className="ds-rows">{grants.data!.map((grant) => {
       const repository = repositories.data?.find((item) => item.id === grant.repository_id);
       const label = repository ? `${repository.owner_username}/${repository.slug}` : grant.repository_id;
       return <li key={grant.repository_id}><p className="ds-mono ds-any">{label}</p><div className="ds-acts"><span className="ds-b">{repositoryRoleLabel(t, grant.role)}</span>{team.can_manage && repository?.effective_role === 'owner' && remove(label, () => mutation.mutate(countedRun('team_changed', { action: 'updated' }, () => api.removeTeamRepository(organizationId, teamId, grant.repository_id))))}</div></li>;
-     })}</ul>}
+     })}</ul>}</Read>
     </section>
   </section>}
   {sheet}

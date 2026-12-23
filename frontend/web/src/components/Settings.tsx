@@ -21,7 +21,9 @@ import { GitHubAccount } from './GitHubAccount';
 import { MCPApplications } from './MCPApplications';
 import { PictureUpload } from './PictureUpload';
 import { ShownOnce } from './ShownOnce';
-import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
+import { ErrorText, useDateFormat } from './SpaceParts';
+import { ButtonShape, RowsShape } from './Shapes';
+import { Read } from './Skeleton';
 import { PersonalStorageUsage } from './StorageUsage';
 import { UploadTokens } from './UploadTokens';
 
@@ -148,8 +150,7 @@ function WebSessionSection() {
     <section className="ds-stack ds-stack-s ds-wide" aria-labelledby="account-sessions-title">
       <h3 id="account-sessions-title">{t('settings.webSessions')}</h3>
       <p className="ds-meta ds-read">{t('settings.webSessionsHint')}</p>
-      {sessions.isPending && <LoadingNote />}
-      {list.length > 0 && <ul className="ds-rows">
+      <Read keep pending={sessions.isPending} shape={<RowsShape name="Chrome on macOS …1a2b" lines={[t('settings.loginExpiry', { login: 'Dec 22, 2026', expiry: 'Dec 22, 2026' })]} acts={<ButtonShape>{t('common.logout')}</ButtonShape>} />}>{list.length > 0 && <ul className="ds-rows">
         {list.map((session) => (
           <li key={session.suffix}>
             <div>
@@ -160,7 +161,7 @@ function WebSessionSection() {
           </li>
         ))}
       </ul>}
-      {sessions.isSuccess && list.length === 0 && <p className="ds-soft">{t('settings.noSessions')}</p>}
+      {sessions.isSuccess && list.length === 0 && <p className="ds-soft">{t('settings.noSessions')}</p>}</Read>
       <ErrorText error={sessions.error ?? revoke.error} />
     </section>
   );
@@ -185,8 +186,7 @@ function CliTokenSection() {
     <section className="ds-stack ds-stack-s ds-wide" aria-labelledby="account-cli-title">
       <h3 id="account-cli-title">{t('settings.cliTokens')}</h3>
       <p className="ds-meta ds-read"><Rich>{t('settings.cliTokensHint')}</Rich></p>
-      {tokens.isPending && <LoadingNote />}
-      {list.length > 0 && <ul className="ds-rows">
+      <Read keep pending={tokens.isPending} shape={<RowsShape name="cxt on a laptop …9f2c" lines={[t('settings.issuedExpiry', { issued: 'Dec 22, 2026', expiry: 'Dec 22, 2026' })]} acts={<ButtonShape>{t('settings.revokeToken')}</ButtonShape>} />}>{list.length > 0 && <ul className="ds-rows">
         {list.map((token) => (
           <AskRow key={token.suffix} action={t('settings.revokeToken')} name={token.label || `…${token.suffix}`} keep={t('settings.keepToken')} busy={revoke.isPending}
             question={t('settings.revokeTokenConfirm', { suffix: token.suffix, label: token.label || t('settings.unnamedToken') })} onDo={() => revoke.mutate(token.suffix)}>
@@ -196,7 +196,7 @@ function CliTokenSection() {
             </div>
           </AskRow>
         ))}
-      </ul>}
+      </ul>}</Read>
       <ErrorText error={tokens.error ?? create.error ?? revoke.error} />
       {made ? <ShownOnce title={t('settings.newCliToken')} note={t('settings.tokenOnce')} onDone={() => create.reset()}>
         <CopyCommand text={`cxt login ${made}`} onCopy={copiedCommand('login')} />

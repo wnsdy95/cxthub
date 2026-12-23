@@ -9,7 +9,7 @@ import { commitOrigin, originNoteState, type CommitOrigin } from '../pushOrigins
 import { when } from '../timeFormat';
 import { useLocale, useT } from '../i18n';
 import { AppLink } from './AppLink';
-import { Skeleton } from './Skeleton';
+import { Count, Word } from './Skeleton';
 import { sessionTitle } from './AnchoredParts';
 import { ProviderMark } from './ProviderMark';
 import { WorkedIn } from './WorkedIn';
@@ -108,11 +108,11 @@ export function CopyRelations({ commit, href, detail = false }: { commit: Anchor
 /** A comma no one sees, so that a screen reader pauses between the parts of a row. */
 const Comma = () => <span className="ds-vh">, </span>;
 
-function CommitRow({ row, index, origins, selected, base, highlighted, marked, href, lanes, sessionsRead, pending }: {
+function CommitRow({ row, index, origins, selected, base, highlighted, marked, href, lanes, sessionsRead, sessionsPending, pending }: {
   /** One of the commits at the top that are not pushed yet, and whether it is the last of them. */
   pending?: 'more' | 'last';
   row: GitRow<AnchoredCommitRow>; index: AnchoredIndex; origins: Map<string, CommitOrigin>; selected: boolean; base?: string; highlighted: boolean; marked: boolean;
-  href: AnchoredHref; lanes: number; sessionsRead: boolean;
+  href: AnchoredHref; lanes: number; sessionsRead: boolean; sessionsPending: boolean;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -177,6 +177,7 @@ function CommitRow({ row, index, origins, selected, base, highlighted, marked, h
                 {locale !== 'ko' && <>{' '}{pull}</>}
               </span>
             )}
+            {none && sessionsPending && <Word>{t('anchored.segmentCount', { count: 1 })}</Word>}
             {none && sessionsRead && <span className="anchor-none">{t('anchored.noContext')}</span>}
             {origin && <span className="anchor-none" data-origin={originNoteState(origin)}>{t(`anchored.origin_${originNoteState(origin)}`)}</span>}
           </span>
@@ -188,19 +189,21 @@ function CommitRow({ row, index, origins, selected, base, highlighted, marked, h
   );
 }
 
-export function AnchoredCommits({ index, layout, origins, selected, base, highlighted, marked, pill, reading = false, read = false, readNote, onRefresh, refreshing = false, more, moreLabel, href, sessionsRead = true, loading = false, counted = true }: {
+export function AnchoredCommits({ index, layout, origins, selected, base, highlighted, marked, pill, shape, read = false, readNote, onRefresh, refreshing = false, more, moreLabel, href, sessionsRead = true, sessionsPending = false, loading = false, counted = true }: {
   index: AnchoredIndex; layout: AnchoredGraphLayout; selected: string; highlighted: string[]; marked: string[]; href: AnchoredHref;
   /** Shows more commits: those not drawn yet, or the next page of the remote's. */
   more?: () => void; moreLabel?: string; loading?: boolean;
   /** The branch, worktree or pull request whose commits are marked, and the address without it. */
   pill?: { label: string; clear: string };
-  /** The commit list is being read from the provider for the first time, and whether it has been read at all. */
-  reading?: boolean; read?: boolean;
+  /** What stands in the place of the commits while they are read for the first time, and whether they have been read at all. */
+  shape?: ReactNode; read?: boolean;
   /** When the commit list was read from the provider, or why it was not. */
   readNote?: ReactNode;
   onRefresh?: () => void; refreshing?: boolean;
   /** False when the sessions could not be read: a commit is then not said to have none. */
   sessionsRead?: boolean;
+  /** The sessions are still read: a row holds the place of what they say about it. */
+  sessionsPending?: boolean;
   /** False while more commits are being read: the list is then not counted. */
   counted?: boolean;
   /** Where each push came from, by its newest commit. */
@@ -225,17 +228,17 @@ export function AnchoredCommits({ index, layout, origins, selected, base, highli
   return (
     <section className="anchor-commits" aria-labelledby="anchor-commits-title">
       <header className="anchor-commits-head">
-        <h2 id="anchor-commits-title" className="ds-lbl">{t('anchored.commits')} {counted && <span className="ds-count">{index.commits.length}</span>}</h2>
+        <h2 id="anchor-commits-title" className="ds-lbl">{t('anchored.commits')} <Count of={counted ? index.commits.length : undefined} /></h2>
         {pill && <span className="anchor-pill">{pill.label}<AppLink href={pill.clear} aria-label={t('anchored.clearFilter', { name: pill.label })}>×</AppLink></span>}
         {readNote && <span className="ds-meta">{readNote}</span>}
         {onRefresh && <button type="button" className="ds-btn ds-btn-s" onClick={onRefresh} disabled={refreshing}>{t(refreshing ? 'anchored.refreshing' : 'anchored.refresh')}</button>}
       </header>
-      {index.commits.length === 0 && (reading ? <Skeleton /> : <p className="anchor-empty">{t(read ? 'anchored.noCommits' : 'anchored.commitsNotRead')}</p>)}
+      {index.commits.length === 0 && (shape ?? <p className="anchor-empty">{t(read ? 'anchored.noCommits' : 'anchored.commitsNotRead')}</p>)}
       {pendingCount > 0 && <p className="anchor-unpushed">{t('anchored.unpushedBand')} <span className="ds-b">{t('anchored.heldOnlyYou')}</span></p>}
       <ol className="anchor-commit-list" ref={list}>
         {rows.map((row, at) => (
           <CommitRow pending={at >= pendingCount ? undefined : at === pendingCount - 1 ? 'last' : 'more'} key={row.node.sha} row={row} index={index} origins={origins} selected={row.node.sha === selected} base={base} highlighted={highlighted.includes(row.node.sha)}
-            marked={marked.includes(row.node.sha)} href={href} lanes={laneCount} sessionsRead={sessionsRead} />
+            marked={marked.includes(row.node.sha)} href={href} lanes={laneCount} sessionsRead={sessionsRead} sessionsPending={sessionsPending} />
         ))}
       </ol>
       {more && <p className="anchor-commits-more"><button type="button" className="ds-btn ds-btn-s" disabled={loading} onClick={() => { from.current = rows.length; more(); }}>{moreLabel}</button></p>}

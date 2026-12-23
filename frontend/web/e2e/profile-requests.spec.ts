@@ -129,7 +129,7 @@ for (const viewer of ['anonymous', 'other', 'owner'] as const) {
     if (viewer === 'anonymous') await expect(page.locator('.app-bar-actions').getByRole('button', { name: en.common.signIn, exact: true })).toBeVisible();
     else await expect(page.getByRole('button', { name: /, Profile menu$/ })).toBeVisible();
     await expect(page.locator('.heatmap-section .heatmap-note')).toContainText(viewer === 'owner' ? en.profile.tokens.scopeSelf : en.profile.tokens.scopeOther);
-    await expect(page.locator('.ds-card .ds-mono')).toHaveText('bob/site');
+    await expect(page.locator('.ds-card:not(.ds-sk *) .ds-mono')).toHaveText('bob/site');
 
     expect(fixture.sent.filter((entry) => entry === 'GET /api/v1/public/namespaces/bob').length).toBeGreaterThanOrEqual(1);
     expect(fixture.sent.filter((entry) => /\/public\/(organizations|users\/bob$)/.test(entry))).toEqual([]);
@@ -148,9 +148,9 @@ test('the owner\'s repositories and invitations are asked once /me says the page
   fixture.state.namespaceGate = gate();
   await page.goto('/bob');
   await expect.poll(() => fixture.sent.includes('GET /api/v1/repositories') && fixture.sent.includes('GET /api/v1/me/invitations')).toBe(true);
-  await expect(page.locator('.acct-cols h1')).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
   fixture.state.namespaceGate.open();
-  await expect(page.locator('.ds-card .ds-mono')).toHaveText('bob/site');
+  await expect(page.locator('.ds-card:not(.ds-sk *) .ds-mono')).toHaveText('bob/site');
   expect(fixture.sent.filter((entry) => entry === 'GET /api/v1/repositories')).toHaveLength(1);
   expect(fixture.unexpected).toEqual([]);
 });
@@ -241,7 +241,7 @@ test('with a server from before the namespace read, the page asks the two older 
   const fixture = await profileFixture(page, { viewer: 'anonymous', olderServer: true });
   await page.goto('/bob');
   await expect(page.locator('.acct-cols h1')).toHaveText('Bob');
-  await expect(page.locator('.ds-card .ds-mono')).toHaveText('bob/site');
+  await expect(page.locator('.ds-card:not(.ds-sk *) .ds-mono')).toHaveText('bob/site');
   expect(fixture.sent).toEqual(expect.arrayContaining(['GET /api/v1/public/organizations/bob', 'GET /api/v1/public/users/bob']));
   expect(fixture.unexpected).toEqual([]);
 });

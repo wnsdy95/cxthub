@@ -618,7 +618,7 @@ test('Organization owner opens repositories directly and retains audited adminis
   await expect(page.locator('.acct-cols h1')).toHaveText('Acme Engineering');
   await expect(page.getByRole('link', { name: 'Members', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Audit log', exact: true })).toBeVisible();
-  await expect(page.locator('.ds-card').getByRole('link')).toHaveAttribute('href', '/acme/platform');
+  await expect(page.locator('.ds-card:not(.ds-sk *)').getByRole('link')).toHaveAttribute('href', '/acme/platform');
   await expect(page.getByRole('button',{name:'Emergency read access'})).toHaveCount(0);
 
   expect(usageReads).toBe(0);
@@ -687,7 +687,7 @@ test('real cxtd wire renders a newly created public profile', async ({ page }, t
   const tokenActivity = renderedAnswer(page, (url) => url.pathname === `/api/v1/public/users/${encodeURIComponent(me.username)}/token-activity`);
   await page.goto(`/${encodeURIComponent(me.username)}`);
   await expect(page.locator('.acct-cols h1')).toHaveText('Browser E2E');
-  await expect(page.locator('.ds-card .ds-mono').filter({ hasText: repositoryName })).toHaveCount(1);
+  await expect(page.locator('.ds-card:not(.ds-sk *) .ds-mono').filter({ hasText: repositoryName })).toHaveCount(1);
   // The old capture graph and feed are gone.
   await expect(page.locator('.contrib-legend, .act')).toHaveCount(0);
   // Token activity counts only what a visitor can open, and this person has no session yet: the

@@ -12,7 +12,7 @@ import { EnterpriseFrame, EnterpriseWaiting } from './components/EnterpriseFrame
 import { onDemand } from './components/OnDemand';
 import { onPageShows, onPartsRead, pageShows, partsRead } from './onDemand';
 import { accountEmail, enterprise, enterpriseJoin, guide, workspace } from './parts';
-import { LoadingNote } from './components/SpaceParts';
+import { LoadingNote, ReadingStatus } from './components/Skeleton';
 import { Landing } from './components/Landing';
 import { Pricing } from './components/Pricing';
 import { LegalPage } from './components/Legal';
@@ -76,6 +76,7 @@ const queryClient = new QueryClient({
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      <ReadingStatus />
       <ServerBack />
       <Root />
     </QueryClientProvider>
@@ -290,8 +291,10 @@ function Root() {
 
 function AuthenticatedRepository({ route }: { route: Extract<NonNullable<ReturnType<typeof parseRoute>>, { kind: 'repository' }> }) {
   const repositories = useRepositories();
-  if (repositories.isLoading) return <Booting />;
-  if (repositories.isError) return <Dashboard />;
+  const silent = useServerStatus().phase === 'checking';
+  if (repositories.isLoading && silent) return <Booting />;
+  // The page stands while the list is read, and is the same one when the repository turns out to be in it.
+  if (repositories.isLoading || repositories.isError) return <Dashboard />;
 
   if (findByRoute(route, repositories.data ?? [])) return <Dashboard />;
 
