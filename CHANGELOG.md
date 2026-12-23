@@ -14,6 +14,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   question tool in Plan mode, in a message otherwise. There you can keep a string
   masked; "Not a secret" and adding to the team keys take your own terminal,
   because Codex's records do not show whether a person answered.
+- `cxt secrets suspected` takes your answers in a Windows terminal too.
 - GitHub teams in an Enterprise's settings: an owner of the Enterprise and of
   its organization can give the people of a GitHub team access to the
   organization, and to one of its teams, without inviting each of them. The page

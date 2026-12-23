@@ -57,3 +57,6 @@
 # Processes, terminals and the folder a repository is in.
 ./internal/adapters/hostcheck
 ./internal/adapters/memory TestClaudeManagedSettingsPathOnWindows
+
+# The questions about suspected secrets, answered in a real console.
+./cmd/cxt TestWindowsAPersonAnswersSuspectedInAConsole

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime"
 	"strings"
 	"time"
 
@@ -39,8 +38,6 @@ type suspectedTerminal struct {
 	// imitate a terminal, so this is weaker than an answer in the tool's own
 	// records.
 	person bool
-	// answers says that answers can be given here.
-	answers bool
 	// session is the Claude Code session whose agent runs the command, as
 	// its CollectorSessionKey; empty for any other. The person answers in
 	// its records.
@@ -57,8 +54,6 @@ type suspectedTerminal struct {
 
 func terminalOf(in, out *os.File) suspectedTerminal {
 	t := suspectedTerminal{in: in, out: out, person: IsTerminal(in) && IsTerminal(out) && !startedByAgent(os.Getenv)}
-	// The questions are not tried in a Windows console yet.
-	t.answers = t.person && runtime.GOOS != "windows"
 	t.session, t.place = agentSession(os.Getenv)
 	t.codex = t.session == "" && os.Getenv("CODEX_THREAD_ID") != ""
 	return t
@@ -200,7 +195,7 @@ func showSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cw
 		for _, asked := range list.Asked {
 			writeSuspectedAsked(t.out, asked, time.Local, time.Now())
 		}
-		if t.answers && len(list.Asked) == 1 {
+		if t.person && len(list.Asked) == 1 {
 			released, err = answerSuspected(ctx, questions, cwd, list.Asked[0], bufio.NewReader(t.in), t)
 		}
 		if errors.Is(err, io.EOF) {
@@ -254,7 +249,7 @@ func askSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd
 	}
 	released := 0
 	var in *bufio.Reader
-	if t.answers {
+	if t.person {
 		in = bufio.NewReader(t.in)
 	}
 	for index, asked := range list.Asked {
@@ -281,12 +276,7 @@ func askSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd
 		return released, giveSuspected(ctx, questions, cwd, list, 0, false, t)
 	}
 	if in == nil {
-		fmt.Fprintf(t.out, "\n%d suspected strings wait for an answer and stay masked until then. ", list.Strings)
-		if runtime.GOOS == "windows" {
-			fmt.Fprintln(t.out, "Answers cannot be given on Windows yet.")
-		} else {
-			fmt.Fprintln(t.out, "Only a person answers, by running cxt secrets suspected in their own terminal; a coding agent must not answer for them.")
-		}
+		fmt.Fprintf(t.out, "\n%d suspected strings wait for an answer and stay masked until then. Only a person answers, by running cxt secrets suspected in their own terminal; a coding agent must not answer for them.\n", list.Strings)
 	}
 	return released, nil
 }
