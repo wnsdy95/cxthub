@@ -7,7 +7,8 @@ import { api } from '../api';
 import { useOrganizationRepositories } from '../hooks';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
-import { navigate } from '../route';
+import { accountPath, replacePath } from '../route';
+import { useUiStore } from '../store';
 import type { Enterprise, Organization, Repository } from '../types';
 import { Sheet } from './Sheet';
 import { ErrorText } from './SpaceParts';
@@ -41,12 +42,14 @@ export function DeleteForm(props: DeleteProps) {
 }
 
 /** What is deleted and kept, and the button. */
-export function DeleteBox({ kind, remove, children, close, onBusy }: DeleteProps & { close: () => void; onBusy?: (busy: boolean) => void }) {
+export function DeleteBox({ kind, name, remove, children, close, onBusy }: DeleteProps & { close: () => void; onBusy?: (busy: boolean) => void }) {
   const t = useT(); const qc = useQueryClient();
   const mutation = useMutation({ mutationFn: remove, ...trackedOutcome('space_deleted', { kind }),
     onMutate: () => onBusy?.(true), onSettled: () => onBusy?.(false), onSuccess: async () => {
-      // Home first: asking again for the page just deleted would answer 404.
-      navigate('/');
+      // Away first: asking again for the page just deleted would answer 404. Its address goes from the history too. Deleted
+      // says that it was deleted and is where it can be restored.
+      useUiStore.getState().setJustDeleted(name);
+      replacePath(accountPath('deletions'));
       await qc.invalidateQueries();
     } });
   return <div className="ds-form">

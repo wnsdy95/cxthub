@@ -235,6 +235,7 @@ body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-
 /* ---- Rows, cards, tables, facts ---- */
 .ds-rows { width: 100%; border-top: var(--border-width-hairline) solid var(--color-ink); }
 .ds-rows > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-4); align-items: center; padding: var(--space-3) 0; border-bottom: var(--border-width-hairline) solid var(--color-hairline); }
+.ds-rows-top > li { align-items: start; }
 .ds-rows > li:last-child { border-bottom-color: var(--color-ink); }
 .ds-rows > li > :first-child { min-width: 0; }
 .ds-rows > li > :first-child:not(.ds-row) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-half); }

@@ -36,6 +36,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   sessions, or the sessions first when they come first. Nothing is said to be
   missing before it is read, and what was scrolled to, focused or picked stays
   where it is while the rest arrives.
+- After a repository, an organization or an enterprise is deleted, the app opens
+  Settings > Deleted and says that it was deleted and can be restored there.
+  Before, it went to the start page without a word. The safe buttons there say
+  what stays: "Keep it" and "Keep the legal hold".
 - In a narrow window the account pages no longer have a button above them that
   lists the pages: the account menu leads to the same ones. Beside the page the
   list stays. After a page is chosen in the menu, the keyboard's focus is on the
@@ -62,6 +66,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Under Settings > Deleted, the keyboard's focus no longer gets lost when
+  something is restored, deleted for good or released from a legal hold. When one
+  of several new names is taken, the others are not marked as wrong, and the
+  buttons of a row stay where they are when a part of it is opened.
 - On a phone, the commit list of a repository could be pushed to the side when a
   commit names three or more others, as after several cherry-picks. The names go
   on in a new line now.
