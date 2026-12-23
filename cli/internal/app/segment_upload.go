@@ -1219,6 +1219,8 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		}
 		// What this run built of the conversation; nothing when it was not read.
 		var attached attachedContent
+		// readKey is the conversation's ContentKey while a summary is owed.
+		readKey := ""
 		if s.contentRemote != nil {
 			contentKey := ""
 			if auto != nil {
@@ -1281,6 +1283,12 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 				case domain.SegmentContentNone:
 					remembered.ContentKey = contentKey
 				}
+			}
+			if attached.whole != nil && s.summaryRemote != nil && s.summarizer != nil && domain.AnchoredSummaryOwed(upload.Body, remembered.Summarized) {
+				// Until its summaries are settled the conversation is one the
+				// next run reads again, however this one ends: they are
+				// written only by a run that reads it.
+				readKey, remembered.ContentKey = remembered.ContentKey, ""
 			}
 			session.Content, session.ContentReason = state, reason
 			if state == domain.SegmentContentNotUploaded {
@@ -1453,7 +1461,7 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			if folder == "" {
 				folder = inputs.Git.Root
 			}
-			written, reason, err := s.pushSummaries(ctx, string(repo.ID), folder, upload, attached.whole, &remembered, auto != nil)
+			written, reason, again, err := s.pushSummaries(ctx, string(repo.ID), folder, upload, attached.whole, &remembered, auto != nil)
 			session.Summaries, session.SummaryReason = written, reason
 			result.Summaries += written
 			if err != nil {
@@ -1461,6 +1469,9 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 					auto.state.Sessions[key] = remembered
 				}
 				return result, stopped(err)
+			}
+			if readKey != "" && !again {
+				remembered.ContentKey = readKey
 			}
 		}
 		if auto != nil {
@@ -2299,9 +2310,11 @@ func (s *SegmentUploadService) attachContent(ctx context.Context, repoID, repoRo
 // segment that ends at it did, and stores the summaries. An automatic run
 // leaves out the commits it already summarized; a run a person asked for
 // writes every one again. A summary that could not be made or stored is said
-// in reason and tried again by the next run; an error is returned only when
-// the run was cancelled.
-func (s *SegmentUploadService) pushSummaries(ctx context.Context, repoID, folder string, upload domain.AnchoredSessionUpload, whole func() (domain.CIRDocument, error), remembered *domain.CollectorSessionState, automatic bool) (written int, reason string, err error) {
+// in reason. again says that the next automatic run is to read the
+// conversation and try once more; one the server does not take is tried again
+// only when the session goes on, or when a person asks. An error is returned
+// only when the run was cancelled.
+func (s *SegmentUploadService) pushSummaries(ctx context.Context, repoID, folder string, upload domain.AnchoredSessionUpload, whole func() (domain.CIRDocument, error), remembered *domain.CollectorSessionState, automatic bool) (written int, reason string, again bool, err error) {
 	points := domain.AnchoredSummaryPoints(upload.Body)
 	done := map[string]struct{}{}
 	if automatic {
@@ -2319,31 +2332,26 @@ func (s *SegmentUploadService) pushSummaries(ctx context.Context, repoID, folder
 			}
 		}
 	}
-	// What failed is read again by the next automatic run.
-	failed := func(why string) {
-		reason = why
-		remembered.ContentKey = ""
-	}
 	if len(wanted) > 0 {
 		// The conversation is read from its start only now, when a summary
 		// is to be written: a run that goes on from sealed parts holds only
 		// what follows them.
 		conversation, err := whole()
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return written, reason, ctxErr
+			return written, reason, true, ctxErr
 		}
 		var digests []domain.MemoryDigest
 		if err == nil {
 			digests, err = s.summarizer.Summarize(ctx, folder, upload.Provider, upload.SessionID, conversation, spans)
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return written, reason, ctxErr
+			return written, reason, true, ctxErr
 		}
 		switch {
 		case err != nil:
-			failed(err.Error())
+			reason, again = err.Error(), true
 		case len(digests) != len(wanted):
-			failed("the summaries do not match the commits they were asked for")
+			reason, again = "the summaries do not match the commits they were asked for", true
 		default:
 			for index, point := range wanted {
 				body, said := domain.AnchoredSummaryOf(digests[index])
@@ -2354,10 +2362,10 @@ func (s *SegmentUploadService) pushSummaries(ctx context.Context, repoID, folder
 					if said {
 						err := s.summaryRemote.PutAnchoredSummary(ctx, repoID, upload.Provider, upload.SessionID, commit, body)
 						if ctxErr := ctx.Err(); ctxErr != nil {
-							return written, reason, ctxErr
+							return written, reason, true, ctxErr
 						}
 						if err != nil {
-							failed(err.Error())
+							reason, again = err.Error(), again || !summaryNotTaken(err)
 							continue
 						}
 						written++
@@ -2369,7 +2377,22 @@ func (s *SegmentUploadService) pushSummaries(ctx context.Context, repoID, folder
 		}
 	}
 	remembered.Summarized = domain.AnchoredSummaryRemembered(points, done)
-	return written, reason, nil
+	return written, reason, again, nil
+}
+
+// summaryNotTaken reports whether the server would not take the summary again
+// either: it has no such route, or refuses this one.
+func summaryNotTaken(err error) bool {
+	var status statusCodeError
+	if !errors.As(err, &status) {
+		return errors.Is(err, domain.ErrInvalidRef)
+	}
+	switch code := status.StatusCode(); code {
+	case 401, 408, 425, 429:
+		return false
+	default:
+		return code >= 400 && code < 500 || code == 501
+	}
 }
 
 // ResendSession sends again what was last sent for a session, from the copy
@@ -2568,7 +2591,7 @@ func (s *SegmentUploadService) resend(ctx context.Context, cwd string, key domai
 	if s.summaryRemote != nil && s.summarizer != nil && len(record.Parts) > 0 && session.State != domain.SegmentPushRefused && session.State != domain.SegmentPushKept {
 		remembered := domain.CollectorSessionState{}
 		whole := func() (domain.CIRDocument, error) { return domain.SessionDocumentsConversation(record.Parts), nil }
-		written, reason, err := s.pushSummaries(ctx, string(repo.ID), cwd, upload, whole, &remembered, false)
+		written, reason, _, err := s.pushSummaries(ctx, string(repo.ID), cwd, upload, whole, &remembered, false)
 		session.Summaries, session.SummaryReason, result.Summaries = written, reason, written
 		stoppedErr = err
 	}

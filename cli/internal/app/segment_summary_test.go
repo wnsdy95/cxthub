@@ -154,6 +154,54 @@ func TestCollectorTriesASummaryAgainThatWasNotStored(t *testing.T) {
 	}
 }
 
+// A server without summaries, or one that refuses this one, would answer the
+// same again: the next runs do not read the conversation for it. It is offered
+// again when the session goes on.
+func TestCollectorDoesNotReadAgainForASummaryTheServerDoesNotTake(t *testing.T) {
+	for _, status := range []segmentUploadStatus{404, 405, 413, 422, 501} {
+		f := newCollectorFixture(t)
+		summarizer, summaries := &segmentSummarizerFake{}, &segmentSummaryRemoteFake{err: status}
+		f.service.WithSummaries(summaries, summarizer)
+		f.began(time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC))
+		if first := f.run(t); first.Stored != 2 || first.Summaries != 0 || first.Sessions[0].SummaryReason == "" {
+			t.Fatalf("%d: first run: %+v", status, first)
+		}
+		for range 2 {
+			if next := f.run(t); len(f.source.read) != 0 || len(f.remote.uploads) != 0 || len(summarizer.asked) != 1 || next.Unchanged != 2 {
+				t.Fatalf("%d: the next run read %d conversations, sent %d reports: %+v", status, len(f.source.read), len(f.remote.uploads), next)
+			}
+		}
+		summaries.err = nil
+		f.claude.batch.Sessions[0].Items = append(f.claude.batch.Sessions[0].Items, domain.RecordedItem{ID: "m4", Turn: "t2", AtMs: collectorDay(30), Folder: "/work/app", Branch: "main"})
+		if later := f.run(t); later.Summaries != 1 || len(summaries.stored) != 1 {
+			t.Fatalf("%d: after the session went on: %+v", status, later)
+		}
+	}
+}
+
+// While a report is refused, the summary of its commit is still owed: it is
+// written by the run whose report the server takes, although the session did
+// not go on.
+func TestCollectorWritesTheSummaryOnceARefusedReportIsTaken(t *testing.T) {
+	f := newCollectorFixture(t)
+	summarizer, summaries := &segmentSummarizerFake{}, &segmentSummaryRemoteFake{}
+	f.service.WithSummaries(summaries, summarizer)
+	f.began(time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC))
+	f.remote.answer = func(domain.AnchoredSessionUpload) (domain.AnchoredSessionReceipt, error) {
+		return domain.AnchoredSessionReceipt{}, segmentUploadStatus(422)
+	}
+	if first := f.run(t); first.Refused != 2 || first.Summaries != 0 || len(summarizer.asked) != 0 {
+		t.Fatalf("first run: %+v", first)
+	}
+	f.remote.answer = nil
+	if second := f.run(t); second.Stored != 2 || second.Summaries != 1 || len(summaries.stored) != 1 {
+		t.Fatalf("once the report is taken: %+v", second)
+	}
+	if third := f.run(t); third.Summaries != 0 || len(f.source.read) != 0 {
+		t.Fatalf("third run: %+v", third)
+	}
+}
+
 // Each commit's summary is written from the segment that ends at it, not
 // from the conversation up to it: the second commit's segment starts where
 // the first one ended.

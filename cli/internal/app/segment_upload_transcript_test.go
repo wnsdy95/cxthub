@@ -699,7 +699,6 @@ func TestAnInterruptedUploadIsFinishedByTheNextRun(t *testing.T) {
 	if requests < 10 {
 		t.Fatalf("the undisturbed run made %d requests:\n%s", requests, strings.Join(undisturbed.noted, "\n"))
 	}
-	var without []string
 	for stopAt := 1; stopAt <= requests; stopAt++ {
 		for _, cancelled := range []bool{false, true} {
 			w := prepare()
@@ -728,9 +727,7 @@ func TestAnInterruptedUploadIsFinishedByTheNextRun(t *testing.T) {
 			w.collect()
 			got := holds(w)
 			for _, line := range want {
-				if strings.HasPrefix(line, "summary of ") && !slices.Contains(got, line) {
-					without = append(without, fmt.Sprintf("%s (cancelled %v)", strings.TrimPrefix(at, "server: "), cancelled))
-				} else if !slices.Contains(got, line) {
+				if !slices.Contains(got, line) {
 					t.Errorf("stopped at %q (cancelled %v): after the next run the server lacks %s", at, cancelled, line)
 				}
 			}
@@ -748,18 +745,5 @@ func TestAnInterruptedUploadIsFinishedByTheNextRun(t *testing.T) {
 				}
 			}
 		}
-	}
-	// Known, and wrong: a run that ends after the conversation is up and
-	// before the summary of its commit is, leaves that commit without one. The
-	// next run takes the conversation as sent and does not read it again, so
-	// the summary waits until the session goes on or a person pushes.
-	known := []string{
-		"report of with-commit: 3 records, 2 parts of conversation (cancelled false)",
-		"report of with-commit: 3 records, 2 parts of conversation (cancelled true)",
-		"usage of with-commit (cancelled true)",
-		"summary of with-commit at aaaaaaa: with-commit from 0 to 6 (cancelled true)",
-	}
-	if !slices.Equal(without, known) {
-		t.Errorf("left without a summary when stopped at\n%s\nknown:\n%s", strings.Join(without, "\n"), strings.Join(known, "\n"))
 	}
 }

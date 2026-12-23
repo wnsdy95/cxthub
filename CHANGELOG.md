@@ -326,6 +326,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `docs/GITHUB_CONNECTIONS.md` says which origin each GitHub App URL uses:
   the callback and setup URLs are on `CXT_PUBLIC_URL` (the web origin), and
   the webhook URL can be on the API origin, as in production.
+- An automatic upload that was interrupted, or whose report was refused, after
+  the conversation went up left the commit without its summary until the
+  session went on. The next run now writes it. A summary the server does not
+  take no longer makes every run read the conversation again.
 
 ### Security
 

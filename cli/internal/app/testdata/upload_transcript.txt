@@ -178,9 +178,10 @@ server: usage of without-commit
 log of without-commit, 1 documents built: {"at":"2031-01-02T04:01:00Z","automatic":true,"report":"stored","revision":1,"report_hash":"<3>","server_hash":"sha256:<3>","content":"stored","doc":"sha256:<4>","parts":1,"events":2}
 unlock without-commit
 result: {"version":1,"automatic":true,"stored":1,"unchanged":0,"refused":1,"content_not_uploaded":0,"sessions":[{"provider":"claude","id":"with-commit","state":"refused","reason":"synthetic refusal payload_too_large","content":"stored"},{"provider":"claude","id":"without-commit","state":"stored","revision":1,"content":"stored","usage":"stored"}],"unread":[],"agent_calls_without_sender":0,"branches":{"with_id":1,"assigned":0,"on_origin":1,"registered":1},"worktrees":{"listed":1,"reported":true},"local_records":{"kept":2},"usage":{"stored":1,"unchanged":0,"refused":0}}
-remembered of claude/with-commit: sent= hash= content=<5> (2 parts, events [6] from [0]) sealed=1 of "epoch-1" summarized=0 usage= usage-refused= held-back=
-remembered of claude/without-commit: sent=<3> hash=sha256:<3> content=<6> (1 parts, events [2] from [0]) sealed=0 of "epoch-1" summarized=0 usage=<7> usage-refused= held-back=
+remembered of claude/with-commit: sent= hash= content= (2 parts, events [6] from [0]) sealed=1 of "epoch-1" summarized=0 usage= usage-refused= held-back=
+remembered of claude/without-commit: sent=<3> hash=sha256:<3> content=<5> (1 parts, events [2] from [0]) sealed=0 of "epoch-1" summarized=0 usage=<6> usage-refused= held-back=
 $ automatic run
+server: which sessions were removed
 lock with-commit
 unlock with-commit
 lock without-commit
@@ -204,7 +205,7 @@ server: which report is held of with-commit
 server: conversation of with-commit: m1a m1b m2a m2b
 server: conversation of with-commit: m3a m3b m4a m4b
 server: report of with-commit: 4 records, 2 parts of conversation
-log of with-commit, 2 documents built: {"at":"2031-01-02T04:03:00Z","report":"refused","report_hash":"<8>","reason":"synthetic refusal payload_too_large","refusal":"payload_too_large","cxt":"1.2.3","content":"stored","doc":"sha256:<9>","parts":2,"events":8}
+log of with-commit, 2 documents built: {"at":"2031-01-02T04:03:00Z","report":"refused","report_hash":"<7>","reason":"synthetic refusal payload_too_large","refusal":"payload_too_large","cxt":"1.2.3","content":"stored","doc":"sha256:<8>","parts":2,"events":8}
 unlock with-commit
 lock without-commit
 server: which report is held of without-commit
@@ -223,13 +224,13 @@ server: report of with-commit: 4 records, 2 parts of conversation
 server: usage of with-commit
 summarize with-commit, begun in /work/app/with-commit
 server: summary of with-commit at aaaaaaa: with-commit from 0 to 6
-log of with-commit, 1 documents built: {"at":"2031-01-09T04:04:00Z","automatic":true,"report":"stored","revision":1,"report_hash":"<8>","server_hash":"sha256:<8>","content":"stored","doc":"sha256:<9>","parts":2,"events":8,"summaries":1}
+log of with-commit, 1 documents built: {"at":"2031-01-09T04:04:00Z","automatic":true,"report":"stored","revision":1,"report_hash":"<7>","server_hash":"sha256:<7>","content":"stored","doc":"sha256:<8>","parts":2,"events":8,"summaries":1}
 unlock with-commit
 lock without-commit
 log of without-commit, 0 documents built: {"at":"2031-01-09T04:04:00Z","automatic":true,"report":"unchanged","report_hash":"<3>","content":"stored","doc":"sha256:<4>","parts":1,"events":2}
 unlock without-commit
 result: {"version":1,"automatic":true,"stored":1,"unchanged":1,"refused":0,"content_not_uploaded":0,"summaries":1,"sessions":[{"provider":"claude","id":"with-commit","state":"stored","revision":1,"content":"stored","summaries":1,"usage":"stored"},{"provider":"claude","id":"without-commit","state":"unchanged","content":"stored","usage":"unchanged"}],"unread":[],"agent_calls_without_sender":0,"branches":{"with_id":1,"assigned":0,"on_origin":1,"registered":1},"worktrees":{"listed":1,"reported":true},"local_records":{"kept":2},"usage":{"stored":1,"unchanged":1,"refused":0}}
-remembered of claude/with-commit: sent=<8> hash=sha256:<8> content=<10> (2 parts, events [6 2] from [0 6]) sealed=2 of "epoch-1" summarized=1 usage=<11> usage-refused= held-back=
+remembered of claude/with-commit: sent=<7> hash=sha256:<7> content=<9> (2 parts, events [6 2] from [0 6]) sealed=2 of "epoch-1" summarized=1 usage=<10> usage-refused= held-back=
 
 ## the server refuses a report that names a part it no longer holds
 $ automatic run
@@ -675,7 +676,7 @@ server: report of with-commit: 3 records, 2 parts of conversation
 unlock with-commit
 result: {"version":1,"automatic":true,"stored":0,"unchanged":0,"refused":0,"content_not_uploaded":0,"sessions":[],"unread":[],"agent_calls_without_sender":0,"branches":{"with_id":1,"assigned":0,"on_origin":1,"registered":1},"worktrees":{"listed":1,"reported":true},"usage":{"stored":0,"unchanged":0,"refused":0}}
 error: stopped after 0 of 2 session reports: connection refused
-remembered of claude/with-commit: sent= hash= content=<1> (2 parts, events [6] from [0]) sealed=1 of "epoch-1" summarized=0 usage= usage-refused= held-back=
+remembered of claude/with-commit: sent= hash= content= (2 parts, events [6] from [0]) sealed=1 of "epoch-1" summarized=0 usage= usage-refused= held-back=
 $ automatic run
 server: which sessions were removed
 lock with-commit
@@ -701,17 +702,17 @@ server: which report is held of without-commit
 server: conversation of without-commit: w1a w1b
 server: report of without-commit: 1 records, 1 parts of conversation
 server: usage of without-commit
-log of without-commit, 1 documents built: {"at":"2031-01-02T04:04:00Z","automatic":true,"report":"stored","revision":1,"report_hash":"<2>","server_hash":"sha256:<2>","content":"stored","doc":"sha256:<3>","parts":1,"events":2}
+log of without-commit, 1 documents built: {"at":"2031-01-02T04:04:00Z","automatic":true,"report":"stored","revision":1,"report_hash":"<1>","server_hash":"sha256:<1>","content":"stored","doc":"sha256:<2>","parts":1,"events":2}
 unlock without-commit
 result: {"version":1,"automatic":true,"stored":1,"unchanged":0,"refused":0,"protected":1,"content_not_uploaded":0,"sessions":[{"provider":"claude","id":"with-commit","state":"protected","revision":59,"reason":"the server's report holds 4 records of this session, from 2031-01-01T05:03:00Z to 2031-01-01T20:30:00Z, that this session's files on this computer no longer have; it was kept and nothing of the session was sent. cxt segments push claude with-commit --drop-missing replaces it and drops them from the server","lacking":{"records":4,"from":"2031-01-01T05:03:00Z","to":"2031-01-01T20:30:00Z"}},{"provider":"claude","id":"without-commit","state":"stored","revision":1,"content":"stored","usage":"stored"}],"unread":[],"agent_calls_without_sender":0,"branches":{"with_id":1,"assigned":0,"on_origin":1,"registered":1},"worktrees":{"listed":1,"reported":true},"local_records":{"kept":1},"usage":{"stored":1,"unchanged":0,"refused":0}}
-remembered of claude/with-commit: sent= hash= content=<1> (2 parts, events [6] from [0]) sealed=1 of "epoch-1" summarized=0 usage= usage-refused= held-back=<4>
-remembered of claude/without-commit: sent=<2> hash=sha256:<2> content=<5> (1 parts, events [2] from [0]) sealed=0 of "epoch-1" summarized=0 usage=<6> usage-refused= held-back=
+remembered of claude/with-commit: sent= hash= content= (2 parts, events [6] from [0]) sealed=1 of "epoch-1" summarized=0 usage= usage-refused= held-back=<3>
+remembered of claude/without-commit: sent=<1> hash=sha256:<1> content=<4> (1 parts, events [2] from [0]) sealed=0 of "epoch-1" summarized=0 usage=<5> usage-refused= held-back=
 $ automatic run
 lock with-commit
 log of with-commit: {"at":"2031-01-02T04:05:00Z","automatic":true,"report":"protected","revision":59,"server_hash":"sha256:lost","reason":"the server's report holds 4 records of this session, from 2031-01-01T05:03:00Z to 2031-01-01T20:30:00Z, that this session's files on this computer no longer have; it was kept and nothing of the session was sent. cxt segments push claude with-commit --drop-missing replaces it and drops them from the server","lacking":{"records":4,"from":"2031-01-01T05:03:00Z","to":"2031-01-01T20:30:00Z"}}
 unlock with-commit
 lock without-commit
-log of without-commit, 0 documents built: {"at":"2031-01-02T04:05:00Z","automatic":true,"report":"unchanged","report_hash":"<2>","content":"stored","doc":"sha256:<3>","parts":1,"events":2}
+log of without-commit, 0 documents built: {"at":"2031-01-02T04:05:00Z","automatic":true,"report":"unchanged","report_hash":"<1>","content":"stored","doc":"sha256:<2>","parts":1,"events":2}
 unlock without-commit
 result: {"version":1,"automatic":true,"stored":0,"unchanged":1,"refused":0,"protected":1,"content_not_uploaded":0,"sessions":[{"provider":"claude","id":"with-commit","state":"protected","revision":59,"reason":"the server's report holds 4 records of this session, from 2031-01-01T05:03:00Z to 2031-01-01T20:30:00Z, that this session's files on this computer no longer have; it was kept and nothing of the session was sent. cxt segments push claude with-commit --drop-missing replaces it and drops them from the server","lacking":{"records":4,"from":"2031-01-01T05:03:00Z","to":"2031-01-01T20:30:00Z"}},{"provider":"claude","id":"without-commit","state":"unchanged","content":"stored","usage":"unchanged"}],"unread":[],"agent_calls_without_sender":0,"branches":{"with_id":1,"assigned":0,"on_origin":1,"registered":1},"worktrees":{"listed":1,"reported":true},"local_records":{"kept":1},"usage":{"stored":0,"unchanged":1,"refused":0}}
 
