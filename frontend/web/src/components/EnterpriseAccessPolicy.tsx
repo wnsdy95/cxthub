@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../api';
+import { useEnterpriseRefresh } from '../hooks';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import type { EnterpriseAccessPolicyInput, EnterpriseAccessPolicyView } from '../federation';
@@ -63,13 +64,13 @@ export function EnterpriseAccessPolicy({ id, owner }: { id: string; owner: boole
 }
 
 function AccessPolicyEditor({ id, view }: { id: string; view: EnterpriseAccessPolicyView }) {
- const t = useT(); const qc = useQueryClient(); const { dateTime } = useDateFormat();
+ const t = useT(); const { dateTime } = useDateFormat();
  const policy = view.policy;
  const [sso, setSso] = useState(policy.require_sso);
  const [mfa, setMfa] = useState(policy.require_mfa);
  const [amr, setAmr] = useState(policy.accepted_amr.join('\n'));
  const [acr, setAcr] = useState(policy.accepted_acr.join('\n'));
- const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ['enterpriseAccessPolicy', id] }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
+ const refresh = useEnterpriseRefresh(id, ['enterpriseAccessPolicy', id]);
  const save = useMutation({ mutationFn: (input: EnterpriseAccessPolicyInput) => api.updateEnterpriseAccessPolicy(id, input), ...trackedOutcome('enterprise_setting_changed', { setting: 'access_policy', action: 'configured' }, refresh) });
  const input = (requireSso: boolean): EnterpriseAccessPolicyInput => ({
   revision: policy.revision, require_sso: requireSso, require_mfa: requireSso && mfa,

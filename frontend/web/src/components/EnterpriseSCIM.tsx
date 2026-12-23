@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../api';
+import { useEnterpriseRefresh } from '../hooks';
 import { useT } from '../i18n';
 import { spaceRoleLabel } from '../accountText';
 import { trackedOutcome } from '../telemetry/events';
@@ -19,14 +20,14 @@ import { WideTable } from './WideTable';
  * whether an account is linked. A new token is shown once, in component memory only.
  */
 export function EnterpriseSCIM({ id, owner }: { id: string; owner: boolean }) {
- const t = useT(); const qc = useQueryClient(); const { dateTime } = useDateFormat();
+ const t = useT(); const { dateTime } = useDateFormat();
  const key = ['enterpriseSCIM', id];
  const view = useQuery({ queryKey: key, queryFn: () => api.enterpriseSCIM(id) });
  // Before the first token: whom GitHub teams gave access already, and what a token changes for them.
  const groups = useQuery({ queryKey: ['enterpriseGroups', id], queryFn: () => api.enterpriseGroups(id) });
  const [name, setName] = useState('');
  const [secret, setSecret] = useState('');
- const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
+ const refresh = useEnterpriseRefresh(id, key);
  const create = useMutation({ mutationFn: () => api.createEnterpriseSCIMToken(id, name.trim()), onSuccess: (created) => { setSecret(created.token); setName(''); }, ...trackedOutcome('enterprise_setting_changed', { setting: 'scim', action: 'configured' }, refresh) });
  const revoke = useMutation({ mutationFn: (token: string) => api.revokeEnterpriseSCIMToken(id, token), ...trackedOutcome('enterprise_setting_changed', { setting: 'scim', action: 'revoked' }, refresh) });
  const data = view.data;

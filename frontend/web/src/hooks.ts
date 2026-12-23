@@ -4,7 +4,7 @@
 // Tokens are stored in HttpOnly cookies, which JS cannot read, so cookie validity is determined by the single judge, the `me` query on the server.
 import { errorCategory, track, trackedOutcome, type ErrorCategory, type EventProperties } from './telemetry/events';
 import { useEffect, useRef } from 'react';
-import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData, queryOptions, infiniteQueryOptions } from '@tanstack/react-query';
+import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData, queryOptions, infiniteQueryOptions, type QueryKey } from '@tanstack/react-query';
 import { api, ServerDownError, type UserPatch } from './api';
 import { documentReadRetry } from './readRetry';
 import type { User } from './types';
@@ -770,4 +770,13 @@ export function useLogout(surface: 'account_menu' | 'device_page' = 'account_men
       qc.getMutationCache().clear();
     },
   });
+}
+
+/**
+ * What to run after a change in the settings of an enterprise: reads again the section's own query (`key`), those of the
+ * other sections it shows in, and the enterprise's audit log. The mutation stays pending until they are read (trackedOutcome).
+ */
+export function useEnterpriseRefresh(id: string, key: QueryKey, ...more: QueryKey[]) {
+  const qc = useQueryClient();
+  return () => Promise.all([key, ...more, ['enterpriseAudit', id]].map((queryKey) => qc.invalidateQueries({ queryKey })));
 }

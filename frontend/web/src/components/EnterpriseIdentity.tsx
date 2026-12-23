@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../api';
+import { useEnterpriseRefresh } from '../hooks';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import type { OIDCInput, OIDCView } from '../federation';
@@ -26,10 +27,10 @@ function IdentityIntro() {
 const UNREAD: OIDCView = { available: true, configured: true, linked: false, callback_uri: '', connection: { enterprise_id: '', domain: '', issuer: 'https://id.acme.example', client_id: '', auth_method: 'client_secret_basic', revision: '' } };
 
 function OIDCIdentity({ id, owner }: { id: string; owner: boolean }) {
- const t = useT(); const qc = useQueryClient();
+ const t = useT();
  const key = ['enterpriseOIDC', id];
  const query = useQuery({ queryKey: key, queryFn: () => api.oidcView(id) });
- const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
+ const refresh = useEnterpriseRefresh(id, key);
  const verify = useMutation({ mutationFn: () => api.oidcAuthorize(id), onSuccess: ({ url }) => { window.location.assign(url); } });
  const disable = useMutation({ mutationFn: (revision: string) => api.oidcDisable(id, revision), ...trackedOutcome('enterprise_setting_changed', { setting: 'oidc', action: 'disabled' }, refresh) });
  const [ask, sheet] = useAsk(); const { atStake } = useSsoAtStake(id, owner);

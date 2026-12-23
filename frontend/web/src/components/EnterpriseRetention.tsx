@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
+import { useEnterpriseRefresh } from '../hooks';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import {
@@ -27,7 +28,7 @@ export function EnterpriseRetention({ id, owner }: { id: string; owner: boolean 
   const [preview, setPreview] = useState<RetentionPreview | null>(null);
   const text = draft ?? (data?.days ? String(data.days) : '');
   const days = parseEnterpriseRetentionDays(text);
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
+  const refresh = useEnterpriseRefresh(id, key);
   const saved = (next: RetentionView) => { qc.setQueryData<RetentionView>(key, next); };
   const count = useMutation({ mutationFn: (value: number) => api.previewEnterpriseRetention(id, value), onSuccess: setPreview });
   const save = useMutation({

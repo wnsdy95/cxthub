@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../api';
+import { useEnterpriseRefresh } from '../hooks';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import type { SAMLInput, SAMLView, SAMLSigningInput } from '../federation';
@@ -18,9 +19,9 @@ const UNREAD: SAMLView = {
 };
 
 export function EnterpriseSAML({ id, owner }: { id: string; owner: boolean }) {
- const t = useT(); const qc = useQueryClient(); const key = ['enterpriseSAML', id];
+ const t = useT(); const key = ['enterpriseSAML', id];
  const query = useQuery({ queryKey: key, queryFn: () => api.samlView(id) });
- const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseOIDC', id] }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
+ const refresh = useEnterpriseRefresh(id, key, ['enterpriseOIDC', id]);
  const verify = useMutation({ mutationFn: () => api.samlAuthorize(id), onSuccess: ({ url }) => window.location.assign(url) });
  const disable = useMutation({ mutationFn: (revision: string) => api.samlDisable(id, revision), ...trackedOutcome('enterprise_setting_changed', { setting: 'saml', action: 'disabled' }, refresh) });
  const [ask, sheet] = useAsk(); const { atStake } = useSsoAtStake(id, owner);
