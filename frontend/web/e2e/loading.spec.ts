@@ -157,3 +157,17 @@ test('the page of a name in the address goes on with one wait from its file to i
   await expect(page.getByRole('heading', { level: 1, name: 'Acme Labs' })).toBeVisible();
   await expect(status(page)).toHaveText('');
 });
+
+test('a form that is only a shape does not ask to stay when the reader leaves', async ({ page }) => {
+  await slow(page);
+  await page.goto('/acme-labs?tab=policies');
+  await expect(shapes(page).first()).toBeVisible();
+  await page.getByRole('main').getByRole('link', { name: en.teams.title }).click();
+  await expect(page).toHaveURL(/tab=teams/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.goto('/acme-labs?tab=policies');
+  await expect(shapes(page).first()).toBeVisible();
+  await page.locator('header').getByRole('link', { name: 'CXTHub' }).click();
+  await expect(page).not.toHaveURL(/acme-labs/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});

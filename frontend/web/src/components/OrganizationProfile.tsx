@@ -314,8 +314,9 @@ function OrganizationPolicies({ organizationId, canAdmin, canOwner }: { organiza
   const pending = !drafted || effective.isPending;
   const draft = drafted ?? UNREAD_POLICY;
   const stored = query.data;
-  const changed = !stored || draft.repository_creation !== stored.repository_creation || draft.default_repository_visibility !== stored.default_repository_visibility
-    || draft.allow_public_repositories !== stored.allow_public_repositories || (draft.default_repository_role ?? '') !== (stored.default_repository_role ?? '');
+  // Nothing is changed before there is something to change.
+  const changed = drafted !== null && stored !== undefined && (draft.repository_creation !== stored.repository_creation || draft.default_repository_visibility !== stored.default_repository_visibility
+    || draft.allow_public_repositories !== stored.allow_public_repositories || (draft.default_repository_role ?? '') !== (stored.default_repository_role ?? ''));
   const off = !canAdmin || update.isPending;
   const form = (
         <form className="ds-form" onSubmit={(event) => {
