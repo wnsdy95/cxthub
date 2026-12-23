@@ -47,6 +47,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The keyboard's focus ring can be seen on the chosen theme, in high contrast
   too, and the time left of a maintenance no longer skips a second.
+- SAML verification no longer refuses two defaults of Okta and Microsoft Entra ID.
+  An identity provider's entity ID may begin with `http`, as Okta's does: it is a
+  name, compared exactly and never fetched, and the sign-in address still has to
+  be `https`. An assertion that says it is valid for longer than ten minutes, as
+  Entra's do, is no longer refused; it is accepted for at most ten minutes after
+  its issue, and once. Checked with local fixtures, not with a real tenant.
 - The e-mails that verify an address come in the language the web app is in, as
   the one for a forgotten password did already.
 - The notice a repository sends to its webhook when somebody joins names the

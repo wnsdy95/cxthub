@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
+	"time"
 )
 
 var _ outbound.SAMLStore = (*PostgresStore)(nil)
@@ -95,6 +96,10 @@ func (s *PostgresStore) GetSAMLFinish(ctx context.Context, hash string) (a domai
 	}
 	return a, nil
 }
+
+// samlClockSkew is the clock difference SAML verification allows for.
+const samlClockSkew = time.Minute
+
 func (s *PostgresStore) ReceiveSAMLAttempt(ctx context.Context, a domain.SAMLAttempt) error {
 	if err := s.requireIdentityTx(ctx); err != nil {
 		return err
@@ -102,7 +107,13 @@ func (s *PostgresStore) ReceiveSAMLAttempt(ctx context.Context, a domain.SAMLAtt
 	if !a.Received || a.Completed || a.FinishHash == "" || a.AssertionID == "" || a.Proof.Protocol != "saml" {
 		return domain.ErrValidation
 	}
-	_, err := s.db(ctx).Exec(ctx, `INSERT INTO enterprise_saml_replays(enterprise_id,issuer,assertion_id,expires_at) VALUES($1,$2,$3,$4)`, a.EnterpriseID, a.Proof.Issuer, a.AssertionID, a.Proof.ExpiresAt)
+	// The mark outlives the assertion's acceptance by the clock skew, also when
+	// the browser's proof ends sooner (its domain or session does).
+	marked := a.Proof.ExpiresAt
+	if accepted := a.Proof.ProofExpiresAt.Add(samlClockSkew); accepted.After(marked) {
+		marked = accepted
+	}
+	_, err := s.db(ctx).Exec(ctx, `INSERT INTO enterprise_saml_replays(enterprise_id,issuer,assertion_id,expires_at) VALUES($1,$2,$3,$4)`, a.EnterpriseID, a.Proof.Issuer, a.AssertionID, marked)
 	if err != nil {
 		return mapPGConstraint(err)
 	}
