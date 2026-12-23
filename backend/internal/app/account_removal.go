@@ -21,7 +21,7 @@ type AccountRemovalRequest struct {
 	// account's address.
 	Answered string
 	// Meeting is the day of an online meeting: needed when such an answer is
-	// not enough, and for what was deleted less than three months before.
+	// not enough, and when the plan says so (MeetingNeeded).
 	Meeting string
 	// SignInDeletedAt is when the account was deleted at the identity
 	// provider.
@@ -43,7 +43,8 @@ type AccountRemovalPlan struct {
 	// EndedDeletions are waiting deletions that nobody else could restore,
 	// deleted for good with the account.
 	EndedDeletions []AccountRemovalDeletion `json:"waiting_deletions_that_end"`
-	// MeetingNeeded says that one of them ends before its three months.
+	// MeetingNeeded says that one of them, other than a personal repository,
+	// ends before its three months.
 	MeetingNeeded bool     `json:"meeting_needed"`
 	Refusals      []string `json:"refused_by"`
 }
@@ -55,11 +56,8 @@ type AccountRemovalDeletion struct {
 	Name       string           `json:"name"`
 	DeletedAt  time.Time        `json:"deleted_at"`
 	LegalHolds int              `json:"legal_holds"`
-}
-
-// early says whether only an online meeting ends the deletion now.
-func (d AccountRemovalDeletion) early(now time.Time) bool {
-	return now.Before(domain.DeletionGraceEnds(d.DeletedAt))
+	// Personal repositories go with the account at once, deleted or not.
+	Personal bool `json:"personal"`
 }
 
 func (s *IdentityService) accountRemovalStore() (outbound.AccountRemovalStore, outbound.SpaceDeletionStore, error) {
@@ -114,7 +112,9 @@ func (s *IdentityService) PlanAccountRemoval(ctx context.Context, userID string)
 	if plan.EndedDeletions, err = s.deletionsOnlyFor(ctx, deletions, userID, nil); err != nil {
 		return plan, err
 	}
-	plan.MeetingNeeded = slices.ContainsFunc(plan.EndedDeletions, func(d AccountRemovalDeletion) bool { return d.early(now) })
+	plan.MeetingNeeded = slices.ContainsFunc(plan.EndedDeletions, func(d AccountRemovalDeletion) bool {
+		return !d.Personal && now.Before(domain.DeletionGraceEnds(d.DeletedAt))
+	})
 	for _, d := range plan.EndedDeletions {
 		if d.LegalHolds > 0 {
 			refuse("a legal hold keeps %s %s", d.Kind, d.Name)
@@ -149,7 +149,7 @@ func (s *IdentityService) deletionsOnlyFor(ctx context.Context, store outbound.S
 				continue
 			}
 		}
-		ended = append(ended, AccountRemovalDeletion{ID: detail.ID, Kind: detail.Kind, Name: detail.Name, DeletedAt: detail.DeletedAt, LegalHolds: len(detail.Holds)})
+		ended = append(ended, AccountRemovalDeletion{ID: detail.ID, Kind: detail.Kind, Name: detail.Name, DeletedAt: detail.DeletedAt, LegalHolds: len(detail.Holds), Personal: account.Personal})
 	}
 	return ended, nil
 }
@@ -197,11 +197,8 @@ func (r AccountRemovalRequest) check(plan AccountRemovalPlan, now time.Time) err
 	if r.SignInDeletedAt.IsZero() || r.SignInDeletedAt.After(now.Add(-domain.AccountRemovalWait)) {
 		return fmt.Errorf("%w: delete the account at the identity provider first, and wait %s: a sign-in until then would fill it again", domain.ErrConflict, domain.AccountRemovalWait)
 	}
-	// What was deleted later, this command deleted.
-	for _, d := range plan.EndedDeletions {
-		if r.Meeting == "" && d.early(now) && d.DeletedAt.Before(r.SignInDeletedAt) {
-			return fmt.Errorf("%w: %s %s was deleted less than three months ago: ending that needs an online meeting", domain.ErrConflict, d.Kind, d.Name)
-		}
+	if plan.MeetingNeeded && r.Meeting == "" {
+		return fmt.Errorf("%w: an organization or enterprise, or a repository in one, was deleted less than three months ago: ending that needs an online meeting", domain.ErrConflict)
 	}
 	return nil
 }

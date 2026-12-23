@@ -716,7 +716,7 @@ with `cxt-admin account`. The person must be told what became of the request
 | E-mails at Resend (address, subject and text) | not deleted by the command; gone when Resend's own period for sent e-mails ends |
 | Error reports at Sentry | nothing to delete: they carry no account ID, name, address or IP address ([Telemetry](TELEMETRY.md)) |
 | Analytics at PostHog | nothing to find the person by: only a random ID of the browser, never linked to the account; they can clear it under **Analytics choice** |
-| The request and the answers in the mailbox | not deleted by the command; the operator deletes them in step 8 |
+| The request and the answers in the mailbox | kept for three years, then deleted by the operator (step 8) |
 
 The row in `users` stays, emptied. Its ID is Firebase's and leads to nobody
 once the account is deleted there.
@@ -732,12 +732,14 @@ The person proves that the account is theirs by answering a message sent to
 the account's own e-mail address. That is enough for the account and its
 personal repositories, which are deleted for good at once. An online meeting
 takes its place only when the answer is not enough: there is none, the address
-is no longer the person's, or something in it raises a doubt.
+is no longer the person's, or something in it raises a doubt. Nobody is refused
+only because they cannot sign in any more.
 
-A repository, organization or enterprise that was deleted before, less than
-three months ago, ends with the account only after an online meeting. The
-report then says `meeting_needed`. Without the meeting the account is deleted
-once those three months are over.
+An organization or enterprise that was deleted before, less than three months
+ago, or a repository in one, ends with the account only after an online
+meeting. The report then says `meeting_needed`. Without the meeting the account
+is deleted once those three months are over. A personal repository that was
+deleted before needs none.
 
 ### Steps
 
@@ -798,11 +800,12 @@ the backup, and close it again right after.
 7. **By day 10.** Tell the person that it is done. Say what still runs after
    that: backups hold the data for at most 30 more days, and a plan of another
    space ends with the period that was paid.
-8. **30 days later**, when the last backup with the data is gone, delete the
-   request and the answers from the mailbox, unless the person objected.
+8. **Three years later**, delete the request and the answers from the mailbox.
+   Until then they stay there, as the privacy policy says.
 
-When it is not finished by day 10, because an organization has not been handed
-over for example, say so by then, with the reason and how to object.
+The person hears the result within 10 days of the request. When the account is
+not deleted by then, because an organization has not been handed over for
+example, tell them the reason and how to object.
 
 ### After a backup was restored
 

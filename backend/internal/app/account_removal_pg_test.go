@@ -196,7 +196,6 @@ func TestPGAccountRemoval(t *testing.T) {
 	if err := f.s.DeleteOrganization(ctx, person.ID, alone.ID, alone.Slug); err != nil {
 		t.Fatal(err)
 	}
-	f.exec(`UPDATE deletions SET deleted_at=now()-interval '1 day' WHERE subject_id=$1`, alone.ID)
 	ownPlan := f.subscription(person, domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: namespace}, "live")
 	theirPlan := f.subscription(person, domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: org.NamespaceID}, "live")
 	billing := &recordedCancels{}
@@ -370,8 +369,8 @@ func TestPGAccountRemovalRepeated(t *testing.T) {
 }
 
 // The answer from the account's address is enough for the personal
-// repositories, also when the command goes on after a failure; what was
-// deleted less than three months before needs the meeting.
+// repositories, also those that were deleted before or by a run that failed;
+// an organization deleted less than three months before needs the meeting.
 func TestPGAccountRemovalAfterAnAnswer(t *testing.T) {
 	f := newSpaceDeletionPG(t)
 	person := f.leaver("answered")
@@ -379,32 +378,30 @@ func TestPGAccountRemovalAfterAnAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := removalOf(person)
-	request.Meeting = ""
-	// As a run that failed after it deleted the repository.
 	if err := f.s.DeleteRepository(f.ctx, person.ID, own.ID, person.Username+"/mine"); err != nil {
 		t.Fatal(err)
 	}
-	f.exec(`UPDATE deletions SET deleted_at=$2 WHERE subject_id=$1`, own.ID, request.SignInDeletedAt.Add(-time.Hour))
-	if _, err := f.s.RemoveAccount(f.ctx, request, nil, ""); !errors.Is(err, domain.ErrConflict) {
-		t.Fatalf("deleted before, without a meeting: %v", err)
+	if plan := f.plan(person); plan.MeetingNeeded || len(plan.EndedDeletions) != 1 {
+		t.Fatalf("a personal repository deleted before: %+v", plan)
 	}
-	if !f.plan(person).MeetingNeeded {
-		t.Fatal("the report does not ask for the meeting")
+	org := f.organization(person, "early-"+suffix())
+	if err := f.s.DeleteOrganization(f.ctx, person.ID, org.ID, org.Slug); err != nil {
+		t.Fatal(err)
 	}
-	f.exec(`UPDATE deletions SET deleted_at=now()-interval '4 months' WHERE subject_id=$1`, own.ID)
-	if f.plan(person).MeetingNeeded {
-		t.Fatal("the report asks for a meeting after the three months")
+	request := removalOf(person)
+	request.Meeting = ""
+	if _, err := f.s.RemoveAccount(f.ctx, request, nil, ""); !f.plan(person).MeetingNeeded || !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("an organization deleted now, without a meeting: %v", err)
 	}
-	f.exec(`UPDATE deletions SET deleted_at=now() WHERE subject_id=$1`, own.ID)
+	f.exec(`UPDATE deletions SET deleted_at=now()-interval '4 months' WHERE subject_id=$1`, org.ID)
 	if _, err := f.s.CreateRepository(f.ctx, person, "second"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.s.RemoveAccount(f.ctx, request, nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.text(`SELECT count(*)::text FROM deletions WHERE deleted_by=$1 AND state='finalizing'`, person.ID); got != "2" {
-		t.Fatalf("%s repositories go for good, want 2", got)
+	if got := f.text(`SELECT count(*)::text FROM deletions WHERE deleted_by=$1 AND state='finalizing'`, person.ID); got != "3" {
+		t.Fatalf("%s deletions go for good, want 3", got)
 	}
 }
 
