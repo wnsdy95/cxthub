@@ -209,6 +209,9 @@ questions too, but nothing is noted and no record of Codex is read for an answer
 the agent records "mask" with `cxt secrets suspected mask`. `cxt secrets add --suspected` reads a
 string back by its place and hash and adds it to the encrypted list under the
 lock and editing revision of `cxt secrets push`.
+`cxt secrets suspected --scan-uploaded` has the sessions uploaded before the
+setting was turned on read through the same step, without uploading, and changes
+the masking policy's fingerprint once when a string is found there.
 See [Suspected secrets](SUSPECTED_SECRETS.md).
 
 The CLI and backend are separate Go modules with no shared package. A parity

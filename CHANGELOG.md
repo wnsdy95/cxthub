@@ -15,6 +15,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   masked; "Not a secret" and adding to the team keys take your own terminal,
   because Codex's records do not show whether a person answered.
 - `cxt secrets suspected` takes your answers in a Windows terminal too.
+- `cxt secrets suspected --scan-uploaded` looks for text that looks like a secret
+  in the conversations uploaded before you set `secrets.suspected ask`, only when
+  you run it. What it finds is asked about and masked when those conversations
+  are uploaded again. Change every string that is a real key: others may have
+  read it.
 - The web app announces a planned maintenance: from a week before it, every page
   says at its top when it is, in the reader's time zone, until the reader closes
   it. `frontend/web/public/maintenance.json` names the site it is for in

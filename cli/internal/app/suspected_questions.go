@@ -36,7 +36,21 @@ type SuspectedRules struct {
 	Mask func(text string, values []string) string
 	// OnRemote answers which commits a branch of the remote holds here.
 	OnRemote func(ctx context.Context, cwd string, commits []string) map[string]bool
+	SuspectedUploaded
 	SuspectedRecords
+}
+
+// SuspectedUploaded is what looking through the conversations uploaded before
+// needs.
+type SuspectedUploaded struct {
+	// Sessions names, by their CollectorSessionKey, the sessions whose
+	// conversation this clone uploaded.
+	Sessions func(ctx context.Context, cwd string) (map[string]bool, error)
+	// Lift has the step look through what was uploaded before.
+	Lift func(root string) error
+	// Content reads conversations as an upload does, the step included: what
+	// it finds is asked about.
+	Content map[domain.ProviderKind]outbound.SessionContentSource
 }
 
 // SuspectedRecords are the records of agent sessions a person's answers are
@@ -135,6 +149,59 @@ func (s *SuspectedQuestionService) Give(_ context.Context, cwd, session string, 
 		state.Give(session, file, offset, s.now(), cards)
 		return nil
 	})
+}
+
+// ScanUploaded looks through the conversations uploaded before the setting
+// was turned on, whose strings are asked about from then on. It uploads
+// nothing. Where it found a string the masking policy changes, so that the
+// next upload of each conversation takes the place of the stored one.
+func (s *SuspectedQuestionService) ScanUploaded(ctx context.Context, cwd string) (domain.SuspectedScan, error) {
+	var out domain.SuspectedScan
+	uploaded, err := s.rules.Sessions(ctx, cwd)
+	if err != nil {
+		return out, err
+	}
+	inputs, err := s.reports.read(ctx, cwd)
+	if err != nil {
+		return out, err
+	}
+	if err := s.rules.Lift(cwd); err != nil {
+		return out, err
+	}
+	_, records := domain.BuildSegmentReportWithRecords(inputs)
+	for _, held := range records {
+		key := domain.CollectorSessionKey(held.Provider, held.ID)
+		if !uploaded[key] {
+			continue
+		}
+		delete(uploaded, key)
+		var ids []string
+		for _, each := range held.Ranges {
+			ids = append(ids, each...)
+		}
+		source := s.rules.Content[held.Provider]
+		if source == nil {
+			out.Unread++
+			continue
+		}
+		if _, err := source.ReadSessionParts(ctx, inputs.Git.Root, held, ids, domain.SessionPartResume{}); err != nil {
+			if ctx.Err() != nil {
+				return out, ctx.Err()
+			}
+			out.Unread++
+			continue
+		}
+		out.Read++
+	}
+	out.Gone = len(uploaded)
+	state, _, err := s.rules.Load(cwd)
+	if err != nil {
+		return out, err
+	}
+	if out.Sent = state.SentHeld(); out.Sent == 0 {
+		return out, nil
+	}
+	return out, s.rules.Update(cwd, func(state *domain.SuspectedState) error { state.Scans++; return nil })
 }
 
 // Take applies the answers a person gave in the agent sessions that were
@@ -371,6 +438,7 @@ func (s *SuspectedQuestionService) ask(ctx context.Context, cwd string, state do
 	}
 	values := map[int]string{}
 	for _, held := range question.Strings {
+		asked.Sent = asked.Sent || held.Sent
 		asked.Strings = append(asked.Strings, domain.SuspectedAskedString{Number: held.Number, Kind: held.Kind, Length: held.Length, Shown: "●●●", Others: len(held.Places) - 1, Answer: held.Answer})
 	}
 	var events []domain.Event

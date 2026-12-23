@@ -151,7 +151,7 @@ func runSecretsSuspected(ctx context.Context, c *Container, cwd string, parsed p
 	t := terminalOf(os.Stdin, os.Stdout)
 	var toAdd []string
 	t.toAdd = &toAdd
-	var released int
+	var released, sent int
 	var err error
 	if len(parsed.positionals) == 3 && parsed.positionals[1] == "mask" {
 		return maskSuspected(ctx, c.Suspected, cwd, parsed.positionals[2], t)
@@ -159,6 +159,11 @@ func runSecretsSuspected(ctx context.Context, c *Container, cwd string, parsed p
 	if len(parsed.positionals) == 3 {
 		released, err = showSuspected(ctx, c.Suspected, cwd, parsed.positionals[2], parsed.has("--reveal"), t)
 	} else {
+		if parsed.has("--scan-uploaded") {
+			if sent, err = scanUploaded(ctx, c.Suspected, cwd, t); err != nil {
+				return err
+			}
+		}
 		released, err = askSuspected(ctx, c.Suspected, cwd, t)
 	}
 	if len(toAdd) > 0 {
@@ -168,8 +173,31 @@ func runSecretsSuspected(ctx context.Context, c *Container, cwd string, parsed p
 	}
 	if released > 0 {
 		uploadAgain(c, cwd, t, "with what is not a secret as written")
+	} else if sent > 0 {
+		uploadAgain(c, cwd, t, "with these strings masked")
 	}
 	return err
+}
+
+// scanUploaded looks through what was uploaded before the setting was turned
+// on, and says what became of it.
+func scanUploaded(ctx context.Context, questions inbound.SuspectedQuestions, cwd string, t suspectedTerminal) (sent int, err error) {
+	scan, err := questions.ScanUploaded(ctx, cwd)
+	if err != nil {
+		return 0, err
+	}
+	fmt.Fprintf(t.out, "Sessions uploaded before that were looked through: %d.\n", scan.Read)
+	if scan.Unread > 0 {
+		fmt.Fprintf(t.out, "Sessions that could not be read: %d. Run it again later.\n", scan.Unread)
+	}
+	if scan.Gone > 0 {
+		fmt.Fprintf(t.out, "Sessions whose records are no longer on this computer: %d. What was uploaded of them stays as it is.\n", scan.Gone)
+	}
+	if scan.Sent > 0 {
+		fmt.Fprintf(t.out, "Strings that look like secrets and were uploaded as written: %d. Others may have read them, and masking them now does not take that back: change every one that is a real key.\n", scan.Sent)
+	}
+	fmt.Fprintln(t.out)
+	return scan.Sent, nil
 }
 
 // uploadAgain has the conversations built again, or says how.
@@ -493,7 +521,9 @@ func writeSuspectedAsked(w io.Writer, asked domain.SuspectedAsked, zone *time.Lo
 		return
 	}
 	defer func() {
-		if count == 1 {
+		if asked.Sent {
+			fmt.Fprintln(w, "This was uploaded as written before. It is masked from the next upload on; change it if it is a real key.")
+		} else if count == 1 {
 			fmt.Fprintln(w, "It is masked in what is uploaded.")
 		} else {
 			fmt.Fprintf(w, "All %d are masked in what is uploaded.\n", count)

@@ -1942,6 +1942,7 @@ cxt secrets push [-p <passphrase>] [--remember] [--rotate]
 cxt secrets pull [-p <passphrase>] [--remember] [--force]
 cxt secrets suspected [show <code> [--reveal]]
 cxt secrets suspected mask <code>
+cxt secrets suspected --scan-uploaded
 cxt secrets add --suspected <code>
 cxt secrets suspected --count [--json] [--timings]
 ```
@@ -2076,6 +2077,19 @@ Turning the setting off, or `secrets.scrub off` while strings are masked, also
 takes a terminal of your own. After `secrets.suspected off` nothing new is
 masked or asked about, and what was masked stays so until you say it is not a
 secret. With `secrets.scrub off` the step does nothing.
+
+`suspected --scan-uploaded` is for what was uploaded before the setting was
+turned on, which cxt does not look through unless you ask. It reads those
+conversations again from the tools' records on this computer, says how many
+strings that look like secrets went out as written, and asks about them as above.
+Until you answer they are masked: the automatic upload sends those conversations
+again in the background and they take the place of the stored ones; for one you
+uploaded yourself, run `cxt push`. This does not take back what was sent. Others
+may have read a string meanwhile, and the pieces of the earlier text stay in the
+server's storage until its operator removes unused ones, so **change every one
+that is a real key**. A conversation whose records are no longer on this computer
+stays as it was uploaded; the command says how many there are. It needs
+`secrets.suspected ask`, and where it finds nothing, nothing is uploaded again.
 
 `suspected --count` counts the strings in this repository's Claude Code and
 Codex sessions that look like a secret but are neither masked by the

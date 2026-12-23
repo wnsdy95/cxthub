@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -396,6 +397,10 @@ func ScrubPolicyFingerprint(root string) (string, error) {
 	}
 	if released := mode.State.ReleasedDigest(); mode.Active && released != "" {
 		h.Write([]byte("\x00suspected-released\x00" + released))
+	}
+	// So they are once strings were found in what was uploaded before.
+	if mode.Active && mode.State.Scans > 0 {
+		h.Write([]byte("\x00suspected-scans\x00" + strconv.Itoa(mode.State.Scans)))
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

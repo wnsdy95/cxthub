@@ -51,6 +51,10 @@ func (f *suspectedQuestionsFake) Take(context.Context, string) ([]domain.Suspect
 	return f.refused, nil
 }
 
+func (f *suspectedQuestionsFake) ScanUploaded(context.Context, string) (domain.SuspectedScan, error) {
+	return domain.SuspectedScan{}, nil
+}
+
 func suspectedAskedForTest() []domain.SuspectedAsked {
 	return []domain.SuspectedAsked{
 		{Code: "S-AAAA", Session: domain.SessionUploadKey{Provider: "claude", SessionID: "one"}, Turn: 12, At: "2031-01-02T14:32:09Z", Prompt: "check the deploy settings", Source: "output of `cat .env`",
