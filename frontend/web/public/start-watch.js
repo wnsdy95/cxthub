@@ -20,6 +20,14 @@
     }
   }
 
+  // As reloadAfresh in src/reload.ts: the browser's cache may hold for a year that a file is missing.
+  async function afresh() {
+    const files = new Set(performance.getEntriesByType('resource').map((entry) => entry.name).filter((name) => name.startsWith(`${location.origin}/assets/`)));
+    const signal = AbortSignal.timeout(5000);
+    await Promise.allSettled([...files].map(async (file) => (await fetch(file, { cache: 'reload', signal })).arrayBuffer()));
+    location.reload();
+  }
+
   function say() {
     const main = document.createElement('main');
     main.className = 'ds not-found';
@@ -33,7 +41,7 @@
       button.type = 'button';
       button.className = 'ds-btn';
       button.textContent = action;
-      button.addEventListener('click', () => location.reload());
+      button.addEventListener('click', () => { button.disabled = true; void afresh(); });
       line.append(text, ' ', button);
       box.append(line);
     }

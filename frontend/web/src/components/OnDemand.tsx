@@ -1,7 +1,7 @@
-import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { useT } from '../i18n';
 import { waitForPart, type Part } from '../onDemand';
-import { stayWithout } from '../reload';
+import { reloadAfresh, stayWithout } from '../reload';
 
 /**
  * A page that `file` holds. While the file is read, `Waiting` stands in its place: what the page itself shows while
@@ -25,12 +25,23 @@ export function onDemand<F, P extends object>(file: Part<F>, pick: (read: F) => 
 
 export function NotLoaded() {
   const t = useT();
+  const [reloading, setReloading] = useState(false);
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => { here.current = false; };
+  }, []);
+  const reload = async () => {
+    setReloading(true);
+    await reloadAfresh(() => here.current);
+    setReloading(false); // Still here if the reader chose to stay with what is not saved.
+  };
   return (
     <div role="alert" className="ds-note ds-note-bad">
       <b>{t('common.errorWord')}</b>
       <div>
         <p>{t('common.partFailed')}</p>
-        <button type="button" className="ds-btn ds-btn-s" onClick={() => location.reload()}>{t('common.reloadPage')}</button>
+        <button type="button" className="ds-btn ds-btn-s" disabled={reloading} onClick={() => void reload()}>{t('common.reloadPage')}</button>
       </div>
     </div>
   );

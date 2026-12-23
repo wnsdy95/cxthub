@@ -196,7 +196,7 @@ for (const route of routes) {
   assert.deepEqual(route.transforms, route.dest?.startsWith('https://') ? expectedTransform : undefined, `${route.src}: the header goes to the servers only`);
 }
 // The routes Vercel's own compiler (@vercel/routing-utils, getTransformedRoutes) makes of the configuration without the
-// secret, but for groups around a whole pattern that match nothing more.
+// secret, but for groups around a whole pattern that match nothing more, and one route more: a missing file of /assets/.
 const pathParameter = '(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))?';
 const headersOf = (entry) => Object.fromEntries(entry.headers.map(({ key, value }) => [key, value]));
 assert.deepEqual(routes.map(({ caseSensitive, transforms, ...route }) => route), [
@@ -205,6 +205,7 @@ assert.deepEqual(routes.map(({ caseSensitive, transforms, ...route }) => route),
   { src: '^/(.*)$', headers: headersOf(config.headers[0]), continue: true },
   { src: '^/assets/(.*)$', headers: headersOf(config.headers[1]), continue: true },
   { handle: 'filesystem' },
+  { src: '^/assets/(.*)$', status: 404, headers: { 'Cache-Control': 'no-store' } },
   { src: `^/api/v1/oauth/requests${pathParameter}$`, dest: 'https://cxthub-mcp.onrender.com/api/v1/oauth/requests/$1', check: true },
   { src: `^/api${pathParameter}$`, dest: 'https://cxthub-api.onrender.com/api/$1', check: true },
   { src: '^/mcp$', dest: 'https://cxthub-mcp.onrender.com/mcp', check: true },
@@ -212,9 +213,10 @@ assert.deepEqual(routes.map(({ caseSensitive, transforms, ...route }) => route),
   { src: `^/\\.well-known${pathParameter}$`, dest: 'https://cxthub-mcp.onrender.com/.well-known/$1', check: true },
   { src: '^/((?!assets/).*)$', dest: '/index.html', check: true },
 ]);
+const routeOf = (path) => routes.slice(routes.findIndex((entry) => entry.handle) + 1).find((entry) => new RegExp(entry.src).test(path));
 const destinationOf = (path) => {
-  const route = routes.slice(routes.findIndex((entry) => entry.handle) + 1).find((entry) => new RegExp(entry.src).test(path));
-  return route && path.replace(new RegExp(route.src), route.dest);
+  const route = routeOf(path);
+  return route?.dest && path.replace(new RegExp(route.src), route.dest);
 };
 for (const [path, destination] of [
   ['/api/v1/health', 'https://cxthub-api.onrender.com/api/v1/health'],
@@ -228,6 +230,8 @@ for (const [path, destination] of [
   ['/acme/repository', '/index.html'],
   ['/assets/missing.js', undefined],
 ]) assert.equal(destinationOf(path), destination, path);
+assert.equal(routeOf('/assets/missing.js').status, 404);
+assert.equal(routeOf('/assets/missing.js').headers['Cache-Control'], 'no-store', 'browsers must not keep that a file is missing');
 for (const invalid of ['short', `${webProxySecret} `, `${webProxySecret},${webProxySecret}`, `${webProxySecret}$`, 'x'.repeat(257)]) {
   const failed = configWithSecret(invalid);
   assert.notEqual(failed.status, 0, 'a secret the servers would refuse must fail the deployment');

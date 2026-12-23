@@ -1,5 +1,7 @@
 // How the app begins: a file that is missing never leaves a blank page, and the reader sees one language from the first
 // word on.
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { expect, test, type Page } from '@playwright/test';
 import { capturePageErrors, changeLanguage, installApiFixture } from './api-fixture';
 import { en } from '../src/i18n/locales/en';
@@ -226,3 +228,43 @@ test('signing in and the maintenance page do without the workspace', async ({ pa
   await page.goto('/alice/app');
   await expect(page.getByRole('heading', { level: 1, name: en.maintenance.unplannedTitle })).toBeVisible({ timeout: 15_000 });
 });
+
+// The web host's rule for /assets/ covers a missing file too, so the browser keeps the 404. Playwright's own routes turn
+// the browser's cache off: a small server stands in front of the build here instead.
+for (const [name, file, path, title] of [['app', APP, '/pricing', en.pricing.title], ['workspace', WORKSPACE, '/alice', 'Alice']] as const) {
+  test(`the ${name} was missing and the browser keeps that for a year: the button gets it once it is there`, async ({ page, baseURL }) => {
+    let gone = true;
+    const server = createServer((request, response) => {
+      void (async () => {
+        const url = request.url!;
+        if (url.startsWith('/api/')) {
+          const found = url === '/api/v1/public/namespaces/alice';
+          response.writeHead(found ? 200 : 401, { 'content-type': 'application/json' });
+          return response.end(JSON.stringify(found ? { kind: 'user', user: { name: 'Alice', username: 'alice', created_at: '2026-01-01T00:00:00Z' }, repositories: [] } : { error: { message: 'signed out' } }));
+        }
+        const built = await fetch(new URL(url, baseURL));
+        const body = Buffer.from(await built.arrayBuffer());
+        const missing = gone && file.test(url);
+        response.writeHead(missing ? 404 : 200, {
+          'content-type': built.headers.get('content-type') ?? 'text/plain',
+          'cache-control': url.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+        });
+        response.end(missing ? '' : body);
+      })();
+    });
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    try {
+      const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`;
+      await page.goto(address);
+      await expect(page.getByRole('alert')).toBeVisible();
+      gone = false;
+      // Opening the page anew does not help: the browser does not ask.
+      await page.goto(address);
+      await page.getByRole('alert').getByRole('button', { name: 'Reload the page' }).click();
+      await expect(page.getByRole('heading', { level: 1 })).toContainText(title);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+}
