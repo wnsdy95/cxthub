@@ -464,8 +464,8 @@ label and a list:
   their screens are in sections 55 and 52;
 - On Hold, with the words "only you"; its heading opens the whole list. Under it the
   commits not pushed yet, as a card with a hairline ink edge (title, sha and
-  branch, agent mark) and the hint "Only you see these. They open to the team when
-  you push.";
+  branch, agent mark). When they open to the team is said on the On Hold page (section 55),
+  not here;
 - worktrees, branches (each with its lane swatch), pull requests (number,
   title, state badge);
 - the setup address with a copy button (section 22).
@@ -709,9 +709,10 @@ Where it would then pass the left side of the window, it begins where the button
 It is never wider than the window less `--space-6`. Items are `--space-2` by `--space-4`,
 `--font-size-13`. The create menu holds New repository, New organization and
 New enterprise. The account menu opens with @username, then Profile,
-Organizations, Enterprises, GitHub connections, Billing, Account settings and,
-after a rule, Sign out. At 600px and below the theme toggle is its last row, under a
-hairline `--color-hairline` rule, `--space-3` by `--space-4` around it (section 10). Both
+Organizations, Enterprises, GitHub connections, Billing, Account settings, Deleted and,
+after a rule, Sign out. The list beside the account pages has the same pages in the same order
+(section 48). At 600px and below the theme toggle is its last row, under a hairline
+`--color-hairline` rule, `--space-3` by `--space-4` around it (section 10). Both
 are drawn open on `repository.html`.
 
 **States.** Item hover and focus: ink fill, paper text. Button open: as hover
@@ -723,8 +724,9 @@ are drawn open on `repository.html`.
 **Keyboard and screen reader.** A disclosure, not an ARIA menu: Enter or
 Space on the button opens and closes it; Tab moves through the links; Escape
 closes it and returns focus to the button. The items are plain links, read
-as a list. The button says what it opens ("Create new", visually hidden next
-to the +). The theme in the account menu is a radio group: Tab reaches the chosen one and
+as a list. When a page is chosen and the bar stays, the list closes and the focus goes to the
+button too, because the chosen link is gone. The button says what it opens ("Create new",
+visually hidden next to the +). The theme in the account menu is a radio group: Tab reaches the chosen one and
 the arrow keys belong to it.
 
 **Breakpoints.** The list stays inside the window at 375px, also under the bar of a public
@@ -921,7 +923,7 @@ Reference: `swiss.css` (`.b`, `.cg-branch`, `.cg-rel`), `app.html` (`.tag`,
 | Tag | hairline ink edge, mono `--font-size-11`, `--graph-label-padding-y` by `--graph-label-padding-x` | a fact about a row: "same segment" |
 | Branch label | a tag with a `--graph-label-swatch-size` lane swatch before the name, `--graph-label-gap` apart, bold | a branch name in a row |
 | Branch head label | the branch label as an ink fill (`-on-ink` lane colors) | the newest commit of a branch |
-| Relation label | a tag; dotted edge (`--graph-label-link-border-style`) when the link is not a Git parent | "Rebased as e4f5a6b", "cherry-picked" |
+| Relation label | a tag; dotted edge (`--graph-label-link-border-style`) when the link is not a Git parent | "Rebased as e4f5a6b", "Cherry-picked as b8801de, 5c92e07"; several commits wrap (section 29) |
 | Count | mono `--font-size-11`, regular, after a word | Members 4, Segments at this commit (3) |
 | Visibility badge | mono, uppercase, hairline `--color-on-slab-muted` edge on the slab | public, private |
 | Filter chip | `--color-mark` ground, mono, the marked thing's name, then a Clear control in a hairline `--color-on-mark` edge | a branch or pull request marking the graph |
@@ -1827,7 +1829,8 @@ switcher's states are on the rules page:
   (room for the lanes, below), `--graph-node-offset-y`,
   `--graph-row-height`, `--graph-row-height-two-line`,
   `--graph-relation-line-height` (added when a row names an earlier version or
-  a pick; the node stays level with the first line), `--graph-column-min-width`.
+  a pick; the node stays level with the first line, however many there are),
+  `--graph-column-min-width`.
 - **Labels**: `--graph-label-*` (section 14).
 
 **Room for the lanes.**
@@ -1851,11 +1854,15 @@ switcher's states are on the rules page:
 - The rail is `aria-hidden`.
 - Merged work says so in its row: "Squash-merged #40 &middot; 2 commits". A
   rebased or picked commit names the other one: "Rebased as", "Earlier
-  version", "Cherry-picked from", "Picked as".
+  version", "Cherry-picked from", "Cherry-picked as".
+- A label may name several commits: "Cherry-picked as b8801de, 5c92e07, e13a4f6, 07bd52c". It
+  goes on in a new line inside its box, and the box is never wider than its row. A commit is not
+  broken, and a comma stays with the commit before it, so no line begins with one. Each commit
+  that is a link is `--layout-target-min` high.
 - At 960px and below the lanes keep their distances and the list takes
   the screen.
 
-This matches cxthub's own graph at `2112bcf`. What cxthub decides is in
+This matches cxthub's own graph at `ae9b270`. What cxthub decides is in
 section 61.
 
 ---
@@ -2661,8 +2668,9 @@ the button stays disabled.
   kept for at least three months and can be restored.", and its button, Delete, opens a sheet.
   The sheet says what is kept, until when, and what becomes of a paid plan, and lists what goes
   with it, five names at most ("and 3 more"). Its buttons are "I agree" and Cancel; Cancel is
-  the primary one and has the focus. No name is typed, because this can be undone: see Deleted,
-  below.
+  the primary one and has the focus. No name is typed, because this can be undone. Afterwards the
+  app opens Deleted, below, with a note over its list: "acme-labs is deleted. You can restore it
+  here."
 - *A change that could lock you out* needs its own checkbox that says so.
 - Emergency access: a warning note over the whole page for as long as it lasts.
 - Empty tabs: one line each. No access: the tab is not there.
@@ -2687,12 +2695,10 @@ screen of a phone:
   avatar, name, address, badge, role and description. On every other tab it is one line: the
   small avatar (`--avatar-size`), the name, still the `<h1>`, and at the right the person's
   role as a badge, `--space-3` apart. A long name wraps. The tabs follow `--space-2` below it.
-- *A list of pages* beside the content, as in the account area, becomes one closed line that
-  names the list, "All account pages": bold `--font-size-13`, `--button-height-large` tall, a
-  chevron at the right, a hairline ink rule below. It opens in place and pushes the page down.
-  It closes when it is pressed again, on Escape, and when another page is there; each time the
-  focus is on the line, not lost. It is a `<button>` with `aria-expanded` and
-  `aria-controls`. The bar and the page's title name the page that is open.
+- *A list of pages* beside the content, as in the account area, is there only beside it: at
+  960px and below there is no list and nothing in its place. The account menu (section 9) leads
+  to the same pages in the same order, and the bar and the page's title name the one that is
+  open.
 
 ### Deleted: what can still be restored
 
@@ -2740,14 +2746,18 @@ do not move when a fold opens.
 
 **States.** Loading: rows in this shape, eight (section 28). Nothing there: "Nothing is
 deleted." Could not load: a note with "Try again". Done: a note over the list, ok, or warn when
-something did not come back that nobody left out. An error stands where the action was: in the
-sheet over its buttons, at the field, or in the row.
+something did not come back that nobody left out. Just deleted: the app opens this page, and an
+ok note says "{name} is deleted. You can restore it here." It is there at once, also while the
+rows are still read. An error stands where the action was: in the sheet over its buttons, at the
+field, or in the row. When several names are taken and a new one is refused, nobody can say
+which, so one line stands over the buttons and no field is marked.
 
 **Tokens.** Those of the rows, the sheet and the notes; `--layout-target-min` for the words of
 a fold.
 
 **Keyboard and screen reader.** The buttons of a row name the thing ("Restore harbor-tools"). A
-button that is off points to its reason with `aria-describedby`. After Restore the row is gone
+button that is off points to its reason with `aria-describedby`. When a deletion opens the page,
+the focus goes to the note over the list. After Restore the row is gone
 with its button, so the focus goes to the note over the list (`tabindex="-1"`); after Delete
 for good, which leaves the row without buttons, too. After the hold is released its button is
 gone, and the focus goes to Restore in the same row. After Cancel it goes back to the button.

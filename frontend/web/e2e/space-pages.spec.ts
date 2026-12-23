@@ -168,11 +168,16 @@ for (const [locale, words] of [['en', en], ['ko', ko]] as const) {
       expect((await page.getByRole('heading', { level: 1 }).boundingBox())!.y).toBeLessThan(220);
       await button.click();
       await expect(menu.getByRole('link')).toHaveText(names);
+      // No other list stands here, so the menu says which page is open.
+      await expect(menu.locator('[aria-current="page"]')).toHaveText(words.settings.account);
       await menu.getByRole('link', { name: words.github.title, exact: true }).click();
       await expect(page).toHaveURL(/\/connect\/github$/);
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.github.title);
       await expect(menu).toHaveCount(0);
       await expect(button).toBeFocused();
+      await button.click();
+      await expect(menu.locator('[aria-current="page"]')).toHaveText(words.github.title);
+      await page.keyboard.press('Escape');
       await page.goBack();
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.settings.account);
       await page.setViewportSize({ width: 961, height: 900 });

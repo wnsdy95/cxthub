@@ -1,6 +1,6 @@
 import { errorText } from '../accountText';
 import { useLogout } from '../hooks';
-import { useT } from '../i18n';
+import { useT, type MsgKey } from '../i18n';
 import { leave } from '../leaving';
 import { accountPath } from '../route';
 import type { User } from '../types';
@@ -18,13 +18,7 @@ export function AccountMenu({ user }: { user: User }) {
     <BarMenu account label={t('accountNav.menu')} name={name} trigger={<AvatarSquare user={user} />}>
       <span className="app-menu-who">@{user.username}</span>
       <ul>
-        <li><AppLink href={`/${encodeURIComponent(user.username)}`}>{t('accountNav.profile')}</AppLink></li>
-        <li><AppLink href={accountPath('organizations')}>{t('accountNav.organizations')}</AppLink></li>
-        <li><AppLink href={accountPath('enterprises')}>{t('accountNav.enterprises')}</AppLink></li>
-        <li><AppLink href="/connect/github">{t('github.title')}</AppLink></li>
-        <li><AppLink href={accountPath('billing')}>{t('billing.title')}</AppLink></li>
-        <li><AppLink href={accountPath('account')}>{t('settings.account')}</AppLink></li>
-        <li><AppLink href={accountPath('deletions')}>{t('deletions.title')}</AppLink></li>
+        <Pages user={user} />
         <li><button type="button" disabled={logout.isPending} onClick={() => leave(() => logout.mutate())}>{t('common.logout')}</button></li>
       </ul>
       {/* On a phone the theme is here and not on the bar (shell.css). */}
@@ -32,4 +26,23 @@ export function AccountMenu({ user }: { user: User }) {
       {logout.error && <p className="app-menu-who" role="alert">{errorText(t, logout.error)}</p>}
     </BarMenu>
   );
+}
+
+/** The reader's pages, the open one marked. They are there only while the menu is, and it closes when the page changes. */
+function Pages({ user }: { user: User }) {
+  const t = useT();
+  const { pathname } = location;
+  const profile = `/${encodeURIComponent(user.username)}`;
+  const pages: [string, MsgKey][] = [
+    [profile, 'accountNav.profile'],
+    [accountPath('organizations'), 'accountNav.organizations'],
+    [accountPath('enterprises'), 'accountNav.enterprises'],
+    ['/connect/github', 'github.title'],
+    [accountPath('billing'), 'billing.title'],
+    [accountPath('account'), 'settings.account'],
+    [accountPath('deletions'), 'deletions.title'],
+  ];
+  // What lies under an account page belongs to it; what lies under a name is a repository, which is no page of this list.
+  const open = (href: string) => pathname === href || href !== profile && pathname.startsWith(`${href}/`);
+  return pages.map(([href, name]) => <li key={href}><AppLink href={href} aria-current={open(href) ? 'page' : undefined}>{t(name)}</AppLink></li>);
 }

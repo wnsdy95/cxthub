@@ -138,6 +138,18 @@ test('no number is 0 and no list is empty before it is read', async ({ page }) =
   release();
 });
 
+test('of a shape that is over nothing is seen, not even of a shape inside it', async ({ page }) => {
+  const release = await slow(page);
+  await page.goto('/enterprises/acme-group?tab=members'); // The organizations of a member are a shape in the shape of the member.
+  await expect(shapes(page).first()).toBeVisible();
+  release();
+  await expect(page.locator('main .is-done').first()).toBeAttached();
+  await page.waitForTimeout(DELAY * 2); // The one inside waited for itself.
+  const seen = await page.evaluate(() => [...document.querySelectorAll('.is-done, .is-done *')].map((each) => [each.className, getComputedStyle(each).visibility]));
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen.filter(([, visibility]) => visibility !== 'hidden')).toEqual([]);
+});
+
 test('an answer that is an error takes the shape away and says so', async ({ page }) => {
   await slow(page, () => false, (request) => (request.pathname.endsWith('/me/upload-tokens') ? { status: 500, body: { error: { message: 'no' } } } : undefined));
   await page.goto('/settings/account');
