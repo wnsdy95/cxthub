@@ -71,6 +71,7 @@ test('every document is complete in both languages, with every name filled in', 
   assert.ok(translate('ko', 'legal.terms.s16Body').endsWith(translate('ko', 'legal.translationNote').split('. ').slice(1).join('. ')), 'the Korean note says what article 16 says');
   assert.ok(translate('en', 'legal.translationNote').length > 0, 'the English version says it is a translation');
   for (const locale of LOCALES) {
+    assert.ok(filled(locale, 'legal.terms.s13Body').includes(OPERATOR.privacy), `${locale} names where to ask for the deletion of an account`);
     const contact = filled(locale, 'legal.terms.s17Body');
     assert.ok(contact.includes(OPERATOR.contact), `${locale} names where to ask`);
     assert.ok(filled(locale, 'legal.terms.s11Body').includes(OPERATOR.privacy), `${locale} names where to ask about personal data`);
