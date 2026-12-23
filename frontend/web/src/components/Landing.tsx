@@ -1,5 +1,6 @@
 // Home: what CXTHub is, how a team starts with it, what it does, and what it costs.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { arriveAtSection } from '../arrival';
 import { DEFAULT_CATALOG, bytesLabel, cycleTotal, planOf, usd, type BillingTier } from '../billing';
 import { useMe } from '../hooks';
 import { useT, Rich } from '../i18n';
@@ -131,9 +132,9 @@ export function Landing({ onSignIn }: { onSignIn?: OpenSignIn }) {
 
   useEffect(() => {
     // A link from another page names a section: open the page there.
-    const target = location.hash ? document.getElementById(location.hash.slice(1)) : null;
-    if (target) target.scrollIntoView();
-    else window.scrollTo({ top: 0, left: 0 });
+    const end = arriveAtSection();
+    if (!end) window.scrollTo({ top: 0, left: 0 });
+    return end;
   }, []);
 
   return (

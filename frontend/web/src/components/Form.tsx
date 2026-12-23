@@ -1,5 +1,6 @@
 // The parts every form and settings page is made of, as SPEC.md draws them (sections 8, 9, 37, 38, 40, 41, 52, 56).
 import { useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
+import { arriveAtSection } from '../arrival';
 import { useT } from '../i18n';
 import { askBeforeLeaving } from '../leaving';
 import { CopyButton } from './CopyCommand';
@@ -116,7 +117,7 @@ export function Details({ title, children }: { title: string; children: ReactNod
  */
 export function SectionList({ sections }: { sections: readonly (readonly [anchor: string, title: string])[] }) {
   const t = useT();
-  useEffect(() => { if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView(); }, []);
+  useEffect(() => arriveAtSection(), []);
   return (
     <nav className="section-list" aria-label={t('legal.onThisPage')}>
       <ul>{sections.map(([anchor, title]) => <li key={anchor}><a className="ds-link" href={`#${anchor}`}>{title}</a></li>)}</ul>

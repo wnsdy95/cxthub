@@ -74,3 +74,32 @@ test('a fold has the triangle of the app, and a phone gets no links it was not g
   await month.selectOption('2026-09');
   await asked;
 });
+
+for (const [locale, path, heading] of [['ko-KR', '/legal/terms#s13', '#s13'], ['en-US', '/legal/terms#s13', '#s13'], ['ko-KR', '/#workflow', '#workflow']] as const) {
+  test.describe(`${path} in ${locale}`, () => {
+    test.use({ locale, viewport: { width: 375, height: 700 } });
+
+    test('a section that the address names keeps its place while the typefaces arrive, until the reader moves', async ({ page }) => {
+      await installApiFixture(page, () => undefined);
+      let arrive = () => {};
+      const waits = new Promise<void>((resolve) => { arrive = resolve; });
+      await page.route(/\.woff2/, async (route) => { await waits; await route.continue(); });
+      await page.goto(path, { waitUntil: 'domcontentloaded' });
+      const top = () => page.locator(heading).evaluate((node) => Math.round(node.getBoundingClientRect().top - parseFloat(getComputedStyle(node).scrollMarginTop)) + 0);
+      const height = () => page.evaluate(() => document.body.scrollHeight);
+      await expect.poll(top).toBe(0);
+      const before = await height();
+      arrive();
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await expect.poll(height).not.toBe(before);
+      await expect.poll(top).toBe(0);
+
+      await page.mouse.move(100, 300);
+      await page.mouse.wheel(0, -400);
+      await expect.poll(top).toBeGreaterThan(300);
+      await page.setViewportSize({ width: 360, height: 700 });
+      await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+      expect(await top()).toBeGreaterThan(200);
+    });
+  });
+}
