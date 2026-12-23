@@ -145,3 +145,30 @@ for (const locale of ['en', 'ko'] as const) {
     });
   });
 }
+
+for (const [width, size] of [[320, 'phone'], [390, 'phone'], [1440, 'wide']] as const) test(`at ${width} px the guide loads a picture only near the screen, in the colours of the page, and nothing moves for it`, async ({ page }) => {
+  await installApiFixture(page, signedOut);
+  await page.setViewportSize({ width, height: 800 });
+  await page.emulateMedia({ colorScheme: 'light' });
+  const asked: string[] = [];
+  page.on('request', (request) => { if (request.url().endsWith('.webp') || request.url().includes('.webp?')) asked.push(request.url()); });
+  await page.goto('/guide');
+  await expect(page.locator('h1')).toHaveText(guideEn.title);
+  const pictures = page.locator('.doc-shot img'), count = await pictures.count();
+  expect(count).toBeGreaterThan(10);
+  await page.waitForLoadState('networkidle');
+  expect(asked.length).toBeLessThan(count);
+  const height = () => page.evaluate(() => document.documentElement.scrollHeight);
+  const before = await height();
+  for (let at = 0; at < count; at++) {
+    await pictures.nth(at).scrollIntoViewIfNeeded();
+    await expect.poll(() => pictures.nth(at).evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+  }
+  expect(await height()).toBe(before);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  // One of the two sizes, one of the two themes, and no picture twice.
+  expect(asked.every((url) => url.includes(`-light-${size}`))).toBe(true);
+  expect(new Set(asked).size).toBe(asked.length);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect.poll(() => pictures.last().evaluate((image: HTMLImageElement) => image.currentSrc)).toContain(`-dark-${size}`);
+});

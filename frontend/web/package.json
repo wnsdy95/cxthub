@@ -5,6 +5,7 @@
   "description": "cxt web UI \u2014 Firebase auth + repositories, organizations, teams + invites + team session browser (React + Vite)",
   "type": "module",
   "scripts": {
+    "guide:shots": "playwright test -c playwright.guide.config.ts && python3 scripts/guide-shots.py",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "node scripts/run-unit-tests.mjs",
