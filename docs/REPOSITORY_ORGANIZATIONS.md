@@ -401,4 +401,8 @@ the e-mails about a deletion link to.
 - **Audit.** `<kind>.deleted`, `<kind>.restored` and `<kind>.deleted_for_good`,
   with who did it, or `system` for the end of the year and `operator`. The
   e-mails, which name what was deleted, are not kept: they are removed with the
-  restore, or once it is deleted for good and the last one is sent.
+  restore, or once it is deleted for good and the last one is sent. The audit
+  log of an organization or enterprise is erased one year after it was deleted
+  for good. A legal hold keeps it, as it keeps the rest. What the log of an
+  organization or enterprise that is still there says about something deleted
+  stays, and so does what was delivered to an enterprise's own log service.

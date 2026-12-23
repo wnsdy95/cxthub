@@ -988,7 +988,7 @@ func TestPGRestoreWithTheRightsOfTheServersAccount(t *testing.T) {
 	f.exec(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ` + role)
 	f.exec(`GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO ` + role)
 	f.exec(`REVOKE ALL ON deletions, deletion_subjects, deletion_records, deletion_emails, enterprise_audit_sinks FROM ` + role)
-	for _, script := range []string{"0181", "0193", "0196", "0208"} {
+	for _, script := range []string{"0181", "0193", "0196", "0208", "0214"} {
 		raw, err := os.ReadFile("../../../schemas/db/runtime_rights/" + script + ".sql")
 		if err != nil {
 			t.Fatal(err)
@@ -1050,5 +1050,9 @@ func TestPGRestoreWithTheRightsOfTheServersAccount(t *testing.T) {
 	}
 	if _, err := st.DropDeletedEnterpriseAuditSinks(f.ctx, time.Now()); err != nil {
 		t.Fatal(err)
+	}
+	f.exec(`UPDATE deletions SET state_at=now()-interval '13 months' WHERE id=$1`, d.ID)
+	if erased, err := st.EraseDeletedAudit(f.ctx); err != nil || erased == 0 {
+		t.Fatal(erased, err)
 	}
 }

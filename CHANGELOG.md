@@ -14,14 +14,6 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   question tool in Plan mode, in a message otherwise. There you can keep a string
   masked; "Not a secret" and adding to the team keys take your own terminal,
   because Codex's records do not show whether a person answered.
-- Server only, without a page yet: an owner of an Enterprise and of its
-  organization can give the people of a GitHub team access to the organization
-  without inviting each of them. Only people who verified their GitHub account
-  and agreed to this are added; they are told by e-mail. When the teams can no
-  longer be read, owners and admins are told at once and the access ends after
-  seven days, with an undo. Anyone can now leave an organization by themselves
-  (`POST /api/v1/organizations/{id}/leave`); GitHub teams do not add them again
-  until they accept an invitation or return. Apply migrations 0212 and 0213 and
 - GitHub teams in an Enterprise's settings: an owner of the Enterprise and of
   its organization can give the people of a GitHub team access to the
   organization, and to one of its teams, without inviting each of them. The page
@@ -63,6 +55,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The audit log of an organization or enterprise is erased one year after it was
+  deleted for good; before, it was kept without an end. A legal hold keeps it.
+  Apply migration 0214 and run `schemas/db/runtime_rights/0214.sql` before
+  starting the API.
 - A table that is wider than the page fades at the edge that hides more of it and
   says "More columns" above its right end, until the end is reached. Before,
   nothing told a reader on a phone that there was more.

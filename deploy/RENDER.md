@@ -71,8 +71,9 @@ tables of this release (`schemas/db/runtime_rights/0062.sql`,
 `schemas/db/runtime_rights/0209.sql`,
 `schemas/db/runtime_rights/0210.sql`,
 `schemas/db/runtime_rights/0211.sql`,
-`schemas/db/runtime_rights/0212.sql` and
-`schemas/db/runtime_rights/0213.sql`), verify,
+`schemas/db/runtime_rights/0212.sql`,
+`schemas/db/runtime_rights/0213.sql` and
+`schemas/db/runtime_rights/0214.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -402,6 +403,15 @@ and for `deleted repository purge failed` (taken again a minute later).
 Deleted content cannot be recovered except from a backup taken before its
 purge (from 0208 on, before that it can be restored in the product); Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
+
+### Upgrading a 0213 database to 0214
+
+Migration 0214 adds one function, with which `cxthub-api` erases the audit log
+of an organization or enterprise one year after it was deleted for good. After
+`--apply`, run `schemas/db/runtime_rights/0214.sql` as the migration principal
+(or the rights job), then start the services; the API does not start without
+it. What it erased can only come back from a backup. See
+[Upgrading to 0214](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0214).
 
 ### Upgrading a 0212 database to 0213
 

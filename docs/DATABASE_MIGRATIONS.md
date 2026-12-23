@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 212-file SQL bundle, from
-`0001_init.sql` through `0213_github_group_sources.sql` (0186 is not used).
+This source release requires the complete 213-file SQL bundle, from
+`0001_init.sql` through `0214_deleted_audit_retention.sql` (0186 is not used).
 Its catalog digest is
-`728ea4758236e9a015f70c629df257a9e1576922c49f6fabf9265948b201ee31`, matching
+`67dacac843b5f85eb10860a3efa9d453535798495f1d6c735ae9b66b021a26d1`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -295,6 +295,12 @@ one empty table, `identity_group_sources`, and replaces one function of 0208.
 The API of this release does not start without
 `schemas/db/runtime_rights/0213.sql`. Follow [Upgrading to
 0213](#upgrading-to-0213).
+
+**`0214_deleted_audit_retention.sql` only adds; applying it destroys nothing.**
+It creates one function. From then on the API of this release erases the audit
+log of what was deleted for good more than a year ago, and does not start
+without `schemas/db/runtime_rights/0214.sql`. Follow [Upgrading to
+0214](#upgrading-to-0214).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -824,6 +830,16 @@ nothing. The API checks these rights at start.
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0213.sql
 ```
 
+Migration 0214 creates one function, which erases the audit log of an
+organization or enterprise a year after it was deleted for good. Its script
+lets a principal that writes `repos` execute it, and gives a principal that
+only reads `repos` nothing. Nobody gets the right to delete audit events
+otherwise. The API checks this right at start.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0214.sql
+```
+
 One script comes without a migration: `schemas/db/runtime_rights/0062.sql` lets
 a principal that writes `repos` delete from `github_identities`. Run it before
 the release in which a person can unlink their GitHub account; without it only
@@ -1042,6 +1058,35 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0214
+
+With it the audit log of an organization or enterprise goes [one year after it
+was deleted for good](REPOSITORY_ORGANIZATIONS.md#deleting-and-restoring). It
+creates one function, `cxt_erase_final_audit`, and reads, changes and locks no
+table. The year is part of the function, so the API's account can erase nothing
+sooner.
+
+After `--apply`, run `schemas/db/runtime_rights/0214.sql` as the migration
+principal, check without `--apply`, and start this release's API, MCP and
+workers. **Without the rights step the API does not start** and names the
+script. MCP needs no new right. A server of the previous release refuses to
+start once 0214 is applied (`schema mismatch`); prefer to fix forward.
+
+The API's maintenance of deleted repositories does the rest, once a minute and
+at most 20 batches of 500 events of each log. It logs `deleted organizations
+and enterprises: erased N audit event(s), a year after they were deleted for
+good`, without naming them. What it erased comes back only from a backup. Until
+the first deletion for good is a year old it erases nothing. To see that it
+worked, and what it will erase, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0214_deleted_audit_retention.sql';
+SELECT r.rolname, has_function_privilege(r.oid, 'public.cxt_erase_final_audit(integer)', 'EXECUTE')  -- true for the API's account, false for MCP's
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+SELECT kind, state_at + interval '1 year' AS erased_from FROM deletions WHERE state = 'final' AND kind <> 'repository' ORDER BY state_at LIMIT 10;
+```
 
 ### Upgrading to 0213
 
@@ -2012,7 +2057,8 @@ What one deletion does, in one transaction under the identity lock:
   Pending repository transfers are cancelled.
 - **What stays as history:** audit events (`repository.deleted`,
   `organization.deleted`, `enterprise.deleted`, in the organization's and the
-  enterprise's logs), billing rows and the storage ledgers. An enterprise's
+  enterprise's logs; from 0214 on the logs of a deleted organization or
+  enterprise go a year after it was deleted for good), billing rows and the storage ledgers. An enterprise's
   audit sink stays until its outbox is delivered.
 - An organization is deleted with its repositories, an enterprise with its
   organizations and theirs.

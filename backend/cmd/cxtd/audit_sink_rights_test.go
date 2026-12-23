@@ -137,11 +137,11 @@ func (r deletionRights) DeletionRightsMissing(context.Context) ([]string, error)
 	return r.missing, r.err
 }
 
-// The API does not start while its account lacks a right of 0208's script.
+// The API does not start while its account lacks a right of the scripts of 0208 and 0214.
 func TestAPIRefusesToStartWithoutTheDeletionRights(t *testing.T) {
 	ctx := context.Background()
 	err := requireDeletionRights(ctx, deletionRights{missing: []string{"EXECUTE on cxt_read_deletion"}})
-	if err == nil || !strings.Contains(err.Error(), "EXECUTE on cxt_read_deletion") || !strings.Contains(err.Error(), "runtime_rights/0208.sql") {
+	if err == nil || !strings.Contains(err.Error(), "EXECUTE on cxt_read_deletion") || !strings.Contains(err.Error(), "runtime_rights/0208.sql and 0214.sql") {
 		t.Fatalf("missing rights: %v", err)
 	}
 	failure := errors.New("connection lost")
