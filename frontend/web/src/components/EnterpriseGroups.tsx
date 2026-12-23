@@ -41,7 +41,7 @@ function useArrival(ready: boolean) {
  * What the identity provider's groups, and GitHub teams, give access to. Owners and admins of the enterprise see it. Mapping a group,
  * undoing a change and settling who stayed behind need an owner of the enterprise who also owns the organization.
  */
-export function EnterpriseGroups({ id, owner, organizations }: { id: string; owner: boolean; organizations: Organization[] }) {
+export function EnterpriseGroups({ id, owner, organizations, reading }: { id: string; owner: boolean; organizations: Organization[]; /** The organizations are still read. */ reading: boolean }) {
   const t = useT();
   const qc = useQueryClient();
   const { dateTime } = useDateFormat();
@@ -74,7 +74,9 @@ export function EnterpriseGroups({ id, owner, organizations }: { id: string; own
     }),
   });
   const settle = useMutation({ mutationFn: (of: { stay: GroupStay; action: 'keep' | 'remove' }) => api.settleEnterpriseGroupStay(id, of.stay, of.action), onSettled: refresh });
-  const data = view.data;
+  // A row says the name of its organization, and has a button for its owner: it waits for both.
+  const pending = view.isPending || reading || (owner && mine.isPending);
+  const data = pending ? undefined : view.data;
   const arrival = useArrival(Boolean(data?.available));
   // The section about SCIM says why there are none.
   if (data && !data.available) return null;
@@ -95,7 +97,7 @@ export function EnterpriseGroups({ id, owner, organizations }: { id: string; own
   const nameOf = (organization: string) => names.get(organization) ?? organization;
   const busy = removal.isPending || askRemoval.isPending || settle.isPending;
   return <Section anchor="groups" title={t('enterpriseGroups.title')} lead={t('enterpriseGroups.note')} className="enterprise-groups"><div className="ds-stack ds-stack-l ds-wide">
-    {view.isPending && <Read pending className="ds-stack ds-stack-l ds-wide" shape={<>
+    {pending && <Read pending className="ds-stack ds-stack-l ds-wide" shape={<>
       <div className="ds-stack ds-wide"><h3>{t('enterpriseGroups.mappings')}</h3><p className="ds-meta"><Line>{t('enterpriseGroups.mapped', { count: '3', total: '12' })}</Line></p>
         <RowsShape name={['ds-name ds-any', 'Engineering']} lines={[['ds-meta ds-any', t('enterpriseGroups.gives', { target: 'Acme Labs' })]]} acts={owner && <ButtonShape>{t('enterpriseGroups.unmap')}</ButtonShape>} /></div>
       <div className="ds-stack ds-wide"><h3>{t('enterpriseGroups.changes')}</h3><p className="ds-meta ds-read">{t('enterpriseGroups.changesNote')}</p>
@@ -111,7 +113,7 @@ export function EnterpriseGroups({ id, owner, organizations }: { id: string; own
         {owns(mapping.organization_id) && <div className="ds-acts"><button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => askRemoval.mutate({ group, mapping })}>{t('enterpriseGroups.unmap')}<span className="ds-vh"> {group.display_name}: {target(mapping)}</span></button></div>}
       </li>))}</ul>}
       {!owner && <p className="ds-meta ds-read">{t('enterpriseGroups.ownerOnly')}</p>}
-      {owner && !mine.isPending && (owned.length > 0 ? provided.length > 0 && <MapGroup id={id} open={first && github.connected.length === 0} groups={provided} organizations={owned} ask={ask} onDone={refresh} /> : <p className="ds-meta">{t('enterpriseGroups.ownNone')}</p>)}
+      {owner && (owned.length > 0 ? provided.length > 0 && <MapGroup id={id} open={first && github.connected.length === 0} groups={provided} organizations={owned} ask={ask} onDone={refresh} /> : <p className="ds-meta">{t('enterpriseGroups.ownNone')}</p>)}
       {github.offered && <MapGitHubTeam id={id} github={github} open={first && github.connected.length > 0 && provided.length === 0} ask={ask} onDone={refresh} />}
     </div>}
     {data?.unprovisioned && data.unprovisioned.length > 0 && scimActiveTokens(scim.data) > 0 && <UnprovisionedPeople people={data.unprovisioned} total={data.unprovisioned_total ?? data.unprovisioned.length} name={nameOf} />}

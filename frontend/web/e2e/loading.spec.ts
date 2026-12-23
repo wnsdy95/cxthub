@@ -192,3 +192,17 @@ test('a shape says nothing that is not known: its likely dates, names and number
     expect(readable, path).not.toContain(en.enterpriseIdentity.secretAgain);
   }
 });
+
+for (const [late, path] of [['the organizations of the reader', /\/v1\/organizations$/], ['the organizations of the enterprise', /\/enterprises\/[^/]+\/organizations$/]] as const) {
+  test(`the mapped groups wait for ${late}: a row has its name and its button from the start`, async ({ page }) => {
+    const release = await slow(page, (pathname) => path.test(pathname));
+    await page.goto('/enterprises/acme-group?tab=settings');
+    const groups = page.locator('#groups');
+    await expect(page.locator('#scim .ds-sk:not(.is-done)')).toHaveCount(0); // The others are read.
+    await expect(groups.locator('.ds-sk').first()).toBeVisible();
+    await expect(groups.getByRole('listitem')).toHaveCount(0);
+    release();
+    await expect(groups.getByRole('listitem').first()).toContainText('Acme Labs');
+    await expect(groups.getByRole('listitem').first().getByRole('button')).toBeVisible();
+  });
+}

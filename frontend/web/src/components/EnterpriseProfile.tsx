@@ -144,7 +144,7 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
      ...(canDelete ? [['danger', t('settings.dangerZone')] as const] : []),
     ]} />
     <EnterpriseSettings enterprise={enterprise} disabled={busy} onSave={(patch) => mutation.mutate(countedRun('enterprise_setting_changed', { setting: 'profile', action: 'configured' }, () => api.updateEnterprise(enterprise.id, patch)))} />
-    <EnterpriseDomains id={enterprise.id} owner={role === 'owner'} /><EnterpriseAuditSink id={enterprise.id} owner={role === 'owner'} /><EnterpriseRetention id={enterprise.id} owner={role === 'owner'} /><EnterpriseIPAllowlist id={enterprise.id} /><EnterpriseSCIM id={enterprise.id} owner={role === 'owner'} /><EnterpriseGroups id={enterprise.id} owner={role === 'owner'} organizations={organizations.data ?? []} />
+    <EnterpriseDomains id={enterprise.id} owner={role === 'owner'} /><EnterpriseAuditSink id={enterprise.id} owner={role === 'owner'} /><EnterpriseRetention id={enterprise.id} owner={role === 'owner'} /><EnterpriseIPAllowlist id={enterprise.id} /><EnterpriseSCIM id={enterprise.id} owner={role === 'owner'} /><EnterpriseGroups id={enterprise.id} owner={role === 'owner'} organizations={organizations.data ?? []} reading={organizations.isPending} />
     {canDelete && <DangerSection>
      {role === 'owner' && <RenameSpace key={enterprise.slug} kind="enterprise" id={enterprise.id} slug={enterprise.slug} />}
      <DeleteEnterprise enterprise={enterprise} />
