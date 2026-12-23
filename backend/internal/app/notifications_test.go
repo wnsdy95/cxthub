@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -67,6 +69,54 @@ func TestNotificationRetryRestartAndCredentialIsolation(t *testing.T) {
 		t.Fatal("delivered event replayed")
 	}
 }
+
+// The notice about a new member goes to an address outside CXTHub. It names the username, and never the e-mail address.
+func TestNoticeOfANewMemberCarriesNoEmailAddress(t *testing.T) {
+	ctx := systemTestContext()
+	fs := store.NewFSStore(t.TempDir())
+	svc := NewIdentityService(nil, fs)
+	owner := domain.User{ID: "u_owner", Email: "owner@example.test", Username: "owner"}
+	named := domain.User{ID: "u_named", Email: "mina@example.test", Username: "mina"}
+	unnamed := domain.User{ID: "u_unnamed", Email: "joon@example.test"}
+	for _, user := range []domain.User{owner, named, unnamed} {
+		if err := fs.UpsertUser(ctx, user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := domain.Repository{ID: domain.NewID("ws_"), Name: "app", OwnerID: owner.ID, Slug: "app", OwnerUsername: "owner", CreatedAt: time.Now().UTC(), WebhookURL: "https://example.test/hook"}
+	if err := fs.CreateRepository(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.AddMember(ctx, domain.Membership{RepositoryID: record.ID, UserID: owner.ID, Role: domain.RoleOwner, CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	invite, err := svc.Invite(ctx, owner.ID, record.ID, "", domain.RoleMember, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, user := range []domain.User{named, unnamed} {
+		if _, err := svc.AcceptInvite(ctx, user, invite.Token); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs, err := fs.ListNotifications(ctx, record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := make([]string, 0, len(jobs))
+	for _, job := range jobs {
+		if strings.Contains(job.Text, "@") {
+			t.Errorf("the notice carries an e-mail address: %q", job.Text)
+		}
+		texts = append(texts, job.Text)
+	}
+	slices.Sort(texts)
+	want := []string{"cxthub: app \u2014 mina joined as member", "cxthub: app \u2014 someone without a username joined as member"}
+	if !slices.Equal(texts, want) {
+		t.Errorf("notices = %q, want %q", texts, want)
+	}
+}
+
 func TestNotificationClaimsAreExclusiveAndExpiredWorkersCannotFinish(t *testing.T) {
 	ctx := systemTestContext()
 	dir := t.TempDir()

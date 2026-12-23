@@ -22,9 +22,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   fold, number fields, the search field and the slider are drawn by the app; the
   month of the storage page is a list, where some browsers had only a text field;
   and a phone no longer makes links of numbers that look like a telephone number.
+- A new invitation link of a repository ends after one day unless another time
+  is chosen. Before, it never ended unless one was. Links that were made
+  already stay as they are.
 
 ### Fixed
 
+- The notice a repository sends to its webhook when somebody joins names the
+  username only. For a member without one it carried the e-mail address.
 - On a phone the menus of the landing and pricing pages opened past the left
   side of the screen for people who were signed in. They stand at the right end
   of the bar now, and a menu that would pass the left side opens to the right.

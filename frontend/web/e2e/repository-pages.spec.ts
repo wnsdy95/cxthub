@@ -425,6 +425,26 @@ test('the section list of the settings leads to a section and asks nothing; the 
   done();
 });
 
+test('a new invitation link ends after a day unless another time is chosen', async ({ page }) => {
+  const asked: unknown[] = [];
+  const link = { token: 'new', repository_id: 'r1', role: 'member', created_by: 'u-alex', created_at: '2026-12-22T09:00:00Z', email: '', status: 'pending', expires_at: '2026-12-23T09:00:00Z' };
+  await installApiFixture(page, (request) => {
+    if (request.method === 'POST' && request.pathname.endsWith('/invites')) { asked.push(request.body); return { body: link }; }
+    return repositoryPagesApi(request);
+  });
+  await page.goto('/acme-labs/checkout-service?tab=members');
+  const expiry = page.getByLabel('Invite expiry', { exact: true });
+  await expect(expiry).toHaveValue('1');
+  await expect(expiry.locator('option')).toHaveText(['Expires in 1 day', 'Expires in 7 days', 'Expires in 30 days', 'Never expires']);
+  const make = page.getByRole('button', { name: 'Create invite link', exact: true });
+  await make.click();
+  await expect.poll(() => asked).toEqual([{ email: '', role: 'member', expires_in_days: 1 }]);
+  await expect(make).toBeEnabled();
+  await expiry.selectOption('0');
+  await make.click();
+  await expect.poll(() => asked.at(-1)).toEqual({ email: '', role: 'member', expires_in_days: 0 });
+});
+
 test('an address with a section opens the settings there', async ({ page }) => {
   const done = await open(page, `${PAGES.settings}#danger`);
   await expect(page.getByRole('region', { name: 'Danger zone', exact: true })).toBeInViewport();
