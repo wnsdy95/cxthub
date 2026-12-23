@@ -136,8 +136,9 @@ func newRestoreFixture(t *testing.T) *restoreFixture {
 		t.Fatal(err)
 	}
 	f.repo = repo
+	contextRepo := domain.ContentHash("sha256:" + domain.NewID("") + domain.NewID(""))
 	connection := domain.GitHubConnection{NamespaceID: org.NamespaceID, Generation: 1, Installation: domain.GitHubInstallation{ID: time.Now().UnixNano()},
-		Bindings: []domain.GitHubBinding{{GitOrigin: "https://github.com/example/restored", RepositoryID: repo.ID, ExternalID: 7}}}
+		Bindings: []domain.GitHubBinding{{GitOrigin: "https://github.com/example/restored", RepositoryID: repo.ID, ContextRepoID: contextRepo, ExternalID: 7}}}
 	hash := strings.Repeat("a", 64)
 	for _, step := range []struct {
 		query string
@@ -145,7 +146,7 @@ func newRestoreFixture(t *testing.T) *restoreFixture {
 	}{
 		{`INSERT INTO memberships(repository_id,user_id,role,created_at) VALUES($1,$2,'member',now()) ON CONFLICT DO NOTHING`, []any{repo.ID, f.member.ID}},
 		{`INSERT INTO team_repository_grants(team_id,organization_id,repository_id,role,created_at) VALUES($1,$2,$3,'member',now()) ON CONFLICT DO NOTHING`, []any{f.team.team.ID, org.ID, repo.ID}},
-		{`INSERT INTO repos(id,remote_url,default_branch,team,repository_id,created_at) VALUES($1,$2,'main','{}',$3,now())`, []any{"sha256:" + domain.NewID("") + domain.NewID(""), "https://example.test/" + repo.ID, repo.ID}},
+		{`INSERT INTO repos(id,remote_url,default_branch,team,repository_id,created_at) VALUES($1,$2,'main','{}',$3,now())`, []any{string(contextRepo), "https://example.test/" + repo.ID, repo.ID}},
 		{`UPDATE repositories SET webhook_url='https://example.test/hook?key=1' WHERE id=$1`, []any{repo.ID}},
 		{`UPDATE repositories SET slug=slug||'-new' WHERE id=$1`, []any{repo.ID}},
 		{`INSERT INTO namespace_aliases(slug,namespace_id,created_at) VALUES($1,$2,now())`, []any{"old-" + suffix(), org.NamespaceID}},
