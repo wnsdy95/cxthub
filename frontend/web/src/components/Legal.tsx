@@ -1,7 +1,7 @@
 import { Fragment, useEffect } from 'react';
 import { arriveAtSection } from '../arrival';
-import { LocaleScope, useLocale, useOtherLanguage, usePageLanguage, useT, type Locale } from '../i18n';
-import { loadLocale } from '../i18n/messages';
+import { LocaleScope, translateLegal, useLegalLanguage, useLocale, usePageLanguage, useT, type LegalKey, type Locale, type Vars } from '../i18n';
+import { loadLegal, readerLocale } from '../i18n/messages';
 import { LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, OPERATOR, PRIVACY_EFFECTIVE_DATE, legalBlocks, legalDateVars, legalVars, type LegalDocument } from '../legal';
 import { AppLink } from './AppLink';
 import { ConsentLink } from './ConsentBanner';
@@ -10,16 +10,13 @@ import { part } from '../onDemand';
 import { NotLoaded } from './OnDemand';
 import { MarketingFooter, MarketingLink, PublicBar, type OpenSignIn } from './MarketingChrome';
 
-// The link to the other version reads its texts early, as a link to a page of its own does.
-for (const lang of ['ko', 'en'] as const) part((route) => route?.kind === 'legal' && route.lang === lang, () => loadLocale(lang));
+// The documents are files of their own. A link to one reads it early, as a link to a page of its own does.
+for (const lang of ['ko', 'en'] as const) part((route) => route?.kind === 'legal' && (route.lang ?? readerLocale()) === lang, () => loadLegal(lang));
 
 /** The article of the terms on personal data, which leads to the privacy policy. */
-const PRIVACY_SECTION = 'legal.terms.s11Title';
+const PRIVACY_SECTION: LegalKey = 'legal.terms.s11Title';
 /** The sections that describe the analytics choice, and offer it again. */
 const CONSENT_SECTIONS: readonly string[] = [PRIVACY_SECTION, 'legal.privacy.s8Title'];
-/** The name of each document in a link to it. */
-const LINK_TEXT = { terms: 'pricing.legalTerms', refund: 'pricing.legalRefund', privacy: 'pricing.legalPrivacy' } as const;
-
 function Body({ text }: { text: string }) {
   return <>{legalBlocks(text).map((block, index) => block.list
     ? <ul key={index}>{block.lines.map((line) => <li key={line}>{line}</li>)}</ul>
@@ -54,17 +51,17 @@ export const legalVersionPath = (doc: LegalDocument, lang: Locale) => `${LEGAL_P
  */
 export function LegalPage({ doc, lang, onSignIn }: { doc: LegalDocument; lang?: Locale; onSignIn?: OpenSignIn }) {
   const locale = useLocale();
-  const { shown, state } = useOtherLanguage(lang ?? locale);
+  const { shown, documents, state } = useLegalLanguage(lang ?? locale);
   usePageLanguage(shown);
   useEffect(() => {
     const end = arriveAtSection();
     if (!end) window.scrollTo({ top: 0, left: 0 });
     return end;
-  }, [doc, shown]);
+  }, [doc, shown, documents]);
   return (
     <div className="ds doc-page" lang={locale}>
       <PublicBar onSignIn={onSignIn} crumb={<LocaleScope locale={shown}><Crumb doc={doc} /></LocaleScope>} />
-      <LocaleScope locale={shown}><Document doc={doc} version={state} /></LocaleScope>
+      <LocaleScope locale={shown}>{documents ? <Document doc={doc} version={state} /> : <NoDocument doc={doc} failed={state === 'failed'} />}</LocaleScope>
       <MarketingFooter current={doc} />
     </div>
   );
@@ -77,10 +74,24 @@ function Crumb({ doc }: { doc: LegalDocument }) {
   return <span className="app-crumb"><span className="app-crumb-name" lang={locale}>{t(LEGAL_DOCUMENTS[doc].title)}</span></span>;
 }
 
+/** The page while its document is read, or when it cannot be. */
+function NoDocument({ doc, failed }: { doc: LegalDocument; failed: boolean }) {
+  const t = useT();
+  return (
+    <div className="doc-body">
+      <main className="doc" aria-labelledby="legal-title">
+        <h1 id="legal-title" className="doc-title">{t(LEGAL_DOCUMENTS[doc].title)}</h1>
+        {failed ? <NotLoaded /> : <p role="status">{t('common.loadingLabel')}</p>}
+      </main>
+    </div>
+  );
+}
+
 /** `version`: the texts of the version that was asked for, which takes the place of this one when they are read. */
 function Document({ doc, version: asked }: { doc: LegalDocument; version: 'read' | 'reading' | 'failed' }) {
   const t = useT();
   const locale = useLocale();
+  const text = (key: LegalKey, vars?: Vars) => translateLegal(locale, key, vars);
   const document = LEGAL_DOCUMENTS[doc];
   const others = (Object.keys(LEGAL_PATHS) as LegalDocument[]).filter((name) => name !== doc);
   const effective = doc === 'privacy' ? PRIVACY_EFFECTIVE_DATE : LEGAL_EFFECTIVE_DATE;
@@ -92,13 +103,13 @@ function Document({ doc, version: asked }: { doc: LegalDocument; version: 'read'
         <h2 id="doc-toc-title" className="ds-lbl">{t('legal.onThisPage')}</h2>
         <ol>
           <li><a href="#operator">{t('legal.operatorTitle')}</a></li>
-          {document.sections.map(([title]) => <li key={title}><a href={`#${sectionId(title)}`}>{t(title)}</a></li>)}
+          {document.sections.map(([title]) => <li key={title}><a href={`#${sectionId(title)}`}>{text(title)}</a></li>)}
         </ol>
       </nav>
       <main className="doc" aria-labelledby="legal-title">
         <h1 id="legal-title" className="doc-title">{t(document.title)}</h1>
         <p className="ds-meta">{t('legal.effective', { date: t('legal.effectiveDate', legalDateVars(effective, locale)) })}{doc !== 'privacy' && <><br />{t('legal.deletionEffective', vars)}</>}</p>
-        <p className="doc-lead">{t(document.intro, vars)}</p>
+        <p className="doc-lead">{text(document.intro, vars)}</p>
         <Note level="info" word={t('legal.languageNote')} role="note">
           {/* The link is in the words of the reader it is for: English, also on the Korean page. */}
           <p>{t('legal.translationNote')} <AppLink href={legalVersionPath(doc, version)} hrefLang={version} lang="en">{t('legal.otherVersion')}</AppLink>{asked === 'reading' && <span role="status"> {t('common.loadingLabel')}</span>}</p>
@@ -106,13 +117,13 @@ function Document({ doc, version: asked }: { doc: LegalDocument; version: 'read'
         {asked === 'failed' && <NotLoaded />}
         <OperatorDetails />
         {document.sections.map(([title, body]) => <section key={title} aria-labelledby={sectionId(title)}>
-          <h2 id={sectionId(title)}>{t(title)}</h2>
-          <Body text={t(body, vars)} />
-          {title === PRIVACY_SECTION && <p><MarketingLink to={LEGAL_PATHS.privacy}>{t(LINK_TEXT.privacy)}</MarketingLink></p>}
+          <h2 id={sectionId(title)}>{text(title)}</h2>
+          <Body text={text(body, vars)} />
+          {title === PRIVACY_SECTION && <p><MarketingLink to={LEGAL_PATHS.privacy}>{t(LEGAL_DOCUMENTS.privacy.title)}</MarketingLink></p>}
           {CONSENT_SECTIONS.includes(title) && <p><ConsentLink /></p>}
         </section>)}
         <p className="doc-other">
-          {others.map((name, index) => <Fragment key={name}>{index > 0 && ' · '}<MarketingLink to={LEGAL_PATHS[name]}>{t(LINK_TEXT[name])}</MarketingLink></Fragment>)}
+          {others.map((name, index) => <Fragment key={name}>{index > 0 && ' · '}<MarketingLink to={LEGAL_PATHS[name]}>{t(LEGAL_DOCUMENTS[name].title)}</MarketingLink></Fragment>)}
         </p>
       </main>
     </div>

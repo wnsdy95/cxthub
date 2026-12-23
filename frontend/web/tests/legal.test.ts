@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { I18nProvider, translate, type Locale } from '../src/i18n/index.tsx';
+import { I18nProvider, translate as translateApp, translateLegal, type LegalKey, type Locale, type MsgKey, type Vars } from '../src/i18n/index.tsx';
 import { DELETION_EFFECTIVE_DATE, LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, OPERATOR, PRIVACY_EFFECTIVE_DATE, legalBlocks, legalDateVars, legalDayStart, legalVars, ownTermsPage, type LegalDocument } from '../src/legal.ts';
 import { pageMeta, SITE_ORIGIN } from '../src/pageMeta.ts';
 import { parseRoute } from '../src/route.ts';
@@ -15,8 +15,11 @@ import { termsNoticeShown } from '../src/termsNotice.ts';
 
 const DOCUMENTS: LegalDocument[] = ['terms', 'refund', 'privacy'];
 const LOCALES: Locale[] = ['ko', 'en'];
+const DOCUMENT_KEY = /^legal\.(terms|refund|privacy)\./;
+/** A text of the app or of a document. */
+const translate = (locale: Locale, key: MsgKey | LegalKey, vars?: Vars) => DOCUMENT_KEY.test(key) ? translateLegal(locale, key as LegalKey, vars) : translateApp(locale, key as MsgKey, vars);
 /** A text of the documents as the page fills it in. */
-const filled = (locale: Locale, key: Parameters<typeof translate>[1]) => translate(locale, key, legalVars((k, vars) => translate(locale, k, vars), locale));
+const filled = (locale: Locale, key: MsgKey | LegalKey) => translate(locale, key, legalVars((k, vars) => translate(locale, k, vars), locale));
 
 /** Text as React writes it into HTML. */
 function html(text: string): string {
@@ -183,7 +186,7 @@ test('the footer names the operator only for this build’s own terms page', () 
 
 test('the privacy policy says what the terms say about keeping data, and where to write', () => {
   for (const locale of LOCALES) {
-    const body = (n: number) => filled(locale, `legal.privacy.s${n}Body` as Parameters<typeof translate>[1]);
+    const body = (n: number) => filled(locale, `legal.privacy.s${n}Body` as LegalKey);
     for (const n of [7, 10, 11]) assert.ok(body(n).includes(OPERATOR.privacy), `${locale} section ${n} names the address`);
     assert.ok(body(12).includes(translate(locale, 'legal.effectiveDate', legalDateVars(PRIVACY_EFFECTIVE_DATE, locale))), `${locale} names its day`);
     // Every company named as a processor is also among the transfers abroad.
@@ -201,7 +204,7 @@ test('the privacy policy says what the terms say about keeping data, and where t
     for (const line of companies) assert.match(line.split(':')[0]!, /[\w-]+@[\w.-]+\.\w+/, `${locale} ${line}`);
   }
   // The number a Korean text refers to is the one its heading has.
-  for (let n = 1; n <= 12; n++) assert.match(translate('ko', `legal.privacy.s${n}Title` as Parameters<typeof translate>[1]), new RegExp(`^\\D${n}\\D \\(`));
+  for (let n = 1; n <= 12; n++) assert.match(translate('ko', `legal.privacy.s${n}Title` as LegalKey), new RegExp(`^\\D${n}\\D \\(`));
   const page = (doc: LegalDocument) => render(createElement(LegalPage, { doc, lang: 'en' }));
   const article = page('terms').split('id="s11"')[1]!.split('<section')[0]!;
   assert.ok(article.includes(`href="${LEGAL_PATHS.privacy}"`), 'article 11 leads to the policy');

@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { capturePageErrors, installApiFixture, type ApiRequest, type ApiResponse } from './api-fixture';
 import { expectNoAxeViolations } from './axe';
 import { en } from '../src/i18n/locales/en';
+import { enLegal } from '../src/i18n/locales/en.legal';
 import { ko } from '../src/i18n/locales/ko';
 import { spacePagesAnswer } from './space-pages-fixture';
 
@@ -467,7 +468,7 @@ test('the analytics choice leads to the section of the privacy policy, from anot
   const section = page.locator('#s8');
   await link.click();
   await expect(page).toHaveURL(/\/legal\/privacy#s8$/);
-  await expect(section).toContainText(en.legal.privacy.s8Title);
+  await expect(section).toContainText(enLegal.privacy.s8Title);
   await expect(section).toBeInViewport();
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(section).not.toBeInViewport();

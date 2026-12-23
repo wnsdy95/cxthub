@@ -71,6 +71,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The analytics choice says in three sentences what is sent and what consent
   adds, and links to section 8 of the privacy policy. On a phone it takes about
   a third of the screen.
+- The legal documents are read with the legal pages and no longer with the first
+  page: about 8 kB less for everybody else.
 
 ### Fixed
 

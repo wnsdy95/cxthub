@@ -75,7 +75,7 @@ test('a fold has the triangle of the app, and a phone gets no links it was not g
   await asked;
 });
 
-for (const [locale, path, heading] of [['ko-KR', '/legal/terms#s13', '#s13'], ['en-US', '/legal/terms#s13', '#s13'], ['ko-KR', '/#workflow', '#workflow']] as const) {
+for (const [locale, path, heading] of [['ko-KR', '/legal/terms#s13', '#s13'], ['en-US', '/legal/terms#s13', '#s13'], ['ko-KR', '/legal/privacy#s8', '#s8'], ['en-US', '/legal/privacy#s8', '#s8'], ['ko-KR', '/#workflow', '#workflow']] as const) {
   test.describe(`${path} in ${locale}`, () => {
     test.use({ locale, viewport: { width: 375, height: 700 } });
 

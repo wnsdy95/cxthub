@@ -1,4 +1,4 @@
-import type { MsgKey, Vars } from './i18n';
+import type { LegalKey, MsgKey, Vars } from './i18n';
 
 /**
  * The operator of the hosted service at cxthub.io, as the terms of service
@@ -72,10 +72,10 @@ export function legalVars(t: (key: MsgKey, vars?: Vars) => string, locale: strin
   };
 }
 
-/** Each document's title, introduction and sections (heading, then body), in order. */
-export const LEGAL_DOCUMENTS: Record<LegalDocument, { title: MsgKey; intro: MsgKey; sections: readonly (readonly [MsgKey, MsgKey])[] }> = {
+/** Each document's title, which is also the text of a link to it, its introduction and its sections (heading, then body), in order. */
+export const LEGAL_DOCUMENTS: Record<LegalDocument, { title: MsgKey; intro: LegalKey; sections: readonly (readonly [LegalKey, LegalKey])[] }> = {
   terms: {
-    title: 'legal.terms.title',
+    title: 'pricing.legalTerms',
     intro: 'legal.terms.intro',
     sections: [
       ['legal.terms.s1Title', 'legal.terms.s1Body'],
@@ -98,7 +98,7 @@ export const LEGAL_DOCUMENTS: Record<LegalDocument, { title: MsgKey; intro: MsgK
     ],
   },
   refund: {
-    title: 'legal.refund.title',
+    title: 'pricing.legalRefund',
     intro: 'legal.refund.intro',
     sections: [
       ['legal.refund.s1Title', 'legal.refund.s1Body'],
@@ -109,7 +109,7 @@ export const LEGAL_DOCUMENTS: Record<LegalDocument, { title: MsgKey; intro: MsgK
     ],
   },
   privacy: {
-    title: 'legal.privacy.title',
+    title: 'pricing.legalPrivacy',
     intro: 'legal.privacy.intro',
     sections: [
       ['legal.privacy.s1Title', 'legal.privacy.s1Body'],

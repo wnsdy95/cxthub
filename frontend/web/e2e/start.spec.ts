@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { expect, test, type Page } from '@playwright/test';
 import { capturePageErrors, changeLanguage, installApiFixture } from './api-fixture';
 import { en } from '../src/i18n/locales/en';
+import { enLegal } from '../src/i18n/locales/en.legal';
 import { ko } from '../src/i18n/locales/ko';
 
 const START = /\/assets\/index-[^/]+\.js$/;
@@ -158,15 +159,57 @@ test('the other version of a legal page is read when it is asked for: the page w
   const title = page.getByRole('main').getByRole('heading', { level: 1 });
   await page.getByRole('link', { name: 'Read the Korean original' }).click();
   await expect(page.getByRole('main').getByRole('status')).toHaveText(en.common.loadingLabel);
-  await expect(title).toHaveText(en.legal.terms.title);
+  await expect(title).toHaveText(en.pricing.legalTerms);
   answer('abort');
   await expect(page.getByRole('alert')).toContainText(en.common.partFailed);
-  await expect(title).toHaveText(en.legal.terms.title);
+  await expect(title).toHaveText(en.pricing.legalTerms);
   held = next();
   await page.getByRole('alert').getByRole('button').click();
   answer('continue');
-  await expect(title).toHaveText(ko.legal.terms.title);
+  await expect(title).toHaveText(ko.pricing.legalTerms);
   await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
+});
+
+const DOCUMENTS = /\/assets\/en\.legal-[^/]+\.js$/;
+
+test('the landing page does not read the legal documents: a legal page does, and says when it cannot', async ({ page }) => {
+  await signedOut(page);
+  const count = asks(page, DOCUMENTS);
+  let fail = true;
+  await page.route(DOCUMENTS, async (route) => { if (fail) await route.abort(); else await route.continue(); });
+  await page.goto('/');
+  await expect(page.getByText(en.landing.heroTitle1)).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(count()).toBe(0);
+  // As a link of the app goes there. This build publishes no terms, so its landing page has none.
+  await page.evaluate(() => { history.pushState(null, '', '/legal/privacy'); window.dispatchEvent(new PopStateEvent('popstate')); });
+  await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText(en.pricing.legalPrivacy);
+  await expect(page.getByRole('alert')).toContainText(en.common.partFailed);
+  expect(count()).toBeGreaterThan(0);
+  fail = false;
+  await page.getByRole('alert').getByRole('button').click();
+  await expect(page.locator('#s8')).toHaveText(enLegal.privacy.s8Title);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  // From here a link to another document has it at once, without a file.
+  const before = count();
+  await page.locator('.doc-other').getByRole('link', { name: en.pricing.legalTerms, exact: true }).click();
+  await expect(page.locator('#s16')).toHaveText(enLegal.terms.s16Title);
+  expect(count()).toBe(before);
+});
+
+test('a section of a legal page is there as soon as its document is read', async ({ page }) => {
+  await signedOut(page);
+  let arrive = () => {};
+  const waits = new Promise<void>((resolve) => { arrive = resolve; });
+  await page.route(DOCUMENTS, async (route) => { await waits; await route.continue(); });
+  await page.goto('/');
+  await expect(page.getByText(en.landing.heroTitle1)).toBeVisible();
+  await page.evaluate(() => { history.pushState(null, '', '/legal/privacy#s8'); window.dispatchEvent(new PopStateEvent('popstate')); });
+  await expect(page.getByRole('main').getByRole('status')).toHaveText(en.common.loadingLabel);
+  arrive();
+  const section = page.locator('#s8');
+  await expect(section).toHaveText(enLegal.privacy.s8Title);
+  await expect.poll(() => section.evaluate((node) => Math.abs(Math.round(node.getBoundingClientRect().top - parseFloat(getComputedStyle(node).scrollMarginTop))))).toBe(0);
 });
 
 const WORKSPACE = /\/assets\/workspace-[^/]+\.js$/;
