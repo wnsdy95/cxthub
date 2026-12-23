@@ -81,6 +81,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The announcement of the change of the terms also names the deletion of an
   account and the new privacy policy, with a link to it. People who closed the
   announcement before see it once more.
+- Article 11 of the terms says that nothing is sent to PostHog after Decline.
 - The legal documents are read with the legal pages and no longer with the first
   page: about 8 kB less for everybody else.
 
