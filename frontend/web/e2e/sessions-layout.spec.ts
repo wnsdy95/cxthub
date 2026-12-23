@@ -102,7 +102,7 @@ test('each command that starts work from a commit has its own copy button', asyn
   await sessionsFixture(page);
   await page.goto(`/alice/app?tab=sessions&commit=${sha('b')}`);
   await page.getByText('Fork from this commit').click();
-  const command = `cxt segments fork codex session-1 --at ${sha('b')}`;
+  const command = `cxt fork codex session-1 --at ${sha('b')}`;
   await page.getByRole('button', { name: `Copy: ${command}`, exact: true }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command);
   await expect(page.locator('.anchor-fork-command').getByRole('button')).toHaveCount(1 + sessions.length);
@@ -203,3 +203,48 @@ for (const [locale, scheme, width] of [['en', 'light', 1440], ['ko', 'dark', 144
     });
   }
 }
+
+// A squash merge makes the newest commit, and no session made it: only the pushed commits name it.
+for (const late of ['remote-git', 'anchored-sessions'] as const) test(`the newest commit opens beside the list, also when ${late} answers last`, async ({ page }) => {
+  await sessionsFixture(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route(`**/api/v1/repos/repo/${late}*`, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  const squash = { sha: sha('d'), parents: [sha('b')], author_name: 'Alice', authored_at: at(40), committed_at: at(40), subject: 'Squashed (#12)' };
+  if (late === 'anchored-sessions') await page.route('**/api/v1/repos/repo/remote-git*', (route) => route.fulfill({ json: { default_branch: 'main', synced_at: at(41), commits: [squash, ...commits], branches: [{ name: 'main', sha: sha('d') }], pulls: [] } }));
+  else await page.route('**/api/v1/repos/repo/remote-git*', async (route) => {
+    await held;
+    await route.fulfill({ json: { default_branch: 'main', synced_at: at(41), commits: [squash, ...commits], branches: [{ name: 'main', sha: sha('d') }], pulls: [] } });
+  });
+  await page.goto('/alice/app?tab=sessions');
+  // What came first is listed; no commit is opened that would not stay.
+  await expect(page.locator(`[data-commit="${sha('b')}"]`)).toBeVisible();
+  await expect(page.locator('.anchor-commit-row.on')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: /\S/, level: 2 }).and(page.locator('.anchor-commit-title'))).toHaveCount(0);
+  answer();
+  await expect(page.locator('.anchor-commit-title')).toHaveText('Squashed (#12)');
+});
+
+for (const width of [1440, 390]) test(`the box to start work from a commit opens under the actions, and none of them moves, at ${width} px`, async ({ page }) => {
+  await sessionsFixture(page);
+  await page.setViewportSize({ width, height: 900 });
+  await page.goto(`/alice/app?tab=sessions&commit=${sha('b')}`);
+  const fork = page.getByRole('button', { name: 'Fork from this commit' }), compare = page.getByRole('link', { name: 'Set as compare base' }), box = page.locator('.anchor-fork');
+  const places = async () => [await fork.boundingBox(), await compare.boundingBox()];
+  const before = await places();
+  await expect(box).toBeHidden();
+  await fork.click();
+  await expect(fork).toHaveAttribute('aria-expanded', 'true');
+  await expect(box).toBeVisible();
+  expect(await places()).toEqual(before);
+  expect((await box.boundingBox())!.y).toBeGreaterThanOrEqual(before[1]!.y + before[1]!.height);
+  expect(await sideways(page)).toBe(0);
+  await expectNoAxeViolations(page, `the box at ${width} px`);
+  await fork.press('Enter');
+  await expect(box).toBeHidden();
+  await expect(fork).toBeFocused();
+});

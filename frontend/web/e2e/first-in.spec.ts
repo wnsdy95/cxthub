@@ -21,12 +21,12 @@ const sessions = [
   summary('session-one', [{ sha: sha(1), subject: 'Pushed change 1', hoursAgo: 0, pushed: true }]),
   summary('session-two', [-2, -1, 3.5, 5.5, 7.5, 9.5, 11.5].map((hoursAgo, i) => ({ sha: sha(900 + i), subject: `Kept change ${i + 1}`, hoursAgo, pushed: false }))),
 ];
-const report = {
+const report = (commit: string, subject: string) => ({
   repo_id: 'repo', provider: 'claude', session_id: 'session-one', uploader: 'member', revision: 4, body_hash: hash, created_at: at(1), updated_at: at(0),
   body: { rule_version: 1, sub: false, scope: 'working-folder', machine: 'laptop', started_at: at(9), ended_at: at(1), records: 2, commands: 1, copied_records: 0,
-    segments: [{ first: 'm1', last: 'm2', first_ordinal: 0, last_ordinal: 1, commands: 1, events: 2, closes_turn: true, commits: [{ sha: sha(1), rule: 'printed-number', subject: 'Pushed change 1' }] }],
+    segments: [{ first: 'm1', last: 'm2', first_ordinal: 0, last_ordinal: 1, commands: 1, events: 2, closes_turn: true, commits: [{ sha: commit, rule: 'printed-number', subject }] }],
     content: { doc: `sha256:${'2'.repeat(64)}`, events: 2 } },
-};
+});
 const events = ['Write the parser, please.', 'The parser is written.'].map((text, i) => ({ kind: 'message', role: i ? 'assistant' : 'user', seq: i, event_index: i, blocks: [{ type: 'text', text }] }));
 
 function answers({ method, pathname }: ApiRequest): ApiResponse | undefined {
@@ -37,9 +37,10 @@ function answers({ method, pathname }: ApiRequest): ApiResponse | undefined {
   if (pathname === '/api/v1/repos') return { body: [{ id: 'repo', default_branch: 'main', remote_url: 'https://example.test/alex/app' }] };
   if (pathname === '/api/v1/repos/repo/remote-git') return { body: remote };
   if (pathname === '/api/v1/repos/repo/anchored-sessions') return { body: sessions };
-  if (pathname === '/api/v1/repos/repo/anchored-sessions/claude/session-one') return { body: report };
-  if (pathname === '/api/v1/repos/repo/anchored-sessions/claude/session-one/calls') return { body: [] };
-  if (pathname === '/api/v1/repos/repo/anchored-sessions/claude/session-one/events') return { body: { offset: 0, next: -1, events } };
+  if (pathname === '/api/v1/repos/repo/anchored-sessions/claude/session-one') return { body: report(sha(1), 'Pushed change 1') };
+  if (pathname === '/api/v1/repos/repo/anchored-sessions/claude/session-two') return { body: report(sha(900), 'Kept change 1') };
+  if (/\/anchored-sessions\/claude\/session-(one|two)\/calls$/.test(pathname)) return { body: [] };
+  if (/\/anchored-sessions\/claude\/session-(one|two)\/events$/.test(pathname)) return { body: { offset: 0, next: -1, events } };
   if (/\/anchored-commits\/[0-9a-f]{40}\/summaries$/.test(pathname)) return { body: [] };
   if (/\/anchored-commits\/[0-9a-f]{40}$/.test(pathname)) return { body: [] };
   return undefined;
@@ -75,8 +76,9 @@ test('the commits come first: they show at once, nothing is said to be missing, 
   const { release, unexpected } = await hold(page, ['anchored-sessions']);
   await page.goto('/alex/app');
   await expect(rows(page)).toHaveCount(100);
-  await expect(pane(page).getByRole('heading', { level: 2, name: 'Pushed change 1' })).toBeVisible();
-  await expect(pane(page).locator('.ds-sk').first()).toBeVisible();
+  // Which commit is the newest is not known yet, so none is open: another one would take its place under the reader.
+  await expect(page.locator('.anchor-commit.on')).toHaveCount(0);
+  await expect(page.locator('.app-stage .ds-sk').first()).toBeVisible();
   await expect(page.locator('body')).not.toContainText(EMPTY);
   await expect(menu(page).getByRole('link', { name: 'All sessions' })).toHaveText('All sessions');
   await expect(page.locator('.anchor-commits-head .ds-count')).toHaveText('');
@@ -89,19 +91,19 @@ test('the commits come first: they show at once, nothing is said to be missing, 
   await expect(menu(page).getByRole('link', { name: /^All sessions/ })).toHaveText('All sessions2');
   await expect(page.locator('.anchor-commits-head .ds-count')).toHaveText(String(COMMITS + 7));
   await expect(status(page)).toHaveText('');
-  // Newer work stands above now; the commit that was opened stays open, with its conversation.
+  // The newest of both answers is open, with its conversation.
   await expect(rows(page).first()).toContainText('Kept change 1');
-  await expect(page.locator('.anchor-commit.on')).toHaveAttribute('data-commit', sha(1));
+  await expect(page.locator('.anchor-commit.on')).toHaveAttribute('data-commit', sha(900));
   await expect(pane(page).getByText('The parser is written.')).toBeVisible();
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);
 });
 
-test('the sessions come first: what they give shows, and the commit they opened stays open', async ({ page }) => {
+test('the sessions come first: what they give shows, and the same commit is open as when the commits come first', async ({ page }) => {
   const { release } = await hold(page, ['remote-git']);
   await page.goto('/alex/app');
   await expect(rows(page)).toHaveCount(8);
-  await expect(pane(page).getByRole('heading', { level: 2, name: 'Kept change 1' })).toBeVisible();
+  await expect(page.locator('.anchor-commit.on')).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText(/not on the remote|has not been read|No branches|Commits appear once/);
   await expect(status(page)).toHaveText(/^Loading/);
   release('remote-git');
@@ -131,6 +133,9 @@ test('the sessions cannot be read: the commits stay, it is said once, and a retr
   await failure.getByRole('button').first().click();
   await expect(row(page, 1)).toContainText('1 segment');
   await expect(failure).toHaveCount(0);
+  // Newer work stands above now; the commit that was open before the retry is still open.
+  await expect(rows(page).first()).toContainText('Kept change 1');
+  await expect(page.locator('.anchor-commit.on')).toHaveAttribute('data-commit', sha(1));
 });
 
 test('the commits cannot be read: the sessions show what they know', async ({ page }) => {

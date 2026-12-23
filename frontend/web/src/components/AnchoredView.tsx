@@ -144,10 +144,14 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   const narrow = useMediaQuery(NARROW_REPOSITORY);
   // Without a selection the newest commit is open beside the list; on a narrow screen there is only the list. A
   // repository whose commits are not known shows its sessions instead.
-  // It is decided once, by what is there first, and stays open when a newer commit comes in, until another view is opened.
+  // It is decided once, when the sessions and the pushed commits have both answered or failed, so that the same page opens
+  // the same commit whichever comes first; it stays open when a newer commit comes in, until another view is opened.
   const [first, setFirst] = useState<string>();
-  const newest = first !== undefined && index.commitBySha.has(first) ? first : index.commits[0]?.sha;
-  const decided = asked ? undefined : newest;
+  // Reading a failed answer again does not take back what was decided.
+  const kept = first !== undefined && index.commitBySha.has(first);
+  const settled = kept || (!sessionsQ.isPending && !remoteQ.isPending);
+  const newest = kept ? first : index.commits[0]?.sha;
+  const decided = asked || !settled ? undefined : newest;
   if (first !== decided) setFirst(decided);
   // Whether the sessions are known: until then no commit is said to have none.
   const known = Boolean(sessionsQ.data);
@@ -155,7 +159,7 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
     [sessionsQ.isPending, remoteQ.isPending, lifetimesQ.isPending, worktreesQ.isPending, originsQ.isPending]);
   useReading(Object.values(reading).some(Boolean), t('anchored.loading'));
   const nothing = known && index.sessions.size === 0 && index.archived.size === 0;
-  const shown: AnchoredSelection | undefined = asked ?? (nothing ? undefined : newest ? narrow ? undefined : { kind: 'commit', sha: newest } : reading.sessions || reading.remote ? undefined : { kind: 'all' });
+  const shown: AnchoredSelection | undefined = asked ?? (nothing ? undefined : !settled ? undefined : newest ? narrow ? undefined : { kind: 'commit', sha: newest } : { kind: 'all' });
   // Coming back from a commit to the list on a narrow screen, the row that was open is in view again.
   const lastCommit = useRef<string>();
   const stage = useRef<HTMLDivElement>(null);
