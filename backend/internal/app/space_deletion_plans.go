@@ -409,10 +409,11 @@ func (s *IdentityService) billingPauseMessage(pause domain.BillingPause, sub dom
 	return s.emailMessage("payments-stopped", to, values)
 }
 
-// deletionPlanValues are what the e-mail about a deletion says about the plan
-// of what was deleted: nil unless it is a PayPal plan of its own that a
-// restore before the day its period ends lets go on. The plans of repositories in it are not
-// named.
+// deletionPlanValues are what the e-mail about a deletion says about paid
+// plans, and by them deletionMessage chooses the template. "plan" and
+// "paid_until" are there when what was deleted has a PayPal plan of its own
+// that a restore before the day its period ends lets go on; "inner" is there
+// when something in it has one, and says what kind of thing, not which.
 func (s *IdentityService) deletionPlanValues(ctx context.Context, d domain.SpaceDeletion, now time.Time) (map[string]string, error) {
 	store, ok := s.repositories.(outbound.BillingStore)
 	if !ok {
@@ -422,15 +423,29 @@ func (s *IdentityService) deletionPlanValues(ctx context.Context, d domain.Space
 	if err != nil {
 		return nil, err
 	}
+	values := map[string]string{}
+	inner := map[domain.SpaceKind]bool{}
 	for _, pause := range pauses {
-		if pause.Kind != d.Kind || !pause.RenewsBeforeItsLastDay(now) {
+		if !pause.RenewsBeforeItsLastDay(now) {
+			continue
+		}
+		if pause.Kind != d.Kind {
+			inner[pause.Kind] = true
 			continue
 		}
 		sub, err := store.GetBillingSubscription(ctx, pause.Provider, pause.SubscriptionID)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]string{"plan": capitalized(string(sub.Tier)), "paid_until": emailDay(*pause.PeriodEnd)}, nil
+		values["plan"], values["paid_until"] = capitalized(string(sub.Tier)), emailDay(*pause.PeriodEnd)
 	}
-	return nil, nil
+	switch {
+	case inner[domain.SpaceOrganization] && inner[domain.SpaceRepository]:
+		values["inner"] = "organization or repository"
+	case inner[domain.SpaceOrganization]:
+		values["inner"] = string(domain.SpaceOrganization)
+	case inner[domain.SpaceRepository]:
+		values["inner"] = string(domain.SpaceRepository)
+	}
+	return values, nil
 }

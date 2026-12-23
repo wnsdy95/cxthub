@@ -73,6 +73,7 @@ func TestPlanEmailWords(t *testing.T) {
 	at := time.Date(2026, time.December, 22, 16, 43, 0, 0, time.UTC)
 	until := time.Date(2027, time.January, 14, 9, 0, 0, 0, time.UTC)
 	deleted := domain.SpaceDeletion{Kind: domain.SpaceRepository, Name: "acme/app", DeletedAt: at}
+	group := domain.SpaceDeletion{Kind: domain.SpaceEnterprise, Name: "group", DeletedAt: at}
 	pause := domain.BillingPause{Kind: domain.SpaceRepository, Name: "acme/app", RestoredAt: &at}
 	sub := domain.BillingSubscription{Tier: domain.BillingTierBasic, CurrentPeriodEnd: &until}
 	const why = "You no longer have access to it"
@@ -86,7 +87,13 @@ func TestPlanEmailWords(t *testing.T) {
 	}{
 		{"deleted", func() (domain.EmailMessage, error) {
 			return s.deletionMessage(deleted, domain.DeletionMailDeleted, "", until, map[string]string{"plan": "Basic", "paid_until": "January 14, 2027"}, "owner@example.test")
-		}, "A repository was deleted on CXTHub", []string{"Its Basic plan is paused", "If you restore it before January 14, 2027, the plan goes on.", "unless they have no access any more", "Paid until: January 14, 2027"}, nil},
+		}, "A repository was deleted on CXTHub", []string{"Its Basic plan is paused", "If you restore it before January 14, 2027, the plan goes on.", "unless they have no access any more", "Paid until: January 14, 2027"}, []string{"At least one"}},
+		{"deleted, a plan in it", func() (domain.EmailMessage, error) {
+			return s.deletionMessage(group, domain.DeletionMailDeleted, "", until, map[string]string{"inner": "organization or repository"}, "owner@example.test")
+		}, "An enterprise was deleted on CXTHub", []string{"you can restore it.\n\nAt least one organization or repository in it has a paid plan of its own.", "charged for it while the enterprise is deleted", "if you restore the enterprise before the day", "Settings > Deleted says until when.\n\nDeleted: "}, []string{"Its ", "Paid until"}},
+		{"deleted, a plan of its own and one in it", func() (domain.EmailMessage, error) {
+			return s.deletionMessage(group, domain.DeletionMailDeleted, "", until, map[string]string{"plan": "Enterprise", "paid_until": "January 14, 2027", "inner": "repository"}, "owner@example.test")
+		}, "An enterprise was deleted on CXTHub", []string{"Its Enterprise plan is paused", "the payments are cancelled.\n\nAt least one repository in it has a paid plan of its own.", "Paid until: January 14, 2027"}, nil},
 		{"goes on", func() (domain.EmailMessage, error) {
 			return s.billingPauseMessage(pause, sub, &until, false, "buyer@example.test")
 		}, "Payments continue for a restored repository", []string{"The plan of acme/app goes on\n", "You pay for it by PayPal", "Next payment: January 14, 2027", "http://localhost:5173/settings/billing"}, []string{why}},
