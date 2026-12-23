@@ -275,8 +275,8 @@ uploads:
 - a report on the collector itself: the newest 200 pushes this clone made,
   this computer's host name, the cxt version, and the error of a failed run.
 
-Masking applies to the conversation and the summaries, not to these Git
-details. When an agent hook asks for a summary, it sends the folder's branch
+Masking applies to the conversation, the summaries and the commit subjects, not
+to the other Git details. When an agent hook asks for a summary, it sends the folder's branch
 and newest commit numbers; it carries no conversation.
 
 Among the server's users, a session is read by the account that uploaded it.

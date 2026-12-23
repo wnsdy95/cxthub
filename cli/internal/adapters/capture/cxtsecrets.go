@@ -177,6 +177,25 @@ func ScrubSecrets(raw []byte, repoRoot string) ([]byte, int, error) {
 	return raw, n, nil
 }
 
+// SubjectMask masks a commit's subject for upload as repoRoot's conversations
+// are masked: the values .cxtsecrets lists, and the known formats of secrets
+// unless secrets.scrub is off. Suspected strings are not looked for in it, and
+// its paths stay as they are. The list is read once, here.
+func SubjectMask(repoRoot string) (func(string) string, error) {
+	secrets, err := LoadSecrets(repoRoot)
+	if err != nil {
+		return nil, err
+	}
+	tier := LoadScrubOptions(repoRoot).Tier
+	return func(subject string) string {
+		subject = string(scrubValues([]byte(subject), secrets, repoRoot))
+		if tier == ScrubOff {
+			return subject
+		}
+		return maskString(subject, tier)
+	}, nil
+}
+
 // scrubValues replaces the listed values in raw, as ScrubSecrets does.
 func scrubValues(raw []byte, secrets []string, repoRoot string) []byte {
 	raw, _ = scrubListed(raw, secrets, repoRoot)

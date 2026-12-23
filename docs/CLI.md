@@ -608,7 +608,14 @@ What is uploaded for a session:
   among the session's own records, the number of commands, the times, and the
   commits the segment ends at, each with the rule that linked it and the
   commit's creation time, author time, author email and subject. The server
-  uses the last three to recognize a cherry-picked or rebased copy;
+  uses the last three to recognize a cherry-picked or rebased copy. Values that
+  `.cxtsecrets` lists and the known formats of secrets are masked in the
+  subject, as in the conversation; a commit whose subject was masked is not
+  matched with its copies or with the subject GitHub gives. While
+  `.cxtsecrets` cannot be read, reports are sent without subjects. The other
+  names in a report are not masked, because the server compares them or tells
+  things apart by them: branches, worktree folders, this computer's host name,
+  author emails, and the identifiers of records, sessions and calls;
 - its uncommitted part and the places it passed through. A worktree is uploaded
   as its folder name only, never as a path, together with this computer's host
   name so that your own computers can be told apart. The part is not cut any

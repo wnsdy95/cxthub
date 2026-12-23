@@ -48,9 +48,11 @@ func anchoredUploadReport() (SegmentReport, []RecordedCommit) {
 	return report, commits
 }
 
+func sameSubject(subject string) string { return subject }
+
 func TestAnchoredUploadPlanCarriesTheReportWithoutAddingToIt(t *testing.T) {
 	report, commits := anchoredUploadReport()
-	plan := BuildAnchoredUploadPlan(report, commits, "laptop", UploadingPlace{})
+	plan := BuildAnchoredUploadPlan(report, commits, sameSubject, "laptop", UploadingPlace{})
 	if len(plan.Uploads) != 3 || plan.CallsWithoutSender != 1 {
 		t.Fatalf("uploads=%d calls without sender=%d", len(plan.Uploads), plan.CallsWithoutSender)
 	}
@@ -107,7 +109,7 @@ func TestAnchoredUploadPlanCarriesTheReportWithoutAddingToIt(t *testing.T) {
 
 func TestAnchoredUploadBodyNeverCarriesAPath(t *testing.T) {
 	report, commits := anchoredUploadReport()
-	for _, upload := range BuildAnchoredUploadPlan(report, commits, "laptop", UploadingPlace{}).Uploads {
+	for _, upload := range BuildAnchoredUploadPlan(report, commits, sameSubject, "laptop", UploadingPlace{}).Uploads {
 		raw, err := json.Marshal(upload.Body)
 		if err != nil {
 			t.Fatal(err)
@@ -131,7 +133,7 @@ func TestAnchoredUploadPlacesEveryTurnOfTheUncommittedPartInTheContent(t *testin
 			{First: "m4", Ordinal: 3, StartedAt: "2031-01-02T03:04:30.000Z"}, {First: "m6", Ordinal: 5}, {First: "m8", Ordinal: 7, StartedAt: "2031-01-02T03:04:50.000Z"},
 		}},
 	}}}
-	body := BuildAnchoredUploadPlan(report, nil, "laptop", UploadingPlace{}).Uploads[0].Body
+	body := BuildAnchoredUploadPlan(report, nil, sameSubject, "laptop", UploadingPlace{}).Uploads[0].Body
 	want := []AnchoredTurnMark{{FirstOrdinal: 3, StartedAt: "2031-01-02T03:04:30.000Z"}, {FirstOrdinal: 5}, {FirstOrdinal: 7, StartedAt: "2031-01-02T03:04:50.000Z"}}
 	if !reflect.DeepEqual(body.Uncommitted.Turns, want) || body.Uncommitted.FirstOrdinal != 3 || body.Uncommitted.LastOrdinal != 7 {
 		t.Fatalf("uncommitted part = %+v", body.Uncommitted)
@@ -161,13 +163,13 @@ func TestAnchoredUploadPlacesEveryTurnOfTheUncommittedPartInTheContent(t *testin
 	parts[0].Events = 6
 	// Content read in other ranges than the report has is not attached.
 	for name, counts := range map[string][]int{"one range for the whole part": {4, 5}, "one range too many": {4, 3, 0, 1, 1}} {
-		other := BuildAnchoredUploadPlan(report, nil, "laptop", UploadingPlace{}).Uploads[0].Body
+		other := BuildAnchoredUploadPlan(report, nil, sameSubject, "laptop", UploadingPlace{}).Uploads[0].Body
 		if other.AttachContent(parts, make([]int, len(counts)), counts) {
 			t.Errorf("%s was attached", name)
 		}
 	}
 	// A conversation without a document is none.
-	if other := BuildAnchoredUploadPlan(report, nil, "laptop", UploadingPlace{}).Uploads[0].Body; other.AttachContent(nil, []int{0, 4, 7, 7}, []int{4, 3, 0, 2}) || other.Content != nil {
+	if other := BuildAnchoredUploadPlan(report, nil, sameSubject, "laptop", UploadingPlace{}).Uploads[0].Body; other.AttachContent(nil, []int{0, 4, 7, 7}, []int{4, 3, 0, 2}) || other.Content != nil {
 		t.Fatal("content without a document was attached")
 	}
 }
@@ -190,14 +192,42 @@ func TestAnchoredCommitSubjectIsCutAtACharacter(t *testing.T) {
 // The spawning call goes up only with a point found at that call. A body
 // without it is what a server from before the field takes, and the body it
 // came from is left as it was.
+// A subject is masked before it is cut, or half a secret could stay. Without
+// anything that masks it, it is left out.
+func TestAnchoredCommitSubjectIsMaskedBeforeTheCut(t *testing.T) {
+	secret := "listed-value"
+	sha := strings.Repeat("c", 40)
+	subject := strings.Repeat("s", AnchoredCommitSubjectLimit-6) + secret
+	report := SegmentReport{Sessions: []SegmentedSession{{Provider: ProviderClaude, ID: "one", Segments: []SessionSegment{{Commits: []SegmentCommitLink{{SHA: sha}}}}}}}
+	commits := []RecordedCommit{{SHA: sha, Subject: subject}}
+	mask := func(subject string) string { return strings.ReplaceAll(subject, secret, "***") }
+	sent := func(mask func(string) string) string {
+		return BuildAnchoredUploadPlan(report, commits, mask, "", UploadingPlace{}).Uploads[0].Body.Segments[0].Commits[0].Subject
+	}
+	if got := sent(mask); got != strings.Repeat("s", AnchoredCommitSubjectLimit-6)+"***" {
+		t.Fatalf("masked subject ends in %q", got[len(got)-20:])
+	}
+	if got := sent(nil); got != "" {
+		t.Fatalf("a subject that was not masked is sent: %q", got)
+	}
+	body := BuildAnchoredUploadPlan(report, []RecordedCommit{{SHA: sha, Subject: "use " + secret}}, sameSubject, "", UploadingPlace{}).Uploads[0].Body
+	masked, changed := body.WithSubjects(mask)
+	if !changed || masked.Segments[0].Commits[0].Subject != "use ***" || body.Segments[0].Commits[0].Subject != "use "+secret {
+		t.Fatalf("masked=%+v from=%+v", masked.Segments[0].Commits, body.Segments[0].Commits)
+	}
+	if _, again := masked.WithSubjects(mask); again {
+		t.Fatal("a masked report changes when it is masked again")
+	}
+}
+
 func TestAnchoredSpawnNamesItsCallOnlyAtTheCall(t *testing.T) {
 	report, commits := anchoredUploadReport()
 	report.Spawns[0].Rule = SpawnPointStartTime
-	if spawn := BuildAnchoredUploadPlan(report, commits, "laptop", UploadingPlace{}).Uploads[1].Body.Spawn; spawn == nil || spawn.CallID != "" {
+	if spawn := BuildAnchoredUploadPlan(report, commits, sameSubject, "laptop", UploadingPlace{}).Uploads[1].Body.Spawn; spawn == nil || spawn.CallID != "" {
 		t.Fatalf("a spawn placed by time: %+v", spawn)
 	}
 	report, commits = anchoredUploadReport()
-	body := BuildAnchoredUploadPlan(report, commits, "laptop", UploadingPlace{}).Uploads[1].Body
+	body := BuildAnchoredUploadPlan(report, commits, sameSubject, "laptop", UploadingPlace{}).Uploads[1].Body
 	raw, err := json.Marshal(body.Spawn)
 	if err != nil || string(raw) != `{"at_record":"t1/i2","at_ordinal":1,"rule":"tool-call","call_id":"call-7"}` {
 		t.Fatalf("spawn: %s %v", raw, err)
@@ -210,7 +240,7 @@ func TestAnchoredSpawnNamesItsCallOnlyAtTheCall(t *testing.T) {
 		t.Fatal("the two bodies have one fingerprint")
 	}
 	// A body with no spawn stays the same.
-	parent := BuildAnchoredUploadPlan(report, commits, "laptop", UploadingPlace{}).Uploads[0].Body
+	parent := BuildAnchoredUploadPlan(report, commits, sameSubject, "laptop", UploadingPlace{}).Uploads[0].Body
 	if !reflect.DeepEqual(parent.WithoutSpawnCall(), parent) {
 		t.Fatal("a body without a spawn changed")
 	}

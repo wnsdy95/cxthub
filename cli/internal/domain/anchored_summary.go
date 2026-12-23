@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -143,6 +144,19 @@ func CompactionSummaryMessage(event Event) bool {
 	for _, block := range event.Blocks {
 		if strings.TrimSpace(block.Text) != "" {
 			return startsWithAny(leftTrimmedText(block.Text), SummaryOpenerPrefixes)
+		}
+	}
+	return false
+}
+
+// AnchoredSummaryOwed reports whether the report names a commit to summarize
+// that is not among those already summarized.
+func AnchoredSummaryOwed(body AnchoredSessionBody, summarized []string) bool {
+	for _, point := range AnchoredSummaryPoints(body) {
+		for _, commit := range point.Commits {
+			if !slices.Contains(summarized, commit) {
+				return true
+			}
 		}
 	}
 	return false

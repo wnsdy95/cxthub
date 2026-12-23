@@ -72,7 +72,7 @@ func newCollectorFixture(t *testing.T) *collectorFixture {
 	}}}
 	repo := func(context.Context, string) (domain.Repo, error) { return f.repo, nil }
 	f.git = git
-	f.service = NewSegmentUploadService(NewSegmentReportService(git, f.claude), f.remote, repo, "laptop").
+	f.service = NewSegmentUploadService(NewSegmentReportService(git, f.claude), f.remote, repo, "laptop").WithSubjectMask(noSubjectMask).
 		WithSessionContent(f.content, map[domain.ProviderKind]outbound.SessionContentSource{domain.ProviderClaude: f.source}).
 		WithCollectorState(f.state, func() time.Time { at := f.now; f.now = f.now.Add(f.tick); return at }, func(context.Context, string) string { return f.epoch })
 	return f

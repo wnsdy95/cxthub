@@ -326,6 +326,19 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `docs/GITHUB_CONNECTIONS.md` says which origin each GitHub App URL uses:
   the callback and setup URLs are on `CXT_PUBLIC_URL` (the web origin), and
   the webhook URL can be on the API origin, as in production.
+- An automatic upload that was interrupted, or whose report was refused, after
+  the conversation went up left the commit without its summary until the
+  session went on. The next run now writes it. A summary the server does not
+  take no longer makes every run read the conversation again.
+
+### Security
+
+- cxt masks secrets in the subjects of the commits a session's report names,
+  before the report leaves the computer: the values `.cxtsecrets` lists and the
+  known formats of secrets. Until now only the conversation and the summaries
+  were masked. After the update, the next automatic run or `cxt segments push`
+  replaces a report on the server that holds such a subject. A commit whose
+  subject was masked is not matched with its cherry-picked or rebased copies.
 
 ## [0.4.1] - 2026-12-21
 

@@ -324,9 +324,12 @@ func anchoredCommitTime(sec int64) string {
 // imply, commits get the facts Git recorded for them, and worktrees are
 // reduced to their folder names.
 //
+// maskSubject masks the secrets in a commit's subject. Without it, the
+// subjects are left out.
+//
 // place is what the run knows of where it runs: each range is sent with where
 // it was worked (anchoredOrigin).
-func BuildAnchoredUploadPlan(report SegmentReport, commits []RecordedCommit, machine string, place UploadingPlace) AnchoredUploadPlan {
+func BuildAnchoredUploadPlan(report SegmentReport, commits []RecordedCommit, maskSubject func(string) string, machine string, place UploadingPlace) AnchoredUploadPlan {
 	facts := make(map[string]RecordedCommit, len(commits))
 	for _, commit := range commits {
 		facts[commit.SHA] = commit
@@ -379,7 +382,11 @@ func BuildAnchoredUploadPlan(report SegmentReport, commits []RecordedCommit, mac
 				commit := AnchoredCommit{SHA: link.SHA, Rule: link.Rule}
 				if fact, ok := facts[link.SHA]; ok {
 					commit.CreatedAt, commit.AuthoredAt = anchoredCommitTime(fact.CreatedSec), anchoredCommitTime(fact.AuthoredSec)
-					commit.AuthorEmail, commit.Subject = fact.AuthorEmail, AnchoredCommitSubject(fact.Subject)
+					commit.AuthorEmail = fact.AuthorEmail
+					if maskSubject != nil {
+						// Before the cut, which could leave half a secret.
+						commit.Subject = AnchoredCommitSubject(maskSubject(fact.Subject))
+					}
 					commit.Session = fact.Session
 				}
 				out.Commits = append(out.Commits, commit)
@@ -583,6 +590,27 @@ func AnchoredCommitSubject(subject string) string {
 		cut--
 	}
 	return subject[:cut]
+}
+
+// WithSubjects is the report with every commit's subject changed by mask, and
+// whether that changed any. The report it is called on stays as it was.
+func (b AnchoredSessionBody) WithSubjects(mask func(string) string) (AnchoredSessionBody, bool) {
+	changed := false
+	segments := append([]AnchoredSegment(nil), b.Segments...)
+	for index := range segments {
+		commits := append([]AnchoredCommit(nil), segments[index].Commits...)
+		for at := range commits {
+			if masked := AnchoredCommitSubject(mask(commits[at].Subject)); masked != commits[at].Subject {
+				commits[at].Subject, changed = masked, true
+			}
+		}
+		segments[index].Commits = commits
+	}
+	if !changed {
+		return b, false
+	}
+	b.Segments = segments
+	return b, true
 }
 
 // AnchoredSessionRemoval says that a session was removed from the server.
