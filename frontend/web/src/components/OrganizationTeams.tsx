@@ -68,7 +68,7 @@ export function OrganizationTeams({ organizationId, canCreate }: { organizationI
   </div>
   {team && <section className="ds-stack ds-stack-l ds-wide" aria-labelledby="team-name">
     <div className="ds-stack ds-wide">
-    <div className="ds-row ds-row-end"><h2 id="team-name">{team.name}</h2>{team.can_delete && <button type="button" className="ds-btn" disabled={busy} onClick={() => ask({ text: t('teams.deleteConfirm', { name: team.name }), action: t('teams.delete'), run: () => mutation.mutate(countedRun('team_changed', { action: 'deleted' }, () => api.deleteTeam(organizationId, teamId))) })}>{t('teams.delete')}</button>}</div>
+    <div className="ds-row ds-row-end"><h2 id="team-name">{team.name}</h2>{team.can_delete && <button type="button" className="ds-btn" disabled={busy} onClick={() => ask({ text: t('teams.deleteConfirm', { name: team.name }), action: t('teams.delete'), keep: t('teams.deleteKeep'), run: () => mutation.mutate(countedRun('team_changed', { action: 'deleted' }, () => api.deleteTeam(organizationId, teamId))) })}>{t('teams.delete')}</button>}</div>
     {team.description && <p className="ds-read">{team.description}</p>}
     {team.can_manage && <TeamProfileEditor key={team.id} organizationId={organizationId} team={team} />}
     </div>

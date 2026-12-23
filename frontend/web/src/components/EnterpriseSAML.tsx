@@ -61,7 +61,7 @@ function SAMLSigning({ id, view, onSaved }: { id: string; view: SAMLView; onSave
   </>}
   {r?.state === 'active' && <>
    <p className="ds-small ds-read">{r.verified_at ? t('enterpriseSAML.roundtrip') : t('enterpriseSAML.testRequired')}</p>
-   <div className="ds-row">{button('rollback', t('enterpriseSAML.rollback'))}{button('retire', t('enterpriseSAML.retire'), !r.verified_at, () => ask({ text: t(atStake ? 'enterpriseSAML.retireConfirmSso' : 'enterpriseSAML.retireConfirm'), action: t('enterpriseSAML.retire'), run: () => change.mutate('retire') }))}</div>
+   <div className="ds-row">{button('rollback', t('enterpriseSAML.rollback'))}{button('retire', t('enterpriseSAML.retire'), !r.verified_at, () => ask({ text: t(atStake ? 'enterpriseSAML.retireConfirmSso' : 'enterpriseSAML.retireConfirm'), action: t('enterpriseSAML.retire'), keep: t('enterpriseSAML.retireKeep'), run: () => change.mutate('retire') }))}</div>
   </>}
   {sheet}{againSheet}
  </section>;

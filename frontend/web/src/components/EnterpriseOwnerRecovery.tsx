@@ -50,7 +50,7 @@ export function EnterpriseOwnerRecovery({ id }: { id: string }) {
    <div className="ds-row">
     <button type="button" className="ds-btn ds-btn-1" disabled={!fresh || busy} onClick={() => prepare.mutate()}>{t(data.ready ? 'ownerRecovery.replace' : 'ownerRecovery.prepare')}</button>
     <button type="button" className="ds-btn" disabled={query.isFetching} onClick={() => { void refresh(); }}>{t('ownerRecovery.refresh')}</button>
-    {data.ready && <button type="button" className="ds-btn" disabled={!fresh || busy} onClick={() => ask({ text: t(revokeText), action: t('ownerRecovery.revoke'), run: () => revoke.mutate() })}>{t('ownerRecovery.revoke')}</button>}
+    {data.ready && <button type="button" className="ds-btn" disabled={!fresh || busy} onClick={() => ask({ text: t(revokeText), action: t('ownerRecovery.revoke'), keep: t('ownerRecovery.revokeKeep'), run: () => revoke.mutate() })}>{t('ownerRecovery.revoke')}</button>}
     {sheet}
    </div>
    {draft && <ShownOnce title={t('ownerRecovery.savedCode')} note={t('ownerRecovery.saveNote')}>

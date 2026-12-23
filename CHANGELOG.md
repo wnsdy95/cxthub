@@ -36,6 +36,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   sessions, or the sessions first when they come first. Nothing is said to be
   missing before it is read, and what was scrolled to, focused or picked stays
   where it is while the rest arrives.
+- A question before something that cannot be undone, such as deleting a team or
+  revoking a recovery code, names what stays on its other button ("Keep the
+  team") where it said "Cancel".
 - While the server is down, the time left is the largest thing on the page, with
   its unit under each number, and small in the band above an open page. The
   browser's tab names the maintenance, and a screen reader hears once that the

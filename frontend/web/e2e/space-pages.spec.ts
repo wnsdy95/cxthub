@@ -117,7 +117,7 @@ for (const [kind, path, name] of [['organization', organization('settings'), 'ac
   });
 }
 
-test('a shorter retention period is asked about with what it deletes, and nothing is sent on Cancel', async ({ page }) => {
+test('a shorter retention period is asked about with what it deletes, and nothing is sent when the content is kept', async ({ page }) => {
   await open(page);
   const saves: unknown[] = [];
   page.on('request', (request) => { if (request.method() === 'PUT') saves.push(request.postDataJSON()); });
@@ -127,7 +127,7 @@ test('a shorter retention period is asked about with what it deletes, and nothin
   await section.getByRole('button', { name: en.enterpriseRetention.save, exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('41');
-  await dialog.getByRole('button', { name: en.common.cancel, exact: true }).click();
+  await dialog.getByRole('button', { name: en.enterpriseRetention.confirmKeep, exact: true }).click();
   await expect(dialog).toHaveCount(0);
   expect(saves).toEqual([]);
   await section.getByRole('button', { name: en.enterpriseRetention.save, exact: true }).click();
@@ -517,8 +517,9 @@ for (const sso of ['on', 'off', 'unknown'] as const) {
       if (more) await expect(sheet).toContainText(more);
       else if (sso === 'off') await expect(sheet).not.toContainText(loses);
       else await expect(sheet).toContainText(loses);
-      // "Cancel" beside "Cancel preparation" could be misread.
-      await sheet.getByRole('button', { name: question === 'Make everybody verify again?' ? 'Change nothing' : 'Cancel', exact: true }).click();
+      // "Cancel" beside "Cancel preparation" could be misread; and what cannot be undone names what stays.
+      const keeps: Record<string, string> = { 'Make everybody verify again?': 'Change nothing', 'Retire the previous key?': 'Keep the previous key', 'Revoke the recovery code?': 'Keep the code' };
+      await sheet.getByRole('button', { name: keeps[question] ?? 'Cancel', exact: true }).click();
       await expect(sheet).toHaveCount(0);
     };
     await settled(page, enterprise('identity'));

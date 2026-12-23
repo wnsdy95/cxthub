@@ -73,8 +73,8 @@ export function EnterpriseAuditSink({ id, owner }: { id: string; owner: boolean 
     </button>
     {data?.configured && <>
      <button type="button" className="ds-btn" disabled={busy} onClick={() => test.mutate()}>{t('enterpriseAuditSink.test')}</button>
-     <button type="button" className="ds-btn" disabled={busy} onClick={() => ask({ text: t('enterpriseAuditSink.rotateConfirm'), action: t('enterpriseAuditSink.rotate'), run: () => save.mutate(true) })}>{t('enterpriseAuditSink.rotate')}</button>
-     <button type="button" className="ds-btn" disabled={busy} onClick={() => ask({ text: t('enterpriseAuditSink.removeConfirm'), action: t('enterpriseAuditSink.remove'), run: () => remove.mutate() })}>{t('enterpriseAuditSink.remove')}</button>
+     <button type="button" className="ds-btn" disabled={busy} onClick={() => ask({ text: t('enterpriseAuditSink.rotateConfirm'), action: t('enterpriseAuditSink.rotate'), keep: t('enterpriseAuditSink.rotateKeep'), run: () => save.mutate(true) })}>{t('enterpriseAuditSink.rotate')}</button>
+     <button type="button" className="ds-btn" disabled={busy} onClick={() => ask({ text: t('enterpriseAuditSink.removeConfirm'), action: t('enterpriseAuditSink.remove'), keep: t('enterpriseAuditSink.removeKeep'), run: () => remove.mutate() })}>{t('enterpriseAuditSink.remove')}</button>
     </>}
    </div>
   </form>}
