@@ -27,11 +27,12 @@ docker build -f Dockerfile -t cxthub-api:local .
 docker build -f Dockerfile.migrate -t cxthub-migrate:local .
 ```
 
-CI builds and vets both default and `postgres` variants and builds the API
-binary and container without pushing an image. **It does not run the full
-backend test suite:** cross-module tests require files intentionally absent
+The monorepo's CI does this with the exported source before it is published
+here. The CI of this repository does it for a pull request or when started by
+hand, not again for each publication. **It does not run the full backend test
+suite:** cross-module tests require files intentionally absent
 from this export. Full cross-module, PostgreSQL, and end-to-end tests remain
-mandatory in the monorepo before publishing. Green mirror CI is a packaging
+mandatory in the monorepo before publishing. A green run here is a packaging
 check, not independent proof of integration correctness or deployment approval.
 
 ## Manual deployment only
@@ -50,7 +51,7 @@ verification-only and must not have migration authority. See
 drain, public namespace, history/checksum checks, and rollback limits.
 
 After all four generated repositories are verified against the same source
-commit and their CI succeeds, deploy the exact exported API commit manually.
+commit, deploy the exact exported API commit manually.
 Follow the source [distribution handoff](https://github.com/wnsdy95/cxthub/blob/main/docs/REPOSITORY_DISTRIBUTION.md)
 and [operations guide](https://github.com/wnsdy95/cxthub/blob/main/deploy/RENDER.md).
 Keep production secrets in the existing service configuration, never in Git or

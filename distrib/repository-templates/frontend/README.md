@@ -25,8 +25,9 @@ npm run check:vercel
 npm run build
 ```
 
-CI runs standalone unit and configuration checks and the production build,
-which includes TypeScript checking. `npm test` and `npm run test:unit` run the
+The monorepo's CI does this with the exported source before it is published
+here. The CI of this repository does it for a pull request or when started by
+hand, not again for each publication. `npm test` and `npm run test:unit` run the
 same unit suites. CI here does
 **not** run full-stack Playwright E2E: that harness
 needs the real API and MCP binaries, a disposable PostgreSQL database, and the
@@ -54,7 +55,7 @@ There is no automatic cloud deployment in this workflow. Keep Vercel Git
 deployment disconnected for manual-only operation; do not enable push or
 preview deployments while publishing component heads. Only deploy a clean
 checkout of the exact frontend commit from a verified four-repository release
-set, after all component CI succeeds. No deployment or synchronization secret
+set. No deployment or synchronization secret
 belongs in the export. See the source
 [distribution handoff](https://github.com/wnsdy95/cxthub/blob/main/docs/REPOSITORY_DISTRIBUTION.md).
 The `LICENSE`, `LICENSING.md`, `NOTICE`, and third-party notices come from the

@@ -201,14 +201,23 @@ def github(endpoint, source=False):
     return json.loads(run(["gh", "api", endpoint], env=env))
 
 
+def ci_passed(repository, commit, source=False):
+    """Whether the latest CI run of a push of this commit to main succeeded."""
+    runs = github(f"repos/{repository}/actions/workflows/ci.yml/runs?head_sha={commit}&event=push&branch=main&per_page=100", source=source)["workflow_runs"]
+    runs = [record for record in runs if record["head_sha"] == commit and record["head_branch"] == "main" and record["event"] == "push" and record["head_repository"]["full_name"] == repository]
+    return bool(runs) and max(runs, key=lambda record: record["id"])["conclusion"] == "success"
+
+
+def check_source_ci(commit):
+    if not ci_passed(SOURCE, commit, source=True):
+        raise DistributionError("source main has no successful latest CI run")
+
+
 def check_source_eligibility(commit):
     head = github(f"repos/{SOURCE}/git/ref/heads/main", source=True)
     if head["object"]["sha"] != commit:
         raise DistributionError("publish requires the current source main commit")
-    runs = github(f"repos/{SOURCE}/actions/workflows/ci.yml/runs?head_sha={commit}&event=push&branch=main&per_page=100", source=True)["workflow_runs"]
-    runs = [record for record in runs if record["head_sha"] == commit and record["head_branch"] == "main" and record["event"] == "push" and record["head_repository"]["full_name"] == SOURCE]
-    if not runs or max(runs, key=lambda record: record["id"])["conclusion"] != "success":
-        raise DistributionError("source main has no successful latest CI run")
+    check_source_ci(commit)
 
 
 def superseded(run_commit):
@@ -267,6 +276,12 @@ def publish(source, commit):
 
 
 def verify(source, commit):
+    """The released heads, each equal to the export of commit, and all checked.
+
+    The source CI ran the packaging checks of every component on these bytes. A
+    public component repository runs its own as well; a private one does not.
+    """
+    check_source_ci(commit)
     config = config_at(source, commit)
     heads = {}
     for name, component in config["components"].items():
@@ -278,9 +293,7 @@ def verify(source, commit):
             head = revision(directory, "FETCH_HEAD")
             if remote_files(directory, head) != export_files(source, commit, name):
                 raise DistributionError("component does not match the requested release set")
-            runs = github(f"repos/{component['repository']}/actions/workflows/ci.yml/runs?head_sha={head}&event=push&branch=main&per_page=100")["workflow_runs"]
-            runs = [record for record in runs if record["head_sha"] == head and record["event"] == "push" and record["head_branch"] == "main" and record["head_repository"]["full_name"] == component["repository"]]
-            if not runs or max(runs, key=lambda record: record["id"])["conclusion"] != "success":
+            if component["visibility"] == "public" and not ci_passed(component["repository"], head):
                 raise DistributionError(f"{name} CI is missing, pending or failed; do not deploy")
             heads[name] = {"repository": component["repository"], "commit": head}
     for component in heads.values():

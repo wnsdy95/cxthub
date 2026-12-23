@@ -151,13 +151,35 @@ class DistributionTests(SourceFixture):
                 distribution.publish(self.source, self.first)
             self.assertEqual(write.call_count, 2)
 
-    def test_release_verification_requires_every_component_ci(self):
+    def test_release_verification_requires_the_source_ci_and_that_of_a_public_component(self):
         files = distribution.export_files(self.source, self.first, "cli")
         config = distribution.config_at(self.source, self.first)
-        record = {"id": 1, "head_sha": self.first, "event": "push", "head_branch": "main", "head_repository": {"full_name": "wnsdy95/cxthub-cli"}, "conclusion": "failure"}
-        with patch.object(distribution, "config_at", return_value=config), patch.object(distribution, "check_destination"), patch.object(distribution, "git"), patch.object(distribution, "revision", return_value=self.first), patch.object(distribution, "remote_files", return_value=files), patch.object(distribution, "export_files", return_value=files), patch.object(distribution, "github", return_value={"workflow_runs": [record]}):
-            with self.assertRaisesRegex(distribution.DistributionError, "CI is missing, pending or failed"):
-                distribution.verify(self.source, self.first)
+        cli = config["components"]["cli"]
+        head = "2" * 40
+
+        def verify(visibility, source_result, component_result):
+            asked = []
+
+            def github(endpoint, source=False):
+                repository = "/".join(endpoint.split("/")[1:3])
+                asked.append(repository)
+                commit, result = (self.first, source_result) if repository == distribution.SOURCE else (head, component_result)
+                record = {"id": 1, "head_sha": commit, "event": "push", "head_branch": "main", "head_repository": {"full_name": repository}, "conclusion": result}
+                return {"workflow_runs": [record] if result else []}
+
+            cli["visibility"] = visibility
+            with patch.object(distribution, "config_at", return_value=config), patch.object(distribution, "check_destination"), patch.object(distribution, "git"), patch.object(distribution, "revision", return_value=head), patch.object(distribution, "remote_files", return_value=files), patch.object(distribution, "export_files", return_value=files), patch.object(distribution, "remote_head", return_value=head), patch.object(distribution, "github", side_effect=github):
+                return distribution.verify(self.source, self.first)["status"], asked
+
+        self.assertEqual(verify("public", "success", "success"), ("ready_for_manual_deployment", [distribution.SOURCE, cli["repository"]]))
+        self.assertEqual(verify("private", "success", None), ("ready_for_manual_deployment", [distribution.SOURCE]))
+        for result in ["failure", "cancelled", None]:
+            with self.subTest(result=result):
+                with self.assertRaisesRegex(distribution.DistributionError, "cli CI is missing, pending or failed"):
+                    verify("public", "success", result)
+                for visibility in ["public", "private"]:
+                    with self.assertRaisesRegex(distribution.DistributionError, "source main has no successful latest CI run"):
+                        verify(visibility, result, "success")
 
     def test_concurrent_target_update_is_not_overwritten(self):
         first_head = self.publish(self.first)
@@ -283,6 +305,23 @@ class DistributionTests(SourceFixture):
             self.assertIn(f"GIT_{role}_NAME: ${{{{ steps.publisher.outputs.name }}}}", workflow)
             self.assertIn(f"GIT_{role}_EMAIL: ${{{{ steps.publisher.outputs.email }}}}", workflow)
         self.assertNotIn("distribution@users.noreply.github.com", workflow)
+
+    def test_the_source_checks_what_a_private_component_does_not_check_on_a_push(self):
+        root = Path(__file__).resolve().parents[1]
+        config = json.loads((root / distribution.CONFIG).read_text())
+        for name, component in config["components"].items():
+            with self.subTest(component=name):
+                workflow = (root / "distrib/repository-templates" / name / ".github/workflows/ci.yml").read_text()
+                triggers = re.search(r"^on:\n((?:  .*\n)+)", workflow, re.MULTILINE).group(1)
+                self.assertEqual("  push:\n" in triggers, component["visibility"] == "public")
+                self.assertIn("  workflow_dispatch:\n", triggers)
+        source = (root / ".github/workflows/ci.yml").read_text()
+        jobs = dict(zip(*[iter(re.split(r"^  ([a-z0-9-]+):\n", source.split("\njobs:\n")[1], flags=re.MULTILINE)[1:])] * 2))
+        for variant in ["", "-tags postgres "]:
+            self.assertIn(f"go build {variant}./... && go vet {variant}./...\n", jobs["backend-checks"].split("Build standalone server source")[1])
+        self.assertIn('docker build -t "exported-$component:preflight" "$RUNNER_TEMP/$component"', jobs["docker"])
+        self.assertIn('docker build -f "$RUNNER_TEMP/backend/Dockerfile.migrate"', jobs["docker"])
+        self.assertIn("npm run build\n", jobs["web"].split("Validate standalone frontend")[1])
 
     def test_server_packaging_preserves_variants_and_fail_closed_gate(self):
         root = Path(__file__).resolve().parents[1]
