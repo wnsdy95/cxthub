@@ -43,7 +43,6 @@ test('the guide names the buttons, tabs and lists as the app does', () => {
 test('the guide installs cxt as the app says it, and names the tools the MCP server has', () => {
   const said = JSON.stringify(english);
   for (const [, command] of readFileSync('src/components/SetupSteps.tsx', 'utf8').matchAll(/= '((?:curl|irm) [^']+)'/g)) assert.ok(said.includes(command), command);
-  const documented = [...readFileSync('../../docs/MCP.md', 'utf8').matchAll(/^\| `((?:repository|session)_\w+)` \| [A-Z]/gm)].map(([, tool]) => tool);
-  assert.equal(new Set(documented).size, 6);
-  for (const tool of documented) assert.ok(said.includes(`\`${tool}\``), tool);
+  // The tools of docs/MCP.md, by name: the web app is also tested in a repository of its own, without that file.
+  for (const tool of ['repository_list', 'session_list', 'session_read', 'session_commit', 'session_summaries', 'session_search']) assert.ok(said.includes(`\`${tool}\``), tool);
 });
