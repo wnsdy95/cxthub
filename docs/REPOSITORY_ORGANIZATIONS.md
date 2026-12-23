@@ -407,3 +407,6 @@ the e-mails about a deletion link to.
   for good. A legal hold keeps it, as it keeps the rest. What the log of an
   organization or enterprise that is still there says about something deleted
   stays, and so does what was delivered to an enterprise's own log service.
+- **What stays after the end.** A row without a name for what was deleted, with
+  its identifiers, its dates and who created, owned and deleted it, for the
+  billing rows and logs that point at it.

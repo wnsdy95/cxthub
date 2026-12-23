@@ -16,6 +16,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `deploy/render-activation-funnel.yaml` runs inside the database's private network;
   it prints counts only and can leave named accounts out.
 
+### Changed
+
+- An organization, enterprise or repository that is deleted for good keeps no
+  display name, logo or settings in the database: only identifiers, dates and
+  who created, owned and deleted it. Migration 0215 does the same for what was
+  deleted for good before. It has no rights script.
+
 ### Fixed
 
 - A checkout is recorded with its PayPal environment from the moment it is opened, not
