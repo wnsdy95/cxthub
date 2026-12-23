@@ -114,9 +114,13 @@ const QUEUE_LIMIT = 20;
 let queue: [string, Record<string, string | boolean>][] = [];
 let sink: Sink | null = null;
 
-/** Hands events to the SDK (analytics.ts, once it has loaded), first those sent while it was loading. */
-export function setAnalyticsSink(next: Sink | null): void {
+/**
+ * Hands events to the SDK (analytics.ts, once it has loaded), first those sent while it was loading. With `drop`, those
+ * are forgotten instead: the visitor declined.
+ */
+export function setAnalyticsSink(next: Sink | null, drop = false): void {
   sink = next;
+  if (drop) queue = [];
   if (!next) return;
   const pending = queue;
   queue = [];

@@ -531,11 +531,14 @@ Times are grouped by the day in Seoul, the same day the terms use.
 ### Consent and storage
 
 - **No cookie, ever.** The SDK never writes one.
-- **Without consent: nothing is stored.** Until the visitor answers the banner,
-  after they decline, and always when the browser sends Do Not Track or Global
-  Privacy Control, `persistence` is `'memory'`: the anonymous identity lives
-  in the page for one page load, and each page load is a new anonymous
-  visitor.
+- **Until the visitor answers: nothing is stored.** `persistence` is
+  `'memory'`: the anonymous identity lives in the page for one page load, and
+  each page load is a new anonymous visitor.
+- **After Decline: nothing is sent.** The SDK is not loaded. If it already runs
+  in the page, or in another tab of the browser, it stops at once, and events
+  it had not sent yet, failed requests it would try again and events of the
+  page waiting for it are dropped (`runAnalytics` in `analytics.ts`,
+  `setSending` in `posthog.ts`). Accepting later starts it again.
 - **With consent: one anonymous ID in `localStorage`**, so that a funnel can
   span visits. `persistence` becomes `'localStorage'`; posthog-js keeps one
   entry, `ph_<project key>_posthog` (the random anonymous `distinct_id` and
@@ -546,15 +549,15 @@ Times are grouped by the day in Seoul, the same day the terms use.
   Korean) offers Accept and Decline; the **Analytics choice** link at the foot
   of the home, pricing and legal pages, and in the terms' personal-data
   article, shows it again.
-- **Withdrawing** (Decline after Accept) switches back to `'memory'`, calls
-  `posthog.reset()` for a new anonymous ID, and removes every `ph_*` and
+- **Withdrawing** (Decline after Accept) also switches back to `'memory'`,
+  calls `posthog.reset()` for a new anonymous ID, and removes every `ph_*` and
   `__ph_*` key from `localStorage` and `sessionStorage`.
 - **Takes effect at once.** posthog-js 1.458 migrates its stored properties
   when `persistence` changes through `set_config`
   (`PostHogPersistence.update_config`): memory to localStorage keeps the
   current anonymous ID and writes it; localStorage to memory clears the entry
   and its `sessionStorage` companion. Checked in a browser against a local
-  capture endpoint: the same ID across reloads after Accept, a new one and no
+  capture endpoint: the same ID across reloads after Accept, no event and no
   `ph_` key after Decline, no banner and no event with Global Privacy Control.
   If an SDK update changes this, re-check it before relying on it.
 - **No person.** `person_profiles: 'identified_only'`, and `identify` is never
@@ -599,12 +602,15 @@ listed appears in what is sent; `analytics-web-vitals.test.ts` does the same
 for web vitals and covers the start date; `analytics-interactions.test.ts`
 does the same for clicks and heatmaps, and `analytics-replay.test.ts` for
 recordings, with the SDK's masking bypassed; `analytics-consent.test.ts` covers
-the choice and the privacy signals. `e2e/analytics-payload.spec.ts` runs the
+the choice and the privacy signals, and `analytics-decline.test.ts` that
+nothing is loaded or sent after Decline. `e2e/analytics-payload.spec.ts` runs the
 app's PostHog setup in Chromium on a page full of private-looking text,
 clicks, types, rage-clicks, dead-clicks, changes the page and moves to another
 address through it, and fails if any of that text reaches the requests
 (recordings included), if a click, heatmap or recording leaves without
-consent, or if one leaves after consent is withdrawn.
+consent, or if one leaves after consent is withdrawn. It also fails if any
+request leaves after Decline, a waiting batch, a repeated request and those of
+a page that is left included.
 
 The Content Security Policy is unchanged: events go to the same PostHog host,
 and no script is loaded from it.
