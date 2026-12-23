@@ -2,6 +2,7 @@
 // language that is, only the browser knows. index.html names the app's files, so they do not wait for this one.
 import { browserLocale, loadLocale, type Locale } from './i18n/messages';
 import './billingPart';
+import { drawHangul } from './hangul';
 import { warm } from './onDemand';
 import './parts';
 import { reportStartError } from './telemetry/errorTracking';
@@ -22,8 +23,10 @@ async function start(language: Locale): Promise<void> {
   // The file of the page the address names, beside the app and not after it. The page asks again if this fails.
   warm(location.pathname + location.search);
   try {
-    const [app] = await Promise.all([import('./main'), loadLocale(language), asked()]);
+    const [app] = await Promise.all([import('./main'), loadLocale(language), asked(), language === 'ko' && drawHangul()]);
     app.draw(language);
+    // A title or a conversation in Korean can stand on a page in English.
+    if (language !== 'ko') setTimeout(() => void drawHangul(), 0);
   } catch (error) {
     reportStartError(error);
     page.dataset.start = 'failed';

@@ -70,8 +70,6 @@ a.anchor-commit:hover .anchor-commit-subject { text-decoration: underline; text-
 .anchor-meta-row > * { max-width: 100%; }
 .anchor-meta-row a.ds-cg-branch, .ds-tag { white-space: normal; overflow-wrap: anywhere; }
 .anchor-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-4); }
-.anchor-fork > summary { list-style: none; }
-.anchor-fork > summary::-webkit-details-marker { display: none; }
 .anchor-fork[open] { flex-basis: 100%; min-width: 0; order: 2; }
 .anchor-fork[open] > summary { width: max-content; max-width: 100%; }
 .anchor-fork-in { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); margin-top: var(--space-2); padding: var(--space-3) var(--space-4); border: var(--border-width-hairline) solid var(--color-ink); }
@@ -153,7 +151,18 @@ a.ds-tag:hover, a.ds-b:hover { text-decoration: underline; text-underline-offset
 .collector-rename p { flex-basis: 100%; }
 .collector-wait { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); max-width: var(--layout-width-4); margin-top: var(--space-2); }
 .collector-wait-row { display: flex; align-items: center; gap: var(--space-3); }
-.collector-wait-row input { flex: 1 1 auto; min-width: 0; min-height: var(--size-control); accent-color: var(--color-ink); }
+.collector-wait-row input { flex: 1 1 auto; min-width: 0; height: var(--size-control); background: none; color: var(--color-ink); cursor: pointer; appearance: none; }
+.collector-wait-row input:disabled { color: var(--color-ink-muted); cursor: not-allowed; }
+/* A slider: a line and a square, the same in every browser. Chrome and Safari have one name for each part, Firefox another. */
+.collector-wait-row input::-webkit-slider-runnable-track { height: var(--border-width-strong); background: currentColor; }
+.collector-wait-row input::-moz-range-track { height: var(--border-width-strong); background: currentColor; }
+.collector-wait-row input::-webkit-slider-thumb { width: var(--size-icon); height: var(--size-icon); margin-top: calc((var(--border-width-strong) - var(--size-icon)) / 2); background: currentColor; appearance: none; }
+.collector-wait-row input::-moz-range-thumb { width: var(--size-icon); height: var(--size-icon); border: 0; border-radius: var(--radius-none); background: currentColor; }
+@media (forced-colors: active) {
+  .collector-wait-row input::-webkit-slider-runnable-track, .collector-wait-row input::-webkit-slider-thumb { background: ButtonText; }
+  .collector-wait-row input::-moz-range-track { background: ButtonText; }
+  .collector-wait-row input::-moz-range-thumb { background: ButtonText; }
+}
 .collector-wait-row output { flex: none; font-variant-numeric: tabular-nums; }
 .anchor-wait-change > summary { min-height: var(--layout-target-min); font-size: var(--font-size-13); line-height: var(--layout-target-min); text-decoration: underline; text-underline-offset: var(--font-underline-offset); cursor: pointer; }
 .anchor-origin-note { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); margin-top: var(--space-3); }

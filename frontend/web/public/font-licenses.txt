@@ -3,6 +3,14 @@ CXTHub serves two typefaces, unmodified as the @fontsource packages publish them
 Arimo: Copyright 2020 The Arimo Project Authors (https://github.com/googlefonts/arimo)
 Roboto Mono: Copyright 2015 The Roboto Mono Project Authors (https://github.com/googlefonts/robotomono)
 
+and cuts of three more for the characters those two lack. The cuts are Modified
+Versions under names of their own, "CXTHub Hangul" and "CXTHub Signs":
+
+Pretendard: Copyright (c) 2021, Kil Hyung-jin (https://github.com/orioncactus/pretendard),
+with Reserved Font Name Pretendard.
+Noto Sans Math: Copyright 2022 Google LLC. All Rights Reserved.
+Noto Sans Symbols 2: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/symbols)
+
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
 http://scripts.sil.org/OFL
