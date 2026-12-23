@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
+import { useEnterpriseRefresh } from '../hooks';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import type { PreparedOwnerRecovery } from '../federation';
@@ -18,7 +19,7 @@ export function EnterpriseOwnerRecovery({ id }: { id: string }) {
  const assessment = useQuery({ queryKey: ['credentialAssessment', id], queryFn: () => api.credentialAssessment(id) });
  const [draft, setDraft] = useState<PreparedOwnerRecovery>();
  const [confirmation, setConfirmation] = useState(''); const [code, setCode] = useState('');
- const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['credentialAssessment', id] }), qc.invalidateQueries({ queryKey: ['enterpriseAccessPolicy', id] }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
+ const refresh = useEnterpriseRefresh(id, key, ['credentialAssessment', id], ['enterpriseAccessPolicy', id]);
  // Secrets stay only in mounted component state; never in query/mutation data,
  // persistent storage, URLs or error text. Commands recheck all displayed state.
  const prepare = useMutation({ gcTime: 0, mutationFn: async () => { const p = await api.prepareOwnerRecovery(id, query.data!.revision); setDraft(p); setConfirmation(''); }, onSettled: refresh });

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
+import { useEnterpriseRefresh } from '../hooks';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import { auditSinkHeaderValueNeeded, auditSinkPending, auditSinkReason, type AuditSinkView } from '../enterpriseAuditSink';
@@ -22,7 +23,7 @@ export function EnterpriseAuditSink({ id, owner }: { id: string; owner: boolean 
  const view = useQuery({ queryKey: key, queryFn: () => api.enterpriseAuditSink(id) });
  const [draft, setDraft] = useState<{ url: string; header_name: string; header_value: string } | null>(null);
  const [secret, setSecret] = useState('');
- const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
+ const refresh = useEnterpriseRefresh(id, key);
  const data = view.data;
  const form = draft ?? { url: '', header_name: data?.header_name ?? '', header_value: '' };
  const save = useMutation({

@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../api';
+import { useEnterpriseRefresh } from '../hooks';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import type { EnterpriseDomain } from '../enterpriseDomains';
@@ -16,13 +17,14 @@ const DOMAIN_ACTIONS = { request: 'requested', verify: 'verified', release: 'rel
 const UNREAD: EnterpriseDomain = { enterprise_id: '', domain: 'acme.example', challenge: '', revision: '', challenge_expires_at: '2026-12-22T09:12:00Z', verified_at: '', verified_until: '2026-12-22T09:12:00Z', record_name: '', state: 'verified' };
 
 export function EnterpriseDomains({ id, owner }: { id: string; owner: boolean }) {
- const t = useT(); const qc = useQueryClient(); const [name, setName] = useState(''); const { dateTime } = useDateFormat();
+ const t = useT(); const [name, setName] = useState(''); const { dateTime } = useDateFormat();
  const key = ['enterpriseDomains', id];
+ const refresh = useEnterpriseRefresh(id, key);
  const list = useQuery({ queryKey: key, queryFn: () => api.enterpriseDomains(id) });
  const mutation = useMutation({
   mutationFn: ({ action, domain, revision }: { action: 'request' | 'verify' | 'release'; domain: string; revision: string }) => api.enterpriseDomainCommand(id, action, domain, revision),
   onSuccess: () => setName(''),
-  ...trackedOutcome('enterprise_setting_changed', ({ action }: { action: 'request' | 'verify' | 'release' }) => ({ setting: 'domain', action: DOMAIN_ACTIONS[action] }), async () => { await Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]); }),
+  ...trackedOutcome('enterprise_setting_changed', ({ action }: { action: 'request' | 'verify' | 'release' }) => ({ setting: 'domain', action: DOMAIN_ACTIONS[action] }), refresh),
  });
  const run = (action: 'request' | 'verify' | 'release', row: EnterpriseDomain) => mutation.mutate({ action, domain: row.domain, revision: row.revision });
  const [ask, sheet] = useAsk(); const { atStake } = useSsoAtStake(id, owner);

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
+import { useEnterpriseRefresh } from '../hooks';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import type { AssurancePolicy, CredentialApprovalInput, CredentialAssurancesView } from '../federation';
@@ -18,10 +19,7 @@ const UNREAD: CredentialAssurancesView = {
 export function EnterpriseCredentialAssurances({ id, owner }: { id: string; owner: boolean }) {
  const t = useT(); const qc = useQueryClient(); const key = ['credentialAssurances', id]; const { dateTime } = useDateFormat();
  const query = useQuery({ queryKey: key, queryFn: () => api.credentialAssurances(id) });
- const refresh = () => Promise.all([
-  qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] }),
-  qc.invalidateQueries({ queryKey: ['enterpriseOIDC', id] }), qc.invalidateQueries({ queryKey: ['enterpriseSAML', id] }),
- ]);
+ const refresh = useEnterpriseRefresh(id, key, ['enterpriseOIDC', id], ['enterpriseSAML', id]);
  const approve = useMutation({ mutationFn: ({ target, proof }: { target: string; proof: CredentialApprovalInput }) => api.approveCredential(id, target, proof), ...trackedOutcome('enterprise_setting_changed', { setting: 'credential_assurance', action: 'approved' }, refresh) });
  const revoke = useMutation({ mutationFn: (target: string) => api.revokeCredentialAssurance(id, target), ...trackedOutcome('enterprise_setting_changed', { setting: 'credential_assurance', action: 'revoked' }, refresh) });
  const data = query.data; const error = query.error || approve.error || revoke.error;

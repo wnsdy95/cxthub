@@ -154,6 +154,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On a phone, the commit list of a repository could be pushed to the side when a
   commit names three or more others, as after several cherry-picks. The names go
   on in a new line now.
+- The SAML settings no longer say that the provider's assertions must be valid for
+  at most ten minutes. Longer ones are taken too, for ten minutes after their issue.
 - The keyboard's focus ring can be seen on the chosen theme, in high contrast
   too, and the time left of a maintenance no longer skips a second.
 - SAML verification no longer refuses two defaults of Okta and Microsoft Entra ID.

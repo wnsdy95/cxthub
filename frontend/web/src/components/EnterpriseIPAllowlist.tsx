@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../api';
+import { useEnterpriseRefresh } from '../hooks';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import { formatAllowlist, parseAllowlist, singleAddressNetwork, type IPAllowlistView } from '../enterpriseIPAllowlist';
@@ -17,6 +18,7 @@ import { Line, Read, Said } from './Skeleton';
 export function EnterpriseIPAllowlist({ id }: { id: string }) {
  const t = useT(); const qc = useQueryClient(); const { dateTime } = useDateFormat();
  const key = ['enterpriseIPAllowlist', id];
+ const refresh = useEnterpriseRefresh(id, key);
  const view = useQuery({ queryKey: key, queryFn: () => api.enterpriseIPAllowlist(id) });
  const [draft, setDraft] = useState<{ text: string; enabled: boolean } | null>(null);
  const [confirm, setConfirm] = useState<{ lockout: boolean; allowAll: boolean }>({ lockout: false, allowAll: false });
@@ -25,7 +27,7 @@ export function EnterpriseIPAllowlist({ id }: { id: string }) {
  const save = useMutation({
   mutationFn: () => api.configureEnterpriseIPAllowlist(id, { enabled: form.enabled, entries: parseAllowlist(form.text), revision: data?.revision ?? '', confirm_lockout: confirm.lockout, confirm_allow_all: confirm.allowAll }),
   onSuccess: (saved) => { setDraft(null); setConfirm({ lockout: false, allowAll: false }); qc.setQueryData<IPAllowlistView>(key, saved); },
-  ...trackedOutcome('enterprise_setting_changed', { setting: 'ip_allowlist', action: 'configured' }, () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })])),
+  ...trackedOutcome('enterprise_setting_changed', { setting: 'ip_allowlist', action: 'configured' }, refresh),
  });
  const edit = (patch: Partial<typeof form>) => { setDraft({ ...form, ...patch }); setConfirm({ lockout: false, allowAll: false }); };
  const leaving = useLeaveGuard(draft !== null && (draft.text !== formatAllowlist(data?.entries ?? []) || draft.enabled !== data?.enabled));

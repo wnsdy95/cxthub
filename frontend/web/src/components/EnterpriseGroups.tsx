@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { arriveAt } from '../arrival';
-import { useOrganizations } from '../hooks';
+import { useEnterpriseRefresh, useOrganizations } from '../hooks';
 import { useT } from '../i18n';
 import { spaceRoleLabel } from '../accountText';
 import { trackedOutcome } from '../telemetry/events';
@@ -43,7 +43,6 @@ function useArrival(ready: boolean) {
  */
 export function EnterpriseGroups({ id, owner, organizations, reading }: { id: string; owner: boolean; organizations: Organization[]; /** The organizations are still read. */ reading: boolean }) {
   const t = useT();
-  const qc = useQueryClient();
   const { dateTime } = useDateFormat();
   const key = ['enterpriseGroups', id];
   const view = useQuery({
@@ -61,7 +60,7 @@ export function EnterpriseGroups({ id, owner, organizations, reading }: { id: st
   const github = useGitHubTeams(owned, owner && owned.length > 0 && Boolean(view.data?.sources));
   const [ask, sheet] = useAsk();
   const [allChanges, setAllChanges] = useState(false);
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
+  const refresh = useEnterpriseRefresh(id, key);
   const removal = useMutation({ mutationFn: (mapping: GroupMapping) => api.removeEnterpriseGroupMapping(id, mapping.id), ...trackedOutcome('enterprise_setting_changed', { setting: 'groups', action: 'removed' }, refresh) });
   const askRemoval = useMutation({
     mutationFn: (of: { group: IdentityGroup; mapping: GroupMapping }) => api.previewEnterpriseGroupRemoval(id, of.mapping.id),
