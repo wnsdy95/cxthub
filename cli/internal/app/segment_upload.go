@@ -67,6 +67,8 @@ type SegmentUploadService struct {
 	// takeAnswers applies what a person answered about suspected strings
 	// (WithSuspectedAnswers).
 	takeAnswers func(ctx context.Context, cwd string)
+	// subjects masks the commit subjects of a repository (WithSubjectMask).
+	subjects func(ctx context.Context, folder string) (func(string) string, error)
 }
 
 // timeNow is the collector's time, or the computer's without a collector
@@ -82,6 +84,28 @@ func (s *SegmentUploadService) timeNow() time.Time {
 func (s *SegmentUploadService) WithPlace(place domain.UploadingPlace) *SegmentUploadService {
 	s.place = place
 	return s
+}
+
+// WithSubjectMask has the subjects of the commits a report names masked before
+// it is sent. open answers what masks them for the repository that holds
+// folder. Without it, or while it fails, as when .cxtsecrets cannot be read, a
+// report is sent without them.
+func (s *SegmentUploadService) WithSubjectMask(open func(ctx context.Context, folder string) (func(string) string, error)) *SegmentUploadService {
+	s.subjects = open
+	return s
+}
+
+// subjectMask is what masks the subjects of one run, or nil when they are to
+// be left out.
+func (s *SegmentUploadService) subjectMask(ctx context.Context, folder string) func(string) string {
+	if s.subjects == nil {
+		return nil
+	}
+	mask, err := s.subjects(ctx, folder)
+	if err != nil {
+		return nil
+	}
+	return mask
 }
 
 // NewSegmentUploadService creates the service. machine is the label the
@@ -774,7 +798,8 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 	for _, recorded := range inputs.Sessions {
 		folders[domain.CollectorSessionKey(recorded.Provider, recorded.ID)] = recorded.StartFolder
 	}
-	plan := domain.BuildAnchoredUploadPlan(report, inputs.Git.Commits, s.machine, s.place)
+	maskSubject := s.subjectMask(ctx, inputs.Git.Root)
+	plan := domain.BuildAnchoredUploadPlan(report, inputs.Git.Commits, maskSubject, s.machine, s.place)
 	result.Unread = append(result.Unread, report.Unread...)
 	result.AgentCallsWithoutSender = plan.CallsWithoutSender
 	// owners names the session of the report each record belongs to. It is
@@ -793,7 +818,7 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		if err := ownedWithoutRemoved(true); err != nil {
 			return false, err
 		}
-		plan = domain.BuildAnchoredUploadPlan(report, inputs.Git.Commits, s.machine, s.place)
+		plan = domain.BuildAnchoredUploadPlan(report, inputs.Git.Commits, maskSubject, s.machine, s.place)
 		result.AgentCallsWithoutSender = plan.CallsWithoutSender
 		owners = nil
 		return true, nil
@@ -2406,6 +2431,16 @@ func (s *SegmentUploadService) resend(ctx context.Context, cwd string, key domai
 		return result, err
 	}
 	upload := domain.AnchoredSessionUpload{Provider: key.Provider, SessionID: key.SessionID, Body: *record.Report}
+	// A copy an earlier cxt kept has the subjects as Git has them, and a value
+	// may have been listed since: they are masked as in every upload.
+	remasked := false
+	if s.subjects != nil {
+		mask, err := s.subjects(ctx, cwd)
+		if err != nil {
+			return result, err
+		}
+		upload.Body, remasked = upload.Body.WithSubjects(mask)
+	}
 	session := domain.SegmentPushSession{Provider: key.Provider, ID: key.SessionID}
 	var removals []domain.AnchoredSessionRemoval
 	if s.removalRemote != nil {
@@ -2550,8 +2585,9 @@ func (s *SegmentUploadService) resend(ctx context.Context, cwd string, key domai
 	if content := upload.Body.Content; content != nil {
 		entry.Doc, entry.Parts, entry.Events = content.Last(), len(content.Parts), content.Events
 	}
-	if repointed {
-		// The report now names other documents than the copy: the copy
+	if repointed || remasked {
+		// The report now names other documents than the copy, or masked
+		// subjects: the copy
 		// becomes the report sent and the documents it names, as after an
 		// upload, the documents before the report that names them. A report
 		// the server did not take leaves the copy as it was. A copy that

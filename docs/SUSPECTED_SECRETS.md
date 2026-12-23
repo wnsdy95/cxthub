@@ -22,6 +22,9 @@ It covers Claude Code and Codex. Gemini CLI is out of scope.
   today, byte for byte, and so is the masking policy's fingerprint.
 - **Registered keys are never asked about.** A value in `.cxtsecrets` is
   masked as today. So is everything the standard patterns mask.
+- **Commit subjects are outside it.** In the subject of a commit that a report
+  names, only those two are masked; a suspected string there is neither masked
+  nor asked about.
 - **Nothing is blocked.** Git and the agent run as today. The step changes
   what is uploaded, never whether a command or a turn completes.
 - **No answer means masked.** A suspected string leaves the computer only

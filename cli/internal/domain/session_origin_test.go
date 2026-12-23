@@ -94,7 +94,7 @@ func TestBuildAnchoredUploadPlanSaysWhereEachRangeWasWorked(t *testing.T) {
 	}}
 	commits := []RecordedCommit{{SHA: sha, Session: "https://claude.ai/code/session_01Maker"}}
 	place := UploadingPlace{CloudSession: link, SessionID: "here", Computer: "workstation"}
-	uploads := BuildAnchoredUploadPlan(report, commits, "laptop", place).Uploads
+	uploads := BuildAnchoredUploadPlan(report, commits, sameSubject, "laptop", place).Uploads
 	origin := func(session, segment int) AnchoredOrigin { return *uploads[session].Body.Segments[segment].Origin }
 	if got := origin(0, 0); got != (AnchoredOrigin{Kind: SessionOriginCloud, Session: link}) {
 		t.Errorf("the session the run is part of: %+v", got)
@@ -122,7 +122,7 @@ func TestBuildAnchoredUploadPlanSaysWhereEachRangeWasWorked(t *testing.T) {
 	}
 	// Without the user's choice the computer's name is never sent.
 	place.Computer = ""
-	for _, upload := range BuildAnchoredUploadPlan(report, commits, "laptop", place).Uploads {
+	for _, upload := range BuildAnchoredUploadPlan(report, commits, sameSubject, "laptop", place).Uploads {
 		for _, segment := range upload.Body.Segments {
 			if segment.Origin.Computer != "" {
 				t.Errorf("%s: the computer's name was sent", upload.SessionID)
@@ -130,12 +130,12 @@ func TestBuildAnchoredUploadPlanSaysWhereEachRangeWasWorked(t *testing.T) {
 		}
 	}
 	// A run that knows nothing says only the kind.
-	if got := *BuildAnchoredUploadPlan(report, commits, "laptop", UploadingPlace{}).Uploads[0].Body.Segments[0].Origin; got != (AnchoredOrigin{Kind: SessionOriginCloud}) {
+	if got := *BuildAnchoredUploadPlan(report, commits, sameSubject, "laptop", UploadingPlace{}).Uploads[0].Body.Segments[0].Origin; got != (AnchoredOrigin{Kind: SessionOriginCloud}) {
 		t.Errorf("a run that knows nothing: %+v", got)
 	}
 	// A report from before origins sends none.
 	report.Sessions[0].Segments[0].Origin, report.Sessions[0].Uncommitted.Origin = "", ""
-	body := BuildAnchoredUploadPlan(report, nil, "laptop", place).Uploads[0].Body
+	body := BuildAnchoredUploadPlan(report, nil, sameSubject, "laptop", place).Uploads[0].Body
 	if body.Segments[0].Origin != nil || body.Uncommitted.Origin != nil || body.NamesOrigin() {
 		t.Errorf("a report without origins: %+v", body)
 	}

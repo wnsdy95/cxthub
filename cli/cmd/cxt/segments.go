@@ -199,6 +199,14 @@ func newSegmentUploader(cfg config, cache string, background bool) (*app.Segment
 	// reads. A preference for root documents that an earlier version kept in
 	// .cxt/config is not read.
 	injectScrubOptions()
+	// So are the subjects of the commits a report names.
+	service.WithSubjectMask(func(ctx context.Context, folder string) (func(string) string, error) {
+		roots, err := gitctx.ResolveRepositoryRoots(ctx, folder)
+		if err != nil {
+			return nil, err
+		}
+		return capture.SubjectMask(roots.SharedRoot)
+	})
 	content := backendclient.NewSessionContentUploader(remote, func(context.Context) (domain.DocumentIdentity, error) {
 		return domain.DocumentIdentityLegacy, nil
 	})

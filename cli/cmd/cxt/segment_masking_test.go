@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,7 +24,7 @@ import (
 // and for the automatic run, which goes on from what it sent before, also for
 // a value that is listed only after it was read.
 func TestNoSecretOfAConversationLeavesTheComputer(t *testing.T) {
-	base, repo, sha := segmentsTestFixture(t)
+	base, repo, _ := segmentsTestFixture(t)
 	home := filepath.Join(base, "home")
 	if _, err := gitctx.NewSetupMarker().MarkSetUp(context.Background(), repo); err != nil {
 		t.Fatal(err)
@@ -37,6 +38,18 @@ func TestNoSecretOfAConversationLeavesTheComputer(t *testing.T) {
 	}
 	list(listed)
 	both := token + " and " + listed
+	// The subject of the commit the session made holds them too, and one that
+	// is listed only after it was uploaded.
+	commit := exec.Command("git", "-C", repo, "commit", "--amend", "--date=2031-01-02T03:00:05Z", "-m", "deploy with "+both+" by "+later)
+	commit.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_COMMITTER_DATE=2031-01-02T03:00:05Z")
+	if out, err := commit.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v\n%s", err, out)
+	}
+	head, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := string(head)
 	path := filepath.Join(home, ".claude", "projects", "-synthetic", "masked.jsonl")
 	write := func(lines ...string) {
 		t.Helper()
@@ -101,6 +114,7 @@ func TestNoSecretOfAConversationLeavesTheComputer(t *testing.T) {
 		t.Error("no summary was sent, so none was looked through")
 	}
 	check("a person's push", "I used "+marks, token, listed)
+	check("a person's push", `"subject":"deploy with `+marks+` by `+later, token, listed)
 
 	statePath := filepath.Join(repo, ".git", "cxt", "collector-v1.json")
 	collect := func() {
@@ -133,4 +147,5 @@ func TestNoSecretOfAConversationLeavesTheComputer(t *testing.T) {
 	begin()
 	collect()
 	check("an automatic run after a value was listed", "I used "+marks, token, listed, later)
+	check("an automatic run after a value was listed", `"subject":"deploy with `+marks+` by {this is deleted by security policy}"`, token, listed, later)
 }

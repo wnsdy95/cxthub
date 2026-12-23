@@ -53,8 +53,13 @@ func segmentUploadFixture(remote *segmentRemoteFake) *SegmentUploadService {
 	repo := func(context.Context, string) (domain.Repo, error) {
 		return domain.Repo{ID: domain.HashContent([]byte("synthetic repository"))}, nil
 	}
-	return NewSegmentUploadService(NewSegmentReportService(git, claude), remote, repo, "laptop")
+	return NewSegmentUploadService(NewSegmentReportService(git, claude), remote, repo, "laptop").WithSubjectMask(noSubjectMask)
 }
+
+func sameSubject(subject string) string { return subject }
+
+// noSubjectMask is a repository whose subjects hold no secret.
+func noSubjectMask(context.Context, string) (func(string) string, error) { return sameSubject, nil }
 
 func TestSegmentUploadSendsOneReportPerSession(t *testing.T) {
 	remote := &segmentRemoteFake{answer: func(upload domain.AnchoredSessionUpload) (domain.AnchoredSessionReceipt, error) {
