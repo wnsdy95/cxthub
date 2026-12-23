@@ -97,6 +97,8 @@ var commandCatalog = []commandGroup{
 			summary: "count the strings that look like secrets in this repository's sessions, without showing any"},
 		{names: []string{"secrets"}, usage: "secrets suspected [show <code> [--reveal]]", reference: "`cxt secrets`",
 			summary: "list the strings masked as suspected secrets, and answer about them in a terminal, or let the agent ask you (`cxt config secrets.suspected ask`)"},
+		{names: []string{"secrets"}, usage: "secrets add --suspected <code>", reference: "`cxt secrets`",
+			summary: "add a string masked as a suspected secret to the team's encrypted .cxtsecrets, once a person said so"},
 		{names: []string{"secrets"}, usage: "secrets suspected mask <code>", reference: "`cxt secrets`",
 			summary: "keep the strings of a question masked and be asked about them no more"},
 		{names: []string{"hooks"}, usage: "hooks install|uninstall", reference: "`cxt hooks`",

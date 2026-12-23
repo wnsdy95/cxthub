@@ -187,11 +187,11 @@ func TestAPersonAnswersSuspectedInTheConversation(t *testing.T) {
 		t.Fatalf("the listing gives the agent %d calls:\n%s", len(calls), list)
 	}
 	group := calls[0].Questions[1]
-	if !strings.HasPrefix(group.Options[0].Label, "Mask all on this computer only S-") || !strings.HasPrefix(group.Options[1].Label, "Choose one by one S-") {
+	if len(group.Options) != 3 || !strings.HasPrefix(group.Options[0].Label, "Mask all and add to team keys S-") || !strings.HasPrefix(group.Options[1].Label, "Mask all on this computer only S-") || !strings.HasPrefix(group.Options[2].Label, "Choose one by one S-") {
 		t.Fatalf("the question about two strings offers %v", group.Options)
 	}
 	// The agent's own words, and what a command prints, are no answer.
-	first := calls[0].Questions[0].Options[1].Label
+	first := calls[0].Questions[0].Options[2].Label
 	f.raw("work", map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": first}},
 		map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": "echo", "name": "Bash", "input": map[string]any{"command": "echo"}}}}},
 		map[string]any{"type": "user", "entrypoint": "cli", "permissionDecision": map[string]any{"decision": "accept", "source": "user_temporary"}, "toolResultParts": []any{map[string]any{"kind": "answer"}},
@@ -213,7 +213,7 @@ func TestAPersonAnswersSuspectedInTheConversation(t *testing.T) {
 	f.pick("work", each[0], "Mask on", "Not a secret")
 	f.write("work", suspectedCmdRecord{"assistant", "w4", "", "04", list})
 	f.raw("work", map[string]any{"type": "user", "promptId": "typed", "entrypoint": "cli", "promptSource": "typed", "origin": map[string]any{"kind": "human"},
-		"message": map[string]any{"role": "user", "content": calls[0].Questions[2].Options[1].Label}})
+		"message": map[string]any{"role": "user", "content": calls[0].Questions[2].Options[2].Label}})
 	f.collect()
 	puts := 0
 	for _, put := range f.fake.puts {
@@ -308,7 +308,7 @@ func TestSuspectedIsNotReleasedOutsideATerminal(t *testing.T) {
 	list := f.agent("work", "claude-desktop", "secrets", "suspected")
 	call := suspectedCalls(t, list)[0]
 	ref := call.Questions[0].Header
-	if strings.Contains(list, `"Not a secret `) || !strings.HasPrefix(call.Questions[0].Options[1].Label, "Decide in a terminal ") {
+	if strings.Contains(list, `"Not a secret `) || strings.Contains(list, `"Mask and add`) || !strings.HasPrefix(call.Questions[0].Options[1].Label, "Decide in a terminal ") {
 		t.Fatalf("an app is offered:\n%s", list)
 	}
 	if !strings.Contains(call.Questions[0].Options[1].Description, "cxt secrets suspected show "+ref) || !strings.Contains(list, "tell them plainly") {

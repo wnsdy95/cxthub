@@ -35,9 +35,13 @@ type SuspectedGiven struct {
 	Offset int64  `json:"offset,omitempty"`
 	// Card is the keyed HMAC of the question and its options.
 	Card string `json:"card"`
+	// Strings is how many strings the code named then.
+	Strings int `json:"strings,omitempty"`
 }
 
 const (
+	suspectedAddLabel     = "Mask and add to team keys "
+	suspectedAddAllLabel  = "Mask all and add to team keys "
 	suspectedMaskLabel    = "Mask on this computer only "
 	suspectedMaskAllLabel = "Mask all on this computer only "
 	suspectedReleaseLabel = "Not a secret "
@@ -85,8 +89,9 @@ const (
 )
 
 // SuspectedCards are the cards of a question: one about all of its strings,
-// or with each set, or where it has only one, one for each string. Only a card asked
-// in a terminal offers "not a secret".
+// or with each set, or where it has only one, one for each string. Only a card
+// asked in a terminal offers what a person has to say: "not a secret" and
+// adding to the team keys.
 func SuspectedCards(asked SuspectedAsked, each bool, place SuspectedAskPlace) []SuspectedCard {
 	if asked.Gone || len(asked.Strings) == 0 {
 		return nil
@@ -100,7 +105,7 @@ func SuspectedCards(asked SuspectedAsked, each bool, place SuspectedAskPlace) []
 		if place == SuspectedInCloud {
 			return SuspectedOption{suspectedOpenLabel + ref, "Stays masked. Here you cannot say that it is not a secret: that takes a session in a terminal of your own."}
 		}
-		return SuspectedOption{suspectedLaterLabel + ref, "Stays masked. If it is not a secret, say so in your own terminal: " + SuspectedCommand(ref)}
+		return SuspectedOption{suspectedLaterLabel + ref, "Stays masked. In your own terminal you can also add it to the team keys, or say that it is not a secret: " + SuspectedCommand(ref)}
 	}
 	if len(asked.Strings) > 1 && !each {
 		var named []string
@@ -114,9 +119,13 @@ func SuspectedCards(asked SuspectedAsked, each bool, place SuspectedAskPlace) []
 		if !release {
 			second = later(asked.Code)
 		}
+		options := []SuspectedOption{{suspectedMaskAllLabel + asked.Code, "They stay masked, and you are not asked about them again."}, second}
+		if release {
+			options = append([]SuspectedOption{{suspectedAddAllLabel + asked.Code, suspectedAddWords}}, options...)
+		}
 		return []SuspectedCard{{Ref: asked.Code,
 			Question: suspectedOneLine(fmt.Sprintf("%d suspected secrets from one source (%s): %s. Source: %s. cxt uploads them masked. What should it do?", len(asked.Strings), asked.Code, strings.Join(named, "; "), from)),
-			Options:  []SuspectedOption{{suspectedMaskAllLabel + asked.Code, "They stay masked, and you are not asked about them again."}, second}}}
+			Options:  options}}
 	}
 	var out []SuspectedCard
 	for _, one := range asked.Strings {
@@ -124,16 +133,18 @@ func SuspectedCards(asked SuspectedAsked, each bool, place SuspectedAskPlace) []
 		if asked.Total > 1 {
 			ref = fmt.Sprintf("%s.%d", asked.Code, one.Number)
 		}
-		second := later(ref)
+		options := []SuspectedOption{{suspectedMaskLabel + ref, "It stays masked, and you are not asked about it again."}, later(ref)}
 		if release {
-			second = SuspectedOption{suspectedReleaseLabel + ref, "Uploaded as written. " + asked.opensTo()}
+			options = []SuspectedOption{{suspectedAddLabel + ref, suspectedAddWords}, options[0], {suspectedReleaseLabel + ref, "Uploaded as written. " + asked.opensTo()}}
 		}
 		out = append(out, SuspectedCard{Ref: ref,
 			Question: suspectedOneLine(fmt.Sprintf("Suspected secret %s: %s. Source: %s. cxt uploads it masked. What should it do?", ref, one.words(), from)),
-			Options:  []SuspectedOption{{suspectedMaskLabel + ref, "It stays masked, and you are not asked about it again."}, second}})
+			Options:  options})
 	}
 	return out
 }
+
+const suspectedAddWords = "Masked for everyone on the team: added to .cxtsecrets and shared encrypted."
 
 // SuspectedCommand is what a person runs in their own terminal, in the
 // repository, to answer about ref.
@@ -212,7 +223,7 @@ func (s *SuspectedState) Give(session, file string, offset int64, now time.Time,
 		}
 	}
 	for _, card := range cards {
-		kept = append(kept, SuspectedGiven{Ref: card.Ref, Session: session, At: now.UTC().Format(time.RFC3339Nano), File: file, Offset: offset, Card: s.CardSum(card.Question, card.Options)})
+		kept = append(kept, SuspectedGiven{Ref: card.Ref, Session: session, At: now.UTC().Format(time.RFC3339Nano), File: file, Offset: offset, Card: s.CardSum(card.Question, card.Options), Strings: len(s.named(card.Ref))})
 	}
 	s.Given = kept
 }
@@ -266,18 +277,19 @@ const (
 	SuspectedReworded SuspectedDoubt = "reworded"
 )
 
-// SuspectedRefusal is a "not a secret" that did not count.
+// SuspectedRefusal is an answer only a person gives that did not count.
 type SuspectedRefusal struct {
 	Session string
 	Ref     string
+	Answer  SuspectedAnswer
 	Why     SuspectedDoubt
 }
 
-var suspectedReplyRe = regexp.MustCompile(`^(Mask on this computer only|Mask all on this computer only|Not a secret) (S-[0-9A-Z]+(?:\.[0-9]+)?)$`)
+var suspectedReplyRe = regexp.MustCompile(`^(Mask and add to team keys|Mask all and add to team keys|Mask on this computer only|Mask all on this computer only|Not a secret) (S-[0-9A-Z]+(?:\.[0-9]+)?)$`)
 
 // Take applies the answers in the records of a session, in order, to the
 // cards given to it (docs/SUSPECTED_SECRETS.md, "Trust"). It says how many
-// strings were answered, and which "not a secret" did not count. A string is
+// strings were answered, and which answers did not count. A string is
 // masked whoever says so: that is what happens without an answer too.
 func (s *SuspectedState) Take(session string, replies []SuspectedReply) (answered int, refused []SuspectedRefusal) {
 	for _, reply := range replies {
@@ -298,19 +310,24 @@ func (s *SuspectedState) Take(session string, replies []SuspectedReply) (answere
 		}
 		strs := s.named(ref)
 		answer := SuspectedMaskHere
-		if said[1]+" " == suspectedReleaseLabel {
+		switch said[1] + " " {
+		case suspectedReleaseLabel:
 			answer = SuspectedNotSecret
+		case suspectedAddLabel, suspectedAddAllLabel:
+			answer = SuspectedTeamKey
+		}
+		if answer != SuspectedMaskHere {
 			doubt := reply.Doubt
 			if doubt == "" && !reply.Typed && s.CardSum(reply.Question, reply.Options) != s.Given[at].Card {
 				doubt = SuspectedReworded
 			}
-			// One string at a time; a question that gained a string since it
-			// was asked about one is asked again.
-			if doubt == "" && len(strs) != 1 {
+			// "Not a secret" is said of one string at a time; a question that
+			// gained a string since it was asked is asked again.
+			if doubt == "" && (len(strs) != s.Given[at].Strings || answer == SuspectedNotSecret && len(strs) != 1) {
 				doubt = SuspectedReworded
 			}
 			if doubt != "" {
-				refused = append(refused, SuspectedRefusal{session, ref, doubt})
+				refused = append(refused, SuspectedRefusal{session, ref, answer, doubt})
 				continue
 			}
 		}

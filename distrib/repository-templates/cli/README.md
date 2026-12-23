@@ -83,6 +83,7 @@ Every command of this group is also `cxt segments <command>`.
 - [`cxt secrets push|pull [-p <passphrase>] [--remember] [--rotate (push only)] [--force (pull only)]`](docs/CLI.md#cxt-secrets): share .cxtsecrets with end-to-end encryption
 - [`cxt secrets suspected --count [--json] [--timings]`](docs/CLI.md#cxt-secrets): count the strings that look like secrets in this repository's sessions, without showing any
 - [`cxt secrets suspected [show <code> [--reveal]]`](docs/CLI.md#cxt-secrets): list the strings masked as suspected secrets, and answer about them in a terminal, or let the agent ask you (`cxt config secrets.suspected ask`)
+- [`cxt secrets add --suspected <code>`](docs/CLI.md#cxt-secrets): add a string masked as a suspected secret to the team's encrypted .cxtsecrets, once a person said so
 - [`cxt secrets suspected mask <code>`](docs/CLI.md#cxt-secrets): keep the strings of a question masked and be asked about them no more
 - [`cxt hooks install|uninstall`](docs/CLI.md#cxt-hooks): manage Git hooks manually
 - [`cxt hooks install|uninstall --user`](docs/CLI.md#cxt-hooks): add, or remove and keep off, the agent hooks in ~/.claude/settings.json and ~/.codex/hooks.json

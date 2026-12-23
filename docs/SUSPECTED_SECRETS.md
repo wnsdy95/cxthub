@@ -1,10 +1,10 @@
 # Suspected secrets
 
-Status: phase 0, the count (`cxt secrets suspected --count`), and the first
-two parts of phase 1 are built: the setting, the masking step, the list of
-questions, answers in a terminal, and asking in a Claude Code conversation.
-Team keys are not built yet; see [Phasing](#phasing). Baseline: `3f4ea2d`, 2026-12-21. The decisions below were made by the owner; the open points are
-listed under [Open points](#open-points).
+Status: phase 0, the count (`cxt secrets suspected --count`), and phase 1 are
+built: the setting, the masking step, the list of questions, answers in a
+terminal, asking in a Claude Code conversation, and adding to the team keys; see
+[Phasing](#phasing). Baseline: `3f4ea2d`, 2026-12-21. The decisions below were
+made by the owner; the open points are listed under [Open points](#open-points).
 
 cxt masks a conversation before it leaves the computer: the values listed in
 `.cxtsecrets`, then local paths, then the pattern scrub of the configured tier
@@ -435,7 +435,7 @@ The collector takes an answer as the person's when all of these hold:
 **Which records are a person's** was checked with Claude Code 2.1.355 and a
 local stand-in for the model, by comparing the records of each way to answer:
 
-| Who answers | What the record shows | "Not a secret" |
+| Who answers | What the record shows | "Not a secret", "add to team keys" |
 |---|---|---|
 | A person picks, in the terminal | entry point `cli`, decision from `user_temporary`, a part of kind `answer` | counts |
 | A person types a prompt, in the terminal | entry point `cli`, source `typed`, origin `human` | counts |
@@ -449,7 +449,7 @@ A field that is missing or unknown counts as no person, so a version of the tool
 that writes other records keeps the strings masked. The entry point of an app is
 taken from an environment variable that any program can set or inherit, so it is
 no evidence. In every session but one in the terminal the question therefore
-offers "Decide in a terminal" in place of "Not a secret", with the command to
+offers "Decide in a terminal" in place of both, with the command to
 run there. If the person says "Not a secret" all the same, the agent is told to
 say plainly that it was not taken, that the string stays masked, and that
 command. A cloud session has no terminal of the person's: there the option is
@@ -492,8 +492,18 @@ cxt secrets add --suspected <code>
   an agent cannot use it to mask ordinary words. It reads the value again from
   the place the question recorded, checks it against the HMAC, and prints
   nothing of it.
-- It needs the person's answer. Without one, the string is masked on this
-  computer only, and the command says so.
+- It needs the person's answer, given in a Claude Code session in a terminal
+  (see [Trust](#trust)). Run by a person in their own terminal, the command is
+  the answer. Without one, the string stays masked on this computer only, and
+  the command says so. Its question stays open: the tool writes its records a
+  moment after the agent goes on, so the command waits up to 3 seconds for the
+  answer, and one that comes later still counts.
+- Git has to ignore `.cxtsecrets`: the command sees to it with
+  `.git/info/exclude`, and stops when the file is tracked or taken back in. It
+  could be committed otherwise. Also, Claude Code 2.1.355 shows what a command
+  changed in files Git does not ignore and keeps it in its records, so the
+  value would be on the screen. `cxt secrets pull` and `cxt init` check the same
+  before they write the file.
 - The passphrase comes from `CXT_SECRETS_PASSPHRASE` or from the credential
   `--remember` saved; `-p` is refused, since a command line is recorded. With
   no passphrase the string is masked on this computer only, and the person is
@@ -515,9 +525,17 @@ the same lock:
 3. With no baseline, it pulls when the server holds a list and no local file
    exists, and stops with an explanation when a local file exists. It never
    suggests deleting the baseline.
-4. With no baseline and no list on the server, it creates the list.
+4. With no baseline, no list on the server and no local file, it creates the
+   list. A local file that was never shared may hold more than the person means
+   to share, as `cxt init` fills it from `.env`: it is not sent, and the person
+   is told to push it.
 
-On success the question is closed. The server records the change as it records
+The local file is written only once the server has the list, and not when it was
+edited meanwhile. Its encoding and line ends are kept.
+
+On success the question is closed: the string counts as masked on this computer
+too, so that it stays masked if the team takes it out of the list, and no agent
+adds it again. Until then the listing names it. The server records the change as it records
 any push of the list (`repository.secrets.updated`). On any failure the string
 stays masked on this computer, and the message names the reason and the
 command to run again.
@@ -635,7 +653,8 @@ The text for the later web setting:
    1. Built: the setting, the fourth masking step, the list of open questions,
       `cxt secrets suspected` with answers in a terminal, and remembered answers.
    2. Built: the hook line, and reading answers from Claude Code's records.
-   3. `cxt secrets add --suspected`.
+   3. Built: `cxt secrets add --suspected`, and the option "Mask and add to
+      team keys".
 2. Codex, `--scan-uploaded`, terminal answers on Windows.
 3. The web setting, synced answers, counts and audit records (a server change).
 

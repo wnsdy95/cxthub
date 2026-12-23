@@ -1931,6 +1931,7 @@ cxt secrets push [-p <passphrase>] [--remember] [--rotate]
 cxt secrets pull [-p <passphrase>] [--remember] [--force]
 cxt secrets suspected [show <code> [--reveal]]
 cxt secrets suspected mask <code>
+cxt secrets add --suspected <code>
 cxt secrets suspected --count [--json] [--timings]
 ```
 
@@ -1954,7 +1955,9 @@ server confirms that no envelope exists.
 If another editor saves first, push fails and leaves your draft unchanged.
 Copy the draft aside, pull the latest, compare and reapply your changes. A pull
 refuses to overwrite unsaved local changes; `--force` explicitly permits that
-replacement. A failed baseline write after a successful transfer requires
+replacement. `pull` writes `.cxtsecrets` only where Git ignores it: it adds the
+entry to `.git/info/exclude`, and stops when the file is tracked or a
+`.gitignore` takes it back in. A failed baseline write after a successful transfer requires
 reloading before further edits. Do not delete the baseline to bypass a conflict.
 
 `--rotate` performs a compare-and-swap passphrase rotation and rejects a stale
@@ -1982,6 +1985,8 @@ the turn, where the string comes from, the text around it, and whether its
 commit is on the remote. The string itself is shortened to at most a quarter
 of it. In a terminal the command then asks:
 
+- **Mask and add to team keys** puts it in `.cxtsecrets` and shares that list
+  encrypted, so that it is masked for everyone (see `cxt secrets add --suspected <code>` below).
 - **Mask on this computer only** keeps the string masked and does not ask
   again.
 - **Not a secret** uploads it as written. Every conversation uploaded by itself
@@ -2000,16 +2005,34 @@ answer from the session's records. What the agent writes and what other tools
 print never counts, nor does an answer in another session or to a question that
 is not word for word the one cxt gave.
 
-"Not a secret" counts there only when Claude Code runs in your terminal and its
+"Not a secret" and "Mask and add to team keys" count there only when Claude Code runs in your terminal and its
 records show that you gave the answer. In the desktop app, an editor, a cloud
 session or a program they cannot show it: a program can answer by itself and
 leaves the same record. There the agent offers to mask or to decide in a
 terminal, with the command for it, `cxt secrets suspected show <code>`; if you
-say "Not a secret" all the same, it tells you that it was not taken. A cloud
-session has no terminal of yours, so there a string can only stay masked. An answer does not count either when a hook filled it in or changed
-it, or when the question timed out; the next `cxt secrets suspected` in that
+say either all the same, it tells you that it was not taken. A cloud session has
+no terminal of yours, so there a string can only stay masked. An answer does not
+count either when a hook filled it in or changed it, or when the question timed out; the next `cxt secrets suspected` in that
 session says so. The agent itself can only mask:
 `cxt secrets suspected mask <code>`. In a Codex session, answer in a terminal.
+
+`cxt secrets add --suspected <code>` adds a string to the team keys once you said
+so. After that pick the agent runs it; in your own terminal, running it is your
+answer. It takes a code, never a value, and no `-p`, since a command line is
+recorded: the passphrase comes from `CXT_SECRETS_PASSPHRASE` or from what
+`--remember` saved. Without one, enter it in your own terminal, never in a
+conversation:
+
+```sh
+read -rs CXT_SECRETS_PASSPHRASE && export CXT_SECRETS_PASSPHRASE
+cxt secrets add --suspected S-7Q4K
+```
+
+It takes the team's newest list, adds the value and pushes; when someone else
+pushes at that moment, it tries twice more. With edits in your `.cxtsecrets` that
+you have not pushed, or a file you never pushed or pulled, it sends nothing and
+says what to do. Git has to ignore `.cxtsecrets`. Whenever it fails, the string
+stays masked on your computer and the command can be run again.
 
 `suspected show <code>` shows one
 question; with `--reveal`, in a terminal, the strings in full. A code can name

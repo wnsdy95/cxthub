@@ -72,6 +72,8 @@
 //	                          count the strings that look like secrets in this repository's sessions, without showing any
 //	secrets suspected [show <code> [--reveal]]
 //	                          list the strings masked as suspected secrets, and answer about them in a terminal, or let the agent ask you (cxt config secrets.suspected ask)
+//	secrets add --suspected <code>
+//	                          add a string masked as a suspected secret to the team's encrypted .cxtsecrets, once a person said so
 //	secrets suspected mask <code>
 //	                          keep the strings of a question masked and be asked about them no more
 //	hooks install|uninstall   manage Git hooks manually

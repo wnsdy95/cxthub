@@ -83,7 +83,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   session a hook tells the agent once that strings wait, the listing gives it
   the exact questions, and your answer there counts without another command;
   "Not a secret" counts only from a session in your terminal.
-  `cxt secrets suspected mask <code>` keeps strings masked. Without the
+  `cxt secrets suspected mask <code>` keeps strings masked. "Mask and add to
+  team keys", or `cxt secrets add --suspected <code>` in your terminal, puts a
+  string in `.cxtsecrets` and shares that list encrypted. Without the
   setting every upload is what it was. `cxt secrets suspected --count` now
   leaves out random-looking names made of words, such as a test's name, and
   its JSON is version 3.
@@ -277,6 +279,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it still called MFA enforcement not built.
 - Deleting an Enterprise ends its SCIM tokens at once. A request that was
   already authenticated could still add a person after the deletion.
+- `cxt secrets pull` and `cxt init` write `.cxtsecrets` only where Git ignores
+  it. They add the entry to `.git/info/exclude`, and stop with an explanation
+  when the file is tracked or a `.gitignore` takes it back in.
 - A conversation continued as a Codex session (`cxt fork … --to codex`, or a
   Codex session without `--to`) opens in Codex. The new session's file had no
   start time, so Codex neither listed nor opened it. A message without a time

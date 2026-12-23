@@ -78,6 +78,54 @@ func LoadSecrets(repoRoot string) ([]string, error) {
 	return out, nil
 }
 
+// AddSecretLines returns the content of a .cxtsecrets with values added, each
+// on a line of its own, in the encoding and with the line ends it has. Those
+// it lists already are not added again; changed says whether any was.
+func AddSecretLines(content []byte, values []string) (added []byte, changed bool, err error) {
+	text, err := decodeTextFile(content)
+	if err != nil {
+		return nil, false, fmt.Errorf("%s %v", SecretsFile, err)
+	}
+	listed := map[string]bool{}
+	for _, line := range strings.Split(text, "\n") {
+		listed[strings.TrimSpace(line)] = true
+	}
+	end := "\n"
+	if strings.Contains(text, "\r\n") {
+		end = "\r\n"
+	}
+	more := ""
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		more = end
+	}
+	for _, value := range values {
+		if value == "" || value != strings.TrimSpace(value) || strings.HasPrefix(value, "#") || strings.ContainsAny(value, "\r\n\x00") || !utf8.ValidString(value) {
+			return nil, false, fmt.Errorf("a string %s cannot hold: it has one value on a line, and none begins with #", SecretsFile)
+		}
+		if !listed[value] {
+			listed[value], changed = true, true
+			more += value + end
+		}
+	}
+	if !changed {
+		return content, false, nil
+	}
+	added = append([]byte(nil), content...)
+	switch {
+	case bytes.HasPrefix(content, []byte{0xFF, 0xFE}):
+		for _, unit := range utf16.Encode([]rune(more)) {
+			added = binary.LittleEndian.AppendUint16(added, unit)
+		}
+	case bytes.HasPrefix(content, []byte{0xFE, 0xFF}):
+		for _, unit := range utf16.Encode([]rune(more)) {
+			added = binary.BigEndian.AppendUint16(added, unit)
+		}
+	default:
+		added = append(added, more...)
+	}
+	return added, true, nil
+}
+
 // decodeTextFile returns the text of a file a person saved: UTF-8 with or
 // without a byte order mark, or UTF-16 with one. Anything else, a legacy code
 // page such as CP949 among it, is refused rather than guessed: a value read

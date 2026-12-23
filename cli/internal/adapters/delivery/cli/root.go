@@ -223,7 +223,9 @@ func runInit(ctx context.Context, c *Container, cwd string, parsed parsedCommand
 		fmt.Printf(".gitignore now keeps the files of cxt out of Git: %s\n", strings.Join(added, " "))
 	}
 	_ = githooks.EnsureExcluded(cwd) // .git/info/exclude local augmentation (user can remove from .gitignore and it persists)
-	if n, created, serr := capture.GenerateFromEnv(cwd); serr != nil {
+	if ierr := keepSecretsIgnored(ctx, cwd); ierr != nil {
+		fmt.Printf("hint: %v\n", ierr)
+	} else if n, created, serr := capture.GenerateFromEnv(cwd); serr != nil {
 		fmt.Printf("hint: .cxtsecrets was not created: %v (save .env as UTF-8, or write .cxtsecrets yourself)\n", serr)
 	} else if created {
 		fmt.Printf(".cxtsecrets created — %d values extracted from .env (masked in what is uploaded)\n", n)
