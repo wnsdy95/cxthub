@@ -6,6 +6,8 @@ import { guide as guideEn } from '../src/i18n/locales/guide.en';
 import { guide as guideKo } from '../src/i18n/locales/guide.ko';
 import { ko } from '../src/i18n/locales/ko';
 
+const TITLE = { terms: 'legalTerms', refund: 'legalRefund', privacy: 'legalPrivacy' } as const;
+
 const signedOut = ({ pathname }: { pathname: string }) =>
   pathname === '/api/v1/me' ? { status: 401, body: { error: { message: 'anonymous fixture' } } }
     : pathname === '/api/v1/billing/plans' ? { status: 503, body: { error: { code: 'billing_unavailable', message: 'off' } } } : undefined;
@@ -17,7 +19,7 @@ for (const locale of ['en', 'ko'] as const) {
       const words = locale === 'en' ? en : ko;
       const unexpected = await installApiFixture(page, signedOut);
       await page.setViewportSize({ width, height });
-      for (const [path, title] of [['/', words.landing.heroTitle1], ['/pricing', words.pricing.title], ['/guide', (locale === 'en' ? guideEn : guideKo).title], ['/legal/terms', words.legal.terms.title], ['/legal/refund', words.legal.refund.title]] as const) {
+      for (const [path, title] of [['/', words.landing.heroTitle1], ['/pricing', words.pricing.title], ['/guide', (locale === 'en' ? guideEn : guideKo).title], ['/legal/terms', words.pricing.legalTerms], ['/legal/refund', words.pricing.legalRefund], ['/legal/privacy', words.pricing.legalPrivacy]] as const) {
         await page.goto(path);
         await expect(page.locator('h1')).toContainText(title);
         expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} at ${width}`).toBeLessThanOrEqual(width);
@@ -81,18 +83,18 @@ test('the contents of a legal page lead to its sections, from the keyboard and f
 for (const [language, first] of [['en-US', 'en'], ['ko-KR', 'ko']] as const) {
   test.describe(`a browser set to ${language}`, () => {
     test.use({ locale: language });
-    for (const doc of ['terms', 'refund'] as const) {
+    for (const doc of ['terms', 'refund', 'privacy'] as const) {
       test(`the ${doc} open in the other language and back, and only that page changes`, async ({ page }) => {
         const words = { en, ko };
         const second = first === 'en' ? 'ko' : 'en';
         const unexpected = await installApiFixture(page, signedOut);
         const main = page.getByRole('main');
         const shows = async (shown: 'en' | 'ko') => {
-          await expect(main.getByRole('heading', { level: 1 })).toHaveText(words[shown].legal[doc].title);
+          await expect(main.getByRole('heading', { level: 1 })).toHaveText(words[shown].pricing[TITLE[doc]]);
           await expect(page.locator('html')).toHaveAttribute('lang', shown);
           // The bar names the document in the document's language. The rest of it and the footer stay in the browser's, and say so where the document is in another one.
           await expect(page.getByRole('banner').getByRole('button', { name: words[first].common.signIn })).toBeVisible();
-          await expect(page.locator('.app-crumb-name')).toHaveText(words[shown].legal[doc].title);
+          await expect(page.locator('.app-crumb-name')).toHaveText(words[shown].pricing[TITLE[doc]]);
           await expect(page.locator('.app-crumb-name')).toHaveAttribute('lang', shown);
           await expect(page.getByRole('contentinfo')).toContainText(words[first].landing.footerTagline);
           await expect(page.locator('.doc-page')).toHaveAttribute('lang', first);

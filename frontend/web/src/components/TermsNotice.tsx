@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { LEGAL_LINKS } from '../billing';
 import { useLocale, useT } from '../i18n';
-import { DELETION_EFFECTIVE_DATE, LEGAL_PATHS, legalVars } from '../legal';
-import { closeTermsNotice, closedTermsNotice, termsNoticeShown } from '../termsNotice';
+import { LEGAL_DOCUMENTS, LEGAL_PATHS, legalVars } from '../legal';
+import { TERMS_NOTICE, closeTermsNotice, closedTermsNotice, termsNoticeShown } from '../termsNotice';
 import { AppLink } from './AppLink';
 
 /** Tells people who are signed in about a change of the terms (termsNotice.ts). */
@@ -19,7 +19,8 @@ export function TermsNotice({ terms = LEGAL_LINKS.terms }: { terms?: string }) {
       <p className="ds-row">
         <AppLink href={LEGAL_PATHS.terms}>{t('pricing.legalTerms')}</AppLink>
         <AppLink href={LEGAL_PATHS.refund}>{t('pricing.legalRefund')}</AppLink>
-        <button type="button" className="ds-btn ds-btn-s" onClick={() => { closeTermsNotice(); setClosed(DELETION_EFFECTIVE_DATE); }}>{t('legal.noticeClose')}</button>
+        <AppLink href={LEGAL_PATHS.privacy}>{t(LEGAL_DOCUMENTS.privacy.title)}</AppLink>
+        <button type="button" className="ds-btn ds-btn-s" onClick={() => { closeTermsNotice(); setClosed(TERMS_NOTICE); }}>{t('legal.noticeClose')}</button>
       </p>
     </section>
   );

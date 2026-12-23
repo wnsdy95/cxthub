@@ -53,6 +53,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   stay connected; the page leads to the account settings, where each can be
   disconnected. With a server from before this the page says that other browsers
   may still be signed in.
+- A privacy policy at `/legal/privacy`, in Korean and English, linked in the
+  footer of the public pages and from article 11 of the terms.
+- The sign-up form and the Google and GitHub buttons say that signing up agrees
+  to the terms and confirms the age of 14, with links to the terms and the
+  privacy policy. A build that publishes other terms, or none, shows nothing.
 - A deletion pauses the paid plans of what it deletes instead of cancelling
   them: the payments are suspended at PayPal at once, and a restore within the
   period already paid for lets the plan and its automatic payment go on until
@@ -132,6 +137,26 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A new invitation link of a repository ends after one day unless another time
   is chosen. Before, it never ended unless one was. Links that were made
   already stay as they are.
+- "Decline" in the analytics choice stops everything that goes to PostHog, also
+  what was waiting to be sent, in every open tab. The SDK is not loaded for a
+  visitor who declined. Someone who has not answered is still counted
+  anonymously.
+- The analytics choice says in three sentences what is sent and what consent
+  adds, and links to section 8 of the privacy policy. On a phone it takes about
+  a third of the screen.
+- The terms, the refund policy and the privacy policy take effect on January 1,
+  2027. Page-load timings for every visitor and, with consent, clicks, heatmaps
+  and the masked screen recording begin that day, and never before both the terms
+  and the privacy policy are in effect.
+- The terms say that an admin of the organization or enterprise above a
+  repository can confirm its permanent deletion too (article 10), and how an
+  account is deleted (article 13).
+- The announcement of the change of the terms also names the deletion of an
+  account and the new privacy policy, with a link to it. People who closed the
+  announcement before see it once more.
+- Article 11 of the terms says that nothing is sent to PostHog after Decline.
+- The legal documents are read with the legal pages and no longer with the first
+  page: about 8 kB less for everybody else.
 - The session search, on the Sessions tab and through MCP `session_search`,
   answers from an index of the words in current conversations. It finds and
   shows exactly what it did. On a database with a tenth of a CPU a search for

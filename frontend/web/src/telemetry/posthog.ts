@@ -151,6 +151,15 @@ export function setInteractions(on: boolean): void {
   else stopRecording();
 }
 
+/**
+ * Lets the SDK send, or not. The SDK sends events in batches and tries failed ones again, and every request, also the
+ * last ones of a page that is left, is dropped where it would go out while `__loaded` is false. It has no option for
+ * that: opt_out_capturing still sends what is waiting. analytics-payload.spec.ts checks it in a browser.
+ */
+export function setSending(on: boolean): void {
+  posthog.__loaded = on;
+}
+
 /** Removes every key posthog-js writes to localStorage or sessionStorage ("ph_<key>_…", "__ph_opt_in_out_<key>"). */
 export function removeStoredIds(): void {
   for (const store of [globalThis.localStorage, globalThis.sessionStorage]) {

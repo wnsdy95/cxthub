@@ -6,6 +6,7 @@ import { EntryCard } from './EntryCard';
 import { Failure } from './Failure';
 import { Field, Note, SecretInput } from './Form';
 import { PasswordReset } from './PasswordReset';
+import { SignUpTerms } from './SignUpTerms';
 import { track, type AuthSource } from '../telemetry/events';
 
 /**
@@ -100,6 +101,7 @@ export function Login({ initialMode = 'login', source = 'gate', reason, onBack }
           )}</Field>
         )}
         {onForm && (said ? <p className="ds-err" role="alert">{said}</p> : <Failure error={err} />)}
+        {signingUp && <SignUpTerms />}
         {/* Not disabled while it waits: focus stays on it, and a second press sends nothing. */}
         <button type="submit" className="ds-btn ds-btn-1 ds-btn-l" aria-busy={busy || undefined}>
           {busy ? t('auth.signingIn') : !firebaseEnabled ? t('auth.submitDev') : signingUp ? t('common.signUp') : t('auth.tabLogin')}
@@ -120,6 +122,7 @@ export function Login({ initialMode = 'login', source = 'gate', reason, onBack }
 
       {firebaseEnabled && <>
         <p className="ds-or">{t('auth.or')}</p>
+        <SignUpTerms provider />
         <button className="ds-btn ds-btn-l" type="button" disabled={busy} onClick={() => login.mutate({ mode: 'google' })}>{t('auth.google')}</button>
         {githubLoginEnabled && <button className="ds-btn ds-btn-l" type="button" disabled={busy} onClick={() => login.mutate({ mode: 'github' })}>{t('auth.github')}</button>}
       </>}

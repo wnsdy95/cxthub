@@ -9,7 +9,7 @@ import { ThemeToggle } from './ThemeToggle';
 import type { SignInMode } from '../signIn';
 import type { AuthSource } from '../telemetry/events';
 import { LEGAL_LINKS, legalLinksReady } from '../billing';
-import { OPERATOR, ownTermsPage } from '../legal';
+import { LEGAL_PATHS, OPERATOR, ownTermsPage, type LegalDocument } from '../legal';
 import { ConsentLink } from './ConsentBanner';
 
 export type { SignInMode };
@@ -84,7 +84,7 @@ export function PublicBar({ onSignIn, crumb }: { onSignIn?: OpenSignIn; crumb?: 
  * published, it links to both; when they are this build's own pages, it also
  * shows who operates the service, as the law asks a seller online to.
  */
-export function MarketingFooter({ current }: { current?: 'terms' | 'refund' | 'pricing' | 'guide' }) {
+export function MarketingFooter({ current }: { current?: LegalDocument | 'pricing' | 'guide' }) {
   const t = useT();
   const legal = legalLinksReady();
   const here = (page: string) => (current === page ? 'page' as const : undefined);
@@ -104,6 +104,7 @@ export function MarketingFooter({ current }: { current?: 'terms' | 'refund' | 'p
           <li><MarketingLink to="/guide" current={current === 'guide'}>{t('landing.guide')}</MarketingLink></li>
           {legal && <li><a href={LEGAL_LINKS.terms} aria-current={here('terms')}>{t('pricing.legalTerms')}</a></li>}
           {legal && <li><a href={LEGAL_LINKS.refund} aria-current={here('refund')}>{t('pricing.legalRefund')}</a></li>}
+          {legal && ownTermsPage(LEGAL_LINKS.terms) && <li><a href={LEGAL_PATHS.privacy} aria-current={here('privacy')}>{t('pricing.legalPrivacy')}</a></li>}
           <li><a href={SOURCE_URL} target="_blank" rel="noreferrer">GitHub <OutMark /></a></li>
           <li><ConsentLink /></li>
         </ul>

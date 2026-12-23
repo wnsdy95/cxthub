@@ -57,6 +57,7 @@ export function pageMeta(route: Route, signInShown = false): PageMeta {
         'How a team shares the context of its Claude Code and Codex sessions with CXTHub: set-up, a day in a team, the MCP tools, reviews, hand-overs and secrets.',
       );
     case 'legal':
+      if (route.doc === 'privacy') return indexed('/legal/privacy', `Privacy Policy · ${SITE_NAME}`, 'The privacy policy of CXTHub, the hosted service at cxthub.io.');
       return route.doc === 'terms'
         ? indexed('/legal/terms', `Terms of Service · ${SITE_NAME}`, 'The terms of service of CXTHub, the hosted service at cxthub.io.')
         : indexed('/legal/refund', `Refund Policy · ${SITE_NAME}`, 'The refund policy of CXTHub, the hosted service at cxthub.io.');

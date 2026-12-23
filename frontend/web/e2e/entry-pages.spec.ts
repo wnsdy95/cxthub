@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { capturePageErrors, installApiFixture, type ApiRequest, type ApiResponse } from './api-fixture';
 import { expectNoAxeViolations } from './axe';
 import { en } from '../src/i18n/locales/en';
+import { enLegal } from '../src/i18n/locales/en.legal';
 import { ko } from '../src/i18n/locales/ko';
 import { spacePagesAnswer } from './space-pages-fixture';
 
@@ -458,12 +459,29 @@ test('the analytics choice keeps its own room, offers both answers alike, and st
   expect(await stored(page)).toEqual(['cxt.analytics-consent']);
 });
 
+test('the analytics choice leads to the section of the privacy policy, from another page and on the policy itself', { tag: '@source' }, async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await withBuildVariables(page, { ...POSTHOG, VITE_BILLING_TERMS_URL: '/legal/terms', VITE_BILLING_REFUND_URL: '/legal/refund' });
+  await installApiFixture(page, answer(true));
+  await page.goto('/legal/terms');
+  const link = band(page).getByRole('link', { name: en.analyticsConsent.more, exact: true });
+  const section = page.locator('#s8');
+  await link.click();
+  await expect(page).toHaveURL(/\/legal\/privacy#s8$/);
+  await expect(section).toContainText(enLegal.privacy.s8Title);
+  await expect(section).toBeInViewport();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(section).not.toBeInViewport();
+  await link.click();
+  await expect(section).toBeInViewport();
+});
+
 test('the analytics choice takes at most half the window, only its text scrolls, and in a very low window it is the end of the page', { tag: '@source' }, async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await withBuildVariables(page, POSTHOG);
+  await withBuildVariables(page, { ...POSTHOG, VITE_BILLING_TERMS_URL: '/legal/terms', VITE_BILLING_REFUND_URL: '/legal/refund' });
   await installApiFixture(page, answer(true));
   const text = band(page).getByRole('group', { name: en.analyticsConsent.title });
-  for (const [width, height] of [[1440, 900], [1440, 420], [768, 700], [375, 700], [375, 568]] as const) {
+  for (const [width, height] of [[1440, 900], [1440, 420], [768, 700], [375, 700], [375, 430]] as const) {
     await page.setViewportSize({ width, height });
     await page.goto('/legal/terms');
     const at = `${width}x${height}`;
@@ -472,7 +490,12 @@ test('the analytics choice takes at most half the window, only its text scrolls,
     expect(Math.round(box!.y + box!.height), at).toBe(height);
     expect(title!.y, at).toBeGreaterThanOrEqual(box!.y);
     expect(accept!.y + accept!.height, at).toBeLessThanOrEqual(height);
-    if (width === 375) {
+    // On a phone the whole text shows, in less than two fifths of the window. A lower window has it scroll.
+    if (height === 700 && width === 375) {
+      await expect(text).toHaveCount(0);
+      expect(box!.height, at).toBeLessThan(height * 0.4);
+    }
+    if (height === 430) {
       await expect(text).toHaveAttribute('tabindex', '0');
       const seen = (await text.boundingBox())!;
       expect(seen.y + seen.height, at).toBeLessThanOrEqual(accept!.y);

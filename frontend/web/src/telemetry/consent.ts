@@ -1,8 +1,8 @@
 // The visitor's choice about the anonymous analytics ID, kept in this browser.
 //
-// Until the visitor accepts, and always when they decline or the browser sends Do Not Track or Global Privacy Control,
-// PostHog keeps its identity in page memory only and nothing is stored. After they accept, PostHog keeps one random
-// anonymous ID in localStorage so that a funnel can span visits. The choice itself is kept in localStorage under
+// Until the visitor answers, PostHog keeps its identity in page memory only and nothing is stored. After they decline,
+// and always when the browser sends Do Not Track or Global Privacy Control, nothing is sent to PostHog at all
+// (analytics.ts). After they accept, PostHog keeps one random anonymous ID in localStorage so that a funnel can span visits. The choice itself is kept in localStorage under
 // CONSENT_KEY; nothing else is written for it, and no cookie is ever set.
 
 export const CONSENT_KEY = 'cxt.analytics-consent';
@@ -36,6 +36,11 @@ export function storesAnonymousId(choice: ConsentChoice | null = consentChoice()
   return choice === 'granted' && !signal;
 }
 
+/** Whether the visitor declined product analytics: then nothing goes to PostHog. */
+export function analyticsDeclined(choice: ConsentChoice | null = consentChoice()): boolean {
+  return choice === 'denied';
+}
+
 type Listener = () => void;
 let current: ConsentChoice | null = null;
 const listeners = new Set<Listener>();
@@ -57,6 +62,13 @@ export function setConsent(choice: ConsentChoice, store: Storage | null = storag
   current = choice;
   reopened = false;
   notify();
+}
+
+/** Follows a choice made in another tab of this browser. */
+export function followOtherTabs(target: Pick<Window, 'addEventListener'> = window): void {
+  target.addEventListener('storage', (event) => {
+    if (event.key === CONSENT_KEY || event.key === null) notify();
+  });
 }
 
 /** The choice, as this page knows it: storage can be blocked, so a choice made here is remembered here too. */

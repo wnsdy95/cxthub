@@ -1,9 +1,12 @@
 // The visitor's choice about the anonymous analytics ID (telemetry/consent.ts). Shown once, until the visitor answers,
 // and again from the footer link. A build without analytics shows nothing, and a browser that sends Do Not Track or
 // Global Privacy Control is never asked: its answer is already no.
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react';
+import { LEGAL_LINKS } from '../billing';
 import { useLocale, useT } from '../i18n';
+import { LEGAL_PATHS, ownTermsPage } from '../legal';
 import { focusOpener, openerNow } from '../opener';
+import { AppLink } from './AppLink';
 import { analyticsAvailable } from '../telemetry/analytics';
 import { useServerStatus } from './Maintenance';
 import { closeConsent, consentChoice, consentReopened, consentShown, onConsentChange, privacySignal, reopenConsent, setConsent } from '../telemetry/consent';
@@ -51,6 +54,17 @@ function useOwnRoom(shown: boolean) {
   return { band, text, scrolls };
 }
 
+/** The section of the privacy policy on what the browser stores and how to refuse it. */
+const POLICY_SECTION = 's8';
+
+/** On the policy's own page the link only moves to the section; the app opens a page at a section by itself. */
+function toSection(event: MouseEvent) {
+  if (location.pathname !== LEGAL_PATHS.privacy || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  location.hash = POLICY_SECTION;
+  document.getElementById(POLICY_SECTION)?.scrollIntoView();
+}
+
 export function ConsentBanner() {
   const t = useT();
   const { shown, choice, reopened } = useConsentState();
@@ -75,7 +89,10 @@ export function ConsentBanner() {
       <div className="consent-words">
         <h2 id="consent-title" className="ds-h3" ref={heading} tabIndex={-1}>{t('analyticsConsent.title')}</h2>
         <div ref={text} className="consent-text ds-small" tabIndex={scrolls ? 0 : undefined} role={scrolls ? 'group' : undefined} aria-labelledby={scrolls ? 'consent-title' : undefined}>
-          <p>{t(signal ? 'analyticsConsent.signal' : 'analyticsConsent.body')}</p>
+          <p>
+            {t(signal ? 'analyticsConsent.signal' : 'analyticsConsent.body')}
+            {ownTermsPage(LEGAL_LINKS.terms) && <>{' '}<AppLink href={`${LEGAL_PATHS.privacy}#${POLICY_SECTION}`} onClick={toSection}>{t('analyticsConsent.more')}</AppLink></>}
+          </p>
           {choice && !signal && <p role="status"><b>{t(choice === 'granted' ? 'analyticsConsent.current_granted' : 'analyticsConsent.current_denied')}</b></p>}
         </div>
       </div>

@@ -149,3 +149,35 @@ test('withdrawing consent stops clicks and the recording at once', async ({ page
   expect(counted(sent.slice(before))).toEqual([]);
   expect(leaks(bodies)).toEqual([]);
 });
+
+for (const consented of [true, false]) test(`declining drops what waits and stops every request, ${consented ? 'after consent' : 'without an answer before'}`, async ({ page }) => {
+  const { sent, bodies } = await open(page, consented);
+  await page.evaluate(() => window.analyticsHarness.capture());
+  await expect.poll(() => names(sent), { timeout: 15_000 }).toContain('auth_opened');
+  // Events wait a few seconds for their batch: these are waiting when the visitor declines.
+  await page.click('#delete-button-id');
+  await page.evaluate(() => { window.analyticsHarness.capture(); window.analyticsHarness.decline(); });
+  await page.waitForTimeout(200); // a request that had gone out before
+  const count = bodies.length;
+  await page.evaluate(() => window.analyticsHarness.capture());
+  await interact(page);
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await page.waitForTimeout(6_000);
+  expect(bodies.length - count).toBe(0);
+  expect(await page.evaluate(() => [...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter((k) => k.includes('ph_')))).toEqual([]);
+  // The visitor changes their mind: from then on events are sent again.
+  await page.evaluate(() => { window.analyticsHarness.resume(); window.analyticsHarness.capture(); });
+  await expect.poll(() => bodies.length, { timeout: 15_000 }).toBeGreaterThan(count);
+});
+
+test('a failed request is not tried again after the visitor declined', async ({ page }) => {
+  await open(page, false);
+  let tried = 0;
+  await page.route('https://ph.e2e.invalid/**', async (route) => { tried += 1; await route.fulfill({ status: 500, body: '' }); });
+  await page.evaluate(() => window.analyticsHarness.capture());
+  await expect.poll(() => tried, { timeout: 15_000 }).toBeGreaterThan(0);
+  await page.evaluate(() => window.analyticsHarness.decline());
+  const count = tried;
+  await page.waitForTimeout(12_000);
+  expect(tried).toBe(count);
+});

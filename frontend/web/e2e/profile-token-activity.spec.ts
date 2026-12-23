@@ -1,6 +1,6 @@
 import { devices, expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import path from 'node:path';
-import { capturePageErrors, daysBefore, installApiFixture, renderedAnswer, todayIn, tokenActivityAnswer } from './api-fixture';
+import { capturePageErrors, daysBefore, installApiFixture, renderedAnswer, tokenActivityAnswer } from './api-fixture';
 import { en } from '../src/i18n/locales/en';
 import { ko } from '../src/i18n/locales/ko';
 
@@ -10,6 +10,10 @@ type Day = { date: string; tokens: number };
 // The viewer's day decides where a token lands: the page asks in its own zone.
 const TZ = 'Asia/Seoul';
 test.use({ timezoneId: TZ });
+
+// The year of activity ends on this day, whatever day the tests run. Counted from the real day, its first
+// month held only a few active days in the last week of a month, and the keyboard test ran out of squares.
+const TODAY = '2026-12-10';
 
 const bob = { id: 'bob-id', username: 'bob', name: 'Bob', email: 'bob@example.test', locale: 'en', show_token_activity: true as boolean | undefined };
 const carol = { id: 'carol-id', username: 'carol', name: 'Carol', email: 'carol@example.test', locale: 'en', show_token_activity: true };
@@ -75,7 +79,7 @@ async function tokenFixture(page: Page, options: FixtureOptions = {}) {
   const state = {
     status: options.status ?? 200,
     hidden: options.hidden ?? false,
-    days: options.days ?? sampleDays(todayIn(TZ)),
+    days: options.days ?? sampleDays(TODAY),
     me: { ...bob, ...options.me },
     failPatch: false,
     patches: [] as unknown[],
@@ -106,7 +110,7 @@ async function tokenFixture(page: Page, options: FixtureOptions = {}) {
     if (pathname === '/api/v1/public/namespaces/bob') return { body: { kind: 'user', user: { name: 'Bob', username: 'bob', created_at: '2026-01-01T00:00:00Z' }, repositories: [] } };
     if (pathname === '/api/v1/public/users/bob/token-activity') {
       if (state.status !== 200) return { status: state.status, body: { error: { message: state.status === 404 ? 'not found' : 'unavailable' } } };
-      return tokenActivityAnswer(request, { view: viewer === 'self' ? 'uploader' : 'open', days: state.days, hidden: state.hidden });
+      return tokenActivityAnswer(request, { view: viewer === 'self' ? 'uploader' : 'open', days: state.days, hidden: state.hidden, today: TODAY });
     }
     if (pathname === '/api/v1/github/connections') return { body: { enabled: false, identity: null, owners: [] } };
     if (['/api/v1/repositories', '/api/v1/me/cli-tokens', '/api/v1/me/sessions', '/api/v1/me/mcp-applications', '/api/v1/me/audit', '/api/v1/me/upload-tokens'].includes(pathname)) return { body: [] };
@@ -180,7 +184,7 @@ for (const locale of ['en', 'ko'] as const) {
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.goto('/bob');
       await expect(grid(page)).toBeVisible();
-      const to = todayIn(TZ);
+      const to = TODAY;
       const from = daysBefore(to, 364);
       // The page asks in its own zone for a year, once, before it knows who is asking: a second request
       // after /me answered, or an answer kept under the wrong viewer (the owner's copy below would be the
@@ -332,7 +336,7 @@ test.describe('on an iPhone 13', () => {
       test.use({ locale });
       test(`the newest weeks show first, only the hidden side fades, and a tap shows a day (${locale})`, async ({ page }, testInfo) => {
         const errors = capturePageErrors(page);
-        const to = todayIn(TZ);
+        const to = TODAY;
         const from = daysBefore(to, 364);
         // The first and the last day are the heaviest, so either edge would show a fade over it.
         const days = sampleDays(to).map((day) => (day.date === from || day.date === to ? { ...day, tokens: 9_000_000 } : day));
@@ -456,7 +460,7 @@ for (const viewer of ['anonymous', 'other'] as const) {
     await expect(section(page).locator('.heatmap-hint')).toHaveCount(0);
 
     for (const change of [{ hidden: true }, { days: [] as Day[] }]) {
-      Object.assign(fixture.state, { hidden: false, days: sampleDays(todayIn(TZ)) }, change);
+      Object.assign(fixture.state, { hidden: false, days: sampleDays(TODAY) }, change);
       const answered = renderedAnswer(page, isActivity);
       await page.reload();
       expect(await (await answered).json()).toMatchObject({ view: 'open', days: [], total: 0 });

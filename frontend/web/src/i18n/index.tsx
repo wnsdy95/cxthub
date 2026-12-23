@@ -4,7 +4,8 @@
 // setting and no saved choice.
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Messages } from './locales/ko';
-import { browserLocale, loadLocale, messagesOf, readerLocale, setReaderLocale, type Locale } from './messages';
+import type { LegalTexts } from './locales/ko.legal';
+import { browserLocale, legalTextsOf, loadLegal, loadLocale, messagesOf, readerLocale, setReaderLocale, type Locale } from './messages';
 import { stayWithout } from '../reload';
 
 export { browserLocale, type Locale } from './messages';
@@ -14,6 +15,8 @@ type Leaves<T> = {
   [K in keyof T & string]: T[K] extends string ? K : T[K] extends object ? `${K}.${Leaves<T[K]>}` : never;
 }[keyof T & string];
 export type MsgKey = Leaves<Messages>;
+/** The texts of the legal documents. Only a legal page has them (translateLegal). */
+export type LegalKey = `legal.${Leaves<LegalTexts>}`;
 export type Vars = Record<string, string | number>;
 
 /**
@@ -30,8 +33,8 @@ export function startLanguage(language: Locale = browserLocale()): void {
   }
 }
 
-function lookup(locale: Locale, key: string): string | undefined {
-  let cur: unknown = messagesOf(locale);
+function lookup(texts: Messages | LegalTexts | undefined, key: string): string | undefined {
+  let cur: unknown = texts;
   for (const part of key.split('.')) {
     if (cur && typeof cur === 'object' && part in (cur as Record<string, unknown>)) {
       cur = (cur as Record<string, unknown>)[part];
@@ -54,8 +57,12 @@ function format(tmpl: string, vars?: Vars): string {
 }
 
 export function translate(locale: Locale, key: MsgKey, vars?: Vars): string {
-  const raw = lookup(locale, key) ?? key;
-  return format(raw, vars);
+  return format(lookup(messagesOf(locale), key) ?? key, vars);
+}
+
+/** A text of the legal documents, which loadLegal has read. */
+export function translateLegal(locale: Locale, key: LegalKey, vars?: Vars): string {
+  return format(lookup(legalTextsOf(locale), key.slice('legal.'.length)) ?? key, vars);
 }
 
 interface Ctx {
@@ -93,19 +100,26 @@ export function LocaleScope({ locale, children }: { locale: Locale; children: Re
   return <I18nContext.Provider value={{ locale, t }}>{children}</I18nContext.Provider>;
 }
 
-/** The language to show when `wanted` is asked for: the reader's own until, or unless, the texts of the other are read. */
-export function useOtherLanguage(wanted: Locale): { shown: Locale; state: 'read' | 'reading' | 'failed' } {
+const legalRead = (locale: Locale) => Boolean(messagesOf(locale) && legalTextsOf(locale));
+
+/**
+ * The language to show the legal documents in when `wanted` is asked for: until, or unless, it is read, the reader's own,
+ * or else the other one, or else none: `documents` is false while there is nothing to show yet.
+ */
+export function useLegalLanguage(wanted: Locale): { shown: Locale; documents: boolean; state: 'read' | 'reading' | 'failed' } {
   const locale = useLocale();
   const [failed, setFailed] = useState<Locale>();
   const [, setRead] = useState<Locale>();
-  const read = Boolean(messagesOf(wanted));
+  const read = legalRead(wanted);
   useEffect(() => {
     if (read) return;
     let here = true;
-    loadLocale(wanted).then(() => { if (here) setRead(wanted); }, async () => { if (await stayWithout(() => here)) setFailed(wanted); });
+    loadLegal(wanted).then(() => { if (here) setRead(wanted); }, async () => { if (await stayWithout(() => here)) setFailed(wanted); });
     return () => { here = false; };
   }, [wanted, read]);
-  return read ? { shown: wanted, state: 'read' } : { shown: locale, state: failed === wanted ? 'failed' : 'reading' };
+  if (read) return { shown: wanted, documents: true, state: 'read' };
+  const shown = [locale, 'ko' as const, 'en' as const].find(legalRead);
+  return { shown: shown ?? locale, documents: Boolean(shown), state: failed === wanted ? 'failed' : 'reading' };
 }
 
 /** Declares the page to be in a language of its own while it is shown. */

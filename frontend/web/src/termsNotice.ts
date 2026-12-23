@@ -3,11 +3,16 @@
 import { DELETION_EFFECTIVE_DATE, legalDayStart, ownTermsPage } from './legal';
 
 const KEY = 'cxt.termsNotice';
+/**
+ * What closing it is remembered by: the day of the change and the edition of the text. A text that says more gets a new
+ * edition, so that those who closed the one before see it once more.
+ */
+export const TERMS_NOTICE = `${DELETION_EFFECTIVE_DATE}/2`;
 const MONTH = 31 * 24 * 60 * 60 * 1000;
 
 /** Whether the change is announced. Only a build that publishes this operator's own terms has something to announce. */
 export function termsNoticeShown(terms: string, closed: string | null, now: number = Date.now(), origin?: string): boolean {
-  return ownTermsPage(terms, origin) && closed !== DELETION_EFFECTIVE_DATE && now < legalDayStart(DELETION_EFFECTIVE_DATE) + MONTH;
+  return ownTermsPage(terms, origin) && closed !== TERMS_NOTICE && now < legalDayStart(DELETION_EFFECTIVE_DATE) + MONTH;
 }
 
 export function closedTermsNotice(): string | null {
@@ -15,5 +20,5 @@ export function closedTermsNotice(): string | null {
 }
 
 export function closeTermsNotice(): void {
-  try { localStorage.setItem(KEY, DELETION_EFFECTIVE_DATE); } catch { /* it comes back with the next page load */ }
+  try { localStorage.setItem(KEY, TERMS_NOTICE); } catch { /* it comes back with the next page load */ }
 }

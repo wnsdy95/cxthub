@@ -106,7 +106,7 @@ def main(source):
     for old in OUT.glob('*.woff2'):
         old.unlink()
     web = source / 'pretendard/package/dist/web/static'
-    ours = {ord(c) for c in (WEB / 'src/i18n/locales/ko.ts').read_text() if FIRST <= ord(c) <= LAST}
+    ours = {ord(c) for name in ('ko.ts', 'ko.legal.ts', 'guide.ko.ts') for c in (WEB / 'src/i18n/locales' / name).read_text() if FIRST <= ord(c) <= LAST}
     standard = [code for code in by_use((web / 'pretendard-dynamic-subset.css').read_text()) if in_standard(code) and code not in ours]
     rare = [code for code in range(FIRST, LAST + 1) if not in_standard(code) and code not in ours]
     step = -(-len(standard) // COMMON_FILES)

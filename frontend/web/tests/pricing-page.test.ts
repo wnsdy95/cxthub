@@ -7,7 +7,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider, translate, type Locale } from '../src/i18n/index.tsx';
 import { en } from '../src/i18n/locales/en.ts';
+import { enLegal } from '../src/i18n/locales/en.legal.ts';
 import { ko } from '../src/i18n/locales/ko.ts';
+import { koLegal } from '../src/i18n/locales/ko.legal.ts';
 import { GiB, DEFAULT_CATALOG, ENTERPRISE_FEATURES, contactLink, cycleTotal, planOf, scheduleFor, type BillingCatalog, type BillingTier } from '../src/billing.ts';
 import { OPERATOR } from '../src/legal.ts';
 import {
@@ -382,9 +384,9 @@ for (const locale of ['en', 'ko'] as const) {
 }
 
 test('the answers say what the refund policy, the terms and docs/PRICING.md say', () => {
-  const refund = Object.values(en.legal.refund).join('\n');
-  const terms = Object.values(en.legal.terms).join('\n');
-  const koRefund = Object.values(ko.legal.refund).join('\n');
+  const refund = Object.values(enLegal.refund).join('\n');
+  const terms = Object.values(enLegal.terms).join('\n');
+  const koRefund = Object.values(koLegal.refund).join('\n');
   // The Korean policy's words for the covered Basic: the end of the bullet that names Basic and PayPal.
   const koCoveredBasic = koRefund.split('\n').find((line) => line.includes('Basic') && line.includes('PayPal'))?.split('. ').pop()?.split(', ').pop()?.replace(/\.$/, '') ?? '(no covered Basic in the Korean policy)';
   // [where it is written, what it says there, what the answer says]
@@ -393,14 +395,14 @@ test('the answers say what the refund policy, the terms and docs/PRICING.md say'
     ['cancelling: where (ko)', koRefund, /\S+ > \S+/.exec(koRefund)?.[0] ?? '(no settings path in the Korean policy)', ko.pricing.faq_cancel_a],
     ['a free period: nothing charged', refund, 'Cancelling during a free period means nothing is charged', en.pricing.faq_cancel_a.replace('charges nothing', 'means nothing is charged')],
     ['price changes: notice', refund, 'at least 30 days in advance', en.pricing.faq_renew_a.replace('ahead', 'in advance')],
-    ['price changes: notice (ko)', koRefund, /\d+/.exec(ko.legal.refund.s4Body)?.[0] ?? '(no notice period in the Korean policy)', ko.pricing.faq_renew_a],
+    ['price changes: notice (ko)', koRefund, /\d+/.exec(koLegal.refund.s4Body)?.[0] ?? '(no notice period in the Korean policy)', ko.pricing.faq_renew_a],
     ['refunds: none by default', refund, 'Payments are not refunded', en.pricing.faq_refund_a],
     ['a Basic approved after a plan above covers its repository: cancelled', refund, 'cancelled when it starts', en.pricing.faq_refund_a],
     ['a Basic approved after a plan above covers its repository: refunded', refund, 'any payment taken for it is refunded', en.pricing.faq_refund_a],
     ['a Basic approved after a plan above covers its repository (ko)', koRefund, koCoveredBasic, ko.pricing.faq_refund_a],
-    ['refunds: none by default (ko)', koRefund, ko.legal.refund.s3Body.split('.')[0]!.slice(0, 8), ko.pricing.faq_refund_a],
+    ['refunds: none by default (ko)', koRefund, koLegal.refund.s3Body.split('.')[0]!.slice(0, 8), ko.pricing.faq_refund_a],
     ['receipts', refund, 'PayPal sends the receipts', en.pricing.faq_renew_a],
-    ['receipts (ko)', koRefund, ko.legal.refund.s1Body.split('\n').filter((line) => line.startsWith('- ')).pop()?.slice(2).replace(/\.$/, '') ?? '(no receipts line in the Korean policy)', ko.pricing.faq_renew_a],
+    ['receipts (ko)', koRefund, koLegal.refund.s1Body.split('\n').filter((line) => line.startsWith('- ')).pop()?.slice(2).replace(/\.$/, '') ?? '(no receipts line in the Korean policy)', ko.pricing.faq_renew_a],
     ['card details', terms, 'neither receives nor stores', en.pricing.faq_pay_a],
     ['added seats: charged from the next payment', refund, 'charged from the next payment', en.pricing.faq_seats_a],
   ];
