@@ -41,6 +41,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The SAML settings no longer say that the provider's assertions must be valid for
+  at most ten minutes. Longer ones are taken too, for ten minutes after their issue.
 - The keyboard's focus ring can be seen on the chosen theme, in high contrast
   too, and the time left of a maintenance no longer skips a second.
 - The e-mails that verify an address come in the language the web app is in, as

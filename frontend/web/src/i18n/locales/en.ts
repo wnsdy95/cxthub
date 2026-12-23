@@ -408,7 +408,7 @@ export const en: Messages = {
   entity: 'Service provider entity ID', acs: 'Assertion consumer URL', metadata: 'Identity provider metadata XML',
   setup: 'Verify a company domain in Settings first. Then enter these URLs at your provider and paste its metadata here. Saving ends every verification made with this connection before.',
   details: 'What the provider must send and trust',
-  detailsProvider: 'The metadata needs current signing certificates. Configure a persistent NameID and signed plaintext assertions, valid for at most 10 minutes. Unsolicited login, encrypted assertions and single logout are not supported.',
+  detailsProvider: 'The metadata needs current signing certificates. Configure a persistent NameID and signed plaintext assertions. An assertion is accepted for at most 10 minutes after it is issued, also when it says it is valid for longer. Unsolicited login, encrypted assertions and single logout are not supported.',
   detailsTrust: 'After saving, import our service provider metadata to trust signed requests.',
  },
  enterpriseIdentity: {
