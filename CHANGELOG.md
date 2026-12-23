@@ -26,6 +26,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A table that is wider than the page fades at the edge that hides more of it and
+  says "More columns" above its right end, until the end is reached. Before,
+  nothing told a reader on a phone that there was more.
+- The notice of a planned maintenance is one line on a wide window. Signed-in
+  people still read there that a cloud session can be lost; that cxt sends what
+  it recorded afterwards is said on the maintenance page.
 - While the server is down, the time left is the largest thing on the page, with
   its unit under each number, and small in the band above an open page. The
   browser's tab names the maintenance, and a screen reader hears once that the
@@ -53,6 +59,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   be `https`. An assertion that says it is valid for longer than ten minutes, as
   Entra's do, is no longer refused; it is accepted for at most ten minutes after
   its issue, and once. Checked with local fixtures, not with a real tenant.
+- After a new password is chosen from an e-mail's link, the focus goes to the
+  title of what follows, and a screen reader reads what the page says under it.
+  Going to or from the GitHub connections in the list of the account pages keeps
+  the focus too.
+- A table in a conversation that is wider than the page can be scrolled with the
+  keyboard in every browser, and the name "Enterprise features" stays in sight
+  while the comparison of the plans scrolls sideways.
 - The e-mails that verify an address come in the language the web app is in, as
   the one for a forgotten password did already.
 - The notice a repository sends to its webhook when somebody joins names the

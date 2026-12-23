@@ -191,7 +191,7 @@
 }
 @media (max-width: 600px) and (forced-colors: active) {
   .app-menu-theme .ds-theme label:has(:checked) { background: Highlight; color: HighlightText; }
-  .app-menu-theme .ds-theme label:has(:focus-visible) { outline-color: HighlightText; outline-offset: var(--focus-offset-inset); }
+  .app-menu-theme .ds-theme label:has(:focus-visible) { outline-color: CanvasText; }
 }
 
 /* The page while the server does not answer and is asked again, before that is settled. */

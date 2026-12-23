@@ -15,28 +15,34 @@ import { BillingWaiting } from './BillingWaiting';
 import { Deletions } from './Deletions';
 import { Failure } from './Failure';
 import { Field, useFocusRefused } from './Form';
+import { GitHubConnections } from './GitHubConnections';
 import { onDemand } from './OnDemand';
 import { AccountSettings } from './Settings';
 import { ErrorText } from './SpaceParts';
 
 const BillingSettings = onDemand(billing, (file) => file.BillingSettings, BillingWaiting);
 
-export function AccountPage({ user, section, create = false }: { user: User; section: AccountSection; create?: boolean }) {
+/** A page of the account area. The connections with GitHub have an address of their own, and are a page of it as well. */
+export function AccountPage({ user, section, create = false }: { user: User; section: AccountSection | 'github'; create?: boolean }) {
+  return <AccountShell user={user} page={section}>
+    {section === 'github' ? <GitHubConnections /> : <AccountSectionPage key={`${user.id}:${section}:${create}`} user={user} section={section} create={create} />}
+  </AccountShell>;
+}
+
+function AccountSectionPage({ user, section, create }: { user: User; section: AccountSection; create: boolean }) {
   const t = useT();
   const title = t(create && section === 'organizations' ? 'organization.createTitle' : create && section === 'enterprises' ? 'enterprise.create' : ACCOUNT_PAGES[section]);
   const directory = !create && (section === 'organizations' || section === 'enterprises');
-  return <AccountShell user={user} page={section}>
-    <main className="account-main" key={`${user.id}:${section}:${create}`}>
-      <header className="acct-head">
-        <div className="ds-row ds-row-end"><h1>{title}</h1>
-          {directory && <AppLink className="ds-btn ds-btn-1" href={accountCreationPath(section)}>{t(section === 'organizations' ? 'organization.createTitle' : 'enterprise.create')}</AppLink>}</div>
-        {section === 'account' && <p className="ds-soft">{t('accountUI.intro')}</p>}
-        {section === 'billing' && <p className="ds-soft">{t('billing.intro')}</p>}
-        {section === 'deletions' && <p className="ds-soft">{t('deletions.lead')}</p>}
-      </header>
-      {section === 'account' ? <AccountSettings user={user} /> : section === 'billing' ? <BillingSettings /> : section === 'deletions' ? <Deletions /> : create ? <CreateSpace section={section} /> : section === 'organizations' ? <OrganizationDirectory /> : <EnterpriseDirectory />}
-    </main>
-  </AccountShell>;
+  return <main className="account-main">
+    <header className="acct-head">
+      <div className="ds-row ds-row-end"><h1>{title}</h1>
+        {directory && <AppLink className="ds-btn ds-btn-1" href={accountCreationPath(section)}>{t(section === 'organizations' ? 'organization.createTitle' : 'enterprise.create')}</AppLink>}</div>
+      {section === 'account' && <p className="ds-soft">{t('accountUI.intro')}</p>}
+      {section === 'billing' && <p className="ds-soft">{t('billing.intro')}</p>}
+      {section === 'deletions' && <p className="ds-soft">{t('deletions.lead')}</p>}
+    </header>
+    {section === 'account' ? <AccountSettings user={user} /> : section === 'billing' ? <BillingSettings /> : section === 'deletions' ? <Deletions /> : create ? <CreateSpace section={section} /> : section === 'organizations' ? <OrganizationDirectory /> : <EnterpriseDirectory />}
+  </main>;
 }
 
 type Space = { id: string; name: string; slug: string; logo?: string; effective_role?: string };

@@ -134,13 +134,15 @@
 .pub-plan-more .pub-list + .ds-lbl { margin-top: var(--space-2); }
 .pub-legal { max-width: var(--layout-width-6); margin: var(--space-5) 0 var(--space-4); color: var(--color-ink-soft); }
 .pub-legal a { color: var(--color-ink); }
-.pub-compare { overflow-x: auto; border-top: var(--border-width-hairline) solid var(--color-ink); }
+.pub-compare { position: relative; overflow-x: auto; border-top: var(--border-width-hairline) solid var(--color-ink); }
 .pub-compare table { width: 100%; min-width: calc(var(--space-11) * 8); border-collapse: collapse; }
 .pub-compare :is(th, td) { padding: var(--space-3) var(--space-4) var(--space-3) 0; border-bottom: var(--border-width-hairline) solid var(--color-ink); text-align: left; vertical-align: top; }
 .pub-compare th { font-weight: var(--font-weight-bold); }
 .pub-compare tbody th { width: 18%; }
 /* The names of what is compared stay in view while the plans scroll by. */
 .pub-compare tr > th:first-child:not([colspan]) { position: sticky; left: 0; background: var(--color-paper); }
+/* So does the name of a group, whose cell is as wide as the table. */
+.pub-compare .is-group span { display: inline-block; position: sticky; left: 0; }
 .pub-compare .is-no { color: var(--color-ink-soft); }
 .pub-compare .is-group th { padding-top: var(--space-6); font-family: var(--font-mono); font-size: var(--font-size-11); line-height: var(--line-height-11); letter-spacing: var(--letter-spacing-label); text-transform: uppercase; }
 :lang(ko) .pub-compare .is-group th { font-family: var(--font-sans); font-size: var(--font-size-12); letter-spacing: 0; }

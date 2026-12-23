@@ -177,12 +177,28 @@ for (const [locale, words] of [['en', en], ['ko', ko]] as const) {
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.accountNav.organizations);
       await expect(button).toBeFocused();
       await expect(list.getByRole('link')).toHaveCount(0);
+      // The connections with GitHub have an address of another kind, and the list and the focus stay all the same.
+      const github = list.getByRole('link', { name: words.github.title, exact: true });
+      await button.click();
+      await github.click();
+      await expect(page).toHaveURL(/\/connect\/github$/);
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.github.title);
+      await expect(button).toBeFocused();
+      await expect(list.getByRole('link')).toHaveCount(0);
+      await page.goBack();
       await page.goBack();
       await expect(page).toHaveURL(/\/settings\/account$/);
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.settings.account);
       await page.setViewportSize({ width: 1440, height: 900 });
       await expect(button).toHaveCount(0);
       await expect(list.getByRole('link')).toHaveCount(7);
+      await github.click();
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.github.title);
+      await expect(github).toBeFocused();
+      const billing = list.getByRole('link', { name: words.billing.title, exact: true });
+      await billing.click();
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.billing.title);
+      await expect(billing).toBeFocused();
     });
 
     test('an organization shows its whole head on the first tab and one line on the others', async ({ page }) => {

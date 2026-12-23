@@ -12,7 +12,7 @@ export function windowText({ start, end }: PlannedWindow, locale: string, timeZo
   return new Intl.DateTimeFormat(locale, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short', timeZone }).formatRange(start, end);
 }
 
-/** `signedIn`: what becomes of a session meanwhile matters to who uses cxt, not to a visitor. */
+/** `signedIn`: that a cloud session can be lost matters to who uses cxt, not to a visitor, and only beforehand. */
 function MaintenanceNotice({ signedIn }: { signedIn: boolean }) {
   const t = useT();
   const locale = useLocale();
@@ -28,7 +28,7 @@ function MaintenanceNotice({ signedIn }: { signedIn: boolean }) {
   if (!coming || closed?.start === coming.start || maintenanceNoticeClosed(coming)) return null;
   return (
     <section className="ds maintenance-notice" aria-labelledby="maintenance-notice-title">
-      <p><b id="maintenance-notice-title">{t('maintenance.coming', { time: windowText(coming, locale) })}</b> {t('maintenance.comingBody')}{signedIn && <> {t('maintenance.comingRecorded')}</>}</p>
+      <p><b id="maintenance-notice-title">{t('maintenance.coming', { time: windowText(coming, locale) })}</b> {t('maintenance.comingBody')}{signedIn && <> {t('maintenance.comingCloud')}</>}</p>
       <button type="button" className="ds-btn ds-btn-s" onClick={() => { closeMaintenanceNotice(coming); setClosed(coming); }}>{t('legal.noticeClose')}</button>
     </section>
   );

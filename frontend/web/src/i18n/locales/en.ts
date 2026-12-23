@@ -895,6 +895,8 @@ export const en: Messages = {
 },
   theme: { legend: 'Theme', auto: 'Auto', light: 'Light', dark: 'Dark' },
   common: {
+    table: 'Table',
+    moreColumns: 'More columns →',
     yes: 'Yes',
     no: 'No',
     save: 'Save',
@@ -2273,7 +2275,7 @@ export const en: Messages = {
     title: "CXTHub is down for maintenance",
     coming: "Planned maintenance: {time}.",
     comingBody: "CXTHub cannot be reached meanwhile.",
-    comingRecorded: "What cxt records on your computer is sent afterwards. A cloud session that ends meanwhile may not be sent.",
+    comingCloud: "A cloud session that ends meanwhile may not be sent.",
     checking: "CXTHub is not answering. Trying again…",
     unplannedTitle: "CXTHub cannot be reached right now",
     planned: "It is planned to be back by {end}.",

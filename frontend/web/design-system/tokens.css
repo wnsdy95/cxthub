@@ -104,7 +104,7 @@
   --ref-size-24: 24px;        --ref-size-25: 25px;        --ref-size-26: 26px;        --ref-size-28: 28px;        --ref-size-30: 30px;
   --ref-size-32: 32px;        --ref-size-36: 36px;        --ref-size-40: 40px;        --ref-size-43: 43px;        --ref-size-44: 44px;
   --ref-size-46: 46px;        --ref-size-48: 48px;        --ref-size-50: 50px;        --ref-size-52: 52px;        --ref-size-64: 64px;
-  --ref-size-72: 72px;        --ref-size-76: 76px;        --ref-size-96: 96px;        --ref-size-240: 240px;      --ref-size-260: 260px;
+  --ref-size-72: 72px;        --ref-size-76: 76px;        --ref-size-96: 96px;        --ref-size-200: 200px;      --ref-size-240: 240px;      --ref-size-260: 260px;
   --ref-size-300: 300px;      --ref-size-320: 320px;      --ref-size-360: 360px;      --ref-size-400: 400px;      --ref-size-560: 560px;
   --ref-size-720: 720px;      --ref-size-1240: 1240px;    --ref-size-1440: 1440px;    --ref-size-1680: 1680px;
   --ref-chars-15:                15em;
@@ -121,9 +121,13 @@
   --ref-tracking-minus-12:       -1.2px;
   --ref-tracking-minus-20:       -2px;
 
-  /* ---- Typefaces and weights ---- */
-  --ref-typeface-arimo:          'Arimo', 'Helvetica Neue', Arial, sans-serif;
-  --ref-typeface-roboto-mono:    'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* ---- Typefaces and weights ----
+     Hangul is Pretendard. Arrows are Noto Sans Math; keys and marks are Noto Sans Symbols 2. All three are served as
+     cuts under the names 'Arimo' and 'Roboto Mono', each with a unicode-range, so a character finds its typeface before
+     this list is read further (SPEC section 1). Their own names stand after the look-alikes of the two typefaces: there
+     they never draw a Latin letter while a font loads, and still come before whatever the device would choose. ---- */
+  --ref-typeface-arimo:          'Arimo', 'Helvetica Neue', Arial, 'Pretendard', 'Noto Sans Math', 'Noto Sans Symbols 2', sans-serif;
+  --ref-typeface-roboto-mono:    'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Pretendard', 'Noto Sans Math', 'Noto Sans Symbols 2', monospace;
   --ref-weight-400:              400;
   --ref-weight-700:              700;
 
@@ -231,6 +235,8 @@
      commits join which lane and what links them. Drawing rules: explorations/2026-12-juice/swiss/graph.html ---- */
   --graph-ground:                var(--color-paper);  /* what lanes are measured against */
   --graph-lane-width:            var(--ref-size-20);  /* from one lane's centre to the next; the first sits at one lane width */
+  --graph-lane-min-width:        var(--ref-size-12);  /* the least distance of the first eight lanes, however many there are */
+  --graph-lanes-max-width:       var(--ref-size-200);  /* the most room the lanes take together */
   --graph-line-width:            var(--ref-size-2);  /* every line, solid or dotted */
   --graph-link-dasharray:        var(--ref-dash-2);  /* a line that is no Git parent: to an earlier version, or to a cherry-pick source */
   --graph-cut-dasharray:         var(--ref-dash-1);  /* a lane that goes on below the last commit shown */

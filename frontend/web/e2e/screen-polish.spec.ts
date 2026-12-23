@@ -148,7 +148,11 @@ for (const forced of [false, true]) {
     if (forced) await page.emulateMedia({ forcedColors: 'active' });
     const look = () => page.locator('.ds-theme label:has(:focus-visible)').evaluate((label) => {
       const { outlineColor, outlineStyle, outlineOffset, color, backgroundColor } = getComputedStyle(label);
-      return { ring: outlineColor, drawn: outlineStyle, inside: outlineOffset.startsWith('-'), icon: color, ground: backgroundColor };
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.color = 'CanvasText';
+      const text = getComputedStyle(probe).color;
+      probe.remove();
+      return { ring: outlineColor, drawn: outlineStyle, offset: parseFloat(outlineOffset), icon: color, ground: backgroundColor, text };
     });
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 844 });
@@ -158,12 +162,13 @@ for (const forced of [false, true]) {
       await theme.getByRole('radio', { name: 'Auto' }).focus();
       for (const key of ['ArrowRight', 'ArrowRight', 'ArrowRight']) {
         await page.keyboard.press(key);
-        const { ring, drawn, inside, icon, ground } = await look();
+        const { ring, drawn, offset, icon, ground, text } = await look();
         expect(drawn).toBe('solid');
         expect(icon).not.toBe(ground);
-        // Inside the filled one it has the icon's color; around it, on the menu's paper, the color of the filling.
-        expect(inside).toBe(width === 1440 || forced);
-        expect(ring).toBe(inside ? icon : ground);
+        // Inside the filled one it has the icon's color and stands clear of the edge; around it, on the menu's paper, the
+        // color of the filling, or in high contrast that of the text.
+        expect(offset).toBe(width === 1440 ? -4 : 2);
+        expect(ring).toBe(width === 1440 ? icon : forced ? text : ground);
       }
     }
   });

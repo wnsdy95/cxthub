@@ -12,11 +12,7 @@
 .heatmap-axis span, .heatmap-month-labels span, .heatmap-rowhead, .heatmap-month-name { font-family: var(--font-mono); font-size: var(--font-size-11); letter-spacing: 0; color: var(--color-ink-soft); white-space: nowrap; }
 .heatmap-axis span, .heatmap-rowhead { line-height: var(--heatmap-cell-size); }
 
-/* The scroll box fades only an edge that still hides something. */
 .heatmap-scroll { flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior-inline: contain; padding: var(--space-1); scroll-padding-inline: var(--space-6); }
-.heatmap-scroll[data-fade="right"] { mask-image: linear-gradient(to right, currentColor calc(100% - var(--space-6)), transparent); }
-.heatmap-scroll[data-fade="left"] { mask-image: linear-gradient(to right, transparent, currentColor var(--space-6)); }
-.heatmap-scroll[data-fade="both"] { mask-image: linear-gradient(to right, transparent, currentColor var(--space-6), currentColor calc(100% - var(--space-6)), transparent); }
 
 .heatmap-grid { width: max-content; }
 .heatmap-cell { flex: none; width: var(--heatmap-cell-size); height: var(--heatmap-cell-size); background: var(--heat-0); box-shadow: inset 0 0 0 var(--border-width-hairline) var(--color-hairline); }

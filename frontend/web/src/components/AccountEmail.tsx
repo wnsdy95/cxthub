@@ -46,22 +46,18 @@ export function AccountEmail({ code, forPassword, onSignIn }: { code: string; fo
 
   if (asking) return <PasswordReset email={email} onEmail={setEmail} onBack={onSignIn} />;
   if (change.isSuccess) return (
-    <EntryCard title={t('accountEmail.changed')}>
-      {change.data ? <>
-        <div role="status" className="ds-stack ds-stack-s">
-          <p>{t('accountEmail.signedIn')} {t(change.data.others_ended ? 'accountEmail.othersEnded' : 'accountEmail.othersLeft')}</p>
-          <p className="ds-meta">{t('accountEmail.connected')}</p>
-        </div>
-        <div className="ds-stack ds-wide">
-          {signIn()}
-          <AppLink className="ds-btn ds-btn-l" href="/settings/account">{t('settings.account')}</AppLink>
-        </div>
-      </> : <><p role="status">{t('accountEmail.changedNext')}</p>{signIn()}</>}
+    <EntryCard title={t('accountEmail.changed')} outcome={change.data ? <>
+      <p>{t('accountEmail.signedIn')} {t(change.data.others_ended ? 'accountEmail.othersEnded' : 'accountEmail.othersLeft')}</p>
+      <p className="ds-meta">{t('accountEmail.connected')}</p>
+    </> : <p>{t('accountEmail.changedNext')}</p>}>
+      <div className="ds-stack ds-wide">
+        {signIn()}
+        {change.data && <AppLink className="ds-btn ds-btn-l" href="/settings/account">{t('settings.account')}</AppLink>}
+      </div>
     </EntryCard>
   );
   if (code === '' || link.error instanceof AccountLinkGone || change.error instanceof AccountLinkGone) return (
-    <EntryCard title={t('accountEmail.gone')}>
-      <p role="status">{t(code === '' ? 'accountEmail.incomplete' : forPassword ? 'accountEmail.goneForPassword' : 'accountEmail.goneForAddress')}</p>
+    <EntryCard title={t('accountEmail.gone')} outcome={<p>{t(code === '' ? 'accountEmail.incomplete' : forPassword ? 'accountEmail.goneForPassword' : 'accountEmail.goneForAddress')}</p>}>
       <div className="ds-stack ds-wide">
         {forPassword && <button type="button" className="ds-btn ds-btn-1 ds-btn-l" onClick={() => askForLink(link.data?.email ?? '')}>{t('accountEmail.newLink')}</button>}
         {signIn(!forPassword)}
@@ -89,8 +85,7 @@ export function AccountEmail({ code, forPassword, onSignIn }: { code: string; fo
   );
   const restored = link.data.does === 'restore';
   return (
-    <EntryCard title={t(restored ? 'accountEmail.restored' : 'accountEmail.confirmed')}>
-      <p role="status">{t(restored ? 'accountEmail.restoredNext' : 'accountEmail.confirmedNext', { email: link.data.email })}</p>
+    <EntryCard title={t(restored ? 'accountEmail.restored' : 'accountEmail.confirmed')} outcome={<p>{t(restored ? 'accountEmail.restoredNext' : 'accountEmail.confirmedNext', { email: link.data.email })}</p>}>
       <div className="ds-stack ds-wide">
         {restored && <button type="button" className="ds-btn ds-btn-1 ds-btn-l" onClick={() => askForLink(link.data.email)}>{t('accountEmail.newPassword')}</button>}
         {signIn(!restored)}

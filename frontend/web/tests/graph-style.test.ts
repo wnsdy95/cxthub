@@ -16,6 +16,8 @@ function pixels(name: string): number {
 const { node, squashMark } = GRAPH_STYLE;
 assert.equal(GRAPH_STYLE.lane, pixels('--graph-lane-width'));
 assert.equal(GRAPH_STYLE.nodeY, pixels('--graph-node-offset-y'));
+assert.equal(GRAPH_STYLE.near.pitch, pixels('--graph-lane-min-width'));
+assert.equal(GRAPH_STYLE.maxWidth, pixels('--graph-lanes-max-width'));
 assert.equal(node.radius * 2, pixels('--graph-node-commit-size'));
 assert.equal(node.radius * 2, pixels('--graph-node-pending-size'));
 assert.equal(node.mergeRadius * 2, pixels('--graph-node-merge-size'));

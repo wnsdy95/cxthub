@@ -6,9 +6,7 @@ import { api } from '../api';
 import { connectionsPollInterval, githubInstalled, githubResultKey, watchConnectionsPage, installationSettingsURL, repositoriesToAdd, suggestedPairings, type GitHubOwner, type GitHubEdit, type GitHubOverview } from '../github';
 import { navigate } from '../route';
 import { useT } from '../i18n';
-import { AppBar } from './AppBar';
 import { AppLink } from './AppLink';
-import { AccountShell } from './AccountShell';
 import { EntryCard } from './EntryCard';
 import { Check, Field, Note, Section, Select } from './Form';
 import { useAsk } from './Sheet';
@@ -65,7 +63,7 @@ export function githubFailureCategory(result: string, reason: string | null): Er
  if (reason === 'state' || reason === 'changed') return 'client';
  return 'unknown';
 }
-export function GitHubConnectionsPage() {
+export function GitHubConnections() {
  const t = useT();
  const me = useMe().data;
  const params = new URLSearchParams(location.search), selected = params.get('namespace'), result = params.get('result'), reason = params.get('reason'), resultKey = githubResultKey(result, reason);
@@ -106,7 +104,7 @@ export function GitHubConnectionsPage() {
  // One message names the verified account, which the connections say; without it, only that connecting failed.
  const login = query.data?.identity?.login;
  const resultText = shownResult === 'github.failedAnother' ? (login ? t(shownResult, { login }) : query.isPending ? null : t('github.callbackFailed')) : shownResult && t(shownResult);
- const page = <main><header className="acct-head"><h1>{t('github.title')}</h1><p className="ds-soft ds-read">{t('github.intro')}</p></header>
+ return <main><header className="acct-head"><h1>{t('github.title')}</h1><p className="ds-soft ds-read">{t('github.intro')}</p></header>
    <div className="ds-stack ds-wide">
     {resultText && (result === 'failed' || result === 'cancelled'
      ? <Note level="bad" word={t('common.errorWord')} role="status"><p>{resultText}</p></Note>
@@ -119,7 +117,6 @@ export function GitHubConnectionsPage() {
    {query.data?.owners.filter(o => !selected || o.namespace.id === selected).map(owner => <OwnerConnection key={owner.namespace.id} owner={owner} personal={personal} repository={repository} me={me?.username} paired={paired} onOpenGitHub={onOpenGitHub} />)}
    {selected && <p><button type="button" className="ds-btn" onClick={() => navigate('/connect/github')}>{t('github.allOwners')}</button></p>}
   </main>;
- return me ? <AccountShell user={me} page="github">{page}</AccountShell> : <div className="app ds acct"><AppBar home="/" /><div className="ds-wrap">{page}</div></div>;
 }
 /**
  * The GitHub account a person verified with the App: what it is for, what its teams may give, and the way out. A

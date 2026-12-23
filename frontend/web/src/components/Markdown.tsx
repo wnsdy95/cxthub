@@ -1,6 +1,8 @@
 import React from 'react';
+import { useT } from '../i18n';
 import { parseMarkdownPresentation, type MarkdownBlock, type MarkdownInline } from '../markdownPresentation';
 import { safeHttpUrl } from '../urls';
+import { WideTable } from './WideTable';
 
 function renderInline(children: MarkdownInline[]): React.ReactNode[] {
   return children.map((child, index) => {
@@ -21,6 +23,10 @@ function renderInline(children: MarkdownInline[]): React.ReactNode[] {
       }
     }
   });
+}
+
+function MarkdownTable({ children }: { children: React.ReactNode }) {
+  return <WideTable name={useT()('common.table')} className="md-table ds-tbl-box">{children}</WideTable>;
 }
 
 function renderBlock(block: MarkdownBlock, index: number): React.ReactNode {
@@ -44,7 +50,7 @@ function renderBlock(block: MarkdownBlock, index: number): React.ReactNode {
     }
     case 'table':
       return (
-        <div key={index} className="md-table ds-tbl-box">
+        <MarkdownTable key={index}>
           <table className="ds-tbl">
             <thead><tr>{block.head.map((cell, column) => <th key={column} style={{ textAlign: block.align[column] ?? undefined }}>{renderInline(cell)}</th>)}</tr></thead>
             <tbody>
@@ -53,7 +59,7 @@ function renderBlock(block: MarkdownBlock, index: number): React.ReactNode {
               ))}
             </tbody>
           </table>
-        </div>
+        </MarkdownTable>
       );
     case 'quote':
       return <blockquote key={index}>{block.blocks.map(renderBlock)}</blockquote>;
