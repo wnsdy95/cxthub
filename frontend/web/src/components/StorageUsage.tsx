@@ -38,7 +38,7 @@ export function StorageUsage({ namespace, canReconcile, heading = 'h2' }: { /** 
     <Heading>{title(null)}</Heading>
     <dl className="ds-stats">{(namespace === 'self' ? ['storage.current'] as const : ['storage.current', 'storage.included', 'storage.excess', 'storage.hours'] as const).map((label) => <div key={label}><dt>{t(label)}</dt><dd><Line>41 GiB</Line></dd></div>)}</dl>
     {namespace !== 'self' && <Field label={t('storage.month')} narrow>{(control) => <Select {...control} />}</Field>}
-    <p className="ds-meta ds-read">{t('storage.definition')} {t('storage.measured')} {t('storage.since', { date: date('2026-12-22') })}</p>
+    <p className="ds-meta ds-read">{t('storage.definition')} {t('storage.measured')} <Line>{t('storage.since', { date: date('2026-12-22') })}</Line></p>
     {canReconcile && <div className="ds-row"><button type="button" className="ds-btn">{t('storage.reconcile')}</button> <span className="ds-meta">{t('storage.reconcileHint')}</span></div>}
   </>} />;
   const plan = data.policy.plan || null;

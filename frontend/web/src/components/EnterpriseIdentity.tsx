@@ -12,7 +12,7 @@ import { ConnectionState } from './EnterpriseConnectionState';
 import { CopyField, Field, SecretInput, Section, Select, useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
 import { ErrorText } from './SpaceParts';
-import { Read } from './Skeleton';
+import { Read, Said } from './Skeleton';
 
 export function EnterpriseIdentity({ id, owner, admin = owner }: { id: string; owner: boolean; admin?: boolean }) {
  return <div className="ds-wide"><IdentityIntro /><OIDCIdentity id={id} owner={owner} /><EnterpriseSAML id={id} owner={owner} /><EnterpriseCredentialAssurances id={id} owner={owner} />{admin && <EnterpriseAccessPolicy key={`access-${id}`} id={id} owner={owner} />}{owner && <EnterpriseOwnerRecovery key={id} id={id} />}</div>;
@@ -63,7 +63,7 @@ function OIDCEditor({ id, view, onSaved }: { id: string; view: OIDCView; onSaved
   <p className="ds-small ds-read">{t('enterpriseIdentity.setupNote')}</p>
   <CopyField label={t('enterpriseIdentity.callback')} value={view.callback_uri} />
   {(['domain', 'issuer', 'client_id'] as const).map((field) => <Field key={field} label={t(`enterpriseIdentity.${field}`)}>{control => <input {...control} className="ds-input" type="text" autoComplete="off" spellCheck={false} value={form[field]} onChange={(e) => setForm({ ...form, [field]: e.target.value })} required maxLength={512} disabled={mutation.isPending} />}</Field>)}
-  <Field label={t('enterpriseIdentity.client_secret')} hint={stored ? t('enterpriseIdentity.secretAgain') : undefined}>{control => <SecretInput {...control} name={t('enterpriseIdentity.client_secret')} autoComplete="new-password" value={form.client_secret} onChange={(e) => setForm({ ...form, client_secret: e.target.value })} required maxLength={4096} disabled={mutation.isPending} />}</Field>
+  <Field label={t('enterpriseIdentity.client_secret')} hint={stored ? <Said>{t('enterpriseIdentity.secretAgain')}</Said> : undefined}>{control => <SecretInput {...control} name={t('enterpriseIdentity.client_secret')} autoComplete="new-password" value={form.client_secret} onChange={(e) => setForm({ ...form, client_secret: e.target.value })} required maxLength={4096} disabled={mutation.isPending} />}</Field>
   <Field label={t('enterpriseIdentity.method')}>{control => <Select {...control} value={form.auth_method} onChange={(e) => setForm({ ...form, auth_method: e.target.value as OIDCInput['auth_method'] })}><option value="client_secret_basic">client_secret_basic</option><option value="client_secret_post">client_secret_post</option></Select>}</Field>
   <button className="ds-btn ds-btn-1" disabled={mutation.isPending} aria-busy={mutation.isPending || undefined}>{t('enterpriseIdentity.save')}</button>
   <ErrorText error={mutation.error} />

@@ -171,3 +171,24 @@ test('a form that is only a shape does not ask to stay when the reader leaves', 
   await expect(page).not.toHaveURL(/acme-labs/);
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
+
+test('a shape says nothing that is not known: its likely dates, names and numbers cannot be read', async ({ page }) => {
+  await slow(page);
+  for (const path of [...PLACES.map((place) => place.path), '/alex', '/settings/billing', '/settings/deletions', '/acme-labs?tab=people', '/enterprises/acme-group?tab=identity']) {
+    await page.goto(path);
+    await expect(shapes(page).first()).toBeVisible();
+    const readable = await page.evaluate(() => {
+      const said: string[] = [];
+      for (const shape of document.querySelectorAll('main .ds-sk:not(.is-done)')) {
+        const texts = document.createTreeWalker(shape, NodeFilter.SHOW_TEXT);
+        while (texts.nextNode()) {
+          const style = getComputedStyle(texts.currentNode.parentElement!);
+          if (style.visibility !== 'hidden' && style.color !== 'rgba(0, 0, 0, 0)') said.push(texts.currentNode.textContent!);
+        }
+      }
+      return said.join('\n');
+    });
+    expect(readable, path).not.toMatch(/\b20\d\d\b|\bGiB\b(?!-)|acme\.example|Alex Park|Mina Lee|ledger-core/);
+    expect(readable, path).not.toContain(en.enterpriseIdentity.secretAgain);
+  }
+});
