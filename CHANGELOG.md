@@ -44,6 +44,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   lists the pages: the account menu leads to the same ones. Beside the page the
   list stays. After a page is chosen in the menu, the keyboard's focus is on the
   menu's button and not back at the start of the page.
+- The list of a person's repositories and the public entry of a repository tell
+  `context_repo_id`, the id of its content, to whoever may read that content. The
+  page of a repository then starts its reads one answer earlier. With a server
+  that does not tell it, the page reads as before.
 - A question before something that cannot be undone, such as deleting a team or
   revoking a recovery code, names what stays on its other button ("Keep the
   team") where it said "Cancel".

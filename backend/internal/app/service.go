@@ -431,6 +431,15 @@ func (s *Service) ListRepos(ctx context.Context, team string) ([]domain.Repo, er
 	})
 }
 
+// RepoIDsByRepository answers the content id of each listed repository, in one
+// read however many there are. The caller decides who may see them.
+func (s *Service) RepoIDsByRepository(ctx context.Context, repositoryIDs []string) (map[string]domain.ContentHash, error) {
+	if len(repositoryIDs) == 0 {
+		return nil, nil
+	}
+	return s.meta.RepoIDsByRepository(ctx, repositoryIDs)
+}
+
 func (s *Service) GetRepo(ctx context.Context, id domain.ContentHash) (domain.Repo, error) {
 	if err := domain.ValidateContentHash(id); err != nil {
 		return domain.Repo{}, err

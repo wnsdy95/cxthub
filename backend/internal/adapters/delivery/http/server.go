@@ -32,6 +32,7 @@ type Backend interface {
 	Commit(ctx context.Context, in inbound.CommitInput) (inbound.CommitOutput, error)
 	EnsureRepo(ctx context.Context, actorID string, repo domain.Repo) (domain.Repo, error)
 	ListRepos(ctx context.Context, team string) ([]domain.Repo, error)
+	RepoIDsByRepository(ctx context.Context, repositoryIDs []string) (map[string]domain.ContentHash, error)
 	GetRepo(ctx context.Context, id domain.ContentHash) (domain.Repo, error)
 	PatchRepoProfile(context.Context, domain.ContentHash, inbound.RepoProfilePatch) (domain.Repo, error)
 	PutSettings(ctx context.Context, repoID domain.ContentHash, bundle domain.SettingsBundle) error

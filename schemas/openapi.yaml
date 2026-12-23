@@ -1798,6 +1798,7 @@ components:
         effective_role: { type: string, enum: ["", viewer, puller, member, maintainer, owner], readOnly: true, description: "Caller permission resolved from direct grants, current team grants, and Organization Owner authority." }
         can_transfer_ownership: { type: boolean, readOnly: true, description: "Caller is the personal ownership anchor or an Owner of the repository's Organization." }
         can_delete: { type: boolean, readOnly: true, description: "Caller may delete the repository (DELETE /repositories/{repositoryID}). Absent or false: no delete button." }
+        context_repo_id: { type: string, readOnly: true, description: "Id of the repository's content (repoID of /repos/{repoID}/…), for a caller who may read it. Only GET /repositories tells it. Absent when it has no content yet." }
         id: { type: string }
         name: { type: string }
         owner_id: { type: string, description: "Creator — role cannot be fixed or removed, can only be changed via transfer" }
@@ -1861,6 +1862,7 @@ components:
         public_role: { type: string, enum: ["", viewer, puller] }
         archived: { type: boolean }
         created_at: { type: string, format: date-time }
+        context_repo_id: { type: string, readOnly: true, description: "Id of the repository's content (repoID of /repos/{repoID}/…), for a caller who may read it. Only GET /public/repositories/{username}/{slug} tells it. Absent when it has no content yet." }
 
     PublicUserProfile:
       type: object
@@ -5310,7 +5312,7 @@ paths:
           description: OK
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Repository" }
+              schema: { $ref: "#/components/schemas/PublicRepository" }
         "404": { $ref: "#/components/responses/NotFound" }
 
   /public/namespaces/{slug}:
