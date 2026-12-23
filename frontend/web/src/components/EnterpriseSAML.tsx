@@ -41,10 +41,11 @@ function SAMLSigning({ id, view, onSaved }: { id: string; view: SAMLView; onSave
  const t = useT(); const [confirmed, setConfirmed] = useState(false); const { dateTime } = useDateFormat();
  const c = view.connection!; const r = c.rotation;
  const [ask, sheet] = useAsk(); const { atStake } = useSsoAtStake(id, true); const [again, againSheet] = useAskToVerifyAgain(id, 'connection');
- // Each of these gives the connection a new revision, and a verification holds for one.
  const change = useMutation({ mutationFn: (action: SAMLSigningInput['action']) => api.samlSigning(id, { action, revision: c.revision, trust_confirmed: confirmed }),
   ...trackedOutcome('enterprise_setting_changed', (action: SAMLSigningInput['action']) => (action === 'cancel' ? null : { setting: 'saml', action: 'configured' }), onSaved) });
- const button = (action: SAMLSigningInput['action'], label: string, blocked = false, run = () => again(label, () => change.mutate(action))) => <button type="button" className="ds-btn" disabled={change.isPending || blocked} onClick={run}>{label}</button>;
+ // Another key that signs ends every verification of the connection. Preparing one, or cancelling that, does not: the key in use stays.
+ const run = (action: SAMLSigningInput['action'], label: string) => (action === 'prepare' || action === 'cancel' ? change.mutate(action) : again(label, () => change.mutate(action)));
+ const button = (action: SAMLSigningInput['action'], label: string, blocked = false, act = () => run(action, label)) => <button type="button" className="ds-btn" disabled={change.isPending || blocked} onClick={act}>{label}</button>;
  return <section className="ds-stack ds-wide" aria-label={t('enterpriseSAML.signing')}>
   <h3>{t('enterpriseSAML.signing')}</h3>
   {(view.signing_certificate || view.alternate_certificate) && <dl className="ds-dl">

@@ -548,6 +548,39 @@ for (const sso of ['on', 'off', 'unknown'] as const) {
   });
 }
 
+test('with Require SSO on, preparing a signing certificate and cancelling that ask nothing, and activating it does', async ({ page }) => {
+  const actions: string[] = [];
+  let prepared = false;
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.clock.setFixedTime(new Date(NOW));
+  await installApiFixture(page, (request) => {
+    const answer = spacePagesAnswer(request);
+    const body = answer?.body as Record<string, object> | undefined;
+    if (request.pathname.endsWith('/access-policy')) return { body: { ...body, policy: { ...body!.policy, require_sso: true } } };
+    if (request.pathname.endsWith('/saml/signing')) {
+      const { action } = request.body as { action: string };
+      actions.push(action);
+      prepared = action === 'prepare';
+      return { body: {} };
+    }
+    if (request.pathname.endsWith('/saml')) return { body: { ...body, connection: { ...body!.connection, rotation: prepared ? { id: 'rot', state: 'prepared', certificate: 'y', created_at: NOW } : undefined } } };
+    return answer;
+  });
+  await settled(page, enterprise('identity'));
+  const signing = page.getByRole('region', { name: en.enterpriseSAML.signing, exact: true });
+  await signing.getByRole('button', { name: en.enterpriseSAML.prepare, exact: true }).click();
+  await signing.getByRole('checkbox', { name: en.enterpriseSAML.confirmTrust }).check();
+  await signing.getByRole('button', { name: en.enterpriseSAML.activate, exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: 'Make everybody verify again?', exact: true });
+  await sheet.getByRole('button', { name: 'Change nothing', exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  expect(actions).toEqual(['prepare']);
+  await signing.getByRole('button', { name: en.enterpriseSAML.cancel, exact: true }).click();
+  await expect(signing.getByRole('button', { name: en.enterpriseSAML.prepare, exact: true })).toBeVisible();
+  expect(actions).toEqual(['prepare', 'cancel']);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
 test('the only owner of an enterprise keeps the role and the place, and the row says why', async ({ page }) => {
   const errors = capturePageErrors(page);
   const unexpected = await open(page);

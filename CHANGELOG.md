@@ -30,6 +30,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its unit under each number, and small in the band above an open page. The
   browser's tab names the maintenance, and a screen reader hears once that the
   server is back.
+- While Require SSO is on, the web app no longer asks before a new SAML signing
+  certificate is prepared or that is cancelled: neither ends anybody's
+  verification any more. It still asks before a certificate is activated,
+  restored or retired.
 - The web app looks the same on every device. Korean text, arrows and marks come
   with the site and no longer from each system's own typefaces; the triangle of a
   fold, number fields, the search field and the slider are drawn by the app; the
