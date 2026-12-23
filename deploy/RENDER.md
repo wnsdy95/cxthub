@@ -82,8 +82,10 @@ lines, then delete the job. An unprepared or mismatched schema refuses startup.
 This is a release requirement, not an automatically provisioned Render service
 or pre-deploy hook. No new resources or credential grants are activated here.
 
-Use the complete **209-migration** bundle and digest in the
-[current release catalog](../docs/DATABASE_MIGRATIONS.md#current-release-catalog).
+Use the complete bundle of the release you deploy, with the number of migrations
+and the digest that the
+[current release catalog](../docs/DATABASE_MIGRATIONS.md#current-release-catalog)
+names.
 Bounded API, MCP, and worker roles use process admission **protocol 7**. The
 historical schema-152 and protocol-v2/v3 qualifications are not current release
 identities or evidence of production compatibility.
