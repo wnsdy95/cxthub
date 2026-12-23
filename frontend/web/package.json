@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit",
     "check:i18n": "node scripts/check-i18n.mjs",
     "check:hooks": "eslint src",
+    "check:first-load": "node --test scripts/first-load.test.mjs && node scripts/check-first-load.mjs",
     "check:styles": "node --test scripts/check-styles.test.mjs && node scripts/check-styles.mjs",
     "check:design": "node --test scripts/design-system.test.mjs && node scripts/design-system.mjs check",
     "design:update": "node scripts/design-system.mjs update",

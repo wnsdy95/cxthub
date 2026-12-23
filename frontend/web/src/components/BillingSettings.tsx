@@ -7,6 +7,7 @@ import { accountCreationPath, replacePath } from '../route';
 import { errorCategory, track } from '../telemetry/events';
 import { AppLink } from './AppLink';
 import { BillingFailure, StorageMeter } from './BillingParts';
+import { BillingWaiting } from './BillingWaiting';
 import { CancelPlan, CheckoutSheet, Seats, useArithmetic, useNextSum } from './BillingPlan';
 import { Note } from './Form';
 import { priceTexts, useBillingCatalogState } from './Pricing';
@@ -279,7 +280,7 @@ export function BillingSettings() {
     if (id || back || query.has('tier')) replacePath('/settings/billing');
   }, [confirm]);
 
-  if (overview.isPending) return <div aria-busy="true"><p role="status">{t('billing.loading')}</p><div className="ds-sk" aria-hidden="true"><i /><i /><i /></div></div>;
+  if (overview.isPending) return <BillingWaiting />;
   if (overview.isError) {
     const unavailable = overview.error instanceof ApiError && overview.error.code === 'billing_unavailable';
     return unavailable ? <div className="ds-empty"><p>{t('billing.unavailable')}</p></div>

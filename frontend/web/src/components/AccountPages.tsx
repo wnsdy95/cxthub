@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../api';
+import { billing } from '../billingPart';
 import { useCreateOrganization, useOrganizations } from '../hooks';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
@@ -10,12 +11,15 @@ import { spaceRoleLabel } from '../accountText';
 import { ACCOUNT_PAGES, AccountShell } from './AccountShell';
 import { AppLink } from './AppLink';
 import { AvatarSpace } from './Avatar';
-import { BillingSettings } from './BillingSettings';
+import { BillingWaiting } from './BillingWaiting';
 import { Deletions } from './Deletions';
 import { Failure } from './Failure';
 import { Field, useFocusRefused } from './Form';
+import { onDemand } from './OnDemand';
 import { AccountSettings } from './Settings';
 import { ErrorText } from './SpaceParts';
+
+const BillingSettings = onDemand(billing, (file) => file.BillingSettings, BillingWaiting);
 
 export function AccountPage({ user, section, create = false }: { user: User; section: AccountSection; create?: boolean }) {
   const t = useT();

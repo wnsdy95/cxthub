@@ -117,6 +117,11 @@ export function hasWebProxySecret(raw) {
 // response headers, files, then rewrites; paths match with case), and sets the header on each rewrite to another service.
 // `set` replaces a value the browser sent. The secret is named, not written: Vercel fills it in for each request from the
 // deployment's environment, so it is in neither the configuration nor the build output.
+//
+// This form also says what the other cannot: a file of /assets/ that is not there is answered 404 with `no-store`. The
+// header rule comes before the files, so it gives that answer the year meant for the files, and a browser that asked for
+// a file of an older build would still hold it missing once a rollback brings that build back. In Vercel's router as it
+// was published (`vercel dev`, CLI 32), a later route replaces a header an earlier one with `continue` set.
 const PATH_PARAMETER = '/:path*';
 const PATH_PARAMETER_PATTERN = '(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))?';
 const escapePath = (path) => path.replaceAll('.', '\\.');
@@ -144,6 +149,7 @@ export function withWebProxySecret({ redirects, rewrites, headers }) {
         continue: true,
       })),
       { handle: 'filesystem' },
+      { src: '^/assets/(.*)$', caseSensitive: true, status: 404, headers: { 'Cache-Control': 'no-store' } },
       ...rewrites.map(({ source, destination }) => {
         if (!destination.startsWith('https://')) return { src: `^${source}$`, caseSensitive: true, dest: destination, check: true };
         const prefix = source.endsWith(PATH_PARAMETER);
@@ -207,7 +213,8 @@ function createVercelConfig() {
       {
         // Vite names each file it writes under /assets/ after its content, so a new build never reuses a
         // name: browsers keep them for a year without asking again. index.html is not under /assets/ and
-        // keeps Vercel's default, revalidated on every visit, so a deployment is seen at once.
+        // keeps Vercel's default, revalidated on every visit, so a deployment is seen at once. A missing file gets
+        // this header too, which only the form with the proxy secret can undo (withWebProxySecret).
         source: '/assets/(.*)',
         headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
       },

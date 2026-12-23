@@ -4,7 +4,8 @@ import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider, translate, type Locale } from '../src/i18n/index.tsx';
-import { EnterpriseUsage, JoinRequests, MemberAssignment } from '../src/components/EnterpriseStructure.tsx';
+import { JoinRequests } from '../src/components/EnterpriseJoins.tsx';
+import { EnterpriseUsage, MemberAssignment } from '../src/components/EnterpriseStructure.tsx';
 import type { EnterpriseJoinRequest, Organization, User } from '../src/types.ts';
 
 const alice = { id: 'u_alice', username: 'alice', name: 'Alice', email: 'alice@example.test' } as User;

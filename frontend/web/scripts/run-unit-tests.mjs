@@ -30,6 +30,8 @@ try {
       absWorkingDir: projectRoot,
       entryPoints: [test],
       bundle: true,
+      // The app reads one language when it starts; the tests have both from the beginning.
+      inject: [path.join(testsRoot, 'both-languages.ts')],
       sourcemap: 'inline',
       format: 'cjs',
       logLevel: 'silent',

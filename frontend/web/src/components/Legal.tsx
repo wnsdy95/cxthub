@@ -1,10 +1,16 @@
 import { useEffect } from 'react';
-import { LocaleScope, useLocale, usePageLanguage, useT, type Locale } from '../i18n';
+import { LocaleScope, useLocale, useOtherLanguage, usePageLanguage, useT, type Locale } from '../i18n';
+import { loadLocale } from '../i18n/messages';
 import { LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, OPERATOR, legalBlocks, legalDateVars, legalVars, type LegalDocument } from '../legal';
 import { AppLink } from './AppLink';
 import { ConsentLink } from './ConsentBanner';
 import { Note } from './Form';
+import { part } from '../onDemand';
+import { NotLoaded } from './OnDemand';
 import { MarketingFooter, MarketingLink, PublicBar, type OpenSignIn } from './MarketingChrome';
+
+// The link to the other version reads its texts early, as a link to a page of its own does.
+for (const lang of ['ko', 'en'] as const) part((route) => route?.kind === 'legal' && route.lang === lang, () => loadLocale(lang));
 
 /** The section on personal data, which describes the analytics choice and offers it again. */
 const PRIVACY_SECTION = 'legal.terms.s11Title';
@@ -43,7 +49,7 @@ export const legalVersionPath = (doc: LegalDocument, lang: Locale) => `${LEGAL_P
  */
 export function LegalPage({ doc, lang, onSignIn }: { doc: LegalDocument; lang?: Locale; onSignIn?: OpenSignIn }) {
   const locale = useLocale();
-  const shown = lang ?? locale;
+  const { shown, state } = useOtherLanguage(lang ?? locale);
   usePageLanguage(shown);
   useEffect(() => {
     const target = location.hash ? window.document.getElementById(location.hash.slice(1)) : null;
@@ -53,7 +59,7 @@ export function LegalPage({ doc, lang, onSignIn }: { doc: LegalDocument; lang?: 
   return (
     <div className="ds doc-page" lang={locale}>
       <PublicBar onSignIn={onSignIn} crumb={<LocaleScope locale={shown}><Crumb doc={doc} /></LocaleScope>} />
-      <LocaleScope locale={shown}><Document doc={doc} /></LocaleScope>
+      <LocaleScope locale={shown}><Document doc={doc} version={state} /></LocaleScope>
       <MarketingFooter current={doc} />
     </div>
   );
@@ -66,7 +72,8 @@ function Crumb({ doc }: { doc: LegalDocument }) {
   return <span className="app-crumb"><span className="app-crumb-name" lang={locale}>{t(LEGAL_DOCUMENTS[doc].title)}</span></span>;
 }
 
-function Document({ doc }: { doc: LegalDocument }) {
+/** `version`: the texts of the version that was asked for, which takes the place of this one when they are read. */
+function Document({ doc, version: asked }: { doc: LegalDocument; version: 'read' | 'reading' | 'failed' }) {
   const t = useT();
   const locale = useLocale();
   const document = LEGAL_DOCUMENTS[doc];
@@ -88,8 +95,9 @@ function Document({ doc }: { doc: LegalDocument }) {
         <p className="doc-lead">{t(document.intro, vars)}</p>
         <Note level="info" word={t('legal.languageNote')} role="note">
           {/* The link is in the words of the reader it is for: English, also on the Korean page. */}
-          <p>{t('legal.translationNote')} <AppLink href={legalVersionPath(doc, version)} hrefLang={version} lang="en">{t('legal.otherVersion')}</AppLink></p>
+          <p>{t('legal.translationNote')} <AppLink href={legalVersionPath(doc, version)} hrefLang={version} lang="en">{t('legal.otherVersion')}</AppLink>{asked === 'reading' && <span role="status"> {t('common.loadingLabel')}</span>}</p>
         </Note>
+        {asked === 'failed' && <NotLoaded />}
         <OperatorDetails />
         {document.sections.map(([title, body]) => <section key={title} aria-labelledby={sectionId(title)}>
           <h2 id={sectionId(title)}>{t(title)}</h2>

@@ -21,8 +21,15 @@
     <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <!-- The page below #root is for readers without JavaScript only: hidden unless scripts are off. React replaces it when it mounts. -->
-    <style>.static-fallback{display:none}</style>
-    <noscript><style>.static-fallback{display:block;max-width:40rem;margin:3rem auto;padding:0 1rem;font-family:system-ui,sans-serif;line-height:1.5}</style></noscript>
+    <style>
+      .static-fallback{display:none}
+      /* Nothing came for a long time: neither the app nor start-watch.js, which would say more. In English and Korean. */
+      #root:has(> .static-fallback:only-child)::after{content:"CXTHub is still loading. If nothing appears, reload the page.\A CXTHub\B97C  \C544\C9C1  \BD88\B7EC\C624\B294  \C911\C785\B2C8\B2E4 . \C544\BB34\AC83\B3C4  \B098\D0C0\B098\C9C0  \C54A\C73C\BA74  \D398\C774\C9C0\B97C  \C0C8\B85C\ACE0\CE68\D558\C138\C694 .";white-space:pre-line;display:block;max-width:40rem;margin:3rem auto;padding:0 1rem;font-family:system-ui,sans-serif;line-height:1.5;animation:start-late 0s 15s both}
+      @keyframes start-late{from{visibility:hidden}to{visibility:visible}}
+    </style>
+    <noscript><style>.static-fallback{display:block;max-width:40rem;margin:3rem auto;padding:0 1rem;font-family:system-ui,sans-serif;line-height:1.5}#root::after{display:none!important}</style></noscript>
+    <!-- Says so when the app cannot begin. -->
+    <script async src="/start-watch.js"></script>
   </head>
   <body>
     <div id="root"><div class="static-fallback">
@@ -35,6 +42,6 @@
         <li><a href="https://github.com/wnsdy95/cxthub/tree/main/docs">Documentation</a></li>
       </ul>
     </div></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="/src/start.ts"></script>
   </body>
 </html>

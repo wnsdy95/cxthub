@@ -764,6 +764,8 @@ jobs:
           npm run check:vercel
           npx tsc --noEmit
           npx vite build
+          # What the landing page needs, from the build just made.
+          npm run check:first-load
       - name: Export committed frontend source into an isolated root
         run: python3 scripts/distribute-repositories.py export --ref HEAD --component frontend --output "$RUNNER_TEMP/component"
       - name: Validate standalone frontend
@@ -778,6 +780,7 @@ jobs:
           npm run check:design
           npm run check:vercel
           npm run build
+          npm run check:first-load
 
   web-browser-e2e:
     needs: changes

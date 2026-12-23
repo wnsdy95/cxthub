@@ -7,7 +7,8 @@ import { errorText } from '../src/accountText.ts';
 import { translate, I18nProvider, type MsgKey, type Vars } from '../src/i18n/index.tsx';
 import { ENTERPRISE_FEATURES } from '../src/billing.ts';
 import { useUiStore } from '../src/store.ts';
-import { acceptedValues, EnterpriseAccessNotice } from '../src/components/EnterpriseAccessPolicy.tsx';
+import { EnterpriseAccessNotice } from '../src/components/EnterpriseAccessBanner.tsx';
+import { acceptedValues } from '../src/components/EnterpriseAccessPolicy.tsx';
 
 const refused = (code: string, details?: Record<string, unknown>) => new ApiError('server text', code, 403, undefined, details);
 

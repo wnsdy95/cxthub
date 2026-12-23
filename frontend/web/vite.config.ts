@@ -1,6 +1,7 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { sentryVitePlugin } from '@sentry/vite-plugin';
+import { firstLoad } from './scripts/first-load.mjs';
 
 // cxt web UI build.
 // During development, /api requests are proxied to the backend cxtd → the browser must communicate from the same origin (localhost:5173).
@@ -19,6 +20,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       react(),
+      firstLoad(),
       // After every other plugin, as Sentry's guide asks.
       ...(uploadSourceMaps
         ? [sentryVitePlugin({
