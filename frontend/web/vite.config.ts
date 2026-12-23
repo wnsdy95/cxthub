@@ -1,6 +1,7 @@
-import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { sentryVitePlugin } from '@sentry/vite-plugin';
+import { firstLoad } from './scripts/first-load.mjs';
 
 // cxt web UI build.
 // During development, /api requests are proxied to the backend cxtd → the browser must communicate from the same origin (localhost:5173).
@@ -8,18 +9,6 @@ import { sentryVitePlugin } from '@sentry/vite-plugin';
 // The proxy target can be changed to VITE_DEV_PROXY (default 127.0.0.1:8907).
 const mcpTarget = process.env.VITE_DEV_MCP_PROXY ?? 'http://127.0.0.1:8908';
 const proxyTarget = process.env.VITE_DEV_PROXY ?? 'http://127.0.0.1:8907';
-
-/** index.html names the app's file, which start.ts asks for: the browser reads both at once, not one after the other. */
-const preloadApp: Plugin = {
-  name: 'cxt-preload-app',
-  transformIndexHtml: {
-    order: 'post',
-    handler(_html, { bundle }) {
-      const app = Object.values(bundle ?? {}).find((file) => file.type === 'chunk' && file.facadeModuleId?.endsWith('/src/main.tsx'));
-      return app ? [{ tag: 'link', attrs: { rel: 'modulepreload', crossorigin: true, href: `/${app.fileName}` }, injectTo: 'head' }] : [];
-    },
-  },
-};
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
@@ -31,7 +20,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       react(),
-      preloadApp,
+      firstLoad(),
       // After every other plugin, as Sentry's guide asks.
       ...(uploadSourceMaps
         ? [sentryVitePlugin({

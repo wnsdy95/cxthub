@@ -1,29 +1,21 @@
 import { Toast } from './components/Toast';
 import { Booting } from './components/Booting';
-import { SettingChangeRequestPage } from './components/SettingChangeRequest';
-import { GitHubConnectionsPage, GitHubSettingsSaved } from './components/GitHubConnections';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider, QueryObserver, useIsFetching, type Query } from '@tanstack/react-query';
 import { enterpriseAccessRefusal } from './api';
 import { useUiStore } from './store';
-import { repositoryPath, parseRoute, replacePath, findByRoute, navigate } from './route';
+import { heldByWeb, repositoryPath, parseRoute, replacePath, findByRoute, navigate } from './route';
 import { useMe, useAcceptInvite, useRepositories } from './hooks';
 import { useT } from './i18n';
 import { Login } from './components/Login';
 import { EnterpriseFrame, EnterpriseWaiting } from './components/EnterpriseFrame';
 import { onDemand } from './components/OnDemand';
+import { onPartsRead, partsRead } from './onDemand';
+import { enterprise, enterpriseJoin, workspace } from './parts';
 import { LoadingNote } from './components/SpaceParts';
-import { Dashboard } from './components/Dashboard';
-import { PublicBrowse } from './components/PublicBrowse';
-import { UserProfile } from './components/UserProfile';
-import { AccountPage } from './components/AccountPages';
-import { CreateRepositoryPage } from './components/CreateRepositoryPage';
 import { Landing } from './components/Landing';
 import { Pricing } from './components/Pricing';
 import { LegalPage } from './components/Legal';
-import { DeviceApprove } from './components/DeviceApprove';
-import { InvitationPage } from './components/CollaborationInvitations';
-import { MCPConsent } from './components/MCPConsent';
 import { NotFound } from './components/NotFound';
 import { MaintenanceBand, MaintenancePage, useServerStatus } from './components/Maintenance';
 import { TermsNotice } from './components/TermsNotice';
@@ -36,8 +28,19 @@ import { repositoryRoleLabel } from './accountText';
 import { applyPageMeta, pageMeta } from './pageMeta';
 import type { AuthSource } from './telemetry/events';
 
-const EnterpriseProfile = onDemand((route) => route?.kind === 'enterprise', () => import('./components/EnterpriseProfile').then((file) => file.EnterpriseProfile), EnterpriseWaiting);
-const EnterpriseJoinPage = onDemand((route) => route?.kind === 'enterpriseJoin', () => import('./components/EnterpriseJoin').then((file) => file.EnterpriseJoinPage), EnterpriseJoinWaiting);
+const AccountPage = onDemand(workspace, (file) => file.AccountPage, Booting);
+const CreateRepositoryPage = onDemand(workspace, (file) => file.CreateRepositoryPage, Booting);
+const Dashboard = onDemand(workspace, (file) => file.Dashboard, Booting);
+const DeviceApprove = onDemand(workspace, (file) => file.DeviceApprove, Booting);
+const GitHubConnectionsPage = onDemand(workspace, (file) => file.GitHubConnectionsPage, Booting);
+const GitHubSettingsSaved = onDemand(workspace, (file) => file.GitHubSettingsSaved, Booting);
+const InvitationPage = onDemand(workspace, (file) => file.InvitationPage, Booting);
+const MCPConsent = onDemand(workspace, (file) => file.MCPConsent, Booting);
+const PublicBrowse = onDemand(workspace, (file) => file.PublicBrowse, Booting);
+const SettingChangeRequestPage = onDemand(workspace, (file) => file.SettingChangeRequestPage, Booting);
+const UserProfile = onDemand(workspace, (file) => file.UserProfile, Booting);
+const EnterpriseProfile = onDemand(enterprise, (file) => file.EnterpriseProfile, EnterpriseWaiting);
+const EnterpriseJoinPage = onDemand(enterpriseJoin, (file) => file.EnterpriseJoinPage, EnterpriseJoinWaiting);
 
 function EnterpriseJoinWaiting({ children }: { children?: ReactNode }) {
   const t = useT();
@@ -67,22 +70,20 @@ export function App() {
 
 const firstRead = (query: Query) => query.state.data === undefined && query.state.fetchStatus !== 'idle';
 
-/** Pages the web holds itself. They open without the server. */
-const needsNoServer = (route: ReturnType<typeof parseRoute>) => route === null || route.kind === 'pricing' || route.kind === 'legal';
-
 /**
  * Whether the server is down, and whether this screen was open before: then it stays as it is. A screen counts as open
- * once all it reads has come, for a moment; one that was still loading when the server went down never opened.
+ * once its file and all it reads have come, for a moment; one that was still loading when the server went down never opened.
  */
 function useMaintenance(screen: string, ready: boolean) {
   const { phase } = useServerStatus();
   const opened = useRef<string | null>(null);
   const loading = useIsFetching({ predicate: firstRead });
+  const here = useSyncExternalStore(onPartsRead, partsRead, partsRead);
   useEffect(() => {
-    if (phase !== 'up' || !ready || queryClient.isFetching({ predicate: firstRead }) > 0) return;
+    if (phase !== 'up' || !ready || !here || queryClient.isFetching({ predicate: firstRead }) > 0) return;
     const timer = window.setTimeout(() => { opened.current = screen; }, 300);
     return () => window.clearTimeout(timer);
-  }, [phase, ready, screen, loading]);
+  }, [phase, ready, here, screen, loading]);
   // What was read is kept until the server is back, however long that takes, so that going back shows it.
   useEffect(() => {
     if (phase !== 'down') return;
@@ -178,7 +179,7 @@ function Root() {
   // A profile address (/<name>) does not wait for it: the page asks for the name alongside /me and fills in its header when /me answers.
   signInShown.current = false;
   const route = parseRoute();
-  const own = needsNoServer(route) && !forceLogin;
+  const own = heldByWeb(route) && !forceLogin;
   const tab = route?.kind === 'repository' || route?.kind === 'repositoryId' ? route.tab ?? 'sessions' : '';
   const { phase, open } = useMaintenance(`${location.pathname}?${tab}${forceLogin ? '#sign-in' : ''}`, me.isFetched);
   const down = phase === 'down';

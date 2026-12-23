@@ -137,6 +137,8 @@ export function accountPath(section: AccountSection): string { return `/settings
 export function repositoryCreationPath(): string { return '/settings/repositories/new'; }
 export function accountCreationPath(section: 'organizations' | 'enterprises'): string { return `${accountPath(section)}/new`; }
 export function invitePath(token: string): string { return `/invite/${encodeURIComponent(token)}`; }
+/** Pages the web holds itself. They open without the server. */
+export const heldByWeb = (route: Route): boolean => route === null || route.kind === 'pricing' || route.kind === 'legal';
 export function parseRoute(pathname: string = location.pathname, search: string = typeof location === 'undefined' ? '' : location.search): Route {
  let segments: string[];
  try { segments = pathname.split('/').filter(Boolean).map(decodeURIComponent); }

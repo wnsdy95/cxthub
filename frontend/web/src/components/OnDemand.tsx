@@ -1,23 +1,22 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { useT } from '../i18n';
-import { part } from '../onDemand';
+import { waitForPart, type Part } from '../onDemand';
 import { stayWithout } from '../reload';
-import type { Route } from '../route';
 
 /**
- * A page in a file of its own. While the file is read, `Waiting` stands in its place: what the page itself shows while
+ * A page that `file` holds. While the file is read, `Waiting` stands in its place: what the page itself shows while
  * it reads its data, so nothing moves when the file is there. If the file cannot be read, `Waiting` gets what to say.
  */
-export function onDemand<P extends object>(at: (route: Route) => boolean, read: () => Promise<ComponentType<P>>, Waiting: ComponentType<{ children?: ReactNode }>): ComponentType<P> {
-  const file = part(at, read);
+export function onDemand<F, P extends object>(file: Part<F>, pick: (read: F) => ComponentType<P>, Waiting: ComponentType<{ children?: ReactNode }>): ComponentType<P> {
   return function OnDemand(props: P) {
-    const [Page, setPage] = useState(() => file.now);
+    const [Page, setPage] = useState(() => file.now && pick(file.now));
     const [failed, setFailed] = useState(false);
     useEffect(() => {
       if (Page) return;
       let here = true;
-      file.load().then((page) => { if (here) setPage(() => page); }, async () => { if (await stayWithout(() => here)) setFailed(true); });
-      return () => { here = false; };
+      const waited = waitForPart();
+      file.load().then((read) => { if (here) setPage(() => pick(read)); }, async () => { if (await stayWithout(() => here)) setFailed(true); });
+      return () => { here = false; waited(); };
     }, [Page]);
     if (Page) return <Page {...props} />;
     return <Waiting>{failed && <NotLoaded />}</Waiting>;

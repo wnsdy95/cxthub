@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../api';
+import { billing } from '../billingPart';
 import { useCreateOrganization, useOrganizations } from '../hooks';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
@@ -18,7 +19,7 @@ import { onDemand } from './OnDemand';
 import { AccountSettings } from './Settings';
 import { ErrorText } from './SpaceParts';
 
-const BillingSettings = onDemand((route) => route?.kind === 'account' && route.section === 'billing', () => import('./BillingSettings').then((file) => file.BillingSettings), BillingWaiting);
+const BillingSettings = onDemand(billing, (file) => file.BillingSettings, BillingWaiting);
 
 export function AccountPage({ user, section, create = false }: { user: User; section: AccountSection; create?: boolean }) {
   const t = useT();

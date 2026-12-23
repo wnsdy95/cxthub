@@ -1,10 +1,11 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ahead } from './ahead';
 import { App } from './App';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { ConsentBanner } from './components/ConsentBanner';
 import { I18nProvider, startLanguage, type Locale } from './i18n';
-import { warm } from './onDemand';
+import { workspace } from './parts';
 import { upgradeLegacyHash } from './route';
 import { startServerStatus } from './serverStatus';
 import { startAnalytics } from './telemetry/analytics';
@@ -28,8 +29,6 @@ export function draw(language: Locale): void {
 
   // Convert old hash links (#/…) to actual paths (bookmark and share link compatibility).
   upgradeLegacyHash();
-  // Alongside the question who is signed in, not after it.
-  warm(location.pathname + location.search);
 
   const el = document.getElementById('root');
   if (!el) throw new Error('#root not found');
@@ -43,4 +42,6 @@ export function draw(language: Locale): void {
       </I18nProvider>
     </StrictMode>,
   );
+  // From a page that does without them, the next click leads to the others.
+  ahead(workspace.load);
 }

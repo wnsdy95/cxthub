@@ -1,6 +1,9 @@
 // The first script of the page. It is small, and reads the app and the texts of the reader's language side by side: which
 // language that is, only the browser knows. index.html names the app's files, so they do not wait for this one.
 import { browserLocale, loadLocale, type Locale } from './i18n/messages';
+import './billingPart';
+import { warm } from './onDemand';
+import './parts';
 import { reportStartError } from './telemetry/errorTracking';
 import './ui/index.css';
 
@@ -16,6 +19,8 @@ async function asked(): Promise<void> {
 
 async function start(language: Locale): Promise<void> {
   page.lang = language;
+  // The file of the page the address names, beside the app and not after it. The page asks again if this fails.
+  warm(location.pathname + location.search);
   try {
     const [app] = await Promise.all([import('./main'), loadLocale(language), asked()]);
     app.draw(language);

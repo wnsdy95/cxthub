@@ -374,6 +374,25 @@ invitations, sign-in and consent screens and the API, and names
 pages are not listed yet. Analytics and error tracking drop the document title,
 so a repository name in it reaches neither.
 
+### How the web app starts
+
+`src/start.ts` is the first script. It reads the app and the texts of the
+reader's language side by side; `index.html` names the app's file, so the
+browser does not wait for the script to ask for it. The app's file holds what
+a visitor meets: the landing page, prices, the legal pages, signing in and
+the maintenance page. The other pages are files of their own (`src/parts.ts`):
+read at once when the address names such a page, ahead when a link to it is
+pointed at or focused, and, for the workspace (repositories, profiles,
+settings and organizations), when the browser is idle after the first page,
+unless the reader saves data.
+
+A deployment takes the files of the build before it away. When a file cannot
+be read, `src/reload.ts` asks the web host which build it serves. If it is
+another one, the page is loaded again by itself, once for each build and
+never over unsaved changes. Otherwise the page says so, with a button. When
+the app itself cannot begin, `public/start-watch.js` does the same: it has no
+build in its name, and its words are in both languages.
+
 ## Continuous checks
 
 - Backend `internal/architecture` parses non-test Go imports in both modules:
@@ -386,6 +405,9 @@ so a repository name in it reaches neither.
 - Web `npm run check:hooks` applies the two rules of React hooks (ESLint, no other
   rules): the same hooks in every render, and an effect names what it reads. An
   effect that leaves something out says why where it disables the rule.
+- Web `npm run check:first-load` keeps the compressed JavaScript of the landing
+  page, in either language, under the ceiling in `scripts/first-load.json`. It
+  reads what the last `vite build` wrote down, and names the modules that came in.
 - Web `npm run check:styles` rejects a raw color, size, duration or weight, a
   breakpoint of its own and a design-system primitive in `src/ui/*.css` and in the
   components' inline styles; every value is a token of `design-system/tokens.css`.

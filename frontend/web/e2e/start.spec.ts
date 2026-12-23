@@ -6,7 +6,7 @@ import { en } from '../src/i18n/locales/en';
 import { ko } from '../src/i18n/locales/ko';
 
 const START = /\/assets\/index-[^/]+\.js$/;
-const APP = /\/assets\/main-[^/]+\.js$/;
+const APP = /\/assets\/app-[^/]+\.js$/;
 const ENGLISH = /\/assets\/en-[^/]+\.js$/;
 const KOREAN = /\/assets\/ko-[^/]+\.js$/;
 
@@ -165,4 +165,64 @@ test('the other version of a legal page is read when it is asked for: the page w
   answer('continue');
   await expect(title).toHaveText(ko.legal.terms.title);
   await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
+});
+
+const WORKSPACE = /\/assets\/workspace-[^/]+\.js$/;
+function asks(page: Page, file: RegExp): () => number {
+  let count = 0;
+  page.on('request', (request) => { if (file.test(request.url())) count++; });
+  return () => count;
+}
+
+test('the landing page needs no other file, and reads the workspace ahead when the browser is idle', async ({ page }) => {
+  await signedOut(page);
+  const count = asks(page, WORKSPACE);
+  await page.route(WORKSPACE, async (route) => {
+    // Not before the page is drawn.
+    expect(await page.getByText(en.landing.heroTitle1).count()).toBe(1);
+    await route.continue();
+  });
+  await page.goto('/');
+  await expect.poll(count).toBe(1);
+});
+
+test('a reader who saves data reads the workspace only when a page of it is opened', async ({ page }) => {
+  await page.addInitScript(() => { Object.defineProperty(navigator, 'connection', { configurable: true, value: { saveData: true } }); });
+  await signedOut(page);
+  const count = asks(page, WORKSPACE);
+  await page.goto('/');
+  await expect(page.getByText(en.landing.heroTitle1)).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await page.evaluate(() => new Promise((resolve) => { requestIdleCallback(() => setTimeout(resolve, 300)); }));
+  expect(count()).toBe(0);
+  await page.goto('/alex');
+  await expect.poll(count).toBe(1);
+});
+
+test('reading ahead that fails is no error and is not tried again; opening the page asks again', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  await signedOut(page);
+  const count = asks(page, WORKSPACE);
+  await page.route(WORKSPACE, (route) => route.abort());
+  await page.goto('/');
+  await expect.poll(count).toBe(1);
+  await page.waitForLoadState('networkidle');
+  await page.waitForTimeout(500);
+  expect(count()).toBe(1);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.unroute(WORKSPACE);
+  await page.evaluate(() => { history.pushState(null, '', '/alex'); window.dispatchEvent(new PopStateEvent('popstate')); });
+  await expect.poll(count).toBe(2);
+  expect(errors).toEqual([]);
+});
+
+test('signing in and the maintenance page do without the workspace', async ({ page }) => {
+  await page.route(WORKSPACE, (route) => route.abort());
+  await signedOut(page);
+  await page.goto('/settings/account');
+  await expect(page.getByRole('heading', { level: 1, name: en.auth.tagline })).toBeVisible();
+  await page.route('**/api/v1/**', (route) => route.fulfill({ status: 503, contentType: 'text/html', body: 'down' }));
+  await page.route('**/maintenance.json', (route) => route.fulfill({ json: { windows: [] } }));
+  await page.goto('/alice/app');
+  await expect(page.getByRole('heading', { level: 1, name: en.maintenance.unplannedTitle })).toBeVisible({ timeout: 15_000 });
 });

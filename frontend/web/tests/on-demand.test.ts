@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { askBeforeLeaving, unsaved } from '../src/leaving.ts';
-import { part, warm } from '../src/onDemand.ts';
+import { ahead } from '../src/ahead.ts';
+import { onPartsRead, part, partsRead, waitForPart, warm } from '../src/onDemand.ts';
 import { mayReload, type Deployed } from '../src/reload.ts';
 
 function browser(over: Partial<Deployed> = {}): Deployed {
@@ -58,8 +59,34 @@ test('a file is read once, early for the addresses that show it, and again after
   assert.equal(read, 1);
   await assert.rejects(billing.load());
   gone = false;
+  warm('/settings/billing');
+  assert.equal(read, 1, 'after a failure in the background only the page asks');
   assert.equal(await billing.load(), 'page');
   assert.equal(billing.now, 'page');
   await billing.load();
   assert.equal(read, 2);
+});
+
+test('a file is read ahead when the browser is idle, once, not for a reader who saves data, and its failure is no error', async () => {
+  let read = 0;
+  const lost = async () => { read++; throw new TypeError('left the page'); };
+  const waits: (() => void)[] = [];
+  const idle = (then: () => void) => { waits.push(then); };
+  ahead(lost, { saveData: true, idle });
+  assert.equal(waits.length, 0);
+  ahead(lost, { saveData: false, idle });
+  assert.equal(read, 0);
+  waits[0]();
+  await new Promise((resolve) => { setImmediate(resolve); }); // An unhandled rejection would end the run here.
+  assert.equal(read, 1);
+});
+
+test('a page that waits for its file does not count as read', () => {
+  const said: boolean[] = [];
+  const end = onPartsRead(() => said.push(partsRead()));
+  const first = waitForPart(), second = waitForPart();
+  first();
+  second();
+  end();
+  assert.deepEqual(said, [false, false, false, true]);
 });
