@@ -288,6 +288,8 @@ body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-
 /* ---- What stands for what is still read: the content's own markup, with pieces in place of the words ----
    Hidden for --delay-loading while it takes its room. --waited is what an earlier skeleton of the page waited already. */
 .ds-sk { animation: ds-sk-in 0s calc(var(--delay-loading) - var(--waited, 0ms)) both; pointer-events: none; user-select: none; }
+/* One inside another is seen when the other is, and gone with it. */
+.ds-sk .ds-sk { animation: none; }
 @keyframes ds-sk-in { from { visibility: hidden; } to { visibility: visible; } }
 /* A bar for each line the words take: the middle half of a line is this much of its letters' height. */
 :is(.ds-sk, .ds-sk *).ds-sk-line { font-style: normal; color: transparent; background: linear-gradient(transparent 18%, var(--sk-color, var(--color-hairline)) 18% 82%, transparent 82%); -webkit-box-decoration-break: clone; box-decoration-break: clone; }

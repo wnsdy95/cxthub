@@ -173,6 +173,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On the members page of an Enterprise, empty boxes no longer stay under the
+  members once their organizations are read.
 - Under Settings > Deleted, the keyboard's focus no longer gets lost when
   something is restored, deleted for good or released from a legal hold. When one
   of several new names is taken, the others are not marked as wrong, and the
