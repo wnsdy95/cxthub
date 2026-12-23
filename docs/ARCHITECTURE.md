@@ -204,7 +204,9 @@ and where the session's file ended. Before a run reads conversations or the
 masking policy, `app.TakeSuspectedAnswers` has
 `sessionrecords.ClaudeAnswers` read those files from there and applies what a
 person answered; `domain.SuspectedState.Take` decides what counts. A run that
-cannot do so leaves the strings masked. `cxt secrets add --suspected` reads a
+cannot do so leaves the strings masked. A Codex session's agent is given the
+questions too, but nothing is noted and no record of Codex is read for an answer:
+the agent records "mask" with `cxt secrets suspected mask`. `cxt secrets add --suspected` reads a
 string back by its place and hash and adds it to the encrypted list under the
 lock and editing revision of `cxt secrets push`.
 See [Suspected secrets](SUSPECTED_SECRETS.md).

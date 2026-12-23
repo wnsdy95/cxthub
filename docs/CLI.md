@@ -1795,11 +1795,12 @@ it lacks, and Git is not asked about more summaries than it takes to find
 three. A session is not given what it wrote itself.
 
 Where `secrets.suspected` is `ask` and strings wait for an answer, a start or
-prompt hook of Claude Code also gives one line: how many strings were masked,
+prompt hook also gives one line: how many strings were masked,
 and that the agent is to run `cxt secrets suspected` and ask the person, not
 answer itself. It is given when a session starts and at the first prompt after
-new questions, from what is on the computer, whatever the server answers. A
-run without a person (`claude -p`, the Agent SDK) and Codex are not told.
+new questions, from what is on the computer, whatever the server answers.
+Codex's hooks give the same line. A run without a person (`claude -p`, the Agent
+SDK, `codex exec`, an agent another Codex agent started) is not told.
 
 The text of the summaries begins with a header. It names the branch, the history the summaries
 were found in (along that branch as cxthub read it from GitHub, in the history
@@ -2024,7 +2025,18 @@ say either all the same, it tells you that it was not taken. A cloud session has
 no terminal of yours, so there a string can only stay masked. An answer does not
 count either when a hook filled it in or changed it, or when the question timed out; the next `cxt secrets suspected` in that
 session says so. The agent itself can only mask:
-`cxt secrets suspected mask <code>`. In a Codex session, answer in a terminal.
+`cxt secrets suspected mask <code>`.
+
+**In a Codex conversation** the agent asks you too, with Codex's question tool in
+Plan mode and in a message in any other mode, where Codex does not offer that
+tool. You can choose to mask, which the agent notes with
+`cxt secrets suspected mask <code>`, or to decide in a terminal. That command
+writes in the Git directory, which Codex's sandbox keeps read-only, so Codex may
+ask you to let it run outside the sandbox; without it the string stays masked and
+is asked about again. "Not a secret" and adding to the team keys are never taken
+in Codex, not in its terminal either: its records do not show whether a person
+or a program answered. Say so in a terminal of your own:
+`cxt secrets suspected show <code>`.
 
 `cxt secrets add --suspected <code>` adds a string to the team keys once you said
 so. After that pick the agent runs it; in your own terminal, running it is your

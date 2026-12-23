@@ -137,12 +137,12 @@ func uploadedUntil(ctx context.Context, cwd string) (map[string]string, error) {
 	return until, nil
 }
 
-// suspectedHookLine tells a Claude Code session, at its start and at the
-// first prompt after new questions, that strings were masked and wait for a
+// suspectedHookLine tells an agent session, at its start and at the first
+// prompt after new questions, that strings were masked and wait for a
 // person's answer. told remembers it once the line was given. A run without
-// a person, such as claude -p, is told nothing.
+// a person, such as claude -p or codex exec, is told nothing.
 func suspectedHookLine(ctx context.Context, provider domain.ProviderKind, cwd, sessionID string, start bool) (line string, told func()) {
-	if provider != domain.ProviderClaude || strings.HasPrefix(os.Getenv("CLAUDE_CODE_ENTRYPOINT"), "sdk-") {
+	if provider != domain.ProviderClaude && provider != domain.ProviderCodex || provider == domain.ProviderClaude && strings.HasPrefix(os.Getenv("CLAUDE_CODE_ENTRYPOINT"), "sdk-") {
 		return "", nil
 	}
 	root, enabled := gitctx.ContextRoot(ctx, cwd)
@@ -161,6 +161,11 @@ func suspectedHookLine(ctx context.Context, provider domain.ProviderKind, cwd, s
 	codes, open := mode.State.OpenCodes(listed)
 	if open == 0 {
 		return "", nil
+	}
+	if provider == domain.ProviderCodex {
+		if sessions, err := providerfs.CodexSessionsDir(); err != nil || sessionrecords.CodexWithoutPerson(sessions, sessionID) {
+			return "", nil
+		}
 	}
 	given := gitctx.NewSuspectedTold()
 	if !start && !given.New(ctx, root, sessionID, codes) {
