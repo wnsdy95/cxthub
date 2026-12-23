@@ -57,8 +57,7 @@ type DeletionAccount struct {
 }
 
 // MayDecideDeletion says whether an account may see a deletion and restore
-// it: whoever could have deleted it. Only its owners (Owns) may delete it for
-// good.
+// it: whoever could have deleted it.
 func (a DeletionAccount) MayDecideDeletion(kind SpaceKind) bool {
 	switch kind {
 	case SpaceRepository:
@@ -74,8 +73,15 @@ func (a DeletionAccount) MayDecideDeletion(kind SpaceKind) bool {
 	return false
 }
 
-// Owns says whether the account may delete a deletion for good, and is told
-// about it by e-mail: of those who may restore it, the owners.
+// MayDeleteForGood says whether an account may delete a deletion for good
+// once its three months are over: whoever could have deleted it. That is an
+// admin too for a repository, and only an owner for an organization or
+// enterprise.
+func (a DeletionAccount) MayDeleteForGood(kind SpaceKind) bool { return a.MayDecideDeletion(kind) }
+
+// Owns says whether the account is told about a deletion by e-mail and may
+// ask the operator to delete it for good earlier: of those who may restore
+// it, the owners.
 func (a DeletionAccount) Owns(kind SpaceKind) bool {
 	return a.MayDecideDeletion(kind) && (a.Personal || a.RepositoryRole == RoleOwner || a.OrganizationRole == OrganizationOwner || a.EnterpriseRole == EnterpriseOwner)
 }

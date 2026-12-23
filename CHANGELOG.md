@@ -150,8 +150,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   0209 and run `schemas/db/runtime_rights/0209.sql` before starting the API.
 - Deleted repositories, organizations and enterprises can be restored, with
   everybody who had access, by whoever could delete them, until they are
-  deleted for good. That is possible for its owners from three calendar
-  months after the deletion, and happens by itself after a year, a month after the owners were
+  deleted for good. That is possible for the same people from three calendar
+  months after the deletion, a repository's admins among them, and happens by itself after a year, a month after the owners were
   told by e-mail; a legal hold stops it. The storage of a deleted repository
   does not count for the three months. Settings > Deleted in the web app
   (`/settings/deletions`) lists them, restores them without the people taken
