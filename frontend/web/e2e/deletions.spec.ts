@@ -11,7 +11,7 @@ const user = { id: 'u1', username: 'alice', name: 'Alice', nickname: '', email: 
 const base: Deletion = {
   id: '', kind: 'repository', subject_id: '', name: '', deleted_by: 'u1', deleted_at: days(-10), state: 'waiting', bare: false, parent_deleted: false,
   names: [], people: [], holds: [], final_from: days(80), final_by: days(355), storage_counted: false, can_delete_for_good: true, access_refused: false,
-  can_release_holds: false, email_refused: false,
+  can_release_holds: false, email_refused: false, plans: [],
 };
 const people = [
   { user_id: 'u1', username: 'alice', name: 'Alice', role: 'owner' },
@@ -19,6 +19,7 @@ const people = [
   { user_id: 'u3', username: 'carol', name: 'Carol', role: 'member' },
 ];
 const organization: Deletion = { ...base, id: 'del_org', kind: 'organization', subject_id: 'org', name: 'acme', people,
+  plans: [{ kind: 'organization', name: 'acme', tier: 'pro', until: '2099-03-03T12:00:00Z', renews: true, renews_with: 'u3' }, { kind: 'repository', name: 'acme/app', tier: 'basic', until: '2099-04-03T12:00:00Z', renews: false, payer_gone: true }],
   names: [{ id: 'org', kind: 'organization', name: 'acme', taken: false }, { id: 'ws', kind: 'repository', name: 'app', taken: false }, { id: 'ws2', kind: 'repository', name: 'website', taken: false }] };
 const old: Deletion = { ...base, id: 'del_old', subject_id: 'ws3', name: 'alice/prototype', deleted_at: days(-120), final_from: days(-30), final_by: days(245), storage_counted: true,
   people: [people[0]], names: [{ id: 'ws3', kind: 'repository', name: 'prototype', taken: false }] };
@@ -78,7 +79,11 @@ test('the page the e-mails link to restores an organization without one person, 
   await expect(dialog.getByRole('alert')).toHaveText('At least one owner has to come back.');
   await expect(submit).toBeDisabled();
   await dialog.getByRole('checkbox', { name: /Alice/ }).check();
+  await expect(dialog).toContainText('Its plan goes on: Pro until Mar 3, 2099, then it renews automatically by PayPal.');
+  await expect(dialog).toContainText('The plan of acme/app goes on: Basic until Apr 3, 2099. It is not renewed, because the person who pays no longer has access.');
+  await expect(dialog.getByRole('checkbox', { name: /Carol/ })).toHaveAccessibleDescription(/Pays for the plan\. Without this person it is not renewed\./);
   await dialog.getByRole('checkbox', { name: /Carol/ }).uncheck();
+  await expect(dialog).toContainText('Its plan goes on: Pro until Mar 3, 2099. It is not renewed, because Carol pays for it and does not get access back.');
   state.nameTaken = true;
   await submit.click();
   const name = dialog.getByLabel('“acme” is taken. Enter a new name.');
