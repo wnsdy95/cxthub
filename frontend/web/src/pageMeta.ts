@@ -51,7 +51,7 @@ export function pageMeta(route: Route, signInShown = false): PageMeta {
         'CXTHub pricing: start free and pay only for the people with write access. Everyone who only reads is free, and so are public repositories.',
       );
     case 'legal':
-      if (route.doc === 'privacy') return indexed('/legal/privacy', `Privacy Policy · ${SITE_NAME}`, 'The privacy policy of CXTHub, the hosted service at cxthub.io.');
+      if (route.doc === 'privacy') return indexed('/legal/privacy', `Privacy policy · ${SITE_NAME}`, 'The privacy policy of CXTHub, the hosted service at cxthub.io.');
       return route.doc === 'terms'
         ? indexed('/legal/terms', `Terms of Service · ${SITE_NAME}`, 'The terms of service of CXTHub, the hosted service at cxthub.io.')
         : indexed('/legal/refund', `Refund Policy · ${SITE_NAME}`, 'The refund policy of CXTHub, the hosted service at cxthub.io.');

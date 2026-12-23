@@ -1695,7 +1695,7 @@ export const en: Messages = {
     enterpriseBody: "People with write access in the enterprise's organizations are counted once, however many of them they belong to, in bundles of ten. Storage has no limit. You can invite past your bundles at once; an owner approves more bundles at PayPal before the next payment. Until they do, only the enterprise's settings stop changing; sign-ins and data stay as they are.",
     legalTerms: "Terms of service",
     legalRefund: "Refund and automatic renewal policy",
-    legalPrivacy: "Privacy Policy",
+    legalPrivacy: "Privacy policy",
     legalNote: "Paid plans renew automatically every billing period until cancelled. Payment is handled by PayPal. PayPal accounts registered in South Korea cannot pay for now.",
     unit_free: "{size} for each private repository",
     unit_basic: "One repository, {size} for the repository",
