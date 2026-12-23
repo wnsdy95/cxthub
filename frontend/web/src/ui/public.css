@@ -181,6 +181,8 @@
 .doc section:not(.doc-operator) :is(p, li) { font-size: var(--font-size-14); line-height: var(--line-height-14-read); }
 .doc section ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding-left: var(--space-5); list-style: square; }
 .doc section h3 { margin-top: var(--space-4); }
+/* A flag or a short command goes to the next line whole; only one wider than the text wraps inside. */
+.doc :is(p, li) > code, .doc :is(p, li) > strong > code { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .doc-command { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
 .doc .ds-tbl { min-width: 0; }
 .doc .ds-tbl th code { white-space: nowrap; }

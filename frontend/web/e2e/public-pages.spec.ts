@@ -50,6 +50,21 @@ test('the guide opens from the footer, its contents lead to its sections, and a 
   expect(unexpected).toEqual([]);
 });
 
+for (const width of [320, 375, 390]) test(`at ${width} px no command inside a sentence of the guide is cut in two`, async ({ page }) => {
+  await installApiFixture(page, signedOut);
+  await page.setViewportSize({ width, height: 812 });
+  await page.goto('/guide');
+  await expect(page.locator('h1')).toHaveText(guideEn.title);
+  // The lines each one takes, by the boxes of its text.
+  const cut = await page.locator('.doc :is(p, li) > code').evaluateAll((codes) => codes.filter((code) => {
+    const range = document.createRange();
+    range.selectNodeContents(code);
+    return new Set([...range.getClientRects()].map((box) => Math.round(box.top))).size > 1;
+  }).map((code) => code.textContent));
+  expect(cut).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+});
+
 test('the contents of a legal page lead to its sections, from the keyboard and from an address', async ({ page }) => {
   await installApiFixture(page, signedOut);
   await page.goto('/legal/terms');
