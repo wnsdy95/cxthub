@@ -33,8 +33,9 @@ type DeletionView struct {
 	// StorageCounted says whether its content counts towards the storage of
 	// its space now.
 	StorageCounted bool `json:"storage_counted"`
-	// CanDeleteForGood says whether the caller is an owner: only owners may
-	// delete it for good. Whether it is time is FinalFrom and Holds.
+	// CanDeleteForGood says whether the caller may delete it for good
+	// (domain.DeletionAccount.MayDeleteForGood). Whether it is time is
+	// FinalFrom and Holds.
 	CanDeleteForGood bool `json:"can_delete_for_good"`
 	// AccessRefused is a repository of an enterprise whose access policy or
 	// IP allowlist refuses the caller's credential: People is left out, and
@@ -93,7 +94,7 @@ func (s *IdentityService) ListDeletions(ctx context.Context, actor string) ([]De
 		if err != nil {
 			return nil, err
 		}
-		view.CanDeleteForGood = account.Owns(detail.Kind)
+		view.CanDeleteForGood = account.MayDeleteForGood(detail.Kind)
 		if err := s.checkDeletedRepositoryAccess(ctx, detail, actor); err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -454,8 +455,8 @@ func (s *IdentityService) recountSpace(ctx context.Context, store outbound.Space
 	}
 }
 
-// DeleteForGood deletes for good what waits, for one of its owners,
-// once the three months are over. confirm is its name. It cannot
+// DeleteForGood deletes for good what waits, for an account that could have
+// deleted it, once the three months are over. confirm is its name. It cannot
 // be restored from then on; the content goes in batches.
 func (s *IdentityService) DeleteForGood(ctx context.Context, actor, id, confirm string) error {
 	store, err := s.deletionStore()
@@ -470,7 +471,7 @@ func (s *IdentityService) DeleteForGood(ctx context.Context, actor, id, confirm 
 		if err != nil {
 			return err
 		}
-		if !account.Owns(detail.Kind) {
+		if !account.MayDeleteForGood(detail.Kind) {
 			return domain.ErrForbidden
 		}
 		if detail.ParentDeleted {
@@ -694,6 +695,9 @@ func (s *IdentityService) deletionMessage(d domain.SpaceDeletion, kind domain.De
 		name = "deletion-final"
 		values["a_kind_capital"] = capitalized(spaceKindWords(string(d.Kind)))
 		values["reason"] = "an owner asked for it"
+		if d.Kind == domain.SpaceRepository {
+			values["reason"] = "an owner or an admin asked for it"
+		}
 		switch domain.DeletionCause(cause) {
 		case domain.DeletionByOperator:
 			values["reason"] = "an owner asked us for it in an online meeting"

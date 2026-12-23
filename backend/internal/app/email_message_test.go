@@ -41,6 +41,7 @@ func TestEmailWords(t *testing.T) {
 		{"ready, repository", repository, domain.DeletionMailReady, "", "You can now decide about a deleted repository", []string{"counts towards your storage again"}},
 		{"last", enterprise, domain.DeletionMailLast, "", "Last notice: a deleted enterprise will be deleted for good", []string{"January 3, 2028: group will be deleted for good", "was deleted on December 17, 2026"}},
 		{"by an owner", enterprise, domain.DeletionMailFinal, domain.DeletionRequested, "An enterprise was deleted for good", []string{"because an owner asked for it."}},
+		{"by an owner or an admin", repository, domain.DeletionMailFinal, domain.DeletionRequested, "A repository was deleted for good", []string{"because an owner or an admin asked for it."}},
 		{"by the operator", organization, domain.DeletionMailFinal, domain.DeletionByOperator, "An organization was deleted for good", []string{"because an owner asked us for it in an online meeting."}},
 		{"after a year", organization, domain.DeletionMailFinal, domain.DeletionExpired, "An organization was deleted for good", []string{"because nobody decided about it in time."}},
 		{"with its parent", repository, domain.DeletionMailFinal, domain.DeletionWithParent, "A repository was deleted for good", []string{"because what it belonged to was deleted for good."}},

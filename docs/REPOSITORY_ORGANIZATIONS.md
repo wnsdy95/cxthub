@@ -366,10 +366,12 @@ the e-mails about a deletion link to.
   it has a plan again. What is deleted for good is cancelled at PayPal before
   its content goes.
 - **Deleting for good.** From three calendar months after the deletion on,
-  `DELETE /api/v1/deletions/{id}` with the name typed, by an owner; an admin can
-  only restore. One owner's decision is enough; the owners are told by e-mail. The content then goes in the
-  background and cannot be restored. Earlier only the operator can do it, after
-  an online meeting ([how](DATABASE_MIGRATIONS.md#upgrading-to-0208)).
+  `DELETE /api/v1/deletions/{id}` with the name typed, by whoever could have
+  deleted it: for a repository also an admin of the organization or enterprise
+  above, for an organization or enterprise only an owner. One person's decision
+  is enough; the owners are told by e-mail. The content then goes in the
+  background and cannot be restored. Earlier only the operator can do it, for an
+  owner who asks and after an online meeting ([how](DATABASE_MIGRATIONS.md#upgrading-to-0208)).
 - **After a year.** What nobody decided about is deleted for good twelve
   calendar months after the deletion, but never less than a month after an
   owner was told by e-mail. An e-mail that is known not to have arrived does

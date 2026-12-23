@@ -627,38 +627,147 @@ func TestPGDeletionPeopleAndTheCreator(t *testing.T) {
 	}
 }
 
-// An admin of the organization sees and restores a deletion but does not
-// delete it for good, neither themselves nor through the operator.
-func TestPGOnlyOwnersDeleteForGood(t *testing.T) {
+// Whoever could delete a repository deletes it for good after the three
+// months, its admins too; of an organization or enterprise only an owner. The
+// audit logs name who did it, and only owners are told by e-mail.
+func TestPGWhoDeletesForGood(t *testing.T) {
 	f := newDeletionFlow(t)
-	f.exec(`INSERT INTO memberships(repository_id,user_id,role,created_at) VALUES($1,$2,'maintainer',now())`, f.repo.ID, f.other.ID)
-	if err := f.s.UpdateOrganizationMember(f.ctx, f.owner.ID, f.org.ID, f.other.ID, domain.OrganizationAdmin); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.s.DeleteRepository(f.ctx, f.owner.ID, f.repo.ID, f.org.Slug+"/"+f.repo.Slug); err != nil {
-		t.Fatal(err)
-	}
-	d := f.waiting()
-	if !d.CanDeleteForGood {
-		t.Error("the owner may not delete it for good")
-	}
-	f.age(d.ID, domain.DeletionGraceMonths, 1)
-	views, err := f.s.ListDeletions(f.ctx, f.other.ID)
+	enterpriseOwner, enterpriseAdmin := f.user("ent-owner"), f.user("ent-admin")
+	organizationAdmin, repositoryOwner, maintainer := f.user("org-admin"), f.user("repo-owner"), f.user("maintainer")
+	enterprise, err := f.s.CreateEnterprise(f.ctx, enterpriseOwner, "Final", "final-"+suffix())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(views) != 1 || views[0].CanDeleteForGood {
-		t.Fatalf("the admin sees %+v", views)
+	if err := f.st.PutEnterpriseMember(f.ctx, domain.EnterpriseMembership{EnterpriseID: enterprise.ID, UserID: enterpriseAdmin.ID, Role: domain.EnterpriseAdmin, CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
 	}
-	if err := f.s.DeleteForGood(f.ctx, f.other.ID, d.ID, d.Name); !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("an admin deletes it for good: %v", err)
+	for user, role := range map[string]domain.OrganizationRole{enterpriseOwner.ID: domain.OrganizationMember, enterpriseAdmin.ID: domain.OrganizationMember,
+		organizationAdmin.ID: domain.OrganizationAdmin, maintainer.ID: domain.OrganizationMember} {
+		if err := f.s.UpdateOrganizationMember(f.ctx, f.owner.ID, f.org.ID, user, role); err != nil {
+			t.Fatal(err)
+		}
 	}
-	request := OperatorDeletion{ID: d.ID, Confirm: d.Name, Meeting: time.Now().UTC().Format(time.DateOnly), AskedBy: f.other.ID}
+	if err := f.st.SetOrganizationEnterprise(f.ctx, f.org.ID, enterprise.ID); err != nil {
+		t.Fatal(err)
+	}
+	sees := func(user domain.User, id string) (listed, final bool) {
+		t.Helper()
+		views, err := f.s.ListDeletions(f.ctx, user.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, view := range views {
+			if view.ID == id {
+				return true, view.CanDeleteForGood
+			}
+		}
+		return false, false
+	}
+	deleted := func(name string) (domain.Repository, string, string) {
+		t.Helper()
+		repo := f.repository(f.owner, f.org, name)
+		for user, role := range map[string]domain.MemberRole{repositoryOwner.ID: domain.RoleOwner, maintainer.ID: domain.RoleMaintainer, f.other.ID: domain.RoleMember} {
+			if err := f.st.AddMember(f.ctx, domain.Membership{RepositoryID: repo.ID, UserID: user, Role: role, CreatedAt: time.Now().UTC()}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := f.s.DeleteRepository(f.ctx, f.owner.ID, repo.ID, f.org.Slug+"/"+repo.Slug); err != nil {
+			t.Fatal(err)
+		}
+		return repo, f.text(`SELECT id FROM deletions WHERE subject_id=$1`, repo.ID), f.org.Slug + "/" + repo.Slug
+	}
+	for role, person := range map[string]domain.User{"organization owner": f.owner, "repository owner": repositoryOwner, "organization admin": organizationAdmin,
+		"enterprise owner": enterpriseOwner, "enterprise admin": enterpriseAdmin} {
+		repo, id, name := deleted("by-" + strings.ReplaceAll(role, " ", "-"))
+		if err := f.s.DeleteForGood(f.ctx, person.ID, id, name); !errors.Is(err, domain.ErrDeletionTooEarly) {
+			t.Errorf("%s, before the three months: %v", role, err)
+		}
+		f.age(id, domain.DeletionGraceMonths, 1)
+		if listed, final := sees(person, id); !listed || !final {
+			t.Errorf("%s: listed %v, may delete it for good %v", role, listed, final)
+		}
+		for _, refused := range []domain.User{maintainer, f.other} {
+			if listed, _ := sees(refused, id); listed {
+				t.Errorf("%s sees the deletion", refused.Username)
+			}
+			if err := f.s.DeleteForGood(f.ctx, refused.ID, id, name); !errors.Is(err, domain.ErrNotFound) {
+				t.Errorf("%s deletes it for good: %v", refused.Username, err)
+			}
+		}
+		f.pass()
+		f.mail.sent = nil
+		if err := f.s.DeleteForGood(f.ctx, person.ID, id, name); err != nil {
+			t.Errorf("%s: %v", role, err)
+		}
+		if got := f.state(id) + ":" + f.text(`SELECT final_by FROM deletions WHERE id=$1`, id); got != "finalizing:request:"+person.ID {
+			t.Errorf("%s: %s", role, got)
+		}
+		for _, log := range []string{`organization_audit_events WHERE action='repository.deleted_for_good' AND target_id=$1`, `enterprise_audit_events WHERE action='repository.deleted_for_good' AND target_id=$1`} {
+			if got := f.text(`SELECT coalesce(string_agg(actor_id,','),'') FROM `+log, repo.ID); got != person.ID {
+				t.Errorf("%s: the audit log names %q: %s", role, got, log)
+			}
+		}
+		f.pass()
+		told := map[string]bool{}
+		for _, message := range f.mail.sent {
+			told[message.To[0]] = true
+		}
+		for _, owner := range []domain.User{f.owner, repositoryOwner, enterpriseOwner} {
+			if !told[owner.Email] {
+				t.Errorf("%s: the owner %s is not told", role, owner.Username)
+			}
+		}
+		if len(told) != 3 {
+			t.Errorf("%s: told %v", role, told)
+		}
+	}
+
+	// The role counts when the button is pressed, not when the page was
+	// opened, and an admin cannot ask the operator to do it earlier.
+	_, id, name := deleted("lost-role")
+	request := OperatorDeletion{ID: id, Confirm: name, Meeting: time.Now().UTC().Format(time.DateOnly), AskedBy: organizationAdmin.ID}
 	if _, err := f.s.DeleteForGoodByOperator(f.ctx, request); !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("asked by an admin: %v", err)
+		t.Errorf("asked by an admin: %v", err)
 	}
-	if _, err := f.s.RestoreDeletion(f.ctx, f.other.ID, d.ID, nil, nil); err != nil {
-		t.Fatalf("an admin restores: %v", err)
+	f.age(id, domain.DeletionGraceMonths, 1)
+	if _, final := sees(organizationAdmin, id); !final {
+		t.Error("the admin may not delete it for good")
+	}
+	if err := f.s.UpdateOrganizationMember(f.ctx, f.owner.ID, f.org.ID, organizationAdmin.ID, domain.OrganizationMember); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.DeleteForGood(f.ctx, organizationAdmin.ID, id, name); !errors.Is(err, domain.ErrNotFound) || f.state(id) != "waiting:" {
+		t.Errorf("an admin who is none any more: %v, %s", err, f.state(id))
+	}
+	if _, err := f.s.RestoreDeletion(f.ctx, enterpriseAdmin.ID, id, nil, nil); err != nil {
+		t.Errorf("an admin restores: %v", err)
+	}
+
+	// The organization, then the enterprise: owners only.
+	if err := f.s.UpdateOrganizationMember(f.ctx, f.owner.ID, f.org.ID, organizationAdmin.ID, domain.OrganizationAdmin); err != nil {
+		t.Fatal(err)
+	}
+	for _, space := range []struct {
+		id, name string
+		delete   func() error
+		refused  []domain.User
+	}{
+		{f.org.ID, f.org.Slug, func() error { return f.s.DeleteOrganization(f.ctx, enterpriseOwner.ID, f.org.ID, f.org.Slug) }, []domain.User{organizationAdmin, enterpriseAdmin, f.owner}},
+		{enterprise.ID, enterprise.Slug, func() error { return f.s.DeleteEnterprise(f.ctx, enterpriseOwner.ID, enterprise.ID, enterprise.Slug) }, []domain.User{enterpriseAdmin}},
+	} {
+		if err := space.delete(); err != nil {
+			t.Fatal(err)
+		}
+		id := f.text(`SELECT id FROM deletions WHERE subject_id=$1`, space.id)
+		f.age(id, domain.DeletionGraceMonths, 1)
+		for _, person := range space.refused {
+			if err := f.s.DeleteForGood(f.ctx, person.ID, id, space.name); !errors.Is(err, domain.ErrNotFound) {
+				t.Errorf("%s: %s deletes it for good: %v", space.name, person.Username, err)
+			}
+		}
+		if err := f.s.DeleteForGood(f.ctx, enterpriseOwner.ID, id, space.name); err != nil {
+			t.Errorf("%s: its owner: %v", space.name, err)
+		}
 	}
 }
 

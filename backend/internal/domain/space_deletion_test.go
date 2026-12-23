@@ -63,6 +63,37 @@ func TestCanDeleteEnterpriseMatrix(t *testing.T) {
 	}
 }
 
+// Who may delete for good what was deleted, and who is told by e-mail: for a
+// repository its admins may but are not told, for the rest both are owners.
+func TestDeletionAccountMatrix(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		kind        SpaceKind
+		a           DeletionAccount
+		final, told bool
+	}{
+		{"repository: the user of the personal space", SpaceRepository, DeletionAccount{Personal: true}, true, true},
+		{"repository: its owner", SpaceRepository, DeletionAccount{RepositoryRole: RoleOwner}, true, true},
+		{"repository: organization owner", SpaceRepository, DeletionAccount{OrganizationRole: OrganizationOwner}, true, true},
+		{"repository: organization admin", SpaceRepository, DeletionAccount{OrganizationRole: OrganizationAdmin}, true, false},
+		{"repository: enterprise owner in the organization", SpaceRepository, DeletionAccount{OrganizationRole: OrganizationMember, EnterpriseRole: EnterpriseOwner, InEnterprise: true}, true, true},
+		{"repository: enterprise admin in the organization", SpaceRepository, DeletionAccount{OrganizationRole: OrganizationMember, EnterpriseRole: EnterpriseAdmin, InEnterprise: true}, true, false},
+		{"repository: enterprise admin outside the organization", SpaceRepository, DeletionAccount{EnterpriseRole: EnterpriseAdmin, InEnterprise: true}, false, false},
+		{"repository: maintainer", SpaceRepository, DeletionAccount{OrganizationRole: OrganizationMember, RepositoryRole: RoleMaintainer}, false, false},
+		{"repository: member", SpaceRepository, DeletionAccount{OrganizationRole: OrganizationMember, RepositoryRole: RoleMember}, false, false},
+		{"organization: owner", SpaceOrganization, DeletionAccount{OrganizationRole: OrganizationOwner}, true, true},
+		{"organization: admin", SpaceOrganization, DeletionAccount{OrganizationRole: OrganizationAdmin}, false, false},
+		{"organization in an enterprise: enterprise owner", SpaceOrganization, DeletionAccount{EnterpriseRole: EnterpriseOwner, InEnterprise: true}, true, true},
+		{"organization in an enterprise: enterprise admin", SpaceOrganization, DeletionAccount{EnterpriseRole: EnterpriseAdmin, OrganizationRole: OrganizationAdmin, InEnterprise: true}, false, false},
+		{"enterprise: owner", SpaceEnterprise, DeletionAccount{EnterpriseRole: EnterpriseOwner, InEnterprise: true}, true, true},
+		{"enterprise: admin", SpaceEnterprise, DeletionAccount{EnterpriseRole: EnterpriseAdmin, InEnterprise: true}, false, false},
+	} {
+		if final, told := c.a.MayDeleteForGood(c.kind), c.a.Owns(c.kind); final != c.final || told != c.told {
+			t.Errorf("%s: may delete for good %v, is told %v, want %v and %v", c.name, final, told, c.final, c.told)
+		}
+	}
+}
+
 func TestConfirmsDeletion(t *testing.T) {
 	for _, c := range []struct {
 		typed, name string
