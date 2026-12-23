@@ -11,12 +11,17 @@ const EARLY = 10 * MINUTE;
 /** So long after the planned end an outage is still that maintenance; later, a file nobody cleared counts no more. */
 const OVERRUN = 6 * HOUR;
 const LONGEST = 24 * HOUR;
+/** People are told so long beforehand. */
+const AHEAD = 7 * 24 * HOUR;
 const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z$/;
 
-/** The windows public/maintenance.json names. What is not a window (no UTC time, an end before its start, more than a day) is left out. */
-export function plannedWindows(file: unknown): PlannedWindow[] {
-  const list = file && typeof file === 'object' ? (file as { windows?: unknown }).windows : undefined;
-  if (!Array.isArray(list)) return [];
+/**
+ * The windows public/maintenance.json names for the site at `site`. The file goes with the code to whoever runs it, and
+ * says whose maintenance it is. What is not a window (no UTC time, an end before its start, more than a day) is left out.
+ */
+export function plannedWindows(file: unknown, site: string): PlannedWindow[] {
+  const { origin, windows: list } = (file && typeof file === 'object' ? file : {}) as { origin?: unknown; windows?: unknown };
+  if (origin !== site || !Array.isArray(list)) return [];
   return list.flatMap((entry: unknown) => {
     const { start, end } = (entry && typeof entry === 'object' ? entry : {}) as { start?: unknown; end?: unknown };
     if (typeof start !== 'string' || typeof end !== 'string' || !UTC.test(start) || !UTC.test(end)) return [];
@@ -30,6 +35,16 @@ export function windowAt(windows: readonly PlannedWindow[], now: number): Planne
   const near = windows.filter((window) => now >= window.start - EARLY && now < window.end + OVERRUN);
   const on = near.filter((window) => now < window.end).sort((a, b) => a.end - b.end);
   return on[0] ?? near.sort((a, b) => b.end - a.end)[0];
+}
+
+/** The window people are told about while the server is up: the next one, until its end, as it may start late. */
+export function comingWindow(windows: readonly PlannedWindow[], now: number): PlannedWindow | undefined {
+  return windows.filter((window) => now >= window.start - AHEAD && now < window.end).sort((a, b) => a.start - b.start)[0];
+}
+
+/** The windows still to come once the server is back at `now`: the one it was down for is over, even before its planned end. */
+export function windowsAfter(windows: readonly PlannedWindow[], now: number): PlannedWindow[] {
+  return windows.filter((window) => now < window.start - EARLY);
 }
 
 /** What is said: planned with time left, planned but longer than that, or not planned. */

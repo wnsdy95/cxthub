@@ -2247,6 +2247,9 @@ export const en: Messages = {
   },
   maintenance: {
     title: "CXTHub is down for maintenance",
+    coming: "Planned maintenance: {time}.",
+    comingBody: "CXTHub cannot be reached meanwhile.",
+    comingRecorded: "What cxt records on your computer is sent afterwards. A cloud session that ends meanwhile may not be sent.",
     checking: "CXTHub is not answering. Trying again…",
     unplannedTitle: "CXTHub cannot be reached right now",
     planned: "It is planned to be back by {end}.",

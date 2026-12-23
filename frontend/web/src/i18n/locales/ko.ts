@@ -2250,6 +2250,9 @@ export const ko = {
   },
   maintenance: {
     title: "CXTHub 점검 중입니다",
+    coming: "점검 예정: {time}.",
+    comingBody: "그동안 CXTHub에 연결할 수 없습니다.",
+    comingRecorded: "cxt가 컴퓨터에 기록한 내용은 점검이 끝난 뒤 전송됩니다. 그 사이에 끝난 클라우드 세션은 전송되지 않을 수 있습니다.",
     checking: "CXTHub가 응답하지 않아 다시 연결하고 있습니다…",
     unplannedTitle: "지금 CXTHub에 연결할 수 없습니다",
     planned: "{end}까지 마칠 예정입니다.",

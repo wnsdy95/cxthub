@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { sentryVitePlugin } from '@sentry/vite-plugin';
@@ -49,6 +50,8 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.VITE_SENTRY_RELEASE': JSON.stringify(release),
       'import.meta.env.VITE_POSTHOG_KEY': JSON.stringify(env.VITE_POSTHOG_KEY?.trim() ?? ''),
       'import.meta.env.VITE_POSTHOG_HOST': JSON.stringify(env.VITE_POSTHOG_HOST?.trim() ?? ''),
+      // Read again by an open page (src/serverStatus.ts). A file that is not JSON fails the build.
+      'import.meta.env.VITE_PLANNED_MAINTENANCE': JSON.stringify(JSON.parse(readFileSync(new URL('public/maintenance.json', import.meta.url), 'utf8'))),
     },
     build: { sourcemap: uploadSourceMaps ? 'hidden' : false },
     server: {

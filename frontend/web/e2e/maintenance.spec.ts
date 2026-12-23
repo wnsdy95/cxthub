@@ -7,7 +7,7 @@ const WINDOW = { windows: [{ start: '2031-01-02T13:00:00Z', end: '2031-01-02T13:
 const SUSPENDED = '<!doctype html><title>Service Suspended</title><p>This service has been suspended by its owner.</p>';
 
 /** `stopsAtWrite`: the server goes down with the next write, which nothing the page asks by itself can then come before. */
-interface State { down: boolean; stopsAtWrite: boolean; network: boolean; now: string; planned: unknown; health: number; files: number; writes: string[]; fail?: (request: ApiRequest) => ApiResponse | undefined }
+interface State { down: boolean; stopsAtWrite: boolean; network: boolean; now: string; planned: { origin?: string; windows: { start: string; end: string }[] }; health: number; files: number; writes: string[]; fail?: (request: ApiRequest) => ApiResponse | undefined }
 
 function answers({ method, pathname }: ApiRequest): ApiResponse | undefined {
   if (method !== 'GET') return undefined;
@@ -42,7 +42,7 @@ async function setUp(page: Page, over: Partial<State> = {}): Promise<State> {
   await page.route('**/maintenance.json', async (route) => {
     state.files++;
     if (!state.network) return route.abort('internetdisconnected');
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(state.planned), headers: { date: new Date(state.now).toUTCString() } });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ origin: new URL(route.request().url()).origin, ...state.planned }), headers: { date: new Date(state.now).toUTCString() } });
   });
   return state;
 }
@@ -109,13 +109,99 @@ test('not planned: it says so, without a time', async ({ page }) => {
   await expect(page.getByRole('timer')).toHaveCount(0);
 });
 
-test('a planned window alone shows nothing while the server answers, and its file is not even read', async ({ page }) => {
+test('a planned window alone brings up neither the page nor the band while the server answers, and its file is not even read', async ({ page }) => {
   const state = await setUp(page);
   await page.goto('/alice/app?tab=members');
   await expect(page.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
   await pass(page, 20);
   await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
   expect([state.files, state.health]).toEqual([0, 0]);
+});
+
+const NOTICE = '.maintenance-notice';
+const signedOut = ({ pathname }: ApiRequest) => (pathname === '/api/v1/me' ? { status: 401, body: { error: { code: 'unauthorized', message: 'signed out' } } } : undefined);
+
+/**
+ * Opens an address and lets time pass until the page reads the planned times again. A build begins with those of its own
+ * file, which name another site.
+ */
+async function openLater(page: Page, address: string) {
+  await page.goto(address);
+  await expect(page.locator('main, .app-shell').first()).toBeVisible();
+  const read = page.waitForResponse('**/maintenance.json');
+  await page.clock.fastForward('01:20:00');
+  await read;
+  await pass(page, 1);
+}
+
+for (const width of [1440, 375]) {
+  test(`at ${width} px every page tells of a planned maintenance beforehand, until the reader closes it`, async ({ page }) => {
+    const errors = capturePageErrors(page);
+    await page.setViewportSize({ width, height: 800 });
+    const state = await setUp(page, { now: '2030-12-28T09:00:00Z', fail: signedOut });
+    const notice = page.locator(NOTICE);
+    for (const address of ['/', '/pricing', '/alice']) {
+      await openLater(page, address);
+      await expect(notice).toHaveText(/^Planned maintenance: Thu, Jan 2, .+ CXTHub cannot be reached meanwhile\.Close$/);
+      expect((await notice.boundingBox())!.y, address).toBe(0);
+    }
+    // Who is signed in reads what becomes of their sessions, and the page fits the window below the notice.
+    state.fail = undefined;
+    await openLater(page, '/alice/app');
+    await expect(notice).toContainText('What cxt records on your computer is sent afterwards.');
+    await expect(page.locator('.app-shell')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    if (width > 960) expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(800);
+    await expectAccessible(page, NOTICE);
+
+    await notice.getByRole('button', { name: 'Close' }).click();
+    await expect(notice).toHaveCount(0);
+    await openLater(page, '/alice/app?tab=members');
+    await expect(notice).toHaveCount(0);
+    // It was put off: that is another notice.
+    state.planned = { windows: [{ start: '2031-01-03T13:00:00Z', end: '2031-01-03T13:30:00Z' }] };
+    await openLater(page, '/alice/app?tab=members');
+    await expect(notice).toContainText('Fri, Jan 3');
+    expect(errors).toEqual([]);
+  });
+}
+
+test('nothing is told more than a week before, after the end, or of another site\'s maintenance', async ({ page }) => {
+  const state = await setUp(page, { fail: signedOut });
+  const shown = async (now: string) => {
+    state.now = now;
+    await openLater(page, '/pricing');
+    return page.locator(NOTICE).count();
+  };
+  expect(await shown('2031-01-02T12:00:00Z')).toBe(1);
+  expect(await shown('2030-12-26T12:59:00Z')).toBe(0);
+  expect(await shown('2031-01-02T13:31:00Z')).toBe(0);
+  state.planned = { origin: 'https://other.example.test', ...WINDOW };
+  expect(await shown('2031-01-02T12:00:00Z')).toBe(0);
+});
+
+test('an open page learns of a maintenance that is planned meanwhile, and once back does not tell of the one that was', async ({ page }) => {
+  const state = await setUp(page, { now: '2031-01-02T09:00:00Z', planned: { windows: [] } });
+  await page.goto('/alice/app?tab=members');
+  await expect(page.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
+  await expect(page.locator(NOTICE)).toHaveCount(0);
+  state.planned = WINDOW;
+  state.now = '2031-01-02T10:20:00Z';
+  await page.clock.fastForward('01:20:00');
+  await expect(page.locator(NOTICE)).toBeVisible();
+  expect(state.files).toBe(1);
+  // It goes down, and is back before the planned end.
+  state.down = true;
+  state.now = '2031-01-02T13:01:00Z';
+  await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
+  await untilDown(page, PAGE);
+  await expect(page.locator(NOTICE)).toHaveCount(0);
+  state.down = false;
+  state.now = '2031-01-02T13:12:00Z';
+  await nextAsk(page);
+  await expect(page.locator(PAGE)).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Settings' }).first()).toBeVisible();
+  await expect(page.locator(NOTICE)).toHaveCount(0);
 });
 
 test('one failed request, an error of the server\'s own and the reader\'s own network are no outage', async ({ page }) => {

@@ -7,6 +7,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The web app announces a planned maintenance: from a week before it, every page
+  says at its top when it is, in the reader's time zone, until the reader closes
+  it. `frontend/web/public/maintenance.json` names the site it is for in
+  `origin`; without that, or at another address, its windows are neither
+  announced nor counted down to.
+
 ## [0.5.0] - 2026-12-23
 
 ### Added

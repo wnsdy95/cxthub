@@ -86,11 +86,18 @@ identities or evidence of production compatibility.
 ### Announcing a window to readers
 
 Before any window, name it in `frontend/web/public/maintenance.json` and deploy
-the web, so that readers see when the service is planned to be back:
-`{ "windows": [{ "start": "2031-01-02T13:00:00Z", "end": "2031-01-02T13:30:00Z" }] }`.
-Times are UTC and a window is at most a day long. The file is read only while the
-server does not answer, so an entry of the past or one for a window that did not
-happen shows nothing.
+the web: `{ "origin": "https://cxthub.example", "windows": [{ "start":
+"2031-01-02T13:00:00Z", "end": "2031-01-02T13:30:00Z" }] }`. `origin` is the
+address of your web app; a site at another address shows nothing of the file.
+Times are UTC and a window is at most a day long.
+
+- From seven days before the start until the end, every page says at its top when
+  the maintenance is, in the reader's own time zone, until the reader closes it.
+  A page that is open reads the file again about once an hour.
+- While the server does not answer, readers see when it is planned to be back.
+
+If a window is moved or cancelled, change the file and deploy the web again: until
+then it is still announced. An entry of the past shows nothing.
 
 ### Upgrading a 0170 database to 0171
 
