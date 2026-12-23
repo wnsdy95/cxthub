@@ -7,7 +7,7 @@ const WINDOW = { windows: [{ start: '2031-01-02T13:00:00Z', end: '2031-01-02T13:
 const SUSPENDED = '<!doctype html><title>Service Suspended</title><p>This service has been suspended by its owner.</p>';
 
 /** `stopsAtWrite`: the server goes down with the next write, which nothing the page asks by itself can then come before. */
-interface State { down: boolean; stopsAtWrite: boolean; network: boolean; now: string; planned: { origin?: string; windows: { start: string; end: string }[] }; health: number; files: number; writes: string[]; fail?: (request: ApiRequest) => ApiResponse | undefined }
+interface State { down: boolean; stopsAtWrite: boolean; network: boolean; now: string; dated: boolean; planned: { origin?: string; windows: { start: string; end: string }[] }; health: number; files: number; writes: string[]; fail?: (request: ApiRequest) => ApiResponse | undefined }
 
 function answers({ method, pathname }: ApiRequest): ApiResponse | undefined {
   if (method !== 'GET') return undefined;
@@ -24,7 +24,8 @@ function answers({ method, pathname }: ApiRequest): ApiResponse | undefined {
 
 /** Everything goes through `state`: the API as the web host's proxy hands it on, and the file with the planned times. */
 async function setUp(page: Page, over: Partial<State> = {}): Promise<State> {
-  const state: State = { down: false, stopsAtWrite: false, network: true, now: '2031-01-02T13:10:00Z', planned: WINDOW, health: 0, files: 0, writes: [], ...over };
+  const state: State = { down: false, stopsAtWrite: false, network: true, now: '2031-01-02T13:10:00Z', dated: true, planned: WINDOW, health: 0, files: 0, writes: [], ...over };
+  const date = (): Record<string, string> => (state.dated ? { date: new Date(state.now).toUTCString() } : {});
   // The reader's own clock is a year off on purpose: nothing may follow it.
   await page.clock.install({ time: '2030-01-02T01:00:00Z' });
   await installApiFixture(page, (request) => state.fail?.(request) ?? answers(request));
@@ -36,13 +37,13 @@ async function setUp(page: Page, over: Partial<State> = {}): Promise<State> {
       if (state.stopsAtWrite) state.down = true;
     }
     if (!state.network) return route.abort('internetdisconnected');
-    if (state.down) return route.fulfill({ status: 503, contentType: 'text/html', body: SUSPENDED, headers: { date: new Date(state.now).toUTCString() } });
+    if (state.down) return route.fulfill({ status: 503, contentType: 'text/html', body: SUSPENDED, headers: date() });
     return route.fallback();
   });
   await page.route('**/maintenance.json', async (route) => {
     state.files++;
     if (!state.network) return route.abort('internetdisconnected');
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ origin: new URL(route.request().url()).origin, ...state.planned }), headers: { date: new Date(state.now).toUTCString() } });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ origin: new URL(route.request().url()).origin, ...state.planned }), headers: date() });
   });
   return state;
 }
@@ -61,6 +62,7 @@ async function nextAsk(page: Page) {
 }
 const PAGE = 'main.not-found';
 const BAND = '.maintenance-band';
+const signedOut = ({ pathname }: ApiRequest) => (pathname === '/api/v1/me' ? { status: 401, body: { error: { code: 'unauthorized', message: 'signed out' } } } : undefined);
 
 for (const width of [1440, 375]) {
   test(`planned: at ${width} px the page counts down to the planned end, and the address opens by itself afterwards`, async ({ page }) => {
@@ -70,8 +72,11 @@ for (const width of [1440, 375]) {
     await page.goto('/alice/app?tab=members');
     await untilDown(page, PAGE);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('CXTHub is down for maintenance');
+    // The browser's tab says it too, without the time.
+    await expect(page).toHaveTitle('CXTHub is down for maintenance');
     const timer = page.getByRole('timer');
-    await expect(timer).toHaveText(/^(20:00|19:5\d)$/);
+    await expect(timer).toHaveText(/^(20: min 00|19: min 5\d) s ?$/);
+    await expect(page.locator(PAGE)).toMatchAriaSnapshot('- text: Time left\n- timer: /^\\d+ min \\d+ s$/');
     const before = await timer.textContent();
     state.now = '2031-01-02T13:10:05Z';
     await pass(page, 5);
@@ -83,8 +88,77 @@ for (const width of [1440, 375]) {
     await nextAsk(page);
     await expect(page.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
     await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
+    await expect(page).toHaveTitle('alice/app \u00b7 CXTHub');
     expect(new URL(page.url()).search).toBe('?tab=members');
     expect(errors).toEqual([]);
+  });
+}
+
+for (const [language, back] of [['en', 'CXTHub is back.'], ['ko', 'CXTHub\uac00 \ub2e4\uc2dc \uc5f4\ub838\uc2b5\ub2c8\ub2e4.']] as const) {
+  test.describe(() => {
+    test.use({ locale: language });
+    test(`${language}: a screen reader hears once that the server is back, in a status that was there before its words`, async ({ page }) => {
+      const state = await setUp(page, { fail: signedOut });
+      const status = page.locator('#root > [role="status"].ds-vh');
+      // An ordinary start says nothing.
+      await page.goto('/pricing');
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      await expect(status).toHaveCount(0);
+      state.down = true;
+      await page.reload();
+      await untilDown(page, BAND);
+      await expect(status).toHaveText('');
+      await expect(status).toHaveCount(1);
+      await status.evaluate((element) => { element.setAttribute('data-same', ''); });
+      state.down = false;
+      await nextAsk(page);
+      await expect(status).toHaveText(back);
+      await expect(status, 'the element that was there').toHaveAttribute('data-same', '');
+      await pass(page, 11);
+      await expect(status).toHaveCount(0);
+    });
+  });
+}
+
+test('the countdown shows every second when each step of the clock comes late, and 0:01 is the last', async ({ page }) => {
+  const state = await setUp(page, { down: true, now: '2031-01-02T13:29:20Z' });
+  // Every timer of the page wakes 60 ms late, as in a busy tab.
+  await page.addInitScript(() => {
+    const { setTimeout: later, setInterval: often } = window;
+    window.setTimeout = ((run: () => void, ms = 0) => later(run, ms + 60)) as typeof window.setTimeout;
+    window.setInterval = ((run: () => void, ms = 0) => often(run, ms + 60)) as typeof window.setInterval;
+  });
+  await page.goto('/alice/app');
+  await expect(page.getByRole('timer')).toBeVisible();
+  const seen = new Set<number>();
+  // From here on no answer sets the page's clock again.
+  state.dated = false;
+  for (let step = 0; step < 450; step++) {
+    const text = await page.evaluate(() => document.querySelector('time[role="timer"]')?.getAttribute('datetime'));
+    if (text) seen.add(Number(/(\d+)S$/.exec(text)![1])); else if (seen.size) break;
+    await page.clock.runFor(100);
+  }
+  const shown = [...seen];
+  expect(shown).toEqual(Array.from({ length: shown[0] }, (_, at) => shown[0] - at));
+  expect(shown.length).toBeGreaterThan(30);
+  await expect(page.locator(PAGE)).toContainText('taking a little longer than planned');
+});
+
+for (const width of [1440, 390]) {
+  test(`at ${width} px nothing beside the band's countdown moves when the hours go`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await setUp(page, { down: true, now: '2031-01-02T12:29:57Z', planned: { windows: [{ start: '2031-01-02T12:00:00Z', end: '2031-01-02T13:30:00Z' }] } });
+    await page.goto('/pricing');
+    await untilDown(page, BAND);
+    const timer = page.locator(BAND).getByRole('timer');
+    await expect(timer).toHaveAttribute('datetime', /^PT1H0M\dS$/);
+    const places = () => page.locator(BAND).evaluate((band) => [band, band.querySelector('[role="status"]')!, band.querySelector('.ds-cd-label')!, band.querySelector('time')!]
+      .map((element) => { const { x, y } = element.getBoundingClientRect(); return [x, y, element.tagName === 'TIME' ? 0 : element.getBoundingClientRect().width].map(Math.round); }));
+    const before = await places();
+    await pass(page, 5);
+    await expect(timer).toHaveAttribute('datetime', /^PT59M5\dS$/);
+    expect(await places()).toEqual(before);
+    if (width === 1440) expect(await page.locator(BAND).evaluate((band) => band.getBoundingClientRect().height), 'one line').toBeLessThan(50);
   });
 }
 
@@ -119,7 +193,6 @@ test('a planned window alone brings up neither the page nor the band while the s
 });
 
 const NOTICE = '.maintenance-notice';
-const signedOut = ({ pathname }: ApiRequest) => (pathname === '/api/v1/me' ? { status: 401, body: { error: { code: 'unauthorized', message: 'signed out' } } } : undefined);
 
 /**
  * Opens an address and lets time pass until the page reads the planned times again. A build begins with those of its own

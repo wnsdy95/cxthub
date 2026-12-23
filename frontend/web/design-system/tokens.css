@@ -33,6 +33,7 @@
    REDUCED MOTION
    When prefers-reduced-motion is reduce, every duration is 0ms (see the block at the end): changes happen at
    once. Code must not wait for transitionend or animationend, because they do not fire at 0ms.
+   Code that reads a time from here must expect both units: a production build may write 800ms as .8s.
 
    NAMING
    Every token has its group as its prefix. None of these collide with the custom properties cxthub defines

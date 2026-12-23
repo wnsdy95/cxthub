@@ -55,12 +55,15 @@ export function outageAt(windows: readonly PlannedWindow[], now: number): Outage
   return now < window.end ? { kind: 'planned', end: window.end, left: window.end - now } : { kind: 'late' };
 }
 
-/** The time left as 9:05 or 1:09:05, never below 0:00. A started second counts whole, so 0:00 is the end. */
-export function countdown(left: number): string {
-  const seconds = Math.max(0, Math.ceil(left / 1000));
-  const two = (value: number) => String(value).padStart(2, '0');
-  const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60;
-  return hours ? `${hours}:${two(minutes)}:${two(seconds % 60)}` : `${minutes}:${two(seconds % 60)}`;
+/** The time left in its numbers, never below zero. A started second counts whole, so 0:01 is the last before the end. */
+export function countdown(left: number): { hours: number; minutes: number; seconds: number } {
+  const all = Math.max(0, Math.ceil(left / 1000));
+  return { hours: Math.floor(all / 3600), minutes: Math.floor(all / 60) % 60, seconds: all % 60 };
+}
+
+/** How long until the time left has another number: a clock that waits this long each time skips none, however late it wakes. */
+export function nextSecond(left: number): number {
+  return left % 1000 || 1000;
 }
 
 /** Whether a body is an error in our server's own form. A proxy, or a stopped service's page, answers something else. */

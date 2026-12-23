@@ -26,6 +26,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- While the server is down, the time left is the largest thing on the page, with
+  its unit under each number, and small in the band above an open page. The
+  browser's tab names the maintenance, and a screen reader hears once that the
+  server is back.
 - The web app looks the same on every device. Korean text, arrows and marks come
   with the site and no longer from each system's own typefaces; the triangle of a
   fold, number fields, the search field and the slider are drawn by the app; the
@@ -37,6 +41,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The keyboard's focus ring can be seen on the chosen theme, in high contrast
+  too, and the time left of a maintenance no longer skips a second.
 - The e-mails that verify an address come in the language the web app is in, as
   the one for a forgotten password did already.
 - The notice a repository sends to its webhook when somebody joins names the
