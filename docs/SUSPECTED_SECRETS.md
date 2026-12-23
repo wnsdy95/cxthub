@@ -2,9 +2,9 @@
 
 Status: phase 0, the count (`cxt secrets suspected --count`), and phase 1 are
 built: the setting, the masking step, the list of questions, answers in a
-terminal, asking in a Claude Code conversation, and adding to the team keys. Of
-phase 2, asking in a Codex conversation and answers in a Windows terminal are
-built; see [Phasing](#phasing). Baseline: `3f4ea2d`, 2026-12-21. The decisions below were
+terminal, asking in a Claude Code conversation, and adding to the team keys. Phase
+2 is built too: asking in a Codex conversation, answers in a Windows terminal and
+looking through what was uploaded before; see [Phasing](#phasing). Baseline: `3f4ea2d`, 2026-12-21. The decisions below were
 made by the owner; the open points are listed under [Open points](#open-points).
 
 cxt masks a conversation before it leaves the computer: the values listed in
@@ -587,6 +587,19 @@ earlier document is deleted when no report names it, but its pieces stay in
 the server's storage until the operator removes unused pieces, and others may
 have read it. The command says to revoke the key.
 
+**Built so:** the state names the sessions uploaded before the setting was turned
+on, with the time of the last record sent. The command lifts those marks, reads
+each uploaded session that is still on this computer as an upload does, so that
+its strings become questions, and uploads nothing itself. A string that stands in
+a record sent before is marked so, and its question says that it left as written
+and that a real key has to be changed. Looking uploads nothing and leaves the
+masking policy's fingerprint as it is. An answer that masks such a string changes
+it, which has every conversation built and uploaded again, as after "Not a
+secret"; a string answered as masked before it was known to have left as written
+is therefore asked about again. A session that goes on is uploaded with every
+string without an answer masked, as always. A session that cannot be read now, or is no longer on the computer, is counted and
+said.
+
 ## Several computers, Windows, offline
 
 - Each computer's collector masks and asks about its own records. Answers kept
@@ -689,7 +702,7 @@ The text for the later web setting:
 2. In three parts:
    1. Built: asking in a Codex conversation.
    2. Built: answers in a Windows terminal.
-   3. `--scan-uploaded`.
+   3. Built: `cxt secrets suspected --scan-uploaded`.
 3. The web setting, synced answers, counts and audit records (a server change).
 
 ## Open points

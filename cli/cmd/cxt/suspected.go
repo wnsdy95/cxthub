@@ -40,6 +40,22 @@ func newSuspectedQuestions() (*app.SuspectedQuestionService, error) {
 	if err != nil {
 		return nil, err
 	}
+	claude, codex := sessionrecords.NewClaudeContent(), sessionrecords.NewCodexContent(filepath.Dir(codexSessions))
+	rules.SuspectedUploaded = app.SuspectedUploaded{
+		Sessions: func(ctx context.Context, cwd string) (map[string]bool, error) {
+			until, err := uploadedUntil(ctx, cwd)
+			sessions := map[string]bool{}
+			for key := range until {
+				sessions[key] = true
+			}
+			return sessions, err
+		},
+		Lift: capture.ScanSuspectedUploaded,
+		Content: map[domain.ProviderKind]outbound.SessionContentSource{
+			domain.ProviderClaude: claude.LearningFrom(codex),
+			domain.ProviderCodex:  codex.LearningFrom(claude),
+		},
+	}
 	return app.NewSuspectedQuestionService(reports, map[domain.ProviderKind]outbound.SessionContentSource{
 		domain.ProviderClaude: sessionrecords.NewClaudeContent().WithoutPatternScrub().ReadingAtOnce().WithLineIndex(lines),
 		domain.ProviderCodex:  sessionrecords.NewCodexContent(filepath.Dir(codexSessions)).WithoutPatternScrub(),

@@ -101,6 +101,12 @@ func SuspectedCards(asked SuspectedAsked, each bool, place SuspectedAskPlace) []
 		from += fmt.Sprintf(", turn %d", asked.Turn)
 	}
 	release := place == SuspectedInTerminal
+	state := func(them string) string {
+		if asked.Sent {
+			return "This was uploaded as written before. If you choose to mask " + them + ", cxt uploads the conversation again so. A real key should be changed too."
+		}
+		return "cxt uploads " + them + " masked."
+	}
 	later := func(ref string) SuspectedOption {
 		if place == SuspectedInCloud {
 			return SuspectedOption{suspectedOpenLabel + ref, "Stays masked. Here you cannot say that it is not a secret: that takes a session in a terminal of your own."}
@@ -124,7 +130,7 @@ func SuspectedCards(asked SuspectedAsked, each bool, place SuspectedAskPlace) []
 			options = append([]SuspectedOption{{suspectedAddAllLabel + asked.Code, suspectedAddWords}}, options...)
 		}
 		return []SuspectedCard{{Ref: asked.Code,
-			Question: suspectedOneLine(fmt.Sprintf("%d suspected secrets from one source (%s): %s. Source: %s. cxt uploads them masked. What should it do?", len(asked.Strings), asked.Code, strings.Join(named, "; "), from)),
+			Question: suspectedOneLine(fmt.Sprintf("%d suspected secrets from one source (%s): %s. Source: %s. %s What should it do?", len(asked.Strings), asked.Code, strings.Join(named, "; "), from, state("them"))),
 			Options:  options}}
 	}
 	var out []SuspectedCard
@@ -138,7 +144,7 @@ func SuspectedCards(asked SuspectedAsked, each bool, place SuspectedAskPlace) []
 			options = []SuspectedOption{{suspectedAddLabel + ref, suspectedAddWords}, options[0], {suspectedReleaseLabel + ref, "Uploaded as written. " + asked.opensTo()}}
 		}
 		out = append(out, SuspectedCard{Ref: ref,
-			Question: suspectedOneLine(fmt.Sprintf("Suspected secret %s: %s. Source: %s. cxt uploads it masked. What should it do?", ref, one.words(), from)),
+			Question: suspectedOneLine(fmt.Sprintf("Suspected secret %s: %s. Source: %s. %s What should it do?", ref, one.words(), from, state("it"))),
 			Options:  options})
 	}
 	return out

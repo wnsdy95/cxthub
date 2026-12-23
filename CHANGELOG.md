@@ -15,6 +15,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   masked; "Not a secret" and adding to the team keys take your own terminal,
   because Codex's records do not show whether a person answered.
 - `cxt secrets suspected` takes your answers in a Windows terminal too.
+- `cxt secrets suspected --scan-uploaded` looks for text that looks like a secret
+  in the conversations uploaded before you set `secrets.suspected ask`, only when
+  you run it. It lists and asks; the conversations are uploaded again, masked,
+  only once you answer. Change every string that is a real key: others may have
+  read it.
 - GitHub teams in an Enterprise's settings: an owner of the Enterprise and of
   its organization can give the people of a GitHub team access to the
   organization, and to one of its teams, without inviting each of them. The page
