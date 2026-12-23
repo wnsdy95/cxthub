@@ -218,10 +218,11 @@ for (const width of [1440, 375]) {
       await expect(notice).toHaveText(/^Planned maintenance: Thu, Jan 2, .+ CXTHub cannot be reached meanwhile\.Close$/);
       expect((await notice.boundingBox())!.y, address).toBe(0);
     }
-    // Who is signed in reads what becomes of their sessions, and the page fits the window below the notice.
+    // Who is signed in reads what only helps beforehand, and the page fits the window below the notice.
     state.fail = undefined;
     await openLater(page, '/alice/app');
-    await expect(notice).toContainText('What cxt records on your computer is sent afterwards.');
+    await expect(notice).toHaveText(/ CXTHub cannot be reached meanwhile\. A cloud session that ends meanwhile may not be sent\.Close$/);
+    if (width === 1440) expect((await notice.locator('p').boundingBox())!.height, 'one line').toBeLessThan(30);
     await expect(page.locator('.app-shell')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     if (width > 960) expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(800);

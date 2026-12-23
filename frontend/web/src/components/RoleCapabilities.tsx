@@ -1,6 +1,7 @@
 import { useT, type MsgKey } from '../i18n';
 import { Section } from './Form';
 import { atLeast, ROLE_CAPABILITIES, ROLES, type RoleCapability } from '../roles';
+import { WideTable } from './WideTable';
 
 const CAPABILITY_KEYS: Record<RoleCapability, MsgKey> = {
   viewContext: 'settings.capabilityViewContext',
@@ -24,7 +25,7 @@ export function RoleCapabilities() {
         </ul>
       </div>
       <div className="ds-stack ds-stack-s ds-wide role-table">
-      <div className="ds-tbl-box" role="region" tabIndex={0} aria-label={t('settings.roleCapabilitiesTable')}>
+      <WideTable name={t('settings.roleCapabilitiesTable')}>
         <table className="ds-tbl">
           <caption className="ds-vh">{t('settings.roleCapabilitiesTable')}</caption>
           <thead>
@@ -57,7 +58,7 @@ export function RoleCapabilities() {
             })}
           </tbody>
         </table>
-      </div>
+      </WideTable>
       <p className="ds-meta ds-read">{t('settings.roleIncludesLeft')}</p>
       </div>
       <p className="ds-meta ds-read">{t('settings.roleCapabilitiesHint')}</p>

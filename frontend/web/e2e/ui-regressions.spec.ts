@@ -372,8 +372,11 @@ test('members page orders members, invites and role capabilities without page ov
   await expect(matrix.locator('tbody tr')).toHaveCount(5);
   await expect(matrix.getByRole('cell', { name: /(?<! not) allowed$/ })).toHaveCount(15);
   await expect(matrix.getByRole('cell', { name: / not allowed$/ })).toHaveCount(10);
-  const box = await matrix.getByRole('region', { name: 'Repository capabilities by role' }).evaluate((element) => ({ client: element.clientWidth, scroll: element.scrollWidth }));
+  const around = matrix.getByRole('table', { name: 'Repository capabilities by role', exact: true }).locator('..');
+  const box = await around.evaluate((element) => ({ client: element.clientWidth, scroll: element.scrollWidth }));
   expect(box.scroll).toBeLessThanOrEqual(box.client);
+  // Nothing scrolls, so the keyboard does not stop at it.
+  await expect(around).not.toHaveAttribute('tabindex');
   await page.setViewportSize({ width: 390, height: 844 });
 
   await page.reload();

@@ -6,6 +6,7 @@ import { Failure } from './Failure';
 import { Field, Note, Section, Select } from './Form';
 import { ErrorText, useDateFormat } from './SpaceParts';
 import { storageMonths } from '../storageMonths';
+import { WideTable } from './WideTable';
 
 function bytes(value: number) {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
@@ -50,7 +51,7 @@ export function StorageUsage({ namespace, canReconcile, heading = 'h2' }: { name
     {canReconcile && <div className="ds-row"><button type="button" className="ds-btn" disabled={reconcile.isPending} aria-busy={reconcile.isPending || undefined} onClick={() => reconcile.mutate()}>{t(reconcile.isPending ? 'storage.reconciling' : 'storage.reconcile')}</button> <span className="ds-meta">{t('storage.reconcileHint')}</span></div>}
     <ErrorText error={reconcile.error} />
     {data.entries.length > 0 && <details className="ds-stack-details"><summary>{t('storage.ledger')}</summary>
-      <div className="ds-tbl-box" role="region" aria-label={t('storage.ledger')} tabIndex={0}><table className="ds-tbl">
+      <WideTable name={t('storage.ledger')}><table className="ds-tbl">
         <caption className="ds-vh">{t('storage.ledger')}</caption>
         <thead><tr><th scope="col">{t('storage.when')}</th><th scope="col">{t('storage.why')}</th><th scope="col" className="ds-num">{t('storage.amount')}</th></tr></thead>
         <tbody>{data.entries.map(e => <tr key={e.sequence}>
@@ -58,7 +59,7 @@ export function StorageUsage({ namespace, canReconcile, heading = 'h2' }: { name
           <td>{t(e.reason.startsWith('reconcile') ? 'storage.correction' : e.reason === 'policy.changed' || e.reason === 'policy.billing' ? 'storage.policy' : 'storage.change')}</td>
           <td className="ds-num">{e.delta_bytes > 0 ? '+' : e.delta_bytes < 0 ? '\u2212' : ''}{bytes(Math.abs(e.delta_bytes))}</td>
         </tr>)}</tbody>
-      </table></div></details>}
+      </table></WideTable></details>}
   </section>;
 }
 

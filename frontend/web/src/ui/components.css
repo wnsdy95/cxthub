@@ -24,7 +24,8 @@ body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-
 .ds-theme label { position: relative; display: inline-flex; align-items: center; justify-content: center; width: var(--size-control); min-height: var(--layout-target-min); color: var(--color-on-slab); cursor: pointer; }
 .ds-theme input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .ds-theme label:has(:checked) { background: var(--color-on-slab); color: var(--color-slab); }
-.ds-theme label:has(:focus-visible) { outline: var(--focus-width) solid var(--color-mark); outline-offset: var(--focus-offset-inset); }
+/* A ring's width further in than elsewhere: at the edge the chosen one's ring would run into the slab around it. */
+.ds-theme label:has(:focus-visible) { outline: var(--focus-width) solid var(--color-mark); outline-offset: calc(var(--focus-width) * -2); }
 /* The chosen one is filled, so the ring inside it has the color of its icon. */
 .ds-theme label:has(:checked:focus-visible) { outline-color: var(--color-slab); }
 /* High contrast draws every background alike, so the chosen one takes the system's color for what is chosen. */
@@ -248,6 +249,16 @@ body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-
 :where(.ds) a.ds-card:hover { box-shadow: 0 0 0 var(--border-width-hairline) var(--color-ink); }
 :where(.ds) a.ds-card:hover .ds-name { text-decoration: underline; }
 .ds-tbl-box { position: relative; width: 100%; overflow-x: auto; border-top: var(--border-width-hairline) solid var(--color-ink); border-bottom: var(--border-width-hairline) solid var(--color-ink); }
+/* A box that scrolls sideways fades at the edge that hides more (edgeFade.ts), and where the first column stays in sight
+   only at the right. A table says so above its right end too, and keeps the room of the words when it is at its end. */
+[data-fade="right"], [data-fade="both"].is-pinned { mask-image: linear-gradient(to right, currentColor calc(100% - var(--space-6)), transparent); }
+[data-fade="left"]:not(.is-pinned) { mask-image: linear-gradient(to right, transparent, currentColor var(--space-6)); }
+[data-fade="both"]:not(.is-pinned) { mask-image: linear-gradient(to right, transparent, currentColor var(--space-6), currentColor calc(100% - var(--space-6)), transparent); }
+/* The ring would fade with the edge. */
+[data-fade]:focus-visible { mask-image: none; }
+.ds-wide-tbl { width: 100%; min-width: 0; }
+.ds-wide-more { margin-bottom: var(--space-1); font-size: var(--font-size-12); line-height: var(--line-height-12); text-align: right; color: var(--color-ink-soft); }
+.ds-wide-more:has(+ [data-fade="left"]) { visibility: hidden; }
 .ds-tbl { width: 100%; min-width: var(--layout-width-4); border-collapse: collapse; font-size: var(--font-size-13); line-height: var(--line-height-13); }
 .ds-tbl th, .ds-tbl td { padding: var(--table-cell-padding-y) var(--table-cell-padding-x) var(--table-cell-padding-y) 0; border-bottom: var(--border-width-hairline) solid var(--color-hairline); text-align: left; vertical-align: top; }
 .ds-tbl tr:last-child > * { border-bottom: 0; }

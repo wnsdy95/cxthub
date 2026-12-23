@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Markdown } from '../src/components/Markdown';
+import { I18nProvider } from '../src/i18n/index.tsx';
 import { parseMarkdownPresentation, type MarkdownBlock, type MarkdownInline } from '../src/markdownPresentation';
 import { loadDisplayFixture, loadMarkdownDisplayFixture } from './markdownDisplayFixture';
 
@@ -236,7 +237,7 @@ test('malformed headings become literal paragraphs and always advance', () => {
 });
 
 test('renderer keeps existing element structure, literal content and URL security', () => {
-  const render = (source: string) => renderToStaticMarkup(React.createElement(Markdown, { text: source }));
+  const render = (source: string) => renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(Markdown, { text: source })));
   assert.equal(render('# First\n## Second\n### Third\n- **bold**\n* `code`\n1) [link](https://example.test)\n```\n<literal>\n```\nlast'),
     '<div class="md ds-md"><h4>First</h4><h5>Second</h5><h6>Third</h6><ul><li><strong>bold</strong></li><li><code>code</code></li></ul><ol><li><a href="https://example.test/" target="_blank" rel="noopener noreferrer">link</a></li></ol><pre>&lt;literal&gt;</pre><p>last</p></div>');
   assert.equal(render('[credentials](https://user:pass@example.test/private) [invalid](https://?)'), '<div class="md ds-md"><p>credentials invalid</p></div>');
@@ -245,10 +246,10 @@ test('renderer keeps existing element structure, literal content and URL securit
 });
 
 test('renderer draws tables, quotes, rules, italics, minor headings and the first number of a list', () => {
-  const render = (source: string) => renderToStaticMarkup(React.createElement(Markdown, { text: source }));
+  const render = (source: string) => renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(Markdown, { text: source })));
   assert.equal(render('| a | b |\n|:-|-:|\n| *x* | **`y`** |'),
-    '<div class="md ds-md"><div class="md-table ds-tbl-box"><table class="ds-tbl"><thead><tr><th style="text-align:left">a</th><th style="text-align:right">b</th></tr></thead>'
-    + '<tbody><tr><td style="text-align:left"><em>x</em></td><td style="text-align:right"><strong><code>y</code></strong></td></tr></tbody></table></div></div>');
+    '<div class="md ds-md"><div class="ds-wide-tbl"><div class="md-table ds-tbl-box"><table class="ds-tbl"><thead><tr><th style="text-align:left">a</th><th style="text-align:right">b</th></tr></thead>'
+    + '<tbody><tr><td style="text-align:left"><em>x</em></td><td style="text-align:right"><strong><code>y</code></strong></td></tr></tbody></table></div></div></div>');
   assert.equal(render('> quote\n\n***\n#### four\n3. three\n   - sub'),
     '<div class="md ds-md"><blockquote><p>quote</p></blockquote><hr/><h6 class="md-minor">four</h6><ol start="3"><li>three<ul><li>sub</li></ul></li></ol></div>');
 });

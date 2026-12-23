@@ -1,4 +1,4 @@
-# CXTHub component spec, v2.11
+# CXTHub component spec, v2.12
 
 This is the contract for every component the reference screens use. cxthub
 copies this file and `tokens/tokens.css` at a pinned commit of this
@@ -133,6 +133,12 @@ everywhere:
 
 `--layout-max-width` is 1440px. The narrowest width that must work is 375px.
 
+*Nothing widens the page.* A grid column that takes what is left is written
+`minmax(0, 1fr)`, also when it is the only one: a plain `1fr`, or a grid that names no
+column, is as wide as its longest word. A long name wraps (`overflow-wrap: anywhere`), a
+menu stays inside the window (section 9), and only a table, code, a row of chips or the
+heatmap scrolls sideways, each inside its own box.
+
 ### Theme
 
 `tokens/tokens.css` states the contract at its top: `data-theme` on `<html>`
@@ -181,6 +187,31 @@ except the mono section label.
 
 Reading text never runs wider than `--layout-measure`.
 
+### Hangul and signs
+
+Every device shows the same page, so no character is left to the fonts a device happens to
+have:
+
+| What | Typeface |
+|---|---|
+| Latin letters, digits and punctuation | Arimo; Roboto Mono |
+| Hangul and the punctuation that goes with it | Pretendard |
+| Arrows: ← → ↗ ↳ ⇆ | Noto Sans Math |
+| Keys and marks: the command key, the fork, the triangle and the diamond in a transcript, the check | Noto Sans Symbols 2 |
+
+The last three stand *under* both typefaces. Each is cut to the characters CXTHub needs and
+declared under the names 'Arimo' and 'Roboto Mono', in both weights, with a `unicode-range`.
+So no rule names them: an element asks for `--font-sans` or `--font-mono`, and each character
+finds its typeface. The two tokens name the three as well, at the end of their lists, for a
+place where a cut is missing. The reference pages take the signs in the same way
+(`swiss.css`).
+
+- A new sign needs its place in a cut first. Without one each device draws it in its own way.
+- The signs have one weight: they stay regular in bold text.
+- Hangul under `--font-mono` is the same Pretendard, and a syllable is not as wide as two
+  mono letters. Never line up columns by counting characters.
+- Pretendard's license reserves its name, so a cut of it may not carry the name.
+
 ### Language
 
 CXTHub follows the browser's language. Someone whose browser has Korean as its first
@@ -206,14 +237,20 @@ Focus is always visible and never color alone: a ring of `--focus-width` in
 - Inside a list row, a chip, or a control filled with ink:
   `outline-offset: var(--focus-offset-inset)`.
 - On the slab: `--color-focus-on-slab`.
-- On a control filled with `--color-on-slab` (the search field, the chosen
-  theme): `--color-mark`, because a soft-white ring would vanish against it.
+- On the search field, which is filled with `--color-on-slab`: `--color-mark`, because a
+  soft-white ring would vanish against it.
+- On the chosen theme, which is filled the same: `--color-slab`, inside it and off its edge.
+  In high contrast mode `HighlightText` (section 10).
 - On the mark: `--color-on-mark`.
 - A focused graph node draws its ring in `--color-focus` (see section 29).
 
-Nothing removes an outline without drawing a ring in its place. A container
-that only receives focus by script (the opened drawer) may hide its outline,
-because focus moves on at once to something inside it.
+Nothing removes an outline without drawing a ring in its place, except on what only a script
+can focus (`tabindex="-1"`):
+
+- a container, such as the opened drawer: focus moves on at once to something inside it;
+- a heading the reader is moved to when the page changes in place. It cannot be pressed and
+  Tab does not stop there, so a frame around it looks like a fault. The focus is there all
+  the same: a screen reader reads the heading, and the next Tab goes on from it.
 
 ### Targets and hover
 
@@ -221,6 +258,7 @@ because focus moves on at once to something inside it.
   its padding. A list row or a chip a finger selects is at least
   `--layout-row-min-height` tall.
 - Hover never carries meaning that focus does not also show.
+- A finger leaves none of the browser's tint. What it touches takes its hover look.
 - Hover on a row or a text link underlines the name at
   `--font-underline-offset`. Hover on a button inverts it (section 6).
 
@@ -596,6 +634,11 @@ Reference: `app.html` (`.search-input`, `.note-form textarea`).
   corners. A text area grows downward (`resize: vertical`).
 - Search on the slab: filled `--color-on-slab`, `--color-slab` text,
   `--font-size-13`, `--size-control` tall, placeholder in `--color-slab-rule`.
+- The browser adds nothing of its own. A *number* has no arrows in its field: it is typed,
+  and the up and down keys still change it. A *search* has no cross: it is left by emptying
+  the field and pressing Enter.
+- Where the pointer is a finger (`pointer: coarse`), the text of every field is
+  `--font-size-16`/`--line-height-16`: a phone zooms the page into a field with smaller text.
 
 **States.**
 
@@ -613,7 +656,7 @@ Reference: `app.html` (`.search-input`, `.note-form textarea`).
 `--color-ink-soft`, `--color-on-slab`, `--color-slab`, `--color-slab-rule`,
 `--color-focus`, `--color-mark`, `--status-bad-text`,
 `--border-width-hairline`, `--radius-none`, `--font-size-13`,
-`--font-size-14`, `--line-height-14`.
+`--font-size-14`, `--line-height-14`, `--font-size-16`, `--line-height-16`.
 
 **Keyboard and screen reader.** Native input behaviour. The hint and any
 error are tied to the field with `aria-describedby`. Notes say "Known secret
@@ -642,6 +685,9 @@ screen-reader behaviour is the platform's:
   that does not take the pointer;
 - states as the text input; the open list is the platform's own.
 
+A month is chosen here too (the month of the storage usage), not in the browser's own field
+for a date, which looks different in every browser.
+
 **Tokens.** As the text input.
 
 **Keyboard and screen reader.** Native: Space or Alt+Down opens, arrows move,
@@ -657,8 +703,9 @@ and the account menu.
 
 **Anatomy.** A button (the `<summary>`) and a list of links under it:
 `--color-paper` ground, hairline ink edge, at least `--menu-min-width` wide,
-`--space-2` below the button, aligned to its right edge when it sits at the
-right of the bar, at `--z-menu`. Items are `--space-2` by `--space-4`,
+`--space-2` below the button, at `--z-menu`. It ends where the button ends, at the right.
+Where it would then pass the left side of the window, it begins where the button begins.
+It is never wider than the window less `--space-6`. Items are `--space-2` by `--space-4`,
 `--font-size-13`. The create menu holds New repository, New organization and
 New enterprise. The account menu opens with @username, then Profile,
 Organizations, Enterprises, GitHub connections, Billing, Account settings and,
@@ -679,8 +726,9 @@ as a list. The button says what it opens ("Create new", visually hidden next
 to the +). The theme in the account menu is a radio group: Tab reaches the chosen one and
 the arrow keys belong to it.
 
-**Breakpoints.** The list stays inside the viewport at 375px. The theme is in the account
-menu at 600px and below only.
+**Breakpoints.** The list stays inside the window at 375px, also under the bar of a public
+page, where its button stands at the left. The theme is in the account menu at 600px and
+below only.
 
 ---
 
@@ -702,16 +750,19 @@ one is filled `--color-on-slab`, its icon `--color-slab`.
 `--font-size-13`. On paper the edge is ink, and the chosen one is filled with ink, its
 icon and word `--color-paper`.
 
-**States.** Default Auto. Focus ring `--color-mark`, inset (the chosen one is
-filled with on-slab); in a menu `--color-ink`, outside. Choosing writes `data-theme` on
+**States.** Default Auto. Focus ring `--color-slab`, because the chosen one is filled with
+`--color-on-slab`. It stands inside, `--focus-width` off the edge, so that a line of the fill
+is left around it: at the edge the ring would run into the slab and the choice would only
+look smaller. In a menu the ring is `--color-ink`, outside. Choosing writes `data-theme` on
 `<html>` (or removes it for Auto) at once; the page does not reload or animate.
 
 *High contrast mode* (`forced-colors`) draws every ground alike, so there the chosen one
 takes the system's own pair for what is chosen, `Highlight` and `HighlightText`
-(`forced-color-adjust: none`).
+(`forced-color-adjust: none`). Its ring is `HighlightText` too: of the system's colors only
+that one is sure to show on `Highlight`.
 
 **Tokens.** `--color-on-slab`, `--color-on-slab-soft`, `--color-slab`,
-`--color-mark`, `--color-ink`, `--color-paper`, `--size-control`, `--size-icon`,
+`--color-ink`, `--color-paper`, `--size-control`, `--size-icon`,
 `--layout-target-min`, `--border-width-hairline`, `--space-2`, `--space-3`,
 `--font-size-13`, `--line-height-13`, `--focus-offset`, `--focus-offset-inset`.
 
@@ -889,7 +940,9 @@ A shape or color alone never carries the meaning: the words do. The filter
 chip says what is marked ("Pull request #7") and Clear removes the mark; in
 the reference it is the "none" radio of the marking group.
 
-**Breakpoints.** None; long names wrap (`overflow-wrap: anywhere`).
+**Breakpoints.** None. A badge with a name in it, such as a branch or a repository, wraps when
+the name is long (`white-space: normal`, `overflow-wrap: anywhere`) and is at most as wide as
+its row. Fixed words, such as "not on the remote", stay on one line.
 
 ---
 
@@ -1097,13 +1150,16 @@ Reference: `app.html` (SUMMARY AT THIS COMMIT, Fork's command),
 
 **Anatomy.** A `<summary>` (a mono uppercase label after a small
 right-pointing triangle that points down when open, or a secondary button),
-and the body under it.
+and the body under it. The triangle is drawn here, not by the browser: `--size-mark` square,
+in the color of its words, `--space-1` before them. A fold that opens with a button has none.
 
 **States.** Closed by default unless the person opened it before. Open: the
-marker turns. Hover underlines a text summary. Focus ring outside.
+triangle turns by a quarter over `--duration-base`. Hover underlines a text summary. Focus
+ring outside. In high contrast mode the triangle is `CanvasText`.
 
 **Tokens.** `--color-ink`, `--color-focus`, `--font-mono`, `--font-size-11`,
-`--line-height-label`, `--letter-spacing-label`, `--duration-base`.
+`--line-height-label`, `--letter-spacing-label`, `--size-mark`, `--space-1`,
+`--duration-base`, `--easing-out`.
 
 **Keyboard and screen reader.** Native `<details>`: Enter or Space toggles;
 read as expanded or collapsed.
@@ -1129,18 +1185,10 @@ the page, `.above`).
 - **Banner** (the compare bar): a full-width row under the top bar with a
   hairline ink rule, a mono label (COMPARE), the state in words and its actions;
   `role="status"`.
-- **Notice above the page**: what everybody has to know and what is not about this page.
-  It is the first thing in the page, over the bar and over a public page's slab, as wide
-  as the window: `--color-panel` ground, a hairline ink rule below, `--space-3` by
-  `--space-6` padding. A title in bold and one sentence, then its links and a small
-  Close. Without links, Close stands at the right end of the text's row. It pushes the page
-  down and covers nothing. Two things use it: new terms (for people who are signed in,
-  with links to the terms and the refunds) and a maintenance planned for the coming days
-  (for everybody). Both can be there at once, one under the other.
+- **Notice above the page**: described below.
 
 **States.** Static; a dismissible notice has a Close button (secondary,
-small) and does not come back for the same fact. Another change of the terms, or another
-planned maintenance, is another fact.
+small) and does not come back for the same fact.
 
 **Tokens.** `--color-ink`, `--color-paper`, `--color-panel`, `--status-*`,
 `--border-width-bar`, `--border-width-edge`, `--border-width-hairline`,
@@ -1150,11 +1198,58 @@ planned maintenance, is another fact.
 **Keyboard and screen reader.** A note is `role="note"` when it explains;
 `role="status"` when it reports a change; `role="alert"` only when it stops
 the person (a failed payment). The title word is part of the text, never
-color alone. A notice above the page is a `<section>` named by its title; it is there when
-the page opens, so it is not announced and takes no focus.
+color alone.
 
-**Breakpoints.** Actions wrap under the text at 600px and below. At 960px and below a notice
-above the page has `--space-4` at its sides.
+**Breakpoints.** Actions wrap under the text at 600px and below.
+
+### Notices above the page
+
+What everybody has to know and what is not about the page below. It is one component with
+three uses:
+
+| Use | Who sees it | From when to when | At its end |
+|---|---|---|---|
+| *The band*: the server is down (section 60) | everybody | as long as it is down | the small countdown |
+| *A planned maintenance* | everybody | from a week before its start to its planned end | Close |
+| *A change of the terms* | people who are signed in | from the announcement on | links to the documents, then Close |
+
+**Anatomy.** The first thing in the page, over the bar and over a public page's slab, as wide
+as the window: `--color-panel` ground, a hairline ink rule below, `--space-3` by `--space-6`
+around it. The fact in bold, then what follows from it, in one paragraph. It pushes the page
+down and covers nothing. The band stays in sight when the page scrolls; the other two scroll
+away with it.
+
+- *Where the button stands.* Close is small and stands at the right end, `--space-4` from the
+  text and in the middle of its height. It keeps that place on a phone: the text wraps beside
+  it. Where there are links, they have a row of their own under the text, and Close is the
+  last in it.
+- *The order*, when two are there at once: the band, the maintenance, the terms. First what
+  holds now, then what is coming, last what can wait. The app shows the band alone, and the
+  other two come back when it goes: while the server is down there is one thing to know.
+
+**A planned maintenance** is one line: "**Planned maintenance: Tue, Dec 29, 10:00 &ndash;
+10:30 PM GMT+9.** CXTHub cannot be reached meanwhile." The time is in the reader's own time
+zone, which is named; the day and the zone are written once. To people who are signed in it
+also says what becomes of what cxt records.
+
+**A change of the terms** is one sentence with its date, then the links to the documents, then
+Close: "The terms of service change on March 1, 2027." What changes is said on the page the
+link opens, at its top. The notice about January 1, 2027 says everything itself and stays as
+it is until that day: it announces a change that is already on its way, and such a text does
+not change halfway. The rule holds from the next one on.
+
+**States.** There or closed. Closing counts for this one fact: another change of the terms is
+another fact, and so is a maintenance that starts at another time.
+
+**Tokens.** `--color-panel`, `--color-ink`, `--border-width-hairline`, `--space-2`,
+`--space-3`, `--space-4`, `--space-6`, `--button-height-small`.
+
+**Keyboard and screen reader.** The two that can be closed are a `<section>` each, named by
+its bold words; they are there when the page opens, so they are not announced and take no
+focus. The band is announced (section 60).
+
+**Breakpoints.** At 960px and below `--space-4` at the sides. At 600px and below the band's
+countdown is a line of its own under the text.
 
 ---
 
@@ -1335,6 +1430,8 @@ Reference: `pricing.html` (`.plans`, `.plan`, `.cmp`).
   scrolls sideways.
   - Column heads are the plans; row heads are bold; group rows are mono
     uppercase labels.
+  - The first column, the names of what is compared, stays in sight while the plans scroll
+    by (`position: sticky`, `--color-paper`).
   - "No" or "not included" is written in `--color-ink-muted`.
   - Cells are `--table-cell-padding-y` by `--table-cell-padding-x`, with hairline
     ink rules between rows.
@@ -1366,7 +1463,7 @@ Reference: `pricing.html` (`.plans`, `.plan`, `.cmp`).
 
 **Breakpoints.** Four cards in a row above 1199px; two by two at 1199px and
 below; one column, each card between ink rules, at 800px and below. The table
-keeps its width and scrolls.
+keeps its width and scrolls, with the sign of section 41.
 
 ---
 
@@ -1632,11 +1729,26 @@ switcher's states are on the rules page:
   has an ink ring `--graph-highlight-ring-width` wide at `--graph-ring-offset`;
   focused has a `--color-focus` ring `--graph-ring-width` wide at the same
   offset.
-- **Geometry**: `--graph-lane-width`, `--graph-node-offset-y`,
+- **Geometry**: `--graph-lane-width`, `--graph-lane-min-width`, `--graph-lanes-max-width`
+  (room for the lanes, below), `--graph-node-offset-y`,
   `--graph-row-height`, `--graph-row-height-two-line`,
   `--graph-relation-line-height` (added when a row names an earlier version or
   a pick; the node stays level with the first line), `--graph-column-min-width`.
 - **Labels**: `--graph-label-*` (section 14).
+
+**Room for the lanes.**
+
+- Lanes stand `--graph-lane-width` apart as long as all of them fit into
+  `--graph-lanes-max-width`. When there are more, all stand closer together, evenly.
+- They never stand closer than `--graph-lane-min-width` that way. When even that is too wide,
+  the first eight keep this distance and the others share the room that is left: nearly every
+  row uses only the first ones, and those are the lines people follow.
+- A row's text begins beside the lanes that *this row* draws, a line that only passes it
+  included, and not in one column for all rows. So a busy stretch of the history does not
+  push the other rows away from their graph. The lanes take the room up to the last one drawn
+  and as much again as the first one has at its left; then `--space-3`, at 960px and below
+  `--space-2`.
+- The sample list on the landing page is short and keeps one column.
 
 **Rules that matter most.**
 
@@ -1646,10 +1758,10 @@ switcher's states are on the rules page:
 - Merged work says so in its row: "Squash-merged #40 &middot; 2 commits". A
   rebased or picked commit names the other one: "Rebased as", "Earlier
   version", "Cherry-picked from", "Picked as".
-- At 960px and below the graph keeps its column width and the list takes
+- At 960px and below the lanes keep their distances and the list takes
   the screen.
 
-This matches cxthub's own graph at `cc6c1f1`. What cxthub decides is in
+This matches cxthub's own graph at `16340f8`. What cxthub decides is in
 section 61.
 
 ---
@@ -1704,7 +1816,8 @@ all: "412K output tokens on Thursday, December 17, 2026". The key is
 **Breakpoints.** The calendar scrolls sideways inside its own box when it does
 not fit, and starts at its newest end. An edge that hides more weeks fades out over
 `--space-6` (a mask on the box, so it fits any ground); an edge with nothing behind it
-does not. A focused day is scrolled clear of the fade. At 800px and below the four figures sit
+does not. Every wide table fades in the same way (section 41). A focused day is scrolled
+clear of the fade. At 800px and below the four figures sit
 two by two. Cells never shrink.
 
 ---
@@ -1827,6 +1940,42 @@ it was, and the note is announced.
 **Breakpoints.** At 800px and below its large buttons are `--button-height-touch` tall.
 At 600px and below the card takes the page's width with `--space-5` by `--space-4`
 inside.
+
+### The page a link in an account e-mail opens
+
+Reference: `entry.html` (A link from an account e-mail). Four e-mails have such a link: confirm
+your address, confirm another address, reset your password, and your address was changed
+(section 58). All four lead to this page. It is the entry card and nothing else.
+
+| State | Title | What it says | Buttons, the first is primary |
+|---|---|---|---|
+| checking the link | Checking the link from your email | the loading line of section 28 | none |
+| a new password | Choose a new password | a form: the address, read only; New password with its hint and Show (section 39) | Change password; "Changing&hellip;" while it waits |
+| the password is changed | Your password is changed | "You are signed in with the new one.", then what became of the other browsers and connections | My repositories, Account settings |
+| changed, but not signed in | Your password is changed | "Sign in with the new one from now on." | Sign in |
+| an address is confirmed | Your email address is verified | "You can now sign in as mina at example.com." | Sign in |
+| a change of address is undone | Your email address is back | under which address one signs in again, and that the password should be changed too if somebody else asked for the change | Change the password, Sign in |
+| the link is used up or too old | This link no longer works | that it has expired or was used already, and what to do in either case | for a password: Get a new link, Sign in; for an address: Sign in |
+| a part of the address is missing | This link no longer works | "Click the link in the email again, or copy the whole of it." | as above, by what the link was for |
+| the link could not be checked | as while checking | the error note with a way to try again (section 28) | none |
+
+- *After a new password* two more lines say how far the change reaches. "Every other browser
+  that was signed in to this account is signed out." stands there only when the server did it.
+  When it did not, the line is "Other browsers may still be signed in. Sign them out in your
+  account settings." Then, in `--color-ink-soft`: "cxt on your computers and the apps you
+  connected stay connected. You can see and disconnect them in your account settings."
+- *A link that is gone* does not say which of the two it is, expired or used, because the
+  server does not know. It therefore answers both: sign in if it worked before, get a new
+  link if not. Get a new link opens the card that asks for the address, with the address
+  filled in when it is known.
+- For someone who is signed in already, My repositories takes the place of Sign in.
+
+**Keyboard and screen reader.** The address is in the form, read only, with
+`autocomplete="username"`, so a password manager keeps the new password under it; the field
+for the password has `new-password` and takes the focus. While the change is on its way the
+button is not disabled: it keeps the focus and has `aria-busy`. When the card changes in
+place, the focus goes to its new title, without a frame (section 1), so that the title is
+read and nobody is left on a button that is gone.
 
 ---
 
@@ -2078,6 +2227,25 @@ cell, and what the person should do about it stands under the badge.
 - Role capabilities: one row a capability, one column a role; a check or a minus,
   each with hidden words ("maintainer: Upload sessions allowed"). It stands on Members,
   where everyone who has a role can read it, not in the settings, which only owners open.
+  At 800px and below it is a list (below).
+
+**A table that is wider than its box** scrolls sideways inside it, and says that it goes on.
+There is one sign, on the box, for every such table: the people an identity provider sent,
+the storage of a space, the comparison of the plans, a table in Markdown.
+
+- *The edge fades.* The table fades out over the last `--space-6` of the edge that hides more
+  of it: at the right when it opens, at both sides on the way, at the left at the end. Its
+  rules run through to the edge, so the fade is seen even where a column happens to end there.
+  It is the mask of the heatmap (section 30) and fits any ground.
+- *Words above the right end* say what a fade alone does not: "More columns →", at
+  `--font-size-12` in `--color-ink-soft`, `--space-1` above the table. They are there as long
+  as something is hidden at the right. At the end they go and leave their room, so the table
+  does not move.
+- Both depend on the table and its box, never on the width of the window. A table that fits
+  has neither, and no room for them.
+- They are a sign, not a control: nothing to press, nothing for a keyboard to stop at.
+- Where the first column stays in sight, only the right edge fades: the names at the left are
+  not to be blurred.
 
 **States.** Loading and failed as in section 28 (a line that says what is loading, then
 the bars; the error note with "Try again"); nothing to show (no table at all: the text
@@ -2086,15 +2254,22 @@ and the text above says which.
 
 **Tokens.** `--table-cell-padding-x`, `--table-cell-padding-y`, `--color-ink`,
 `--color-ink-soft`, `--color-ink-muted`, `--color-hairline`, `--font-mono`,
-`--font-size-11`, `--font-size-12`, `--font-size-13`, `--line-height-13`,
-`--letter-spacing-label`, `--layout-width-4` (the least width).
+`--font-size-11`, `--font-size-12`, `--line-height-12`, `--font-size-13`,
+`--line-height-13`, `--letter-spacing-label`, `--space-1`, `--space-6`, `--layout-width-4`
+(the least width).
 
 **Keyboard and screen reader.** A real `<table>` with a `<caption>` (it may be
 visually hidden) and `<th scope>` on both axes. The box that scrolls is a
-`role="region"` with a name and `tabindex="0"`.
+`role="region"` with a name and `tabindex="0"`, so the arrow keys scroll it. While it has
+the focus its edges do not fade, or the ring would fade with them. The words "More columns →"
+are `aria-hidden`: a screen reader reads the whole table anyway.
 
-**Breakpoints.** The table keeps its least width and scrolls sideways in its box;
-rows never turn into cards.
+**Breakpoints.** A table keeps its least width and scrolls sideways in its box; its rows never
+turn into cards. The one exception is *Role capabilities*. Each role adds one thing to the
+role before it, so at 800px and below a list says the same in less room: "Every role also
+includes what the roles above it can do.", then one line for each role, from viewer to owner,
+with its name in bold and the one thing it adds. The table and the list are both in the page
+and one is always `display: none`, so only one is read out.
 
 ---
 
@@ -2113,7 +2288,7 @@ Reference: `session.html` (Markdown in an answer) (`.md`).
 | inline code | mono, `--color-panel` ground |
 | code block | mono `--font-size-12`, hairline `--color-hairline` edge, scrolls sideways |
 | quote | a strong `--color-hairline` line at the left, `--color-ink-soft` |
-| table | section 41, only as wide as it needs |
+| table | section 41, only as wide as it needs; its box scrolls, with the same sign, a name and a focus stop |
 | link | an inline link (section 7), opens in a new tab |
 | image | never loaded: its words and address as a link |
 
@@ -2205,8 +2380,10 @@ Reference: `views.html` (Waiting) (`.rows`, `.range`).
    (your own only) and Stop waiting;
 3. *How long a push waits*: a *slider* with its value written at the right.
 
-**Slider.** A native range input in ink (`accent-color`), label above, value in
-mono, hint under it.
+**Slider.** A native range input, drawn here and not by the browser: a strong ink line, and on
+it a square of `--size-icon`. It is `--size-control` tall, so that a finger finds it. Label
+above, value in mono, hint under it. Disabled, line and square are `--color-ink-muted`; in high
+contrast mode both are `ButtonText`.
 
 **States.**
 
@@ -2221,8 +2398,9 @@ mono, hint under it.
   GitHub is not connected (Connect GitHub, or whom to ask), could not read.
 
 **Tokens.** `--color-ink`, `--color-ink-soft`, `--color-hairline`,
-`--status-warn-*`, `--status-bad-text`, `--font-mono`, `--font-size-12`,
-`--font-size-13`, `--layout-target-min`, `--layout-width-4`, `--field-height`.
+`--color-ink-muted`, `--status-warn-*`, `--status-bad-text`, `--font-mono`,
+`--font-size-12`, `--font-size-13`, `--border-width-strong`, `--size-icon`,
+`--size-control`, `--layout-width-4`, `--field-height`.
 
 **Keyboard and screen reader.** Lists under headings. The slider's
 `aria-valuetext` is "3 days"; arrows move a day, Home and End go to the ends.
@@ -2397,14 +2575,27 @@ the button stays disabled.
 `--avatar-size-medium`, `--card-padding`, `--color-ink`, `--color-ink-soft`,
 `--color-hairline`, `--status-*`, `--font-size-24`, `--font-size-13`,
 `--border-width-bar`, `--field-height`, `--button-height-small`,
+`--button-height-large`, `--avatar-size`, `--size-icon-small`, `--space-2`, `--space-3`,
 `--layout-width-4`.
 
 **Keyboard and screen reader.** The side is an `<aside>` named after the space.
 The tabs are links in a `<nav>`. A row's select and Remove name the person. After
 removing, focus goes to the next row's name.
 
-**Breakpoints.** At 960px and below the side comes above the content, over a rule.
-At 600px and below a row's controls go under its name.
+**Breakpoints.** At 600px and below a row's controls go under its name. At 960px and below the
+side comes above the content, and is kept short there, so that the content begins on the first
+screen of a phone:
+
+- *The head of a person, an organization or an enterprise* is whole on the first tab only:
+  avatar, name, address, badge, role and description. On every other tab it is one line: the
+  small avatar (`--avatar-size`), the name, still the `<h1>`, and at the right the person's
+  role as a badge, `--space-3` apart. A long name wraps. The tabs follow `--space-2` below it.
+- *A list of pages* beside the content, as in the account area, becomes one closed line that
+  names the list, "All account pages": bold `--font-size-13`, `--button-height-large` tall, a
+  chevron at the right, a hairline ink rule below. It opens in place and pushes the page down.
+  It closes when it is pressed again, on Escape, and when another page is there; each time the
+  focus is on the line, not lost. It is a `<button>` with `aria-expanded` and
+  `aria-controls`. The bar and the page's title name the page that is open.
 
 ---
 
@@ -2551,8 +2742,8 @@ Settings), content.
   address, and at the right Copy, Open code repository and Sessions. None yet: the one
   command that sets it up, in a command block.
 - *Members*: rows with a role select and Remove; the primary owner has words in
-  place of controls. Beside them the invite links. Last the table of what each role may do
-  (section 41).
+  place of controls. Beside them the invite links. Last what each role may do, as a table or,
+  at 800px and below, as a list (section 41).
 - *Repository details*, opened from the side menu and shown like the views in
   section 55, so the commit list and the open commit keep their room: About with description, website and topics, and Edit; Team defaults with one row
   a folder, Download and Replace; Secrets with a badge "end-to-end encrypted", the
@@ -2566,8 +2757,9 @@ address, sessions as far as they are pushed. Someone signed in who is not a memb
 their menus, and the badge says "Public view". Private or not there: one title, one
 sentence, "Sign in with another account".
 
-*Settings.* Sections with the name at the left and the form at the right, in this order:
-first what is set, then what only reports, last what cannot be undone.
+*Settings.* Links to the sections under the title (section 56), then the sections with the
+name at the left and the form at the right, in this order: first what is set, then what only
+reports, last what cannot be undone.
 
 | Section | Holds |
 |---|---|
@@ -2715,9 +2907,13 @@ list or anywhere else. Opened, its only part is called "Whole sub-session".
 | Commit | section 18, and in it: compare with a base, merged, rebased and picked relations as a `<dl>`, Fork as a box with two commands, where it was pushed from as a badge, a manual note |
 | Branch, Worktree, Pull request | a small label for the kind, the name, badges, then its commits or sessions |
 
-*A search hit* is one link as a whole: where it is (a sha, a branch, the session and its
-segment) and its title are the same link, so the title can be pressed. The badge stands
-before the link; the time, the person and the snippet stand after or under it.
+*A search hit* can be pressed as a whole, the excerpt included. It holds one link, stretched
+over it (its `::after` fills the hit). The link's words are where the hit is (a sha, a branch,
+the session and its segment) and its title, and they alone are its name: a screen reader hears
+a short link, then the badge, the time, the person and the excerpt as text. Hover anywhere on
+the hit underlines the title. The focus ring goes around the whole hit, between its rules and
+`--space-2` out at both sides, so that it does not cut into the words.
+The words of the excerpt cannot be selected with a pointer, because the link lies over them.
 
 **States.** Loading; empty, one line each; could not load, with "What the server
 said" in a disclosure; a search that is too short; not set up yet: two numbered
@@ -2749,6 +2945,14 @@ Reference: `repository.html` (Settings), `account.html`, `organization.html`.
   left (`--layout-width-1`) and its form at the right, over a hairline ink rule.
 - A section may hold a single field. It looks the same: its name and line at the left, the
   one field at the right, nothing in place of the others. A section with no field left goes.
+- *Links to the sections.* A page with more sections than a window shows (the settings of an
+  account, a repository or an enterprise) has a link to each of them under its title, in the
+  order of the page: `--font-size-13`, in one row that wraps, `--space-1` by `--space-5` apart,
+  `--space-5` above the first section.
+- *Each section has an address of its own*, such as `#notifications` or `#danger`, for links in
+  e-mails, notes and the documents. Once it has been given out it is not renamed. A page that
+  opens at a section keeps that section at the top while what stands above it is still
+  loading, until the reader scrolls, presses or types.
 - One form has one Save (section 40). What acts at once stands outside it.
 - Actions that cannot be undone come last and ask first (section 27).
 - An optional field says "(optional)"; a required one says nothing.
@@ -2760,7 +2964,8 @@ refused. After a refusal the values stay, and each wrong field says what to do.
 `--space-6`, `--border-width-hairline`, `--color-ink`, `--color-ink-soft`,
 `--status-bad-text`.
 
-**Keyboard and screen reader.** The form is a `<form>` named by its section's heading.
+**Keyboard and screen reader.** The links are a `<nav>` named "On this page", around a list.
+The form is a `<form>` named by its section's heading.
 Tab follows the order on the page. After a refusal the first wrong field takes focus.
 
 **Breakpoints.** At 960px and below a section's name goes above its form.
@@ -2970,7 +3175,7 @@ is asked, is cxthub's.
 - *The page* stands in place of the app when somebody opens CXTHub, or goes to another
   screen, meanwhile. It is of the family of section 51.
 - *The band* stands above a page that was open already. The page below stays as it is and
-  can be read.
+  can be read. It is one of the three notices above a page (section 21).
 
 Neither knows anything about the reader: no account menu, no avatar, no tabs, no search.
 
@@ -2987,8 +3192,8 @@ Neither knows anything about the reader: no account menu, no avatar, no tabs, no
 The title and the sentence keep their place in every state. There is no button, because
 nothing is left to do, and no drawing.
 
-**Anatomy of the band.** The first thing in the page, over everything else in it, notices
-included (section 21). `--color-panel` ground, a hairline ink rule below, `--space-3` by
+**Anatomy of the band.** The first thing in the page, over everything else in it, the other
+two notices included (section 21). `--color-panel` ground, a hairline ink rule below, `--space-3` by
 `--space-6` around it, text at `--font-size-13`. The title in bold, the sentence, and what
 becomes of this page; at the right end the small countdown. In a window
 1280 wide or wider it is one line.
@@ -3008,7 +3213,7 @@ becomes of this page; at the right end the small countdown. In a window
 | Planned, time left | CXTHub is down for maintenance | It is planned to be back by Dec 29, 1:30 PM UTC. | yes |
 | Planned, the time is up | CXTHub is down for maintenance | It is taking a little longer than planned. | no |
 | Not planned | CXTHub cannot be reached right now | This was not planned, so there is no time to give yet. | no |
-| Back | none | the page the reader wanted opens by itself; the band goes | no |
+| Back | none | the page the reader wanted opens by itself; the band goes. Nothing is shown for it; a screen reader hears "CXTHub is back." | no |
 
 The end is in the reader's own time zone, which is named. Before it is clear that the server
 is down, the page shows the quiet line of section 28. While the server is down the analytics
@@ -3024,6 +3229,11 @@ says the title, without the time. The sentence is `role="status"`; in the band t
 is, and the countdown stands outside it. So a change of state is announced once and the
 seconds never are. A status is announced only when it was in the page before its words, so
 the element comes first and the words follow. The band takes no focus.
+
+When the server is back, a polite status that is not seen says "CXTHub is back.", once, and
+only where the band or the page was shown before. Somebody who was told that the page goes on
+by itself has to be told when it does. The status belongs to the app and not to the band or
+the page, which are gone by then: it is in the document from the start, empty.
 
 **Breakpoints.** At 960px and below the band has `--space-4` at its sides. At 600px and below
 the countdown is a line of its own under the text. On a phone the title, the end and the
@@ -3041,11 +3251,9 @@ The design system does not decide these:
   address keeps, what is highlighted.
 - **Where preferences are remembered** (theme, menu open or closed, divider
   position, what a conversation shows).
-- **Font loading**: Arimo and Roboto Mono are named first in the stacks;
-  self-hosting them, subsetting, and `font-display` are cxthub's. Text that
-  falls outside their character sets (Hangul in session titles, for
-  example) uses the system font through the stack's fallbacks; no Hangul
-  face is chosen here.
+- **Font loading**: which typeface draws what is in section 1. Serving them, how the cuts
+  are made and divided, which of them load first and for whom, and `font-display` are
+  cxthub's.
 - **Browser support**: every color is `light-dark()`. Supporting browsers
   without it (before Chrome 123, Safari 17.5, Firefox 120) is cxthub's call.
 - **The logo files**: a light-theme asset without its white square, and a
@@ -3058,6 +3266,8 @@ The design system does not decide these:
 - **Cutting an uploaded picture to a square** (section 31): how, and how large.
 - **When a maintenance is said** (section 60): how the server is asked, how long a silence
   is waited out, and where the planned times come from.
+- **The addresses of the sections** of a settings page (section 56): their names, and how a
+  page finds its place again while it loads.
 - **When to announce** changes that arrive while a page is open (sections 44, 46,
   47): the reference draws the states, not the timing.
 
@@ -3071,8 +3281,8 @@ Every semantic and component token. Primitives are not listed: nothing outside
 
 | Layer | Tokens |
 |---|---|
-| Primitives | 130 |
-| Semantic | 200 |
+| Primitives | 131 |
+| Semantic | 202 |
 | Component | 44 |
 
 ### Semantic tokens
@@ -3084,7 +3294,7 @@ Every semantic and component token. Primitives are not listed: nothing outside
 | Agent marks | `--agent-claude`, `--agent-codex` |
 | Activity levels, none to most | `--heat-0`, `--heat-1`, `--heat-2`, `--heat-3`, `--heat-4` |
 | Graph lanes on paper and on an ink fill | `--lane-main`, `--lane-1`, `--lane-2`, `--lane-3`, `--lane-4`, `--lane-5`, `--lane-6`, `--lane-7`, `--lane-main-on-ink`, `--lane-1-on-ink`, `--lane-2-on-ink`, `--lane-3-on-ink`, `--lane-4-on-ink`, `--lane-5-on-ink`, `--lane-6-on-ink`, `--lane-7-on-ink` |
-| The commit graph | `--graph-ground`, `--graph-lane-width`, `--graph-line-width`, `--graph-link-dasharray`, `--graph-cut-dasharray`, `--graph-pending-dasharray`, `--graph-node-commit-shape`, `--graph-node-commit-size`, `--graph-node-merge-shape`, `--graph-node-merge-size`, `--graph-node-merge-ring-width`, `--graph-node-merge-dot-size`, `--graph-node-squash-shape`, `--graph-node-squash-size`, `--graph-squash-mark-shape`, `--graph-squash-mark-size`, `--graph-squash-mark-offset`, `--graph-node-head-shape`, `--graph-node-head-size`, `--graph-node-pending-shape`, `--graph-node-pending-size`, `--graph-node-selected-grow`, `--graph-ring-offset`, `--graph-ring-width`, `--graph-highlight-ring-width`, `--graph-node-offset-y`, `--graph-row-height`, `--graph-row-height-two-line`, `--graph-relation-line-height`, `--graph-column-min-width`, `--graph-label-font-size`, `--graph-label-line-height`, `--graph-label-padding-x`, `--graph-label-padding-y`, `--graph-label-gap`, `--graph-label-swatch-size`, `--graph-label-border-width`, `--graph-label-link-border-style` |
+| The commit graph | `--graph-ground`, `--graph-lane-width`, `--graph-lane-min-width` (the least distance of the first eight lanes), `--graph-lanes-max-width` (the most room they take together), `--graph-line-width`, `--graph-link-dasharray`, `--graph-cut-dasharray`, `--graph-pending-dasharray`, `--graph-node-commit-shape`, `--graph-node-commit-size`, `--graph-node-merge-shape`, `--graph-node-merge-size`, `--graph-node-merge-ring-width`, `--graph-node-merge-dot-size`, `--graph-node-squash-shape`, `--graph-node-squash-size`, `--graph-squash-mark-shape`, `--graph-squash-mark-size`, `--graph-squash-mark-offset`, `--graph-node-head-shape`, `--graph-node-head-size`, `--graph-node-pending-shape`, `--graph-node-pending-size`, `--graph-node-selected-grow`, `--graph-ring-offset`, `--graph-ring-width`, `--graph-highlight-ring-width`, `--graph-node-offset-y`, `--graph-row-height`, `--graph-row-height-two-line`, `--graph-relation-line-height`, `--graph-column-min-width`, `--graph-label-font-size`, `--graph-label-line-height`, `--graph-label-padding-x`, `--graph-label-padding-y`, `--graph-label-gap`, `--graph-label-swatch-size`, `--graph-label-border-width`, `--graph-label-link-border-style` |
 | Type | `--font-sans`, `--font-mono`, `--font-weight-regular`, `--font-weight-bold`, `--font-size-11`, `--line-height-11`, `--line-height-label`, `--font-size-12`, `--line-height-12`, `--line-height-12-read`, `--font-size-13`, `--line-height-13`, `--font-size-14`, `--line-height-14`, `--line-height-14-tight`, `--line-height-14-read`, `--font-size-15`, `--line-height-15`, `--font-size-16`, `--line-height-16`, `--font-size-18`, `--line-height-18`, `--font-size-20`, `--line-height-20`, `--line-height-20-tight`, `--font-size-22`, `--line-height-22`, `--font-size-24`, `--line-height-24`, `--font-size-40`, `--line-height-40`, `--font-size-43`, `--line-height-43`, `--font-size-72`, `--line-height-72`, `--letter-spacing-label`, `--letter-spacing-ui`, `--letter-spacing-text`, `--letter-spacing-title`, `--letter-spacing-display-small`, `--letter-spacing-display`, `--font-underline-offset` |
 | Gaps and padding | `--space-hair` (the smallest step, for a badge), `--space-half` (half a step, for lines of one item), `--space-1`, `--space-2`, `--space-3`, `--space-4`, `--space-5`, `--space-6`, `--space-7`, `--space-8`, `--space-9`, `--space-10`, `--space-11` |
 | Marks, icons, controls and media | `--size-mark-small`, `--size-mark`, `--size-icon-small`, `--size-icon`, `--size-icon-large`, `--size-control-small`, `--size-control`, `--size-control-large`, `--size-media`, `--size-media-large` |

@@ -33,7 +33,6 @@ const AccountPage = onDemand(workspace, (file) => file.AccountPage, Booting);
 const CreateRepositoryPage = onDemand(workspace, (file) => file.CreateRepositoryPage, Booting);
 const Dashboard = onDemand(workspace, (file) => file.Dashboard, Booting);
 const DeviceApprove = onDemand(workspace, (file) => file.DeviceApprove, Booting);
-const GitHubConnectionsPage = onDemand(workspace, (file) => file.GitHubConnectionsPage, Booting);
 const GitHubSettingsSaved = onDemand(workspace, (file) => file.GitHubSettingsSaved, Booting);
 const InvitationPage = onDemand(workspace, (file) => file.InvitationPage, Booting);
 const MCPConsent = onDemand(workspace, (file) => file.MCPConsent, Booting);
@@ -250,7 +249,8 @@ function Root() {
       }
       return signIn();
     }
-    if (r?.kind === 'account') return <AccountPage user={me.data!} section={r.section} create={r.create} />;
+    // One element for every page of the area: its list stays, and with it the focus of who pressed a link in it.
+    if (r?.kind === 'account' || r?.kind === 'githubConnections') return <AccountPage user={me.data!} section={r.kind === 'account' ? r.section : 'github'} create={r.kind === 'account' && r.create} />;
     if (r?.kind === 'repositoryCreate') return <CreateRepositoryPage user={me.data!} />;
     if (r?.kind === 'invite' && r.token.startsWith('ci_')) return <InvitationPage key={r.token} id={r.token} />;
     // A repository's link joins at once; this card stands until it has, or says why it could not.
@@ -263,7 +263,6 @@ function Root() {
       );
     }
     if (r?.kind === 'settingRequest') return <SettingChangeRequestPage key={r.id} id={r.id} />;
-    if (r?.kind === 'githubConnections') return <GitHubConnectionsPage />;
     if (r?.kind === 'device') return <DeviceApprove code={r.code} />;
     if (r?.kind === 'mcpConsent') return <MCPConsent requestId={r.request} />;
     if (r?.kind === 'pricing') return <Pricing />;

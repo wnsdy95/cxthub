@@ -1,6 +1,7 @@
 import { ENTERPRISE_FEATURES, LEGAL_LINKS, bytesLabel, contactLink, legalLinksReady, planOf, type BillingCatalog, type BillingTier } from '../billing';
 import { useT } from '../i18n';
 import { track } from '../telemetry/events';
+import { WideTable } from './WideTable';
 
 const TIERS: BillingTier[] = ['free', 'basic', 'pro', 'enterprise'];
 
@@ -19,17 +20,15 @@ export function ContactLink({ className, surface = 'pricing' }: { className?: st
 /**
  * What a plan includes, side by side: the price of one unit (as the cards
  * show it), what the plan is bought for, its storage, and Enterprise's
- * features, those the server does not enforce yet marked as coming. A table
- * wider than the screen scrolls inside its own box, which the keyboard can
- * reach.
+ * features, those the server does not enforce yet marked as coming.
  */
-/** What each plan gives, one beside the other. */
 export function PlanTable({ catalog, prices }: { catalog: BillingCatalog; prices: Record<BillingTier, string> }) {
   const t = useT();
   const same = (text: string) => TIERS.map((tier) => <td key={tier}>{text}</td>);
   const included = (yes: boolean) => <td className={yes ? undefined : 'is-no'}>{t(yes ? 'pricing.tableYes' : 'pricing.tableNo')}</td>;
-  return <div className="pub-compare" role="region" tabIndex={0} aria-label={t('pricing.compareTable')}>
+  return <WideTable name={t('pricing.compareTable')} className="pub-compare is-pinned">
       <table>
+        <caption className="ds-vh">{t('pricing.compareTable')}</caption>
         <thead>
           <tr>
             <th scope="col"><span className="ds-vh">{t('pricing.compareFeature')}</span></th>
@@ -50,7 +49,7 @@ export function PlanTable({ catalog, prices }: { catalog: BillingCatalog; prices
           <tr><th scope="row">{t('pricing.table_agents')}</th>{same(t('pricing.tableNoCharge'))}</tr>
         </tbody>
         <tbody>
-          <tr className="is-group"><th scope="colgroup" colSpan={TIERS.length + 1}>{t('pricing.featuresTitle')}</th></tr>
+          <tr className="is-group"><th scope="colgroup" colSpan={TIERS.length + 1}><span>{t('pricing.featuresTitle')}</span></th></tr>
           {ENTERPRISE_FEATURES.map((feature) => <tr key={feature.key}>
             <th scope="row">{t(`pricing.feature_${feature.key}`)}</th>
             {included(false)}{included(false)}{included(false)}
@@ -58,7 +57,7 @@ export function PlanTable({ catalog, prices }: { catalog: BillingCatalog; prices
           </tr>)}
         </tbody>
       </table>
-    </div>;
+    </WideTable>;
 }
 
 export function PlanComparison(props: { catalog: BillingCatalog; prices: Record<BillingTier, string> }) {

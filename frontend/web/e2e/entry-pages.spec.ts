@@ -230,7 +230,11 @@ for (const locale of ['en', 'ko'] as const) {
       expect(seen.used).toBe(1);
 
       // Signing in did not work here, and the change holds all the same.
-      await expect(page.locator('main [role="status"]')).toHaveText(words.changedNext);
+      const title = page.getByRole('heading', { level: 1 });
+      // The button that was pressed is gone: the focus is on the title, which is read with what the card says.
+      await expect(title).toBeFocused();
+      await expect(title).toHaveCSS('outline-style', 'none');
+      await expect(title).toHaveAccessibleDescription(words.changedNext);
       // On to the sign-in card, over the start page: neither the code nor the e-mail's own next address is followed.
       await page.getByRole('button', { name: texts.auth.tabLogin, exact: true }).click();
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(texts.auth.tagline);
@@ -256,8 +260,8 @@ for (const locale of ['en', 'ko'] as const) {
         await page.getByLabel(words.password, { exact: true }).fill('a much longer one');
         await page.keyboard.press('Enter');
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.changed);
-        await expect(page.locator('main [role="status"]')).toContainText(`${words.signedIn} ${said}`);
-        await expect(page.locator('main [role="status"]')).toContainText(words.connected);
+        await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+        await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleDescription(`${words.signedIn} ${said} ${words.connected}`);
         expect(seen.used).toBe(1);
         expect(asked.splice(0)).toEqual(['POST ?others=end true']);
         await expect(page.getByRole('link', { name: texts.landing.goRepositories, exact: true })).toHaveAttribute('href', '/alex');
@@ -273,15 +277,15 @@ for (const locale of ['en', 'ko'] as const) {
       await withLinkCode(page, 'PASSWORD_RESET');
       await page.goto(linkTo('resetPassword', 'used-before'));
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.gone);
-      await expect(page.locator('main [role="status"]')).toHaveText(words.goneForPassword);
+      await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleDescription(words.goneForPassword);
       await looksRight(page, 'a used link');
       await page.getByRole('button', { name: words.newLink, exact: true }).click();
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(texts.auth.resetTitle);
       await page.goto(linkTo('verifyEmail', 'used-before'));
-      await expect(page.locator('main [role="status"]')).toHaveText(words.goneForAddress);
+      await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleDescription(words.goneForAddress);
       await expect(page.getByRole('button', { name: words.newLink, exact: true })).toHaveCount(0);
       await page.goto('/login/email');
-      await expect(page.locator('main [role="status"]')).toHaveText(words.incomplete);
+      await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleDescription(words.incomplete);
     });
 
     for (const [does, mode, title, next, email] of [
@@ -295,7 +299,8 @@ for (const locale of ['en', 'ko'] as const) {
         const seen = await withLinkCode(page, does);
         await page.goto(linkTo(mode));
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
-        await expect(page.locator('main [role="status"]')).toHaveText(next.replace('{email}', email));
+        await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+        await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleDescription(next.replace('{email}', email));
         expect(seen.asked).toEqual(['resetPassword', 'update']);
         await looksRight(page, mode);
         if (does !== 'RECOVER_EMAIL') return;

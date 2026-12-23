@@ -9,6 +9,7 @@ import { AskRow } from './AskRow';
 import { CopyField, Details, Field, Section } from './Form';
 import { ShownOnce } from './ShownOnce';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
+import { WideTable } from './WideTable';
 
 /**
  * SCIM provisioning of an enterprise, in its settings. Owners create and revoke the
@@ -63,7 +64,7 @@ export function EnterpriseSCIM({ id, owner }: { id: string; owner: boolean }) {
   <div className="ds-stack ds-wide">
   <h3>{people}</h3>
   {data && data.identities.length === 0 && <p className="ds-soft">{t('enterpriseSCIM.noIdentities')}</p>}
-  {data && data.identities.length > 0 && <div className="ds-tbl-box" role="region" aria-label={people} tabIndex={0}><table className="ds-tbl enterprise-scim-identities">
+  {data && data.identities.length > 0 && <WideTable name={people}><table className="ds-tbl enterprise-scim-identities">
    <caption className="ds-vh">{people}</caption>
    <thead><tr><th scope="col">{t('enterpriseSCIM.userName')}</th><th scope="col">{t('enterpriseSCIM.state')}</th><th scope="col">{t('enterpriseSCIM.account')}</th><th scope="col">{t('enterpriseSCIM.updated')}</th></tr></thead>
    <tbody>{data.identities.map((identity) => <tr key={identity.id}>
@@ -73,7 +74,7 @@ export function EnterpriseSCIM({ id, owner }: { id: string; owner: boolean }) {
     <td>{identity.linked_user ? `@${identity.linked_user.username}` : t('enterpriseSCIM.notLinked')}</td>
     <td><time dateTime={identity.updated_at}>{dateTime(identity.updated_at)}</time></td>
    </tr>)}</tbody>
-  </table></div>}
+  </table></WideTable>}
   {data && data.total > data.identities.length && <p className="ds-meta">{t('enterpriseSCIM.more', { shown: String(data.identities.length), total: String(data.total) })}</p>}
   </div>
  </div></Section>;

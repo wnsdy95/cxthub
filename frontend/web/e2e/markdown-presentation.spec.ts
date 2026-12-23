@@ -24,7 +24,9 @@ const React = reactModule.default ?? reactModule;
 const ReactDOMClient = clientModule.default ?? clientModule;
 await import('/src/ui/index.css');
 const { Markdown } = await import('/src/components/Markdown.tsx');
-ReactDOMClient.createRoot(document.getElementById('root')).render(React.createElement(Markdown, { text: ${literal} }));
+const { I18nProvider } = await import('/src/i18n/index.tsx');
+await (await import('/src/i18n/messages.ts')).loadLocale('en');
+ReactDOMClient.createRoot(document.getElementById('root')).render(React.createElement(I18nProvider, null, React.createElement(Markdown, { text: ${literal} })));
 </script></body></html>`,
   }));
   await page.goto('/__markdown-presentation-harness', { waitUntil: 'domcontentloaded' });
@@ -119,7 +121,14 @@ test('Markdown draws tables in a scroller, quotes, rules, italics and the number
   ].join('\n'));
   const root = page.locator('#root > .md');
   expect(await root.evaluate(element => Array.from(element.children, child => child.tagName))).toEqual(['DIV', 'BLOCKQUOTE', 'HR', 'OL']);
-  await expect(root.locator(':scope > .md-table')).toHaveCSS('overflow-x', 'auto');
+  const box = root.locator('.md-table');
+  await expect(box).toHaveCSS('overflow-x', 'auto');
+  await expect(box).not.toHaveAttribute('tabindex');
+  // Wider than its box, it can be reached with the keyboard and has a name.
+  await root.evaluate((element) => { element.style.width = '90px'; });
+  await expect(page.getByRole('region', { name: 'Table', exact: true })).toHaveAttribute('tabindex', '0');
+  await root.evaluate((element) => { element.style.width = ''; });
+  await expect(box).not.toHaveAttribute('tabindex');
   await expect(root.locator('th')).toHaveText(['File', 'Change']);
   await expect(root.locator('td em')).toHaveText('new');
   await expect(root.locator(':scope > ol')).toHaveAttribute('start', '2');

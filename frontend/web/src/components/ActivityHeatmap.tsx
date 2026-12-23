@@ -8,7 +8,8 @@
 // as described at `move`, and one tooltip that repeats each cell's accessible
 // name for sighted readers (so it is aria-hidden). The tooltip is fixed to the
 // viewport outside the scroll box, so neither its overflow nor its edge fade clip it.
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useEdgeFade, useIsomorphicLayoutEffect } from '../edgeFade';
 import { useLocale, useT, type Locale } from '../i18n';
 import {
   HEATMAP_VIEWS,
@@ -31,7 +32,6 @@ import {
 } from '../activityHeatmap';
 
 /** useLayoutEffect in the browser, useEffect where React renders to a string (it warns about the former there). */
-export const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
 /** Whether the person asked for less motion; false where matchMedia is missing. */
 export function usePrefersReducedMotion(): boolean {
@@ -130,14 +130,6 @@ function readPosition(target: EventTarget | null, grid: HTMLElement | null): Pos
   return Number.isInteger(row) && Number.isInteger(col) ? { row, col } : null;
 }
 
-type Fade = 'none' | 'left' | 'right' | 'both';
-
-function fadeOf(box: HTMLElement): Fade {
-  const left = box.scrollLeft > 1;
-  const right = box.scrollLeft + box.clientWidth < box.scrollWidth - 1;
-  return left && right ? 'both' : left ? 'left' : right ? 'right' : 'none';
-}
-
 const TIP_GAP = 8;
 const EDGE = 8;
 /** Where the page starts under the sticky top bar: a tooltip above a cell must clear it. */
@@ -186,7 +178,7 @@ export function ActivityHeatmap({
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
-  const [fade, setFade] = useState<Fade>('none');
+  const [fade, readFade] = useEdgeFade(scrollRef);
 
   function chooseView(next: HeatmapView) {
     if (next === view) return;
@@ -202,21 +194,8 @@ export function ActivityHeatmap({
     const box = scrollRef.current;
     if (!box) return;
     box.scrollLeft = view === 'weekdays' ? 0 : box.scrollWidth;
-    setFade(fadeOf(box));
-  }, [view, days.length]);
-
-  useEffect(() => {
-    const box = scrollRef.current;
-    if (!box) return undefined;
-    const update = () => setFade(fadeOf(box));
-    window.addEventListener('resize', update, { passive: true });
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
-    observer?.observe(box);
-    return () => {
-      window.removeEventListener('resize', update);
-      observer?.disconnect();
-    };
-  }, []);
+    readFade();
+  }, [view, days.length, readFade]);
 
   // The tooltip follows the cell it describes: placed from the cell's box, above it
   // unless the topbar is in the way, kept inside the viewport, and placed again
@@ -364,7 +343,7 @@ export function ActivityHeatmap({
           ref={scrollRef}
           className="heatmap-scroll"
           data-fade={fade}
-          onScroll={(event) => setFade(fadeOf(event.currentTarget))}
+          onScroll={readFade}
         >
           {layout.kind === 'calendar' && (
             <div className="heatmap-month-labels" aria-hidden="true" style={cssVars({ '--heatmap-weeks': layout.weeks })}>

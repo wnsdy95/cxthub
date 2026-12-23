@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { expectNoAxeViolations } from './axe';
 import { capturePageErrors, installApiFixture, type ApiRequest, type ApiResponse } from './api-fixture';
 import { DEFAULT_CATALOG, type BillingCatalog, type BillingOverview, type BillingSpace } from '../src/billing';
+import { en } from '../src/i18n/locales/en';
 import { ko } from '../src/i18n/locales/ko';
 
 /** What a server with billing on answers: the price list, with a launch offer still running. */
@@ -344,6 +345,44 @@ test('the questions stand with their answers, as the terms and the refund policy
   await expect(answer('What happens when I go over the storage limit?')).toContainText('Nothing stored is deleted and everything stays readable.');
   await expect(answer('What happens when I go over the storage limit?')).toContainText('Pro\'s limit is shared by all the space\'s repositories');
   expect(pageErrors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('on a phone the comparison says that it goes on to the right, and the names on the left stay in sight', async ({ page }) => {
+  const unexpected = await installApiFixture(page, signedOutApi({ body: basicWaiting }));
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto('/pricing');
+  const box = page.getByRole('region', { name: en.pricing.compareTable, exact: true });
+  const more = page.getByText(en.common.moreColumns, { exact: true });
+  await expect(more).toBeVisible();
+  await expect(box).toHaveAttribute('data-fade', 'right');
+  await expect(box).toHaveCSS('mask-image', /linear-gradient/);
+  await expect(box).toHaveAttribute('tabindex', '0');
+  const top = () => box.evaluate((element) => element.getBoundingClientRect().top + scrollY);
+  const before = await top();
+  await box.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
+  // At its end the words go and leave their room. The names of the rows and of the group are not faded over.
+  await expect(box).toHaveAttribute('data-fade', 'left');
+  await expect(box).toHaveCSS('mask-image', 'none');
+  await expect(more).toBeHidden();
+  expect(await top()).toBe(before);
+  const left = (await box.boundingBox())!.x;
+  for (const name of [en.pricing.table_price, en.pricing.featuresTitle]) {
+    expect((await box.getByText(name, { exact: true }).boundingBox())!.x, name).toBeCloseTo(left, 0);
+  }
+  // Reached with the keyboard its edge does not fade, or the ring would fade with it.
+  await box.evaluate((element) => { element.scrollLeft = 0; });
+  await expect(box).toHaveAttribute('data-fade', 'right');
+  await page.keyboard.press('Tab');
+  await box.focus();
+  await expect(box).toHaveCSS('mask-image', 'none');
+  await page.keyboard.press('ArrowRight');
+  await expect(box).toHaveAttribute('data-fade', 'both');
+  // A table that fits has no sign, and the keyboard does not stop at it. Its name stays.
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await expect(more).toHaveCount(0);
+  await expect(page.getByRole('table', { name: en.pricing.compareTable, exact: true })).toBeVisible();
+  await expect(page.locator('.pub-compare')).not.toHaveAttribute('tabindex');
   expect(unexpected).toEqual([]);
 });
 

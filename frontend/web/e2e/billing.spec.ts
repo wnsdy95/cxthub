@@ -394,7 +394,7 @@ test('the next payment stands first: when, how much and for what, with the arith
   await expect(row(page, later).locator('.bill-sum')).toHaveText('Next payment Mar 4, 20992 seats \u00d7 $6/mo = $12/mo');
   // The plans are compared without leaving the page.
   await page.getByText('Compare the plans').click();
-  await expect(page.getByRole('region', { name: 'Table of what each plan includes' })).toBeVisible();
+  await expect(page.getByRole('table', { name: 'Table of what each plan includes' })).toBeVisible();
   expect(fixture.unexpected).toEqual([]);
 });
 
