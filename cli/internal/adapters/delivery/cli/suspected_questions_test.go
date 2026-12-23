@@ -51,6 +51,10 @@ func (f *suspectedQuestionsFake) Take(context.Context, string) ([]domain.Suspect
 	return f.refused, nil
 }
 
+func (f *suspectedQuestionsFake) ScanUploaded(context.Context, string) (domain.SuspectedScan, error) {
+	return domain.SuspectedScan{}, nil
+}
+
 func suspectedAskedForTest() []domain.SuspectedAsked {
 	return []domain.SuspectedAsked{
 		{Code: "S-AAAA", Session: domain.SessionUploadKey{Provider: "claude", SessionID: "one"}, Turn: 12, At: "2031-01-02T14:32:09Z", Prompt: "check the deploy settings", Source: "output of `cat .env`",
@@ -74,7 +78,7 @@ func TestSuspectedQuestionsAreAnsweredAtATerminal(t *testing.T) {
 		"nobody there any more":       {"m", nil, 0},
 	} {
 		fake, out := &suspectedQuestionsFake{asked: suspectedAskedForTest()}, &bytes.Buffer{}
-		released, err := askSuspected(context.Background(), fake, "/work", suspectedTerminal{in: strings.NewReader(c.typed), out: out, person: true, answers: true})
+		released, err := askSuspected(context.Background(), fake, "/work", suspectedTerminal{in: strings.NewReader(c.typed), out: out, person: true})
 		if err != nil || released != c.released || !reflect.DeepEqual(fake.answers, c.want) {
 			t.Errorf("%s: %d released, %v, answers %v, want %v\n%s", name, released, err, fake.answers, c.want, out)
 		}
@@ -107,7 +111,7 @@ func TestSuspectedQuestionsTakeNoAnswerWithoutAPerson(t *testing.T) {
 
 func TestOneShownSuspectedQuestionIsAnsweredToo(t *testing.T) {
 	fake := &suspectedQuestionsFake{asked: suspectedAskedForTest()[1:]}
-	terminal := suspectedTerminal{in: strings.NewReader("n\n"), out: &bytes.Buffer{}, person: true, answers: true}
+	terminal := suspectedTerminal{in: strings.NewReader("n\n"), out: &bytes.Buffer{}, person: true}
 	if released, err := showSuspected(context.Background(), fake, "/work", "S-BBBB", false, terminal); err != nil || released != 1 || !reflect.DeepEqual(fake.answers, []string{"S-BBBB.1=not_secret"}) {
 		t.Fatalf("%d released, %v, %v", released, err, fake.answers)
 	}
@@ -128,7 +132,7 @@ func TestACodingAgentIsNoPerson(t *testing.T) {
 	}
 	defer read.Close()
 	defer write.Close()
-	if terminal := terminalOf(read, write); terminal.person || terminal.answers {
+	if terminal := terminalOf(read, write); terminal.person {
 		t.Error("a pipe is taken for a terminal")
 	}
 }

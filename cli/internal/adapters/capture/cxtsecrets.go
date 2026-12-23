@@ -397,5 +397,10 @@ func ScrubPolicyFingerprint(root string) (string, error) {
 	if released := mode.State.ReleasedDigest(); mode.Active && released != "" {
 		h.Write([]byte("\x00suspected-released\x00" + released))
 	}
+	// So they are when a person answers that a string uploaded as written
+	// before is to be masked.
+	if masked := mode.State.SentMaskedDigest(); mode.Active && masked != "" {
+		h.Write([]byte("\x00suspected-sent\x00" + masked))
+	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

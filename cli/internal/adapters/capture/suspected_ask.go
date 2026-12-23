@@ -1,6 +1,8 @@
 package capture
 
 import (
+	"errors"
+
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
 
@@ -53,6 +55,19 @@ func TurnSuspectedOn(repoRoot string, uploaded map[string]string) error {
 		state.Asking = false
 		return nil
 	})
+}
+
+// ScanSuspectedUploaded has the records uploaded before the setting was
+// turned on looked through from now on. It runs only where the step asks.
+func ScanSuspectedUploaded(repoRoot string) error {
+	mode, err := LoadSuspectedMode(repoRoot)
+	if err != nil {
+		return err
+	}
+	if !mode.Ask {
+		return errors.New("it asks about strings only where the setting is on: cxt config secrets.suspected ask")
+	}
+	return SuspectedStrings.Update(repoRoot, func(state *domain.SuspectedState) error { state.ScanUploaded(); return nil })
 }
 
 // TurnSuspectedOff prepares it for the setting to be turned off, and says how

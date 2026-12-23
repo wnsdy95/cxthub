@@ -76,6 +76,8 @@
 //	                          add a string masked as a suspected secret to the team's encrypted .cxtsecrets, once a person said so
 //	secrets suspected mask <code>
 //	                          keep the strings of a question masked and be asked about them no more
+//	secrets suspected --scan-uploaded
+//	                          look for suspected secrets in the conversations uploaded before the setting was turned on, too
 //	hooks install|uninstall   manage Git hooks manually
 //	hooks install|uninstall --user
 //	                          add, or remove and keep off, the agent hooks in ~/.claude/settings.json and ~/.codex/hooks.json

@@ -1942,6 +1942,7 @@ cxt secrets push [-p <passphrase>] [--remember] [--rotate]
 cxt secrets pull [-p <passphrase>] [--remember] [--force]
 cxt secrets suspected [show <code> [--reveal]]
 cxt secrets suspected mask <code>
+cxt secrets suspected --scan-uploaded
 cxt secrets add --suspected <code>
 cxt secrets suspected --count [--json] [--timings]
 ```
@@ -2005,7 +2006,8 @@ of it. In a terminal the command then asks:
   what the server holds already is not sent again.
 
 In that way answers are taken only in a terminal of your own, not from a coding
-agent's shell or a pipe, and not yet on Windows.
+agent's shell or a pipe. On Windows that is a console (Windows Terminal,
+PowerShell, `cmd`) or the window of Git Bash.
 
 **In a Claude Code conversation** the agent asks you. A hook tells it that
 strings wait; it runs `cxt secrets suspected`, which then also prints the exact
@@ -2075,6 +2077,22 @@ Turning the setting off, or `secrets.scrub off` while strings are masked, also
 takes a terminal of your own. After `secrets.suspected off` nothing new is
 masked or asked about, and what was masked stays so until you say it is not a
 secret. With `secrets.scrub off` the step does nothing.
+
+`suspected --scan-uploaded` is for what was uploaded before the setting was
+turned on, which cxt does not look through unless you ask. It reads those
+conversations again from the tools' records on this computer, says how many
+strings that look like secrets went out as written, and asks about them as above.
+It uploads and changes nothing by itself. When you answer that a string is to be
+masked, the conversations are uploaded again in the background with it masked, and
+take the place of the stored ones; for one you uploaded yourself, run `cxt push`.
+A string without an answer is masked too in any conversation that is uploaded
+again, for this or because the session went on. A string you had answered about
+before is asked about once more if it turns out that it went out as written.
+This does not take back what was sent. Others may have read a string meanwhile, and the pieces of the earlier text stay in the
+server's storage until its operator removes unused ones, so **change every one
+that is a real key**. A conversation whose records are no longer on this computer
+stays as it was uploaded; the command says how many there are. It needs
+`secrets.suspected ask`.
 
 `suspected --count` counts the strings in this repository's Claude Code and
 Codex sessions that look like a secret but are neither masked by the

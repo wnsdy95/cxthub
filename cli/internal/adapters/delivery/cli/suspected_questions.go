@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime"
 	"strings"
 	"time"
 
@@ -39,8 +38,6 @@ type suspectedTerminal struct {
 	// imitate a terminal, so this is weaker than an answer in the tool's own
 	// records.
 	person bool
-	// answers says that answers can be given here.
-	answers bool
 	// session is the Claude Code session whose agent runs the command, as
 	// its CollectorSessionKey; empty for any other. The person answers in
 	// its records.
@@ -57,8 +54,6 @@ type suspectedTerminal struct {
 
 func terminalOf(in, out *os.File) suspectedTerminal {
 	t := suspectedTerminal{in: in, out: out, person: IsTerminal(in) && IsTerminal(out) && !startedByAgent(os.Getenv)}
-	// The questions are not tried in a Windows console yet.
-	t.answers = t.person && runtime.GOOS != "windows"
 	t.session, t.place = agentSession(os.Getenv)
 	t.codex = t.session == "" && os.Getenv("CODEX_THREAD_ID") != ""
 	return t
@@ -164,6 +159,11 @@ func runSecretsSuspected(ctx context.Context, c *Container, cwd string, parsed p
 	if len(parsed.positionals) == 3 {
 		released, err = showSuspected(ctx, c.Suspected, cwd, parsed.positionals[2], parsed.has("--reveal"), t)
 	} else {
+		if parsed.has("--scan-uploaded") {
+			if err = scanUploaded(ctx, c.Suspected, cwd, t); err != nil {
+				return err
+			}
+		}
 		released, err = askSuspected(ctx, c.Suspected, cwd, t)
 	}
 	if len(toAdd) > 0 {
@@ -172,9 +172,30 @@ func runSecretsSuspected(ctx context.Context, c *Container, cwd string, parsed p
 		}
 	}
 	if released > 0 {
-		uploadAgain(c, cwd, t, "with what is not a secret as written")
+		uploadAgain(c, cwd, t, "as you answered")
 	}
 	return err
+}
+
+// scanUploaded looks through what was uploaded before the setting was turned
+// on, and says what it found.
+func scanUploaded(ctx context.Context, questions inbound.SuspectedQuestions, cwd string, t suspectedTerminal) error {
+	scan, err := questions.ScanUploaded(ctx, cwd)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(t.out, "Sessions uploaded before that were looked through: %d.\n", scan.Read)
+	if scan.Unread > 0 {
+		fmt.Fprintf(t.out, "Sessions that could not be read: %d. Run it again later.\n", scan.Unread)
+	}
+	if scan.Gone > 0 {
+		fmt.Fprintf(t.out, "Sessions whose records are no longer on this computer: %d. What was uploaded of them stays as it is.\n", scan.Gone)
+	}
+	if scan.Sent > 0 {
+		fmt.Fprintf(t.out, "Strings that look like secrets and were uploaded as written: %d. Others may have read them, and masking them does not take that back: change every one that is a real key.\nNothing was uploaded or changed by looking. An answer below is what has the conversations uploaded again.\n", scan.Sent)
+	}
+	fmt.Fprintln(t.out)
+	return nil
 }
 
 // uploadAgain has the conversations built again, or says how.
@@ -200,7 +221,7 @@ func showSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cw
 		for _, asked := range list.Asked {
 			writeSuspectedAsked(t.out, asked, time.Local, time.Now())
 		}
-		if t.answers && len(list.Asked) == 1 {
+		if t.person && len(list.Asked) == 1 {
 			released, err = answerSuspected(ctx, questions, cwd, list.Asked[0], bufio.NewReader(t.in), t)
 		}
 		if errors.Is(err, io.EOF) {
@@ -254,7 +275,7 @@ func askSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd
 	}
 	released := 0
 	var in *bufio.Reader
-	if t.answers {
+	if t.person {
 		in = bufio.NewReader(t.in)
 	}
 	for index, asked := range list.Asked {
@@ -281,12 +302,7 @@ func askSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd
 		return released, giveSuspected(ctx, questions, cwd, list, 0, false, t)
 	}
 	if in == nil {
-		fmt.Fprintf(t.out, "\n%d suspected strings wait for an answer and stay masked until then. ", list.Strings)
-		if runtime.GOOS == "windows" {
-			fmt.Fprintln(t.out, "Answers cannot be given on Windows yet.")
-		} else {
-			fmt.Fprintln(t.out, "Only a person answers, by running cxt secrets suspected in their own terminal; a coding agent must not answer for them.")
-		}
+		fmt.Fprintf(t.out, "\n%d suspected strings wait for an answer and stay masked until then. Only a person answers, by running cxt secrets suspected in their own terminal; a coding agent must not answer for them.\n", list.Strings)
 	}
 	return released, nil
 }
@@ -503,7 +519,9 @@ func writeSuspectedAsked(w io.Writer, asked domain.SuspectedAsked, zone *time.Lo
 		return
 	}
 	defer func() {
-		if count == 1 {
+		if asked.Sent {
+			fmt.Fprintln(w, "This was uploaded as written before. Once you answer that it is to be masked, the conversation is uploaded again so. Change it too if it is a real key.")
+		} else if count == 1 {
 			fmt.Fprintln(w, "It is masked in what is uploaded.")
 		} else {
 			fmt.Fprintf(w, "All %d are masked in what is uploaded.\n", count)
@@ -521,7 +539,7 @@ func writeSuspectedAsked(w io.Writer, asked domain.SuspectedAsked, zone *time.Lo
 }
 
 // answerSuspected asks a person at a terminal about one question. It returns
-// how many strings are no secret, and io.EOF when the person is gone.
+// how many answers change what was uploaded, and io.EOF when the person is gone.
 func answerSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd string, asked domain.SuspectedAsked, in *bufio.Reader, t suspectedTerminal) (int, error) {
 	w, each := t.out, asked.Strings
 	if len(each) > 1 {
@@ -539,8 +557,11 @@ func answerSuspected(ctx context.Context, questions inbound.SuspectedQuestions, 
 			}
 			return 0, err
 		case "m":
-			_, err := questions.Answer(ctx, cwd, asked.Code, 0, domain.SuspectedMaskHere)
-			return 0, err
+			masked, err := questions.Answer(ctx, cwd, asked.Code, 0, domain.SuspectedMaskHere)
+			if !asked.Sent {
+				masked = 0
+			}
+			return masked, err
 		}
 	}
 	released := 0
@@ -567,7 +588,7 @@ func answerSuspected(ctx context.Context, questions inbound.SuspectedQuestions, 
 		if answer == domain.SuspectedTeamKey && t.toAdd != nil {
 			*t.toAdd = append(*t.toAdd, fmt.Sprintf("%s.%d", asked.Code, one.Number))
 		}
-		if answer == domain.SuspectedNotSecret {
+		if answer == domain.SuspectedNotSecret || answer == domain.SuspectedMaskHere && asked.Sent {
 			released++
 		}
 	}
