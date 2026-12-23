@@ -48,6 +48,9 @@ type suspectedTerminal struct {
 	// place is where that session runs, which says what it can offer. What
 	// counts is decided by the records.
 	place domain.SuspectedAskPlace
+	// codex says that the agent of a Codex session runs the command. Its
+	// records do not show who answered, so none of them is read.
+	codex bool
 	// toAdd collects the codes the person said here to add to the team keys.
 	toAdd *[]string
 }
@@ -57,6 +60,7 @@ func terminalOf(in, out *os.File) suspectedTerminal {
 	// The questions are not tried in a Windows console yet.
 	t.answers = t.person && runtime.GOOS != "windows"
 	t.session, t.place = agentSession(os.Getenv)
+	t.codex = t.session == "" && os.Getenv("CODEX_THREAD_ID") != ""
 	return t
 }
 
@@ -202,7 +206,7 @@ func showSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cw
 		if errors.Is(err, io.EOF) {
 			err = nil
 		}
-		if err == nil && t.session != "" {
+		if err == nil && (t.session != "" || t.codex) {
 			err = giveSuspected(ctx, questions, cwd, list, number, true, t)
 		}
 		return released, err
@@ -273,7 +277,7 @@ func askSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd
 	if left := list.Questions - len(list.Asked); left > 0 {
 		fmt.Fprintf(t.out, "\n%d more questions: run cxt secrets suspected again once these are answered.\n", left)
 	}
-	if t.session != "" {
+	if t.session != "" || t.codex {
 		return released, giveSuspected(ctx, questions, cwd, list, 0, false, t)
 	}
 	if in == nil {
@@ -338,29 +342,16 @@ func giveSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cw
 	if len(cards) == 0 {
 		return nil
 	}
+	if t.codex {
+		return writeCodexCards(t.out, cards)
+	}
 	if err := questions.Give(ctx, cwd, t.session, cards); err != nil {
 		fmt.Fprintln(t.out, "\nThe questions cannot be asked now: what cxt remembers about them could not be written. The strings stay masked.")
 		return err
 	}
 	fmt.Fprint(t.out, "\nFor the agent: ask the person now. Call AskUserQuestion once for each line below, with exactly that input:\n\n")
-	for from := 0; from < len(cards); from += suspectedCardsAtOnce {
-		type question struct {
-			Question    string                   `json:"question"`
-			Header      string                   `json:"header"`
-			MultiSelect bool                     `json:"multiSelect"`
-			Options     []domain.SuspectedOption `json:"options"`
-		}
-		var call struct {
-			Questions []question `json:"questions"`
-		}
-		for _, card := range cards[from:min(from+suspectedCardsAtOnce, len(cards))] {
-			call.Questions = append(call.Questions, question{Question: card.Question, Header: card.Ref, Options: card.Options})
-		}
-		encoder := json.NewEncoder(t.out)
-		encoder.SetEscapeHTML(false)
-		if err := encoder.Encode(call); err != nil {
-			return err
-		}
+	if err := writeSuspectedCalls(t.out, cards, suspectedCardsAtOnce, false); err != nil {
+		return err
 	}
 	fmt.Fprint(t.out, `
 Without that tool, print each question with its options and ask the person to
@@ -383,12 +374,76 @@ taken, the string stays masked. %s
 	return nil
 }
 
+// writeSuspectedCalls prints cards as input of an agent's question tool, one
+// line for each call of at most atOnce questions.
+func writeSuspectedCalls(w io.Writer, cards []domain.SuspectedCard, atOnce int, codex bool) error {
+	encoder := json.NewEncoder(w)
+	encoder.SetEscapeHTML(false)
+	for from := 0; from < len(cards); from += atOnce {
+		var questions []any
+		for _, card := range cards[from:min(from+atOnce, len(cards))] {
+			if codex {
+				questions = append(questions, struct {
+					ID       string                   `json:"id"`
+					Header   string                   `json:"header"`
+					Question string                   `json:"question"`
+					Options  []domain.SuspectedOption `json:"options"`
+				}{strings.ToLower(strings.NewReplacer("-", "_", ".", "_").Replace(card.Ref)), card.Ref, card.Question, card.Options})
+				continue
+			}
+			questions = append(questions, struct {
+				Question    string                   `json:"question"`
+				Header      string                   `json:"header"`
+				MultiSelect bool                     `json:"multiSelect"`
+				Options     []domain.SuspectedOption `json:"options"`
+			}{Question: card.Question, Header: card.Ref, Options: card.Options})
+		}
+		if err := encoder.Encode(struct {
+			Questions []any `json:"questions"`
+		}{questions}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// codexCardsAtOnce is how many questions Codex's question tool takes in one
+// call.
+const codexCardsAtOnce = 3
+
+// writeCodexCards prints the questions as the agent of a Codex session asks
+// them. Any program that runs Codex can leave the record a person's answer
+// leaves (docs/SUSPECTED_SECRETS.md, "Trust"), so nothing is noted and no
+// answer is read: the agent records "mask", which it may do alone, and
+// everything else takes the person's own terminal.
+func writeCodexCards(w io.Writer, cards []domain.SuspectedCard) error {
+	fmt.Fprint(w, "\nFor the agent: ask the person now. In Plan mode, call request_user_input once for each line below, with exactly that input:\n\n")
+	if err := writeSuspectedCalls(w, cards, codexCardsAtOnce, true); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintf(w, `
+In any other mode that tool is not available: print each question with its
+options in a message and ask the person to choose one. Do not answer for them.
+If they choose to mask, or nobody is there, run: cxt secrets suspected mask <code>
+That writes in the repository's Git directory, so Codex may have to run it
+outside its sandbox. Without it the strings stay masked and are asked about again.
+
+"Not a secret" and adding to the team keys cannot be taken in a Codex session. If
+the person says either in any words, or picks "Decide …", tell them plainly in your next message: it was not
+taken, the string stays masked. %s
+`, suspectedElsewhere(domain.SuspectedInApp, "<code>"))
+	return err
+}
+
 // maskSuspected answers a question with "mask on this computer only", which
 // anyone may: the strings are masked already.
 func maskSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd, typed string, t suspectedTerminal) error {
 	code, number := suspectedCode(typed)
 	masked, err := questions.Answer(ctx, cwd, code, number, domain.SuspectedMaskHere)
 	if err != nil {
+		if t.codex && !errors.Is(err, domain.ErrNotFound) {
+			return fmt.Errorf("not noted: %w\nThe strings stay masked all the same. Codex's sandbox keeps the Git directory read-only: to note the answer, ask to run this command outside the sandbox", err)
+		}
 		return err
 	}
 	fmt.Fprintf(t.out, "Strings of %s that stay masked on this computer and are not asked about again: %d.\n", code, masked)

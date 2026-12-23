@@ -2,8 +2,8 @@
 
 Status: phase 0, the count (`cxt secrets suspected --count`), and phase 1 are
 built: the setting, the masking step, the list of questions, answers in a
-terminal, asking in a Claude Code conversation, and adding to the team keys; see
-[Phasing](#phasing). Baseline: `3f4ea2d`, 2026-12-21. The decisions below were
+terminal, asking in a Claude Code conversation, and adding to the team keys. Of
+phase 2, asking in a Codex conversation is built; see [Phasing](#phasing). Baseline: `3f4ea2d`, 2026-12-21. The decisions below were
 made by the owner; the open points are listed under [Open points](#open-points).
 
 cxt masks a conversation before it leaves the computer: the values listed in
@@ -300,8 +300,8 @@ same document, so chunks the server holds are not sent again.
   another string: a piece that still looks like a secret has its own question,
   and one that does not (no secret name before it, less than 40 characters) is
   not found.
-- Codex conversations are masked by the same step; their questions are answered
-  in a terminal.
+- Codex conversations are masked by the same step; what can be answered in one
+  is under [Asking](#asking).
 - Text cxt makes of a tool's own memory is masked by the same step. A string met
   only there is not asked about and stays masked.
 
@@ -342,7 +342,7 @@ suspected string unmasked.
 
 - The line is given at the start of a session and at the first prompt after new
   questions, not at every prompt. A session without a person (its entry point
-  is `sdk-…`, as with `claude -p`) and Codex are given none.
+  is `sdk-…`, as with `claude -p`) is given none.
 - Run by the agent of a session, the listing ends with the input of the
   question tool, at most four questions a call, and notes for each the session,
   the time, the size of the session's file and a keyed HMAC of its text and
@@ -358,6 +358,25 @@ suspected string unmasked.
   it stands in the conversation again.
 - Typed while the agent works, an option is queued by the tool in another kind
   of record and does not count; typed again it does.
+
+**Built so (Codex):** checked with Codex 0.180.0 and a local stand-in for the
+model.
+
+- Codex gives the agent what a `SessionStart` or `UserPromptSubmit` hook adds, so
+  the line is the same. A session whose file says that nobody sits at it (source
+  `exec` or `mcp`, or started by another agent) is given none.
+- Codex has a question tool, `request_user_input`, with at most three questions
+  a call. It works in Plan mode only; in the default mode Codex refuses the call.
+  The listing therefore ends with the input of that tool for Plan mode, and with
+  the instruction to ask in a message otherwise.
+- The options are "Mask on this computer only" and "Decide in a terminal".
+  Codex's records cannot show that a person answered (see [Trust](#trust)), so
+  nothing is noted and none of them is read. The agent records "mask", which it
+  may do alone, with `cxt secrets suspected mask <code>`.
+- Codex's sandbox lets a command read the repository and Codex's own records, but
+  not write in the Git directory, where cxt keeps the questions. The listing
+  works in it; `mask` says that it has to run outside, for which Codex asks the
+  person. Without that the strings stay masked and are asked about again.
 
 ### Options
 
@@ -447,6 +466,13 @@ local stand-in for the model, by comparing the records of each way to answer:
 | The question times out (`askUserQuestionTimeout`) | `afkTimeoutMs`, no part of kind `answer` | no |
 | A program that runs Claude Code through the SDK, by itself | decision from `user_temporary`, as a person's; entry point not `cli` | no |
 | A person in an app that runs Claude Code through the SDK | cannot be told from the row above | no |
+
+**In Codex no record is a person's.** Checked with Codex 0.180.0: its terminal
+gives a typed prompt the originator `codex-tui` and the turn trigger `user`, and
+keeps an answer of the question tool as the tool's plain output. Both names are
+free text that a program sends to `codex app-server`; one that sends them, and
+answers the question tool by itself, leaves the same records. "Not a secret" and
+"add to team keys" are therefore not offered in any Codex session, nor taken.
 
 A field that is missing or unknown counts as no person, so a version of the tool
 that writes other records keeps the strings masked. The entry point of an app is
@@ -658,7 +684,10 @@ The text for the later web setting:
    2. Built: the hook line, and reading answers from Claude Code's records.
    3. Built: `cxt secrets add --suspected`, and the option "Mask and add to
       team keys".
-2. Codex, `--scan-uploaded`, terminal answers on Windows.
+2. In three parts:
+   1. Built: asking in a Codex conversation.
+   2. Terminal answers on Windows.
+   3. `--scan-uploaded`.
 3. The web setting, synced answers, counts and audit records (a server change).
 
 ## Open points
@@ -667,9 +696,8 @@ The text for the later web setting:
   terminal, since a program's answer leaves the same record there (see
   [Trust](#trust)). The records of the real desktop app were not seen; should
   they show that a person answered, they can be added.
-- **Codex question tool.** Whether Codex has a question tool whose answer it
-  records as the person's is not verified. Without one, Codex sessions are
-  asked in plain text and use the person's typed prompt as the answer.
+- **"Not a secret" in Codex.** Not taken, since its records do not show who
+  answered (see [Trust](#trust)). Should a later version show it, it can be added.
 - **False positives beyond one session.** The figures above come from one
   session and from the repository's own files. Step 0 measures real sessions
   before the filters are settled.
