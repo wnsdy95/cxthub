@@ -50,6 +50,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The audit log of an organization or enterprise is erased one year after it was
+  deleted for good; before, it was kept without an end. A legal hold keeps it.
+  Apply migration 0214 and run `schemas/db/runtime_rights/0214.sql` before
+  starting the API.
 - A table that is wider than the page fades at the edge that hides more of it and
   says "More columns" above its right end, until the end is reached. Before,
   nothing told a reader on a phone that there was more.

@@ -271,6 +271,52 @@ func TestDeletedReturnsTheFailureToDropAuditSinks(test *testing.T) {
 	}
 }
 
+// deletedAuditStore can also erase old audit logs.
+type deletedAuditStore struct {
+	deletedStore
+	left   int
+	broken error
+	calls  int
+}
+
+func (store *deletedAuditStore) EraseDeletedAudit(context.Context) (int, error) {
+	store.calls++
+	if store.broken != nil && store.calls > 1 {
+		return 0, store.broken
+	}
+	erased := min(store.left, 500)
+	store.left -= erased
+	return erased, nil
+}
+
+func TestDeletedErasesOldAuditLogsInBatches(test *testing.T) {
+	logs := captureLog(test)
+	run := func(store *deletedAuditStore) error {
+		store.purge = tombstones(map[string]int{})
+		_, err := requireDeleted(test, store).Process(context.Background())
+		return err
+	}
+	store := &deletedAuditStore{left: 1200}
+	if err := run(store); err != nil || store.left != 0 || store.calls != 4 || !strings.Contains(logs.String(), "erased 1200 audit event(s)") {
+		test.Fatal("three batches", err, store.left, store.calls, logs.String())
+	}
+	logs.Reset()
+	if err := run(store); err != nil || store.calls != 5 || logs.Len() != 0 {
+		test.Fatal("nothing left", err, store.calls, logs.String())
+	}
+	// One tick does not take all of a very long log.
+	store = &deletedAuditStore{left: 11000}
+	if err := run(store); err != nil || store.left != 1000 || store.calls != 20 {
+		test.Fatal("the bound of a tick", err, store.left, store.calls)
+	}
+	// A failure is told, and so is what was erased before it.
+	logs.Reset()
+	broken := errors.New("the database went away")
+	if err := run(&deletedAuditStore{left: 1200, broken: broken}); !errors.Is(err, broken) || !strings.Contains(logs.String(), "erased 500 audit event(s)") {
+		test.Fatal("the failure", err, logs.String())
+	}
+}
+
 func TestDeletedRunTicksEveryMinuteAndStopsOnCancellation(test *testing.T) {
 	synctest.Test(test, func(test *testing.T) {
 		logs := captureLog(test)

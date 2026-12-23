@@ -31,6 +31,14 @@ type DeletedAuditSinkDropper interface {
 	DropDeletedEnterpriseAuditSinks(ctx context.Context, now time.Time) (int, error)
 }
 
+// DeletedAuditEraser is a DeletedStore that also erases the audit logs of
+// organizations and enterprises a year after they were deleted for good, a
+// batch per call (outbound.DeletedRepositoryPurgeStore): 0 means none is left
+// for now.
+type DeletedAuditEraser interface {
+	EraseDeletedAudit(ctx context.Context) (int, error)
+}
+
 type DeletedConfig struct {
 	Profile Profile
 	Store   DeletedStore
@@ -68,7 +76,8 @@ func NewDeleted(config DeletedConfig) (*Deleted, error) {
 
 // Process runs batches of the purge, repository by repository in identifier
 // order, until none is left for now or the budget is spent, and then drops
-// the audit sinks of deleted enterprises that have delivered everything. A
+// the audit sinks of deleted enterprises that have delivered everything, and
+// erases the audit logs whose year is over. A
 // repository whose batch fails is left to the next tick, and does not stop
 // the ones after it; the errors are returned with the count of batches run.
 func (worker *Deleted) Process(ctx context.Context) (int, error) {
@@ -111,6 +120,9 @@ func (worker *Deleted) Process(ctx context.Context) (int, error) {
 			failures = append(failures, err)
 		}
 	}
+	if err := worker.eraseAudit(ctx); err != nil && ctx.Err() == nil {
+		failures = append(failures, err)
+	}
 	return batches, errors.Join(failures...)
 }
 
@@ -145,6 +157,38 @@ func (worker *Deleted) dropAuditSinks(ctx context.Context) error {
 		log.Printf("deleted enterprises: dropped %d audit sink(s) and their secrets once their outbox was delivered", dropped)
 	}
 	return err
+}
+
+// auditBatchesPerTick is how many batches of audit events one tick erases at
+// most.
+const auditBatchesPerTick = 20
+
+// eraseAudit erases the audit logs of what was deleted for good more than a
+// year ago, when the store can. Its log names nothing: that is over as well.
+func (worker *Deleted) eraseAudit(ctx context.Context) error {
+	eraser, ok := worker.store.(DeletedAuditEraser)
+	if !ok {
+		return nil
+	}
+	total := 0
+	defer func() {
+		if total > 0 {
+			log.Printf("deleted organizations and enterprises: erased %d audit event(s), a year after they were deleted for good", total)
+		}
+	}()
+	for range auditBatchesPerTick {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		batch, done := context.WithTimeout(ctx, deletedBatch)
+		erased, err := eraser.EraseDeletedAudit(batch)
+		done()
+		if err != nil || erased == 0 {
+			return err
+		}
+		total += erased
+	}
+	return nil
 }
 
 // Run purges once a minute.
