@@ -66,7 +66,7 @@ func runtimeRight(t *testing.T, fixture *processAdmissionPGFixture, role, table,
 // rights on repos gets nothing. It grants nothing else, and running it again
 // changes nothing.
 func TestPGRuntimeRightsGiveTheNewTablesTheRightsOfRepos(t *testing.T) {
-	for _, script := range []string{runtimeRights0161, runtimeRights0172, runtimeRights0173, runtimeRights0176, runtimeRights0180, runtimeRights0182, runtimeRights0197, runtimeRights0201} {
+	for _, script := range []string{runtimeRights0161, runtimeRights0172, runtimeRights0173, runtimeRights0176, runtimeRights0180, runtimeRights0182, runtimeRights0197, runtimeRights0201, runtimeRights0210} {
 		t.Run(filepath.Base(script), func(t *testing.T) { checkPGRuntimeRights(t, script, true) })
 	}
 }

@@ -240,6 +240,10 @@ func serve(ctx context.Context, args []string) error {
 		if err != nil {
 			return fmt.Errorf("configure retention worker: %w", err)
 		}
+		searchPacking, err := app.NewSearchPacking(app.SearchPackingConfig{Metadata: st, Blobs: st, Repositories: st})
+		if err != nil {
+			return fmt.Errorf("configure search packs worker: %w", err)
+		}
 		var githubWorker *app.GitHubWorker
 		if githubConnections != nil {
 			githubWorkerProfile := app.GitHubWorkerCompatibility
@@ -271,6 +275,7 @@ func serve(ctx context.Context, args []string) error {
 		lifecycle.start(maintenanceWorkers.Deleted.Run)
 		lifecycle.start(settingChangeEmailWorker.Run)
 		lifecycle.start(retentionWorker.Run)
+		lifecycle.start(searchPacking.Run)
 		documentBodies := runtime.DocumentBodyWorkers()
 		if documentBodies.Deletion != nil {
 			lifecycle.start(documentBodies.Deletion)

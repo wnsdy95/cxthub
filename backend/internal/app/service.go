@@ -52,6 +52,9 @@ type Service struct {
 	// searchKept and searchUnkept say, once a search asked, whether this
 	// server may read what keeping them takes (anchoredSearchStore).
 	searchKept, searchUnkept atomic.Bool
+	// searchPacked and searchUnpacked say the same of the packs
+	// (searchPackStore).
+	searchPacked, searchUnpacked atomic.Bool
 	// searchTurns has one person's searches run one after another.
 	searchTurns anchoredSearchTurns
 }

@@ -67,8 +67,9 @@ tables of this release (`schemas/db/runtime_rights/0062.sql`,
 `schemas/db/runtime_rights/0202.sql`,
 `schemas/db/runtime_rights/0206.sql`,
 `schemas/db/runtime_rights/0207.sql`,
-`schemas/db/runtime_rights/0208.sql` and
-`schemas/db/runtime_rights/0209.sql`), verify,
+`schemas/db/runtime_rights/0208.sql`,
+`schemas/db/runtime_rights/0209.sql` and
+`schemas/db/runtime_rights/0210.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -77,7 +78,7 @@ lines, then delete the job. An unprepared or mismatched schema refuses startup.
 This is a release requirement, not an automatically provisioned Render service
 or pre-deploy hook. No new resources or credential grants are activated here.
 
-Use the complete **207-migration** bundle and digest in the
+Use the complete **209-migration** bundle and digest in the
 [current release catalog](../docs/DATABASE_MIGRATIONS.md#current-release-catalog).
 Bounded API, MCP, and worker roles use process admission **protocol 7**. The
 historical schema-152 and protocol-v2/v3 qualifications are not current release
@@ -134,7 +135,8 @@ does not start without it, so the services are stopped for the window:
    `--apply`; it prints `{"mode":"apply","applied":1,"verified":true}`. Then
    run it without arguments; it prints `"verified":true`. 0171 needs no new
    runtime rights, so the rights job need not run again.
-5. Restore `ipAllowList: []`.
+5. Restore `ipAllowList: []`. When the last entry is removed, the dashboard
+   asks for the phrase `block all internet traffic to PostgreSQL` first.
 6. Deploy this release to both services and resume them. Each log shows
    `schema: verified`; then open a repository's Sessions tab. Resuming a
    service can itself deploy the newest commit of its branch (on cxthub.io
@@ -397,6 +399,20 @@ and for `deleted repository purge failed` (taken again a minute later).
 Deleted content cannot be recovered except from a backup taken before its
 purge (from 0208 on, before that it can be restored in the product); Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
+
+### Upgrading a 0209 database to 0210
+
+Migration 0210 adds the tables of the session search's word index; it changes
+no row. The window is the one for 0202 with this release's rights step: after
+`--apply`, run `schemas/db/runtime_rights/0210.sql` as the migration principal
+(or the rights job, which runs every script), then start the services. Without
+the rights step nothing fails: the search works as before, and the log says
+once which script is missing. Nothing new is configured. The `search-packs`
+worker runs where the other maintenance workers run (`cxthub-api` without
+external workers, else `cxt-worker`) and fills the tables in the first minutes
+after the start; watch for `search packs: repository ...`. Plan for about 15 MB
+of database disk for each 100,000 messages. See
+[Upgrading to 0210](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0210).
 
 ### Upgrading a 0208 database to 0209
 

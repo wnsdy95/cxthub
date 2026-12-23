@@ -72,6 +72,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A new invitation link of a repository ends after one day unless another time
   is chosen. Before, it never ended unless one was. Links that were made
   already stay as they are.
+- The session search, on the Sessions tab and through MCP `session_search`,
+  answers from an index of the words in current conversations. It finds and
+  shows exactly what it did. On a database with a tenth of a CPU a search for
+  a word takes 10 to 20 ms where a word not searched for before took up to one
+  and a half seconds, and the first search after a start half a second instead
+  of two. A phrase of very common words can still take seconds. Migration 0210
+  adds the tables, and the server fills them in the background: about 15 MB for
+  each 100,000 messages. It needs the rights script
+  `schemas/db/runtime_rights/0210.sql`; without it the search works as before.
+  See `docs/DATABASE_MIGRATIONS.md`.
 
 ### Fixed
 
@@ -117,6 +127,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the sessions whose records are still on the computer.
 - `cxt update --check` no longer names a time of an automatic install where cxt
   installs nothing by itself, as on Windows or with automatic updates off.
+- Search lists the commits that only uploaded sessions name, not GitHub, newest
+  first. With more than twenty of them the newest could be missing.
 
 ## [0.5.0] - 2026-12-23
 

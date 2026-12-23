@@ -93,6 +93,14 @@ type RemoteGitStore interface {
 	ListRemotePulls(ctx context.Context, repo domain.ContentHash) ([]domain.RemotePull, error)
 }
 
+// RemotePullTitles is what a store adds so that a search does not read the
+// commits of every pull request.
+type RemotePullTitles interface {
+	// ListRemotePullTitles lists the pull requests as ListRemotePulls does,
+	// each with its number, title, head branch and time only.
+	ListRemotePullTitles(ctx context.Context, repo domain.ContentHash) ([]domain.RemotePull, error)
+}
+
 // RemotePushStore keeps when the server saw each branch of the remote pushed.
 // It belongs to the same origin as the rest of what was read from the
 // provider and is removed with it. What it keeps tells where a push came from

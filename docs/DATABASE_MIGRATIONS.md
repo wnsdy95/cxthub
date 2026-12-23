@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 208-file SQL bundle, from
-`0001_init.sql` through `0209_email_outcomes.sql` (0186 is not used).
+This source release requires the complete 209-file SQL bundle, from
+`0001_init.sql` through `0210_search_packs.sql` (0186 is not used).
 Its catalog digest is
-`215840053bc4bf39e6717aa788dd5b192c3523f0f3939df5f8ef4c82cfcfd6c6`, matching
+`55775bb7ba603cba90092335e9df3e15bc6f9d519a5893bc2708fe5cbd05b17e`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -267,6 +267,15 @@ empty tables, `email_outcomes` and `notice_emails`, and adds five columns with
 defaults to `deletion_emails`. The API of this release does not start without
 `schemas/db/runtime_rights/0209.sql`. Follow [Upgrading to
 0209](#upgrading-to-0209).
+
+**`0210_search_packs.sql` only adds; it destroys nothing and changes no row.**
+It adds three empty tables, `search_packs`, `search_pack_groups` and
+`search_repositories`, that the API fills in the background: an index of the
+words of current conversations, with which the session search answers from a
+few rows. It holds only what other tables also hold, and may be emptied at any
+time. A trigger on `repositories.deleted_at` deletes a repository's rows as
+soon as the repository is deleted; after a restore they are filled again.
+Follow [Upgrading to 0210](#upgrading-to-0210).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -745,6 +754,30 @@ only reads `repos` nothing. The API checks these rights at start.
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0209.sql
 ```
 
+Migration 0210 creates three tables, `search_packs`, `search_pack_groups` and
+`search_repositories`. Its script gives a principal that writes `repos` read,
+insert and update rights on them and delete on `search_packs` (packs are put
+together and replaced, and their groups go with them), and a principal that
+only reads `repos` (the MCP server's) `SELECT` on all three.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0210.sql
+```
+
+Without it nothing fails: the session search answers as before 0210, the API
+does not fill the tables, and each server's log says so once and names this
+script. Rights are read when a server starts, so run it before starting them.
+
+Both also call `pg_control_system()`, to tell stored row versions of this
+database server from those of another. PostgreSQL lets everyone execute it. On
+a server where that was revoked they do without the tables in the same way, and
+the log names the function. No script can give the right back but one that a
+superuser runs. To see it, as the server's account:
+
+```sql
+SELECT has_function_privilege('pg_control_system()', 'EXECUTE');
+```
+
 One script comes without a migration: `schemas/db/runtime_rights/0062.sql` lets
 a principal that writes `repos` delete from `github_identities`. Run it before
 the release in which a person can unlink their GitHub account; without it only
@@ -963,6 +996,75 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0210
+
+The session search finds every message that holds a query anywhere in it, also
+inside a word. Until 0210 it asked the trigram index of all texts of the
+server for that, which took a small database (a tenth of a CPU) up to several
+seconds. 0210 adds the tables of an index made for this search
+([Session search](ARCHITECTURE.md#session-search)):
+
+- `search_packs` and `search_pack_groups`: the words of a repository's current
+  conversations, each once, with the messages that hold it;
+- `search_repositories`: how far each repository is indexed, and its session
+  reports as a search reads them, for a server that has just started.
+
+The migration creates them empty, with a trigger on `repositories` and foreign
+keys to `repos` (a short `SHARE ROW EXCLUSIVE` lock on each, bounded by
+`lock_timeout`, 5 s). It reads and writes no row. In order, in the maintenance
+window with every API, MCP and worker process stopped (the offline sequence
+above):
+
+1. Take the backup the offline sequence requires, and delete it within 30 days
+   as [0208](#upgrading-to-0208) says.
+2. Apply the migrations with this release's operator image
+   (`cxt-admin migrate --apply`, as the migration principal).
+3. Run `schemas/db/runtime_rights/0210.sql` as the migration principal (or the
+   rights job, which runs every script).
+4. Start this release's API, MCP and worker. Each verifies the 209-file
+   catalog, and a server of the previous release refuses the database.
+
+The process that runs the background maintenance then fills the tables
+(`search-packs`): one repository after another, in pieces, resting four times
+as long as each piece took. Nothing needs to be started or configured, and a
+restart goes on where it stopped. In a test with 227,000 messages in 2,700
+sessions, on a tenth of a CPU for the database, it took under two minutes and
+7 seconds of database CPU. Until a conversation is indexed, a search looks in
+it as before. The log has a line for each repository it indexed
+(`search packs: repository ...: ... documents of ... events in ... packs`).
+
+Expect about 15 MB of disk for each 100,000 messages of current conversations,
+and about 2 KB for each session. To see how far it is:
+
+```sql
+SELECT count(*) AS packs, sum(events) AS messages,
+       pg_size_pretty(pg_total_relation_size('search_packs')
+         + pg_total_relation_size('search_pack_groups')
+         + pg_total_relation_size('search_repositories')) AS size
+FROM search_packs;
+```
+
+The rows of a repository are deleted with it, in the transaction that deletes
+it, and are not kept while its deletion can still be undone; a restored
+repository is indexed again within minutes. Words that only a replaced or
+removed session held stay in the tables for up to about six hours. No reader is
+shown them: a search decides on the stored report what the reader may see, and
+shows text only from a document the repository still holds.
+
+If the tables should ever be suspected, empty them as the migration principal
+and the API fills them again, while searches go on as before 0210:
+
+```sql
+BEGIN;
+DELETE FROM search_packs;
+DELETE FROM search_repositories;
+COMMIT;
+```
+
+0210 is not undone by editing the migration history. Since it only adds, a
+fault in this release is fixed forward. If the previous release must run
+again, restore the backup of step 1 as for earlier releases.
 
 ### Upgrading to 0209
 

@@ -39,6 +39,7 @@ const (
 	runtimeRights0207 = "../../../../schemas/db/runtime_rights/0207.sql"
 	runtimeRights0208 = "../../../../schemas/db/runtime_rights/0208.sql"
 	runtimeRights0209 = "../../../../schemas/db/runtime_rights/0209.sql"
+	runtimeRights0210 = "../../../../schemas/db/runtime_rights/0210.sql"
 )
 
 var (
@@ -814,4 +815,17 @@ func TestRuntimeRights0202NameTheTableTheMigrationCreates(t *testing.T) {
 	if deleted := runtimeRightsDeleted(t, runtimeRights0202); len(deleted) != 0 {
 		t.Fatal("the script lets accounts delete from", deleted)
 	}
+}
+
+// The rights script of migration 0210 names the three tables 0210 creates,
+// and no other, and lets writers delete from search_packs: the API puts packs
+// together and deletes those.
+func TestRuntimeRights0210NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 210, 210)
+	got := runtimeRightsTables(t, runtimeRights0210)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"search_pack_groups", "search_packs", "search_repositories"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	checkRuntimeRightsDeletes(t, runtimeRights0210)
 }
