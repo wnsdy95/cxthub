@@ -32,6 +32,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The notice of a planned maintenance is one line on a wide window. Signed-in
   people still read there that a cloud session can be lost; that cxt sends what
   it recorded afterwards is said on the maintenance page.
+- The page of a repository shows its commits as soon as they are read, before the
+  sessions, or the sessions first when they come first. Nothing is said to be
+  missing before it is read, and what was scrolled to, focused or picked stays
+  where it is while the rest arrives.
 - While the server is down, the time left is the largest thing on the page, with
   its unit under each number, and small in the band above an open page. The
   browser's tab names the maintenance, and a screen reader hears once that the

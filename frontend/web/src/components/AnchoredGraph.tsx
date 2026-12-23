@@ -187,7 +187,7 @@ function CommitRow({ row, index, origins, selected, base, highlighted, marked, h
   );
 }
 
-export function AnchoredCommits({ index, layout, origins, selected, base, highlighted, marked, pill, reading = false, read = false, readNote, onRefresh, refreshing = false, more, moreLabel, href, sessionsRead = true, loading = false }: {
+export function AnchoredCommits({ index, layout, origins, selected, base, highlighted, marked, pill, reading = false, read = false, readNote, onRefresh, refreshing = false, more, moreLabel, href, sessionsRead = true, loading = false, counted = true }: {
   index: AnchoredIndex; layout: AnchoredGraphLayout; selected: string; highlighted: string[]; marked: string[]; href: AnchoredHref;
   /** Shows more commits: those not drawn yet, or the next page of the remote's. */
   more?: () => void; moreLabel?: string; loading?: boolean;
@@ -200,6 +200,8 @@ export function AnchoredCommits({ index, layout, origins, selected, base, highli
   onRefresh?: () => void; refreshing?: boolean;
   /** False when the sessions could not be read: a commit is then not said to have none. */
   sessionsRead?: boolean;
+  /** False while more commits are being read: the list is then not counted. */
+  counted?: boolean;
   /** Where each push came from, by its newest commit. */
   origins: Map<string, CommitOrigin>;
   /** The commit chosen to compare with: every commit opened from the list is compared with it. */
@@ -222,12 +224,12 @@ export function AnchoredCommits({ index, layout, origins, selected, base, highli
   return (
     <section className="anchor-commits" aria-labelledby="anchor-commits-title">
       <header className="anchor-commits-head">
-        <h2 id="anchor-commits-title" className="ds-lbl">{t('anchored.commits')} <span className="ds-count">{index.commits.length}</span></h2>
+        <h2 id="anchor-commits-title" className="ds-lbl">{t('anchored.commits')} {counted && <span className="ds-count">{index.commits.length}</span>}</h2>
         {pill && <span className="anchor-pill">{pill.label}<AppLink href={pill.clear} aria-label={t('anchored.clearFilter', { name: pill.label })}>×</AppLink></span>}
         {readNote && <span className="ds-meta">{readNote}</span>}
         {onRefresh && <button type="button" className="ds-btn ds-btn-s" onClick={onRefresh} disabled={refreshing}>{t(refreshing ? 'anchored.refreshing' : 'anchored.refresh')}</button>}
       </header>
-      {index.commits.length === 0 && (reading ? <Skeleton label={t('anchored.loading')} /> : <p className="anchor-empty">{t(read ? 'anchored.noCommits' : 'anchored.commitsNotRead')}</p>)}
+      {index.commits.length === 0 && (reading ? <Skeleton /> : <p className="anchor-empty">{t(read ? 'anchored.noCommits' : 'anchored.commitsNotRead')}</p>)}
       {pendingCount > 0 && <p className="anchor-unpushed">{t('anchored.unpushedBand')} <span className="ds-b">{t('anchored.heldOnlyYou')}</span></p>}
       <ol className="anchor-commit-list" ref={list}>
         {rows.map((row, at) => (

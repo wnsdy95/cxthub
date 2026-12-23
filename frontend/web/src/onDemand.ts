@@ -47,6 +47,20 @@ export function waitForPart(): () => void {
   return () => count(-1);
 }
 
+/** How many parts on the page show what they are for while the page still reads something else. */
+let showing = 0;
+export const pageShows = (): boolean => showing > 0;
+export function onPageShows(changed: () => void): () => void {
+  listeners.add(changed);
+  return () => { listeners.delete(changed); };
+}
+/** Says that the page shows something, however much of it is still being read. Returns the function that takes it back. */
+export function showsPage(): () => void {
+  const count = (by: number) => { showing += by; for (const listener of [...listeners]) listener(); };
+  count(1);
+  return () => count(-1);
+}
+
 /** Reads early what the address shows, once. A failure is left to the page itself. */
 export function warm(href: string): void {
   if (!href.startsWith('/')) return;

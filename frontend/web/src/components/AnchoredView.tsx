@@ -20,6 +20,7 @@ import {
 import { layoutGitGraph } from '../anchoredGraph';
 import { computerText, hiddenComputerText } from '../computerName';
 import { collectorLabel, commitOrigin, ownFailingCollectors, pushOriginsByHead, waitingPushes, type CommitOrigin } from '../pushOrigins';
+import { showsPage } from '../onDemand';
 import { gitWebUrl } from '../urls';
 import { when } from '../timeFormat';
 import { NARROW_REPOSITORY, useMediaQuery } from '../mediaQuery';
@@ -29,11 +30,12 @@ import { AnchoredCommitPane } from './AnchoredCommitPane';
 import { AnchoredCommits } from './AnchoredGraph';
 import { ProviderMark } from './ProviderMark';
 import { AnchoredMenu } from './AnchoredMenu';
-import { CommitRefs, Member, Notes, OriginNote, PullLink, SessionCard, SessionLinks, SessionName, SessionsKnown, restTitle, sessionTitle, type AnchoredHref } from './AnchoredParts';
+import { CommitRefs, Member, Notes, OriginNote, PullLink, SessionCard, SessionLinks, SessionName, Reading, SessionsKnown, type AnchoredReading, restTitle, sessionTitle, type AnchoredHref } from './AnchoredParts';
 import { AnchoredSessionView } from './AnchoredSessionView';
 import { AppLink } from './AppLink';
 import { CollectorNaming, WaitingSection, type CollectorContext } from './CollectorWaiting';
 import { Failure } from './Failure';
+import { KeepPlace } from './KeepPlace';
 import { SetupSteps } from './SetupSteps';
 import { WithSideMenu } from './SideMenu';
 import { Skeleton } from './Skeleton';
@@ -123,17 +125,31 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   // The list of work before a push is a member's own; anyone else is shown every session instead.
   const asked: AnchoredSelection | undefined = selection?.kind === 'held' && !member ? { kind: 'all' } : selection;
   const [limit, setLimit] = useState(COMMIT_STEP);
+  // Commits that come in between the drawn ones push none of these out of the list.
+  const [listed, setListed] = useState(index.commits);
+  if (listed !== index.commits) {
+    const last = listed[Math.min(limit, listed.length) - 1]?.sha;
+    const at = last === undefined ? -1 : index.commits.findIndex(commit => commit.sha === last);
+    if (at >= limit) setLimit(at + 1);
+    setListed(index.commits);
+  }
   const head = index.branches.find(branch => branch.name === index.defaultBranch)?.head;
   const layout = useMemo(() => layoutGitGraph(index.commits.slice(0, limit), head), [index.commits, limit, head]);
   const lanes = useMemo(() => new Map(layout.rows.map(row => [row.node.sha, row.lane])), [layout]);
   const narrow = useMediaQuery(NARROW_REPOSITORY);
   // Without a selection the newest commit is open beside the list; on a narrow screen there is only the list. A
   // repository whose commits are not known shows its sessions instead.
-  const newest = index.commits[0]?.sha;
+  // It is decided once, by what is there first, and stays open when a newer commit comes in, until another view is opened.
+  const [first, setFirst] = useState<string>();
+  const newest = first !== undefined && index.commitBySha.has(first) ? first : index.commits[0]?.sha;
+  const decided = asked ? undefined : newest;
+  if (first !== decided) setFirst(decided);
   // Whether the sessions are known: until then no commit is said to have none.
   const known = Boolean(sessionsQ.data);
-  const nothing = !sessionsQ.isLoading && !sessionsQ.error && index.sessions.size === 0 && index.archived.size === 0;
-  const shown: AnchoredSelection | undefined = asked ?? (nothing ? undefined : newest ? narrow ? undefined : { kind: 'commit', sha: newest } : remoteQ.isLoading ? undefined : { kind: 'all' });
+  const reading = useMemo<AnchoredReading>(() => ({ sessions: sessionsQ.isPending, remote: remoteQ.isPending, lifetimes: lifetimesQ.isPending, worktrees: worktreesQ.isPending }),
+    [sessionsQ.isPending, remoteQ.isPending, lifetimesQ.isPending, worktreesQ.isPending]);
+  const nothing = known && index.sessions.size === 0 && index.archived.size === 0;
+  const shown: AnchoredSelection | undefined = asked ?? (nothing ? undefined : newest ? narrow ? undefined : { kind: 'commit', sha: newest } : reading.sessions || reading.remote ? undefined : { kind: 'all' });
   // Coming back from a commit to the list on a narrow screen, the row that was open is in view again.
   const lastCommit = useRef<string>();
   const stage = useRef<HTMLDivElement>(null);
@@ -166,12 +182,14 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
       <p><Rich>{t('anchored.emptyPushHint')}</Rich></p>
     </div>
   ) : <p className="anchor-empty">{t('anchored.emptyOpen')}</p>);
+  const ofSessions = shown?.kind === 'all' || shown?.kind === 'held' || shown?.kind === 'archived';
   // While the list could not be read, the failure above says so: an empty list under its heading would not.
   const page = !shown ? undefined
     : shown.kind === 'session' ? (
       <AnchoredSessionView key={anchoredKey(shown.provider, shown.id)} repo={repo} provider={shown.provider} sessionId={shown.id}
         segment={shown.segment} rest={shown.rest} event={shown.event} view={shown.view} index={index} href={href} manage={manage} />
-    ) : shown.kind === 'all' ? sessionsQ.error ? <></> : nothing ? setup : <AllSessions index={index} href={href} member={member} />
+    ) : ofSessions && !known ? sessionsQ.error ? <></> : undefined
+    : shown.kind === 'all' ? nothing ? setup : <AllSessions index={index} href={href} member={member} />
     : shown.kind === 'held' ? <HeldDetail index={index} href={href} />
     : shown.kind === 'waiting' ? (
       <div className="ds-stack anchor-waiting-tab">
@@ -185,9 +203,15 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
     : shown.kind === 'details' ? details : undefined;
   const pageKey = shown?.kind === 'session' ? `session:${shown.provider}:${shown.id}` : shown?.kind ?? '';
   const open = !narrow || Boolean(asked);
+  // Until anything is there to show, the page holds one skeleton; then each part shows as it comes in.
+  const waiting = !page && (ofSessions || index.commits.length === 0) && reading.sessions;
+  const shows = !waiting && (page ? shown?.kind === 'waiting' ? !originsQ.isPending : shown?.kind !== 'session' && shown?.kind !== 'search' : nothing || index.commits.length > 0);
+  useEffect(() => (shows ? showsPage() : undefined), [shows]);
+  const quiet = shown?.kind === 'session' || shown?.kind === 'search' || shown?.kind === 'waiting' || shown?.kind === 'details';
   return (
     <Member.Provider value={member}>
     <SessionsKnown.Provider value={known}>
+    <Reading.Provider value={reading}>
     <CollectorNaming.Provider value={naming}>
     <div className="app-strip">
       {strip}
@@ -221,14 +245,17 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
       )}
     </div>
     <WithSideMenu label={t('anchored.navAria')} menu={(
-      <AnchoredMenu index={index} shown={shown} href={href} member={member} waiting={originsQ.data ? waitingCount : undefined} countSessions={!sessionsQ.isLoading && !sessionsQ.error}
+      <AnchoredMenu index={index} shown={shown} href={href} member={member} waiting={originsQ.data ? waitingCount : undefined} countSessions={known} reading={reading}
         lanes={lanes} setupAddress={setupAddress} details={Boolean(details)} />
     )}>
       <main className="app-stage" ref={stage}>
         <h1 className="ds-vh">{t('anchored.pageTitle', { name: title })}</h1>
-        {sessionsQ.isLoading ? <div className="app-page"><Skeleton label={t('anchored.loading')} /></div>
+        {/* One status for the page: the skeletons of its parts say nothing. */}
+        <p className="ds-vh" role="status">{!quiet && (reading.sessions || (reading.remote && !ofSessions)) ? t('anchored.loading') : ''}</p>
+        <KeepPlace within={stage} of={index} chosen={opened} />
+        {waiting ? <div className="app-page"><Skeleton /></div>
           : page ? <div className="app-page anchor-page" key={pageKey} data-view={shown?.kind}>{page}</div>
-          : nothing && index.commits.length === 0 && !remoteQ.isLoading && !shown ? (
+          : nothing && index.commits.length === 0 && !reading.remote && !shown ? (
             <div className="app-page anchor-page">
               {setup}
               <p className="ds-small anchor-empty-commits">{t(synced ? 'anchored.noCommits' : 'anchored.commitsNotRead')}</p>
@@ -241,8 +268,8 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
               <AnchoredCommits index={index} layout={layout} origins={origins} selected={shown?.kind === 'commit' ? shown.sha : ''} base={base} highlighted={highlighted} marked={marked} href={href}
                 pill={pill === undefined ? undefined : { label: pill, clear: href() }}
                 more={hidden > 0 || remoteQ.hasNextPage ? () => { setLimit(limit + COMMIT_STEP); if (hidden <= COMMIT_STEP && remoteQ.hasNextPage) void remoteQ.fetchNextPage(); } : undefined}
-                moreLabel={hidden > 0 ? t('anchored.showMore', { count: hidden }) : t('anchored.showOlder')} loading={remoteQ.isFetchingNextPage} reading={remoteQ.isLoading} read={Boolean(synced)}
-                readNote={remoteQ.error ? t('anchored.remoteError') : synced ? <>{t('anchored.remoteReadAt')} <time dateTime={synced}>{when(synced, true)}</time></> : remoteQ.isLoading ? null : t('anchored.remoteNotRead')}
+                moreLabel={hidden > 0 ? t('anchored.showMore', { count: hidden }) : t('anchored.showOlder')} loading={remoteQ.isFetchingNextPage} reading={reading.remote} read={Boolean(synced)} counted={!reading.sessions && !reading.remote}
+                readNote={remoteQ.error ? t('anchored.remoteError') : synced ? <>{t('anchored.remoteReadAt')} <time dateTime={synced}>{when(synced, true)}</time></> : reading.remote ? null : t('anchored.remoteNotRead')}
                 onRefresh={refresh} refreshing={sessionsQ.isFetching} sessionsRead={known} />
               </>
             )} detail={!narrow && !shown && setup ? <div className="anchor-detail">{setup}</div> : open && shown && (
@@ -259,6 +286,7 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
       </main>
     </WithSideMenu>
     </CollectorNaming.Provider>
+    </Reading.Provider>
     </SessionsKnown.Provider>
     </Member.Provider>
   );
@@ -386,13 +414,14 @@ const HELD_PARTS_SHOWN = 10;
 function HeldDetail({ index, href }: { index: AnchoredIndex; href: AnchoredHref }) {
   const t = useT();
   const { groups, stale, stuck } = index.held;
+  const { remote } = useContext(Reading);
   const items = (list: AnchoredHeldGroup[]) => list.reduce((sum, group) => sum + group.entries.length, 0);
   return (
     <section className="ds-stack" aria-label={t('anchored.held')}>
       <h2 className="ds-h1">{t('anchored.held')}</h2>
       {/* A server from before the marks lists everything that is not pushed, open or not; the lead says only that. */}
       <p className="anchor-card-meta">{t(index.held.marked ? 'anchored.heldLead' : 'anchored.heldLeadUnmarked')}</p>
-      {!index.remoteRead && <p className="anchor-card-meta">{t('anchored.remoteNotRead')}</p>}
+      {!index.remoteRead && !remote && <p className="anchor-card-meta">{t('anchored.remoteNotRead')}</p>}
       {stuck.length > 0 && (
         <div className="ds-note ds-note-warn anchor-held-stuck" role="status" data-held="stuck">
           <div>
@@ -601,6 +630,7 @@ function BranchUse({ repo, name, use, index, notes, href, earlier, explained, on
 }) {
   const t = useT();
   const known = useContext(SessionsKnown);
+  const { remote, lifetimes } = useContext(Reading);
   const lifetime = use.lifetime;
   const none = use.sessions.length === 0 && !explained;
   return (
@@ -612,7 +642,7 @@ function BranchUse({ repo, name, use, index, notes, href, earlier, explained, on
             <time dateTime={lifetime.opened_at}>{when(lifetime.opened_at)}</time>
             {lifetime.closed_at && <> – <time dateTime={lifetime.closed_at}>{when(lifetime.closed_at)}</time></>}
           </span>
-        ) : onRemote ? null : (
+        ) : onRemote || remote || lifetimes ? null : (
           <span className="anchor-card-meta">{t('anchored.notOnRemote')}</span>
         )}
       </h3>
@@ -627,6 +657,8 @@ function BranchUse({ repo, name, use, index, notes, href, earlier, explained, on
 function BranchDetail({ repo, index, notes, name, href }: { repo: Repo; index: AnchoredIndex; notes: AnchoredNote[]; name: string; href: AnchoredHref }) {
   const t = useT();
   const known = useContext(SessionsKnown);
+  const { sessions, remote, lifetimes } = useContext(Reading);
+  const reading = sessions || remote || lifetimes;
   const branch = index.branches.find(row => row.name === name);
   const commits = anchoredBranchCommits(index, name);
   const explained = commits.shas.some(sha => (index.commitBySha.get(sha)?.links.length ?? 0) > 0);
@@ -646,9 +678,10 @@ function BranchDetail({ repo, index, notes, name, href }: { repo: Repo; index: A
           {!commits.complete && <p className="anchor-card-meta">{t('anchored.commitsIncomplete')}</p>}
         </section>
       )}
-      {known && (!branch || (!current && branch.earlier.length === 0)) && <p className="ds-soft anchor-empty">{t('anchored.noContext')}</p>}
+      {known && !reading && (!branch || (!current && branch.earlier.length === 0)) && <p className="ds-soft anchor-empty">{t('anchored.noContext')}</p>}
       {branch && current && <BranchUse repo={repo} name={name} use={branch.current} index={index} notes={notes} href={href} earlier={false} explained={explained} onRemote={Boolean(branch.head)} />}
       {branch?.earlier.map(use => <BranchUse key={use.lifetime!.ledger_id} repo={repo} name={name} use={use} index={index} notes={notes} href={href} earlier explained={false} />)}
+      {reading && <Skeleton />}
     </>
   );
 }
@@ -658,6 +691,7 @@ function WorktreeDetail({ repo, index, notes, name, machine, href }: {
 }) {
   const t = useT();
   const known = useContext(SessionsKnown);
+  const reading = useContext(Reading);
   const worktree = index.worktrees.find(row => row.name === name && row.machine === machine);
   const sessions = worktree?.sessions ?? [];
   return (
@@ -680,6 +714,7 @@ function WorktreeDetail({ repo, index, notes, name, machine, href }: {
           ))}
         </p>
       )}
+      {reading.sessions && <Skeleton />}
       {known && sessions.length === 0 && <p className="ds-soft anchor-empty">{t('anchored.noContext')}</p>}
       <UncommittedCards keys={sessions} index={index} href={href} />
       <Notes repo={repo} notes={notes} target={{ kind: 'worktree', worktree: name, ...(machine ? { machine } : {}) }} canAdd={sessions.length === 0} />
@@ -689,8 +724,10 @@ function WorktreeDetail({ repo, index, notes, name, machine, href }: {
 
 function PullDetail({ repo, index, number, href, origins }: { repo: Repo; index: AnchoredIndex; number: number; href: AnchoredHref; origins: Map<string, CommitOrigin> }) {
   const t = useT();
+  const known = useContext(SessionsKnown);
+  const reading = useContext(Reading);
   const pull = index.pulls.find(candidate => candidate.number === number);
-  if (!pull) return <p className="ds-soft anchor-empty">{t('anchored.pullUnknown', { number })}</p>;
+  if (!pull) return reading.remote ? <Skeleton /> : <p className="ds-soft anchor-empty">{t('anchored.pullUnknown', { number })}</p>;
   const web = gitWebUrl(repo.git_remote_url);
   // A pull request no session explains says where its newest commit was pushed from, as the graph does.
   const explained = pull.commits.some(sha => (index.commitBySha.get(sha)?.links.length ?? 0) > 0);
@@ -708,7 +745,7 @@ function PullDetail({ repo, index, number, href, origins }: { repo: Repo; index:
         {pull.merge_sha && <> · {t('anchored.mergedAs')} <AppLink href={href({ kind: 'commit', sha: pull.merge_sha })}><code>{anchoredShortSha(pull.merge_sha)}</code></AppLink></>}
         {web && <> · <a className="anchor-external" href={`${web}/pull/${pull.number}`} target="_blank" rel="noreferrer">{t('anchored.openOnGitHub')}</a></>}
       </p>
-      {!explained && pull.commits.length > 0 && (
+      {known && !explained && pull.commits.length > 0 && (
         <>
           <p className="ds-soft anchor-empty">{t('anchored.pullNoSessions')}</p>
           {origin && <OriginNote origin={origin} />}

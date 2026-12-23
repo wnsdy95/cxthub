@@ -19,7 +19,7 @@ import { CopyCommand } from './CopyCommand';
 import { CopyRelations } from './AnchoredGraph';
 import { ProviderMark } from './ProviderMark';
 import { AnchoredEvents } from './AnchoredEvents';
-import { CommitRefs, Notes, OriginNote, PullLink, SessionsKnown, sessionTitle, SessionLinks, type AnchoredHref } from './AnchoredParts';
+import { CommitRefs, Notes, OriginNote, PullLink, Reading, SessionsKnown, sessionTitle, SessionLinks, type AnchoredHref } from './AnchoredParts';
 import { Failure } from './Failure';
 import { Markdown } from './Markdown';
 import { Skeleton } from './Skeleton';
@@ -45,6 +45,7 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
 }) {
   const t = useT();
   const known = useContext(SessionsKnown);
+  const reading = useContext(Reading);
   const commit: AnchoredCommitRow | undefined = index.commitBySha.get(sha);
   const links = (commit?.links ?? []).filter(link => index.sessions.has(anchoredKey(link.provider, link.session_id)));
   const chosen = links.find(link => segment && link.provider === segment.provider && link.session_id === segment.id && link.segment_no === segment.no) ?? links[0];
@@ -56,9 +57,9 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
   return (
     <article className="anchor-commit-pane" aria-labelledby={`${panel}-title`}>
       <header className="anchor-block">
-        <h2 id={`${panel}-title`} className="ds-h2 ds-any anchor-commit-title">{commit?.subject || t('anchored.noSubject')}</h2>
+        <h2 id={`${panel}-title`} className="ds-h2 ds-any anchor-commit-title">{commit?.subject || (commit || !(reading.sessions || reading.remote) ? t('anchored.noSubject') : <code>{anchoredShortSha(sha)}</code>)}</h2>
         <p className="anchor-meta-row">
-          <code>{anchoredShortSha(sha)}</code>
+          {(commit || !(reading.sessions || reading.remote)) && <code>{anchoredShortSha(sha)}</code>}
           {commit && (commit.author || commit.at) && <span>{commit.author}{commit.author && commit.at && ' · '}{commit.at && <time dateTime={commit.at}>{when(commit.at)}</time>}</span>}
           {commit?.heads.map(name => (
             <AppLink key={name} className="ds-cg-branch" style={lane === undefined ? undefined : { '--c': laneColor(lane) } as React.CSSProperties} href={href({ kind: 'branch', name })}>
@@ -88,8 +89,10 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
             ...(segment ? { segment } : {}), ...viewOf(next) }))} />
       ) : (
         <section className="anchor-block">
+          {/* What explains it comes with the sessions. */}
+          {reading.sessions && <Skeleton />}
           {known && <p className="anchor-empty">{t(merged ? 'anchored.mergeSessionsBelow' : 'anchored.noContext')}</p>}
-          {!merged && origin && <OriginNote origin={origin} />}
+          {!reading.sessions && !merged && origin && <OriginNote origin={origin} />}
         </section>
       )}
       {merged && (
@@ -322,6 +325,7 @@ function SegmentConversation({ repo, index, link, summary, sha, href, mode, setM
 /** What lies between the commit chosen to compare with and the opened one: its commits, newest first, each with the segments that explain it. */
 function Compare({ index, base, sha, href }: { index: AnchoredIndex; base: string; sha: string; href: AnchoredHref }) {
   const t = useT();
+  const { remote } = useContext(Reading);
   if (base === sha) return <p className="ds-small anchor-block anchor-compare-pick">{t('anchored.comparePick')}</p>;
   const range = anchoredCompare(index, base, sha);
   return (
@@ -330,7 +334,7 @@ function Compare({ index, base, sha, href }: { index: AnchoredIndex; base: strin
         {t('anchored.compare')}: <AppLink href={href({ kind: 'commit', sha: base, base })}><code>{anchoredShortSha(base)}</code></AppLink> → <code>{anchoredShortSha(sha)}</code>
         {range.comparable && <span className="ds-small"> · {t('anchored.compareCount', { count: range.shas.length })}</span>}
       </h3>
-      {!range.comparable ? <p className="ds-small">{t('anchored.compareUnknown')}</p>
+      {!range.comparable && remote ? <Skeleton /> : !range.comparable ? <p className="ds-small">{t('anchored.compareUnknown')}</p>
         : range.shas.length === 0 ? <p className="ds-small">{t('anchored.compareNone')}</p>
           : <CommitRefs shas={range.shas} index={index} href={href} />}
       {range.comparable && !range.complete && <p className="ds-small">{t('anchored.compareIncomplete')}</p>}
