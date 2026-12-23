@@ -184,3 +184,24 @@ assert.equal(allowedValue('login_completed', 'new_account', true), true);
 assert.equal(allowedValue('login_completed', 'new_account', 'yes'), false);
 
 console.log('analytics scrub: ok');
+
+// A page view, a product event, the page-load timings and a click reduce the properties they share by one rule: an
+// address in any of them is the same route template, and one that names nothing is left out of each.
+{
+  const metric = { name: 'LCP', value: 1, delta: 1, rating: 'good' };
+  const shared = { ...dirty().properties, $referrer: '', $prev_pageview_pathname: 7 };
+  const events: Record<string, Record<string, unknown>> = {
+    [PAGE_VIEW]: {}, conversation_opened: {}, $web_vitals: { $web_vitals_LCP_value: 1, $web_vitals_LCP_event: metric }, $autocapture: { $elements: [{ tag_name: 'button' }] },
+  };
+  const addresses = (event: string) => {
+    const sent = scrubCapture(dirty({ event, properties: { ...shared, ...events[event] } }), origin, true);
+    assert.ok(sent, `${event} is sent`);
+    assert.deepEqual(leaked(sent), [], event);
+    return Object.fromEntries(Object.entries(sent!.properties).filter(([name]) => name in shared && name !== '$viewport_width'));
+  };
+  const expected = addresses(PAGE_VIEW);
+  assert.equal(expected.$current_url, 'https://cxthub.io/:owner/:repo');
+  assert.equal(expected.$lib, 'web');
+  assert.equal('$referrer' in expected || '$prev_pageview_pathname' in expected, false);
+  for (const event of Object.keys(events)) assert.deepEqual(addresses(event), expected, `${event} reduces the shared properties as a page view does`);
+}

@@ -28,10 +28,6 @@ export function useBillingCatalogState(): { catalog: BillingCatalog; state: Cata
   return { catalog: plans.data ?? DEFAULT_CATALOG, state: plans.data ? 'ready' : plans.isError ? 'unavailable' : 'loading' };
 }
 
-export function useBillingCatalog(): BillingCatalog {
-  return useBillingCatalogState().catalog;
-}
-
 /**
  * Whether a plan can be chosen now. Free always can. A paid plan can only when
  * the server's own price list says it is available; until the server has

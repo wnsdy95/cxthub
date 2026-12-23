@@ -2,7 +2,8 @@ import type { Repo, Repository } from '../types';
 import { atLeast, canWriteAsset, type Role } from '../roles';
 import { useT } from '../i18n';
 import { useMembers } from '../hooks';
-import { About, SecretsPanel, TeamSettings } from './About';
+import { About, TeamSettings } from './About';
+import { SecretsPanel } from './SecretsPanel';
 
 /** What the repository is about and, for whoever may pull, the team's settings and secrets: a view of the side menu. */
 export function RepositoryDetails({ repo, repositoryMetadata, role }: {

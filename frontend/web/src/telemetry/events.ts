@@ -93,7 +93,6 @@ export const SHARED_PROPERTIES = { locale: ['en', 'ko'] } as const;
 
 /** The tabs of a repository page, which its route template does not show (they are in the query). */
 export const REPOSITORY_TABS = ['sessions', 'members', 'connections', 'settings'] as const;
-export type RepositoryTabName = typeof REPOSITORY_TABS[number];
 
 /** Properties of the page view and the values each may take: the page's language and, on a repository page, its tab. */
 export const PAGE_VIEW_PROPERTIES = { locale: SHARED_PROPERTIES.locale, tab: REPOSITORY_TABS } as const;

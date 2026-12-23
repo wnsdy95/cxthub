@@ -53,10 +53,10 @@ assert.deepEqual(parseRoute('/alice/cxthub', `?tab=members&commit=${sha}`), { ki
 // The sessions tab is where an address without a tab leads, with its selection.
 assert.deepEqual(parseRoute('/alice/cxthub', ''), { kind: 'repository', username: 'alice', slug: 'cxthub' });
 assert.deepEqual(parseRoute('/alice/cxthub', `?commit=${sha}`), { kind: 'repository', username: 'alice', slug: 'cxthub', anchored: { kind: 'commit', sha } });
-assert.equal(resolvedRepositoryTab(parseRoute('/alice/cxthub', ''), []), 'sessions');
-assert.equal(resolvedRepositoryTab(parseRoute('/w/repository-1', ''), []), 'sessions');
-assert.equal(resolvedRepositoryTab(parseRoute('/alice/cxthub', '?tab=settings'), []), 'settings');
-assert.equal(resolvedRepositoryTab(parseRoute('/alice', ''), []), undefined);
+assert.equal(resolvedRepositoryTab(parseRoute('/alice/cxthub', '')), 'sessions');
+assert.equal(resolvedRepositoryTab(parseRoute('/w/repository-1', '')), 'sessions');
+assert.equal(resolvedRepositoryTab(parseRoute('/alice/cxthub', '?tab=settings')), 'settings');
+assert.equal(resolvedRepositoryTab(parseRoute('/alice', '')), undefined);
 // Addresses of the two tabs that no longer exist still lead somewhere: the earlier On Hold tab to the list of the
 // same name inside the sessions tab, the earlier Context tab (and any tab name that is not known) to the sessions tab.
 assert.deepEqual(parseRoute('/alice/cxthub', `?tab=onhold&commit=${sha}`), { kind: 'repository', username: 'alice', slug: 'cxthub', tab: 'sessions', anchored: { kind: 'held' } });

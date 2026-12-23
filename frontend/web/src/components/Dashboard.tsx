@@ -130,7 +130,7 @@ export function Dashboard() {
   const role = myRole(selected, user?.id, members);
 
   // Tabs are query parameters, independent of repository names.
-  const routedTab = resolvedRepositoryTab(route, repos);
+  const routedTab = resolvedRepositoryTab(route);
   // The sessions tab is the first one and what an address without a tab shows.
   const tab: 'connections' | 'members' | 'sessions' | 'settings' = routedTab ?? 'sessions';
   const anchoredSelection = route?.kind === 'repository' || route?.kind === 'repositoryId' ? route.anchored : undefined;

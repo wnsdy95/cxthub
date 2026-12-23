@@ -70,8 +70,8 @@ body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-
 .ds-segsw-row:hover .ds-segsw-name { text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
 .ds-segsw-row:focus-visible { outline: var(--focus-width) solid var(--color-focus); outline-offset: var(--focus-offset-inset); }
 /* Selected: a 4px bar, bold, aria-selected. Never colour alone. */
-.ds-segsw-row:is([aria-selected="true"], .is-sel) { box-shadow: inset var(--border-width-bar) 0 0 var(--color-ink); }
-.ds-segsw-row:is([aria-selected="true"], .is-sel) .ds-segsw-name { font-weight: var(--font-weight-bold); }
+.ds-segsw-row[aria-selected="true"] { box-shadow: inset var(--border-width-bar) 0 0 var(--color-ink); }
+.ds-segsw-row[aria-selected="true"] .ds-segsw-name { font-weight: var(--font-weight-bold); }
 /* One segment: the same row as a plain header, without the tab chrome. */
 .ds-segsw-solo { padding: 0; border: 0; min-height: 0; cursor: auto; }
 .ds-segsw-more { flex: none; }
@@ -82,9 +82,9 @@ body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-
   .ds-segsw-row:not(.ds-segsw-solo) .ds-segsw-head { flex: none; flex-wrap: nowrap; width: 100%; }
   .ds-segsw-row:not(.ds-segsw-solo) .ds-segsw-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
   .ds-segsw-row:not(.ds-segsw-solo) :is(.ds-segsw-who, .ds-segsw-meta > :not(.ds-segsw-no)) { display: none; }
-  .ds-segsw-row:is([aria-selected="true"], .is-sel):not(.ds-segsw-solo) { background: var(--color-ink); color: var(--color-paper); box-shadow: none; }
-  .ds-segsw-row:is([aria-selected="true"], .is-sel):not(.ds-segsw-solo) :is(.ds-segsw-no, .ds-segsw-meta) { color: var(--color-paper); }
-  .ds-segsw-row:is([aria-selected="true"], .is-sel):not(.ds-segsw-solo):focus-visible { outline-offset: var(--focus-offset); }
+  .ds-segsw-row[aria-selected="true"]:not(.ds-segsw-solo) { background: var(--color-ink); color: var(--color-paper); box-shadow: none; }
+  .ds-segsw-row[aria-selected="true"]:not(.ds-segsw-solo) :is(.ds-segsw-no, .ds-segsw-meta) { color: var(--color-paper); }
+  .ds-segsw-row[aria-selected="true"]:not(.ds-segsw-solo):focus-visible { outline-offset: var(--focus-offset); }
 }
 /* Notices: four levels, each with a word, never color alone. */
 .ds-note { display: grid; grid-template-columns: auto 1fr; gap: var(--space-1) var(--space-3); padding: var(--space-3) var(--space-4); border: var(--border-width-hairline) solid var(--color-ink); border-left-width: var(--border-width-bar); background: var(--color-paper); color: var(--color-ink); font-size: var(--font-size-14); line-height: var(--line-height-14); }
