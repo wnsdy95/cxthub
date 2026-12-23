@@ -684,445 +684,121 @@ type collectorRun struct {
 // replaces their reports even where the server holds records this computer
 // no longer has.
 func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *collectorRun, only map[string]bool, dropMissing bool) (domain.SegmentPushResult, error) {
-	result := domain.SegmentPushResult{Version: 1, Automatic: auto != nil, Sessions: []domain.SegmentPushSession{}, Unread: []domain.UnreadSessionRecord{}}
+	r := &uploadRun{service: s, cwd: cwd, auto: auto, only: only, dropMissing: dropMissing, refusedForGood: map[string]bool{}, skipped: map[string]bool{}, confirmed: map[int]bool{},
+		result: domain.SegmentPushResult{Version: 1, Automatic: auto != nil, Sessions: []domain.SegmentPushSession{}, Unread: []domain.UnreadSessionRecord{}}}
 	if s.reports == nil || s.remote == nil || s.repo == nil {
-		return result, fmt.Errorf("session report upload unavailable")
+		return r.result, fmt.Errorf("session report upload unavailable")
 	}
 	repo, err := s.repo(ctx, cwd)
 	if err != nil {
-		return result, err
+		return r.result, err
 	}
+	r.repoID = string(repo.ID)
 	if s.branchIDs != nil && s.branchRemote != nil {
-		if result.Branches, err = s.pushBranchIDs(ctx, cwd, string(repo.ID), auto); err != nil {
-			return result, err
+		if r.result.Branches, err = s.pushBranchIDs(ctx, cwd, r.repoID, auto); err != nil {
+			return r.result, err
 		}
 	}
 	// The send counters are read before the records: a counter that moved
 	// since says another run sent the session, maybe with records this run
 	// did not read (WithSessionLocks).
-	locks := s.openLocks(ctx, cwd)
-	inputs, err := s.reports.read(ctx, cwd)
+	r.locks = s.openLocks(ctx, cwd)
+	r.inputs, err = s.reports.read(ctx, cwd)
 	if err != nil {
-		return result, err
+		return r.result, err
 	}
 	if auto != nil && auto.state.HeldWorkRefusedSince(s.timeNow()) {
 		// The server refused a link by held work not long ago.
-		inputs.CommitFiles = nil
+		r.inputs.CommitFiles = nil
 	}
 	if s.worktreeRemote != nil {
-		if result.Worktrees, err = s.pushWorktrees(ctx, string(repo.ID), inputs.Git.Worktrees, auto); err != nil {
-			return result, err
+		if r.result.Worktrees, err = s.pushWorktrees(ctx, r.repoID, r.inputs.Git.Worktrees, auto); err != nil {
+			return r.result, err
 		}
 	}
-	// Sessions that were removed from the server are not sent. The server
-	// would refuse their report; asking first keeps their conversation from
-	// being uploaded before that refusal. The server is asked once, and only
-	// when the run is about to send something, or to build the report of a
-	// session that holds copies of another's records.
-	var removed map[string]domain.AnchoredSessionRemoval
-	listRemoved := func() (map[string]domain.AnchoredSessionRemoval, error) {
-		if s.removalRemote == nil {
-			return nil, nil
-		}
-		if removed == nil {
-			listed, err := s.removalRemote.ListRemovedAnchoredSessions(ctx, string(repo.ID))
-			if err != nil {
-				return nil, err
-			}
-			removed = make(map[string]domain.AnchoredSessionRemoval, len(listed))
-			for _, removal := range listed {
-				removed[domain.CollectorSessionKey(removal.Provider, removal.SessionID)] = removal
-			}
-		}
-		return removed, nil
-	}
-	removalOf := func(key string) (domain.AnchoredSessionRemoval, bool, error) {
-		listed, err := listRemoved()
-		if err != nil {
-			return domain.AnchoredSessionRemoval{}, false, err
-		}
-		removal, gone := listed[key]
-		return removal, gone, nil
-	}
-	reports := &serverReports{remote: s.storedRemote, repoID: string(repo.ID)}
-	read, readRecords := domain.BuildSegmentReportWithRecords(inputs)
-	var sentAs func(held domain.SessionRecordRanges) bool
+	r.reports = &serverReports{remote: s.storedRemote, repoID: r.repoID}
+	r.read, r.readRecords = domain.BuildSegmentReportWithRecords(r.inputs)
 	if auto != nil {
 		// The last run that sent the session left the server a report
 		// built from exactly these records.
-		sentAs = func(held domain.SessionRecordRanges) bool {
+		r.sentAs = func(held domain.SessionRecordRanges) bool {
 			memory := auto.state.Sessions[domain.CollectorSessionKey(held.Provider, held.ID)]
 			return memory.Sent != "" && memory.ContentKey == domain.SessionContentKey(held, auto.epoch)
 		}
 	}
-	// wanted names the sessions the run reads again. An automatic run reads
-	// a session again only when its records changed since it was sent.
-	// Records a removed session held change the report of the session that
-	// holds them, so it is read again in every run while it holds them.
-	wanted := func(index int) bool {
-		session := read.Sessions[index]
-		key := domain.CollectorSessionKey(session.Provider, session.ID)
-		if only != nil && !only[key] {
-			return false
-		}
-		return auto == nil || domain.InAutomaticScope(session, auto.enabledAt) && auto.state.Sessions[key].ContentKey != domain.SessionContentKey(readRecords[index], auto.epoch)
-	}
-	// A session the collector held back is held back again from its log
-	// line while it reads the same records, without asking the server
-	// anything: it alone does not make the run ask which sessions are
-	// removed. Should it not be held back again, the run asks before it
-	// compares it (see below).
-	heldBefore := func(index int) bool {
-		session := read.Sessions[index]
-		return auto != nil && auto.state.Sessions[domain.CollectorSessionKey(session.Provider, session.ID)].HeldBack != ""
-	}
-	report, records := read, readRecords
-	var removedHeld removedRecords
-	// considered says that the records of removed sessions were looked for
-	// before the reports were built: the run asked which sessions are
-	// removed. It did unless every session it reads again was held back, or
-	// the list could not be read.
-	considered := false
-	ownedWithoutRemoved := func(ask bool) error {
-		var err error
-		report, records, removedHeld, considered, err = s.withoutRemovedOwners(ctx, cwd, inputs, read, readRecords, wanted, func(index int) bool {
-			return ask || wanted(index) && !heldBefore(index)
-		}, listRemoved, reports, sentAs)
-		return err
-	}
+	r.report, r.records = r.read, r.readRecords
 	// A list or a report that cannot be read here is read again before
 	// anything is sent, and stops the run there.
-	_ = ownedWithoutRemoved(false)
-	// The tool's own memory is read for the folder a session started in.
-	folders := make(map[string]string, len(inputs.Sessions))
-	for _, recorded := range inputs.Sessions {
-		folders[domain.CollectorSessionKey(recorded.Provider, recorded.ID)] = recorded.StartFolder
-	}
-	maskSubject := s.subjectMask(ctx, inputs.Git.Root)
-	plan := domain.BuildAnchoredUploadPlan(report, inputs.Git.Commits, maskSubject, s.machine, s.place)
-	result.Unread = append(result.Unread, report.Unread...)
-	result.AgentCallsWithoutSender = plan.CallsWithoutSender
-	// owners names the session of the report each record belongs to. It is
-	// built only for a session whose files hold copies of other sessions'
-	// records.
-	var owners map[recordOwnerKey]int
-	// consider looks for the records of removed sessions before a session is
-	// compared and anything of it may be sent, when the reports were built
-	// without: every session the run read again was held back before. It
-	// says whether the reports were built again; the sessions keep their
-	// order, and the one about to be sent is taken up again from the start.
-	consider := func() (bool, error) {
-		if considered {
-			return false, nil
-		}
-		if err := ownedWithoutRemoved(true); err != nil {
-			return false, err
-		}
-		plan = domain.BuildAnchoredUploadPlan(report, inputs.Git.Commits, maskSubject, s.machine, s.place)
-		result.AgentCallsWithoutSender = plan.CallsWithoutSender
-		owners = nil
-		return true, nil
-	}
-	stopped := func(err error) error {
-		return fmt.Errorf("stopped after %d of %d session reports: %w", len(result.Sessions), len(plan.Uploads), err)
-	}
-	// Token usage goes up after each report, and never stops the run.
-	var usage *usageRun
-	if s.usageRemote != nil {
-		usage = &usageRun{out: &domain.SegmentPushUsage{}}
-		result.Usage = usage.out
-	}
-	// notSent records a removed session in the result, in the collector's
-	// memory and in the session's log.
-	notSent := func(session domain.SegmentPushSession, key string, removal domain.AnchoredSessionRemoval) {
-		session.State, session.Reason = domain.SegmentPushRemoved, removedSessionReason(removal)
-		session.Content, session.ContentReason = "", ""
-		result.Removed++
-		if auto != nil {
-			// What was sent is no longer on the server.
-			delete(auto.state.Sessions, key)
-		}
-		if s.uploadRecords != nil && s.clock != nil {
-			_ = s.uploadRecords.LogSessionAction(context.WithoutCancel(ctx), cwd, domain.SessionUploadKey{Provider: session.Provider, SessionID: session.ID},
-				domain.SessionUploadLogEntry{At: s.clock().UTC().Format(time.RFC3339Nano), Automatic: auto != nil, Action: domain.SessionActionNotSent, Reason: session.Reason})
-		}
-		result.Sessions = append(result.Sessions, session)
-	}
-	// What the files set aside of a session hold, by session.
-	aside := map[string]*domain.RecordedAside{}
-	for _, recorded := range inputs.Sessions {
+	_ = r.ownedWithoutRemoved(ctx, false)
+	r.folders = make(map[string]string, len(r.inputs.Sessions))
+	r.aside = map[string]*domain.RecordedAside{}
+	for _, recorded := range r.inputs.Sessions {
+		key := domain.CollectorSessionKey(recorded.Provider, recorded.ID)
+		r.folders[key] = recorded.StartFolder
 		if recorded.Aside != nil {
-			aside[domain.CollectorSessionKey(recorded.Provider, recorded.ID)] = recorded.Aside
+			r.aside[key] = recorded.Aside
 		}
 	}
-	ownerOf := func(provider domain.ProviderKind, id string) (int, bool) {
-		if owners == nil {
-			owners = map[recordOwnerKey]int{}
-			for owner, held := range records {
-				for _, ids := range held.Ranges {
-					for _, record := range ids {
-						owners[recordOwnerKey{held.Provider, record}] = owner
-					}
-				}
-			}
-		}
-		owner, ok := owners[recordOwnerKey{provider, id}]
-		return owner, ok
+	r.maskSubject = s.subjectMask(ctx, r.inputs.Git.Root)
+	r.plan = domain.BuildAnchoredUploadPlan(r.report, r.inputs.Git.Commits, r.maskSubject, s.machine, s.place)
+	r.result.Unread = append(r.result.Unread, r.report.Unread...)
+	r.result.AgentCallsWithoutSender = r.plan.CallsWithoutSender
+	if s.usageRemote != nil {
+		r.usage = &usageRun{out: &domain.SegmentPushUsage{}}
+		r.result.Usage = r.usage.out
 	}
-	// refusedForGood names the sessions whose report the server refused in
-	// this run for a reason another upload meets again: all but a report
-	// naming a part the server no longer holds, which the next run uploads
-	// again.
-	refusedForGood := map[string]bool{}
-	// withoutOrigin is set once the server refused where reports were worked,
-	// in this run or, for an automatic run, less than a day ago.
-	withoutOrigin := auto != nil && auto.state.OriginRefusedSince(s.timeNow())
-	// skipped names the sessions an automatic run took as unchanged without
-	// asking the server, as their report is the one it last sent. The server
-	// may hold another report of such a session by now: one sent from
-	// another computer or by a person's push, or none after a removal taken
-	// back. confirmed says, once asked, whether it still holds the one sent.
-	skipped := map[string]bool{}
-	confirmed := map[int]bool{}
-	// confirm asks the server whether it still holds the report the
-	// collector last sent of the session at index, which it skipped. When it
-	// does not, the collector forgets that it sent it, so that the next run
-	// compares and sends it.
-	confirm := func(index int) bool {
-		if done, asked := confirmed[index]; asked {
-			return done
-		}
-		upload := plan.Uploads[index]
-		key := domain.CollectorSessionKey(upload.Provider, upload.SessionID)
-		memory := auto.state.Sessions[key]
-		stored, found, err := reports.get(ctx, domain.SessionUploadKey{Provider: upload.Provider, SessionID: upload.SessionID})
-		done := err == nil && found && memory.BodyHash != "" && stored.BodyHash == memory.BodyHash
-		if !done {
-			memory.Sent, memory.BodyHash = "", ""
-			auto.state.Sessions[key] = memory
-		}
-		confirmed[index] = done
-		return done
-	}
-	// stores says what becomes, once this run is done, of the records that
-	// belong to the session at index: kept on the server when the run is for
-	// that session and the server stored its report in this run, or holds
-	// it unchanged, with its conversation. A record's owner comes before the
-	// other sessions that hold it, but for one that took it back from a
-	// removed session, so its upload is normally over by the time the guard
-	// of another session asks; one that has not been uploaded yet is not
-	// stored. A record taken back from the report the server holds of its
-	// owner is not asked about (removedRecords.fromServer). ask says
-	// whether the server may be asked which sessions are removed; without
-	// it, only a list this run already read says so. A removed session is
-	// said as such before anything else, whether or not the run is for it:
-	// no run sends it.
-	stores := func(index int, ask bool) (ownerOutcome, error) {
-		upload := plan.Uploads[index]
-		key := domain.CollectorSessionKey(upload.Provider, upload.SessionID)
-		if ask || removed != nil {
-			if _, gone, err := removalOf(key); err != nil {
-				return ownerUnstored, err
-			} else if gone {
-				return ownerRemoved, nil
-			}
-		}
-		if only != nil && !only[key] || auto != nil && !domain.InAutomaticScope(report.Sessions[index], auto.enabledAt) {
-			return ownerUnsent, nil
-		}
-		for _, done := range result.Sessions {
-			if done.Provider == upload.Provider && done.ID == upload.SessionID {
-				stored := done.State == domain.SegmentPushStored || done.State == domain.SegmentPushUnchanged
-				switch {
-				case stored && done.Content == domain.SegmentContentNotUploaded:
-					// The server holds its report without its conversation:
-					// the records are in no conversation there.
-					return ownerUnstored, nil
-				case done.State == domain.SegmentPushUnchanged && skipped[key]:
-					return ownerSkipped, nil
-				case stored:
-					return ownerStored, nil
-				case done.State == domain.SegmentPushRemoved:
-					return ownerRemoved, nil
-				case done.State == domain.SegmentPushRefused && refusedForGood[key]:
-					return ownerRefused, nil
-				}
-				return ownerUnstored, nil
-			}
-		}
-		return ownerUnstored, nil
-	}
-	// guarded is what the guard compares of the session at index: its
-	// records, which of them are on the server once the run is done, and the
-	// sessions its copies belong to whose report does not hold them there.
-	guarded := func(index int, ask bool) (recordGuard, error) {
-		held := records[index]
-		guard := recordGuard{read: held.Read, aside: aside[domain.CollectorSessionKey(held.Provider, held.ID)]}
-		var copyOwner map[int]int
-		sent := map[int]bool{}
-		named := map[string]bool{}
-		removedOwner := func(name string) {
-			if !named[name] {
-				named[name] = true
-				guard.owners.Removed = append(guard.owners.Removed, name)
-			}
-		}
-		for position, record := range held.Read {
-			if !record.Copy {
-				continue
-			}
-			if copyOwner == nil {
-				copyOwner = map[int]int{}
-			}
-			owner, ok := ownerOf(held.Provider, record.ID)
-			if !ok {
-				// A record a removed session held belongs to no session.
-				copyOwner[position] = -1
-				if session, isWithheld := removedHeld.withheld[held.Provider][record.ID]; isWithheld {
-					removedOwner(string(held.Provider) + " " + session)
-				}
-				continue
-			}
-			if removedHeld.fromServer[domain.CollectorSessionKey(records[owner].Provider, records[owner].ID)][record.ID] {
-				// Its owner took it back from the report the server holds of
-				// that owner: whatever becomes of that owner's upload in this
-				// run, a report of it holds the record once the run is done.
-				continue
-			}
-			copyOwner[position] = owner
-			if _, known := sent[owner]; known {
-				continue
-			}
-			outcome, err := stores(owner, ask)
-			if err != nil {
-				return guard, err
-			}
-			sent[owner] = outcome == ownerStored || outcome == ownerSkipped
-			name := string(records[owner].Provider) + " " + records[owner].ID
-			switch outcome {
-			case ownerSkipped:
-				guard.unconfirmed = append(guard.unconfirmed, owner)
-			case ownerUnsent:
-				guard.owners.Unsent = append(guard.owners.Unsent, name)
-			case ownerUnstored:
-				guard.owners.Unstored = append(guard.owners.Unstored, name)
-			case ownerRefused:
-				guard.owners.Refused = append(guard.owners.Refused, name)
-			case ownerRemoved:
-				removedOwner(name)
-			}
-		}
-		if copyOwner != nil {
-			guard.kept = func(position int) bool {
-				owner, copied := copyOwner[position]
-				return !copied || owner >= 0 && sent[owner]
-			}
-		}
-		if len(guard.unconfirmed) > 0 {
-			skippedOwner := make(map[int]bool, len(guard.unconfirmed))
-			for _, owner := range guard.unconfirmed {
-				skippedOwner[owner] = true
-			}
-			guard.strict = func(position int) bool {
-				owner, copied := copyOwner[position]
-				return !copied || owner >= 0 && sent[owner] && !skippedOwner[owner]
-			}
-			guard.confirm = func(owner int) (string, bool) {
-				if confirm(owner) {
-					return "", true
-				}
-				sent[owner] = false
-				return string(records[owner].Provider) + " " + records[owner].ID, false
-			}
-		}
-		if auto != nil {
-			guard.fingerprint = domain.RecordsReadFingerprint(guard.read, guard.kept)
-		}
-		return guard, nil
-	}
-	// notReplaced records a session whose report on the server holds records
-	// this computer no longer has: nothing of it is sent, the server keeps
-	// its report, and the run goes on with the other sessions. The
-	// collector's memory of what was sent stays as it was, so that the next
-	// run compares again; it only remembers which records this run read, so
-	// that a run that reads the same ones holds the session back without
-	// asking the server again.
-	notReplaced := func(session domain.SegmentPushSession, lack storedLack) {
-		if auto != nil {
-			key := domain.CollectorSessionKey(session.Provider, session.ID)
-			memory := auto.state.Sessions[key]
-			memory.HeldBack = lack.fingerprint
-			auto.state.Sessions[key] = memory
-		}
-		lacking := lack.lacking
-		session.State, session.Revision, session.Lacking = domain.SegmentPushProtected, lack.revision, &lacking
-		session.Reason = domain.RecordsLackingReason(domain.SessionUploadKey{Provider: session.Provider, SessionID: session.ID}, lacking)
-		if lack.newer {
-			session.Reason = domain.NewerReportReason(lacking)
-		}
-		if session.Content == domain.SegmentContentNotUploaded {
-			result.ContentNotUploaded--
-		}
-		session.Content, session.ContentReason = "", ""
-		result.Protected++
-		if s.uploadRecords != nil && s.clock != nil {
-			_ = s.uploadRecords.LogSessionAction(context.WithoutCancel(ctx), cwd, domain.SessionUploadKey{Provider: session.Provider, SessionID: session.ID},
-				domain.SessionUploadLogEntry{At: s.clock().UTC().Format(time.RFC3339Nano), Automatic: auto != nil, Report: domain.SegmentPushProtected,
-					Revision: lack.revision, ServerHash: lack.hash, Reason: session.Reason, Lacking: lacking})
-		}
-		result.Sessions = append(result.Sessions, session)
-	}
+	r.withoutOrigin = auto != nil && auto.state.OriginRefusedSince(s.timeNow())
 	// release lets go of the lock of the session the run is on: at the end of
 	// that session, however it ends, and when the run stops.
 	release := func() {}
 	defer func() { release() }()
 	// The plan holds one upload per session of the report, in the same order.
-	for index := 0; index < len(plan.Uploads); index++ {
+	for index := 0; index < len(r.plan.Uploads); index++ {
 		release()
 		release = func() {}
-		upload := plan.Uploads[index]
+		upload := r.plan.Uploads[index]
 		if err := ctx.Err(); err != nil {
-			return result, err
+			return r.result, err
 		}
 		key := domain.CollectorSessionKey(upload.Provider, upload.SessionID)
-		if only != nil && !only[key] {
+		if r.only != nil && !r.only[key] {
 			continue
 		}
-		if auto != nil && !domain.InAutomaticScope(report.Sessions[index], auto.enabledAt) {
-			result.BeforeAutomatic++
+		if r.auto != nil && !domain.InAutomaticScope(r.report.Sessions[index], r.auto.enabledAt) {
+			r.result.BeforeAutomatic++
 			continue
 		}
 		session := domain.SegmentPushSession{Provider: upload.Provider, ID: upload.SessionID}
 		if !domain.ValidAnchoredSessionID(upload.SessionID) {
 			session.State, session.Reason = domain.SegmentPushRefused, "the tool's session identifier cannot be used as a key on the server"
-			result.Refused++
-			refusedForGood[key] = true
-			result.Sessions = append(result.Sessions, session)
+			r.result.Refused++
+			r.refusedForGood[key] = true
+			r.result.Sessions = append(r.result.Sessions, session)
 			continue
 		}
 		// Nothing of the session is compared, sent or kept while another run
 		// of this computer is on it. One that sent it after this run read the
 		// records makes all this run learned of it before stale: the server
 		// is asked again.
-		held, err := s.lockSession(ctx, locks, domain.SessionUploadKey{Provider: upload.Provider, SessionID: upload.SessionID}, auto == nil)
+		held, err := s.lockSession(ctx, r.locks, domain.SessionUploadKey{Provider: upload.Provider, SessionID: upload.SessionID}, r.auto == nil)
 		if err != nil {
-			return result, stopped(err)
+			return r.result, r.stopped(err)
 		}
 		release = held.unlock
 		if held.waited {
 			session.State, session.Reason = domain.SegmentPushKept, lockWaitReason()
-			result.Kept++
-			result.Busy++
-			result.Sessions = append(result.Sessions, session)
+			r.result.Kept++
+			r.result.Busy++
+			r.result.Sessions = append(r.result.Sessions, session)
 			continue
 		}
 		newer := held.newer
 		if newer {
-			reports.forget(domain.SessionUploadKey{Provider: upload.Provider, SessionID: upload.SessionID})
+			r.reports.forget(domain.SessionUploadKey{Provider: upload.Provider, SessionID: upload.SessionID})
 		}
 		var remembered domain.CollectorSessionState
-		if auto != nil {
-			remembered = auto.state.Sessions[key]
+		if r.auto != nil {
+			remembered = r.auto.state.Sessions[key]
 		}
 		// refusal is the server's code for a refusal of the report that
 		// another upload meets again, which the session's log keeps.
@@ -1138,11 +814,11 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 				return pausedNow
 			}
 			pausedAsked = true
-			if auto == nil || s.uploadRecords == nil {
+			if r.auto == nil || s.uploadRecords == nil {
 				return false
 			}
 			sessionKey := domain.SessionUploadKey{Provider: upload.Provider, SessionID: upload.SessionID}
-			kept, err := s.uploadRecords.ReadSessionUpload(ctx, cwd, sessionKey, false)
+			kept, err := s.uploadRecords.ReadSessionUpload(ctx, r.cwd, sessionKey, false)
 			if err != nil {
 				return false
 			}
@@ -1152,19 +828,19 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			}
 			pausedNow = true
 			if session.Content == domain.SegmentContentNotUploaded {
-				result.ContentNotUploaded--
+				r.result.ContentNotUploaded--
 			}
 			session.Content, session.ContentReason = "", ""
 			session.State, session.Reason = domain.SegmentPushRefused, domain.PausedReason(sessionKey, entry, until)
-			result.Refused++
-			result.Paused++
-			refusedForGood[key] = true
-			result.Sessions = append(result.Sessions, session)
+			r.result.Refused++
+			r.result.Paused++
+			r.refusedForGood[key] = true
+			r.result.Sessions = append(r.result.Sessions, session)
 			return true
 		}
 		// A server that refused where reports were worked is sent them
 		// without it, and they are remembered so, until it is asked again.
-		if withoutOrigin {
+		if r.withoutOrigin {
 			upload.Body = upload.Body.WithoutOrigin()
 		}
 		// Whether the last run held the session back is for the guard only:
@@ -1181,11 +857,11 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		var compared *storedLack
 		guard := func() (storedLack, error) {
 			if compared == nil {
-				held, err := guarded(index, true)
+				held, err := r.guarded(ctx, index, true)
 				if err != nil {
 					return storedLack{}, err
 				}
-				lack, err := s.lackOnServer(ctx, cwd, string(repo.ID), upload, held, heldBack, reports)
+				lack, err := s.lackOnServer(ctx, r.cwd, r.repoID, upload, held, heldBack, r.reports)
 				if err != nil {
 					return lack, err
 				}
@@ -1194,7 +870,7 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			}
 			return *compared, nil
 		}
-		replacing := dropMissing && only != nil && only[key]
+		replacing := r.dropMissing && r.only != nil && r.only[key]
 		// heldAgain holds the session back again, before the server is asked
 		// anything, when the run is automatic and reads the very records the
 		// run that last held it back read, as its log line says: nothing it
@@ -1205,16 +881,16 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			if heldBack == "" || replacing || compared != nil {
 				return false
 			}
-			held, err := guarded(index, false)
+			held, err := r.guarded(ctx, index, false)
 			if err != nil {
 				return false
 			}
-			lack, again := s.heldBackAgain(ctx, cwd, upload, held, heldBack)
+			lack, again := s.heldBackAgain(ctx, r.cwd, upload, held, heldBack)
 			if !again {
 				return false
 			}
 			compared = &lack
-			notReplaced(session, lack)
+			r.notReplaced(ctx, session, lack)
 			return true
 		}
 		// What this run built of the conversation; nothing when it was not read.
@@ -1223,11 +899,11 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		readKey := ""
 		if s.contentRemote != nil {
 			contentKey := ""
-			if auto != nil {
-				contentKey = domain.SessionContentKey(records[index], auto.epoch)
+			if r.auto != nil {
+				contentKey = domain.SessionContentKey(r.records[index], r.auto.epoch)
 			}
 			state, reason, reused := domain.SegmentContentState(""), "", false
-			if auto != nil && remembered.ContentKey == contentKey && !newer {
+			if r.auto != nil && remembered.ContentKey == contentKey && !newer {
 				// The same records in the same epoch: the same document.
 				switch {
 				case remembered.Content == nil:
@@ -1241,35 +917,35 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 				if paused() || heldAgain() {
 					continue
 				}
-				if rebuilt, err := consider(); err != nil {
-					return result, stopped(err)
+				if rebuilt, err := r.consider(ctx); err != nil {
+					return r.result, r.stopped(err)
 				} else if rebuilt {
 					index--
 					continue
 				}
-				removal, gone, removalErr := removalOf(key)
+				removal, gone, removalErr := r.removalOf(ctx, key)
 				if removalErr != nil {
-					return result, stopped(removalErr)
+					return r.result, r.stopped(removalErr)
 				}
 				if gone {
-					notSent(session, key, removal)
+					r.notSent(ctx, session, key, removal)
 					continue
 				}
 				if lack, err := guard(); err != nil {
-					return result, stopped(err)
+					return r.result, r.stopped(err)
 				} else if lack.lacking.Records > 0 && !replacing {
-					notReplaced(session, lack)
+					r.notReplaced(ctx, session, lack)
 					continue
 				}
 				// The parts sealed in an earlier run hold while the epoch is
 				// the same: the masking and the document identity.
 				var sealed []domain.SessionPartState
-				if auto != nil && remembered.PartsEpoch == auto.epoch {
+				if r.auto != nil && remembered.PartsEpoch == r.auto.epoch {
 					sealed = remembered.Parts
 				}
-				attached, err = s.attachContent(ctx, string(repo.ID), inputs.Git.Root, records[index], &upload.Body, sealed)
+				attached, err = s.attachContent(ctx, r.repoID, r.inputs.Git.Root, r.records[index], &upload.Body, sealed)
 				if err != nil {
-					return result, stopped(err)
+					return r.result, r.stopped(err)
 				}
 				state, reason = attached.state, attached.reason
 				remembered.ContentKey, remembered.Content, remembered.FirstEvent, remembered.Events = "", nil, nil, nil
@@ -1277,8 +953,8 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 				case domain.SegmentContentStored:
 					remembered.ContentKey, remembered.Content, remembered.FirstEvent, remembered.Events = contentKey, upload.Body.Content, attached.first, attached.count
 					remembered.PartsEpoch, remembered.Parts = "", attached.sealed
-					if auto != nil {
-						remembered.PartsEpoch = auto.epoch
+					if r.auto != nil {
+						remembered.PartsEpoch = r.auto.epoch
 					}
 				case domain.SegmentContentNone:
 					remembered.ContentKey = contentKey
@@ -1292,17 +968,17 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			}
 			session.Content, session.ContentReason = state, reason
 			if state == domain.SegmentContentNotUploaded {
-				result.ContentNotUploaded++
+				r.result.ContentNotUploaded++
 			}
 		}
 		sent := ""
-		if auto != nil {
+		if r.auto != nil {
 			sent = domain.Fingerprint(upload.Body)
 		}
 		// The memory of what was sent says nothing once another run sent the
 		// session: the server may hold that run's report by now.
-		known := auto != nil && sent != "" && remembered.Sent == sent && !newer
-		if known && remembered.BodyHash == "" && usage.wants(records[index]) {
+		known := r.auto != nil && sent != "" && remembered.Sent == sent && !newer
+		if known && remembered.BodyHash == "" && r.usage.wants(r.records[index]) {
 			// The usage is pinned to the server's hash of the report, which an
 			// earlier cxt did not keep: the report is sent again, unchanged,
 			// and the server names it.
@@ -1314,30 +990,30 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			if paused() || heldAgain() {
 				continue
 			}
-			if rebuilt, err := consider(); err != nil {
-				return result, stopped(err)
+			if rebuilt, err := r.consider(ctx); err != nil {
+				return r.result, r.stopped(err)
 			} else if rebuilt {
 				index--
 				continue
 			}
-			removal, gone, removalErr := removalOf(key)
+			removal, gone, removalErr := r.removalOf(ctx, key)
 			if removalErr != nil {
-				return result, stopped(removalErr)
+				return r.result, r.stopped(removalErr)
 			}
 			if gone {
 				if session.Content == domain.SegmentContentNotUploaded {
-					result.ContentNotUploaded--
+					r.result.ContentNotUploaded--
 				}
-				notSent(session, key, removal)
+				r.notSent(ctx, session, key, removal)
 				continue
 			}
 			lack, guardErr := guard()
 			if guardErr != nil {
-				return result, stopped(guardErr)
+				return r.result, r.stopped(guardErr)
 			}
 			if lack.lacking.Records > 0 {
 				if !replacing {
-					notReplaced(session, lack)
+					r.notReplaced(ctx, session, lack)
 					continue
 				}
 				// The person named the session and asked for it: the report
@@ -1346,7 +1022,7 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 				session.Lacking = &lacking
 			}
 			s.sending(held, domain.SessionUploadKey{Provider: upload.Provider, SessionID: upload.SessionID})
-			receipt, err = s.remote.PutAnchoredSession(ctx, string(repo.ID), upload)
+			receipt, err = s.remote.PutAnchoredSession(ctx, r.repoID, upload)
 			remembered.Sent, remembered.BodyHash = "", ""
 			if err == nil && (receipt.WithoutSpawnCall || receipt.WithoutOrigin) {
 				// The server took the report only without the spawning
@@ -1360,27 +1036,27 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			}
 			switch {
 			case err == nil && receipt.WithoutOrigin:
-				withoutOrigin = true
-				if auto != nil {
-					auto.state.OriginRefusedAt = s.timeNow().UTC().Format(time.RFC3339Nano)
+				r.withoutOrigin = true
+				if r.auto != nil {
+					r.auto.state.OriginRefusedAt = s.timeNow().UTC().Format(time.RFC3339Nano)
 				}
-			case err == nil && upload.Body.NamesOrigin() && auto != nil:
-				auto.state.OriginRefusedAt = ""
+			case err == nil && upload.Body.NamesOrigin() && r.auto != nil:
+				r.auto.state.OriginRefusedAt = ""
 			}
 		}
 		switch {
 		case known:
 			// The server already stored exactly this report.
 			session.State = domain.SegmentPushUnchanged
-			result.Unchanged++
-			skipped[key] = true
+			r.result.Unchanged++
+			r.skipped[key] = true
 		case err == nil && receipt.Changed:
 			session.State, session.Revision = domain.SegmentPushStored, receipt.Revision
-			result.Stored++
+			r.result.Stored++
 			remembered.Sent, remembered.BodyHash = sent, receipt.BodyHash
 		case err == nil:
 			session.State, session.Revision = domain.SegmentPushUnchanged, receipt.Revision
-			result.Unchanged++
+			r.result.Unchanged++
 			remembered.Sent, remembered.BodyHash = sent, receipt.BodyHash
 		case serverCode(err) == "conversation_kept":
 			// This run could not upload the conversation, and the server
@@ -1389,9 +1065,9 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			// and sends both.
 			session.State = domain.SegmentPushKept
 			session.Reason = "the server keeps the earlier report of this session and its conversation, because this run could not upload the conversation; the next run tries again"
-			result.Kept++
+			r.result.Kept++
 			if session.Content == domain.SegmentContentNotUploaded {
-				result.ContentNotUploaded--
+				r.result.ContentNotUploaded--
 			}
 			if session.ContentReason == "" {
 				session.ContentReason = "this run found no conversation in the session's records"
@@ -1404,25 +1080,25 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			// not refused for good: runs build reports without the rule for
 			// a while (CollectorState.HeldWorkRefusedAt) and send it again.
 			session.State, session.Reason = domain.SegmentPushRefused, "the server does not take a commit linked by the files the session wrote yet (holds-written-files); it needs a newer server"
-			result.Refused++
-			if auto != nil {
+			r.result.Refused++
+			if r.auto != nil {
 				session.Reason = "the server does not take a commit linked by the files the session wrote yet (holds-written-files); the next automatic runs send the report without such links"
-				auto.state.HeldWorkRefusedAt = s.timeNow().UTC().Format(time.RFC3339Nano)
+				r.auto.state.HeldWorkRefusedAt = s.timeNow().UTC().Format(time.RFC3339Nano)
 			}
 			if session.Content == domain.SegmentContentNotUploaded {
-				result.ContentNotUploaded--
+				r.result.ContentNotUploaded--
 			}
 		case refusedSessionReport(err):
 			session.State, session.Reason = domain.SegmentPushRefused, err.Error()
-			result.Refused++
-			refusedForGood[key] = serverCode(err) != "content_not_held"
-			if refusedForGood[key] {
+			r.result.Refused++
+			r.refusedForGood[key] = serverCode(err) != "content_not_held"
+			if r.refusedForGood[key] {
 				refusal = refusalCode(err)
 			}
 			// The report did not go up, so it is no report on the server
 			// without its conversation.
 			if session.Content == domain.SegmentContentNotUploaded {
-				result.ContentNotUploaded--
+				r.result.ContentNotUploaded--
 			}
 			if serverCode(err) == "content_not_held" {
 				// The report named a part sealed in an earlier run, which
@@ -1435,51 +1111,51 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		default:
 			// Not signed in, not a member, or the server cannot be reached:
 			// the remaining sessions would fail the same way.
-			if auto != nil {
-				auto.state.Sessions[key] = remembered
+			if r.auto != nil {
+				r.auto.state.Sessions[key] = remembered
 			}
-			return result, stopped(err)
+			return r.result, r.stopped(err)
 		}
 		// The report is on the server: its token usage goes with it, pinned
 		// to the report the server holds.
-		if (session.State == domain.SegmentPushStored || session.State == domain.SegmentPushUnchanged) && usage.wants(records[index]) {
+		if (session.State == domain.SegmentPushStored || session.State == domain.SegmentPushUnchanged) && r.usage.wants(r.records[index]) {
 			bodyHash := receipt.BodyHash
 			if known {
 				bodyHash = remembered.BodyHash
 			}
-			if err := s.sendUsage(ctx, string(repo.ID), upload, records[index].Usage, bodyHash, &remembered, auto != nil, usage, &session); err != nil {
-				if auto != nil {
-					auto.state.Sessions[key] = remembered
+			if err := s.sendUsage(ctx, r.repoID, upload, r.records[index].Usage, bodyHash, &remembered, r.auto != nil, r.usage, &session); err != nil {
+				if r.auto != nil {
+					r.auto.state.Sessions[key] = remembered
 				}
-				return result, err
+				return r.result, err
 			}
 		}
 		// The report is on the server: its summaries can be stored. They are
 		// made from the conversation read in this run.
 		if s.summaryRemote != nil && s.summarizer != nil && attached.whole != nil && session.State != domain.SegmentPushRefused {
-			folder := folders[key]
+			folder := r.folders[key]
 			if folder == "" {
-				folder = inputs.Git.Root
+				folder = r.inputs.Git.Root
 			}
-			written, reason, again, err := s.pushSummaries(ctx, string(repo.ID), folder, upload, attached.whole, &remembered, auto != nil)
+			written, reason, again, err := s.pushSummaries(ctx, r.repoID, folder, upload, attached.whole, &remembered, r.auto != nil)
 			session.Summaries, session.SummaryReason = written, reason
-			result.Summaries += written
+			r.result.Summaries += written
 			if err != nil {
-				if auto != nil {
-					auto.state.Sessions[key] = remembered
+				if r.auto != nil {
+					r.auto.state.Sessions[key] = remembered
 				}
-				return result, stopped(err)
+				return r.result, r.stopped(err)
 			}
 			if readKey != "" && !again {
 				remembered.ContentKey = readKey
 			}
 		}
-		if auto != nil {
-			auto.state.Sessions[key] = remembered
+		if r.auto != nil {
+			r.auto.state.Sessions[key] = remembered
 		}
 		if s.uploadRecords != nil && s.clock != nil {
 			entry := domain.SessionUploadLogEntry{
-				At: s.clock().UTC().Format(time.RFC3339Nano), Automatic: auto != nil,
+				At: s.clock().UTC().Format(time.RFC3339Nano), Automatic: r.auto != nil,
 				Report: session.State, Revision: session.Revision, ReportHash: domain.Fingerprint(upload.Body), ServerHash: receipt.BodyHash, Reason: session.Reason,
 				Content: session.Content, ContentReason: session.ContentReason, Summaries: session.Summaries, SummaryReason: session.SummaryReason,
 			}
@@ -1494,34 +1170,34 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 				// What the report leaves out between the ends of its ranges,
 				// so that a later run does not take it for records the report
 				// holds.
-				entry.LeftOut = domain.ReportLeavesOut(upload.Body, records[index].Read)
+				entry.LeftOut = domain.ReportLeavesOut(upload.Body, r.records[index].Read)
 			}
 			if content := upload.Body.Content; content != nil {
 				entry.Doc, entry.Parts, entry.Events = content.Last(), len(content.Parts), content.Events
 			}
-			if result.LocalRecords == nil {
-				result.LocalRecords = &domain.SegmentPushLocalRecords{}
+			if r.result.LocalRecords == nil {
+				r.result.LocalRecords = &domain.SegmentPushLocalRecords{}
 			}
-			if err := s.uploadRecords.KeepSessionUpload(context.WithoutCancel(ctx), cwd, upload, attached.built, entry); err != nil {
-				if result.LocalRecords.NotKept == "" {
-					result.LocalRecords.NotKept = err.Error()
+			if err := s.uploadRecords.KeepSessionUpload(context.WithoutCancel(ctx), r.cwd, upload, attached.built, entry); err != nil {
+				if r.result.LocalRecords.NotKept == "" {
+					r.result.LocalRecords.NotKept = err.Error()
 				}
 				// The copy is not whole. An automatic run builds only what
 				// follows the sealed parts, so they are forgotten: the next
 				// run that reads this conversation builds all of it, and
 				// with it the copy.
-				if auto != nil {
-					forgotten := auto.state.Sessions[key]
+				if r.auto != nil {
+					forgotten := r.auto.state.Sessions[key]
 					forgotten.Parts = nil
-					auto.state.Sessions[key] = forgotten
+					r.auto.state.Sessions[key] = forgotten
 				}
 			} else {
-				result.LocalRecords.Kept++
+				r.result.LocalRecords.Kept++
 			}
 		}
-		result.Sessions = append(result.Sessions, session)
+		r.result.Sessions = append(r.result.Sessions, session)
 	}
-	return result, nil
+	return r.result, nil
 }
 
 // ownerOutcome is what becomes, once a run is done, of the records that
@@ -1751,7 +1427,7 @@ func (r *serverReports) hash(ctx context.Context, key domain.SessionUploadKey) (
 // takes nothing: the guard reads it again before the session is sent, and
 // stops there, or holds the session back.
 func (s *SegmentUploadService) withoutRemovedOwners(ctx context.Context, cwd string, inputs domain.SegmentInputs, report domain.SegmentReport, records []domain.SessionRecordRanges, wanted, trigger func(index int) bool,
-	listRemoved func() (map[string]domain.AnchoredSessionRemoval, error), reports *serverReports, sentAs func(held domain.SessionRecordRanges) bool) (domain.SegmentReport, []domain.SessionRecordRanges, removedRecords, bool, error) {
+	listRemoved func(context.Context) (map[string]domain.AnchoredSessionRemoval, error), reports *serverReports, sentAs func(held domain.SessionRecordRanges) bool) (domain.SegmentReport, []domain.SessionRecordRanges, removedRecords, bool, error) {
 	if s.storedRemote == nil {
 		return report, records, removedRecords{}, true, nil
 	}
@@ -1765,7 +1441,7 @@ func (s *SegmentUploadService) withoutRemovedOwners(ctx context.Context, cwd str
 	if !triggered {
 		return report, records, removedRecords{}, false, nil
 	}
-	removed, err := listRemoved()
+	removed, err := listRemoved(ctx)
 	if err != nil {
 		return report, records, removedRecords{}, false, err
 	}
