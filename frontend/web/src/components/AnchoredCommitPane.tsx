@@ -87,7 +87,7 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
         <CommitSegments repo={repo} index={index} sha={sha} links={links} chosen={chosen} href={href} onSelect={select} onHighlight={onHighlight} panel={panel}
           mode={view ?? DEFAULT_CONVERSATION_MODE} setMode={next => replacePath(href({ kind: 'commit', sha, ...(base ? { base } : {}),
             ...(segment ? { segment } : {}), ...viewOf(next) }))} />
-      ) : (
+      ) : (reading.sessions || known || (!merged && origin)) && (
         <section className="anchor-block">
           {/* What explains it comes with the sessions. */}
           {reading.sessions && <Skeleton />}

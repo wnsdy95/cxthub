@@ -120,6 +120,9 @@ test('the sessions cannot be read: the commits stay, it is said once, and a retr
   await expect(page.locator('body')).not.toContainText(EMPTY);
   await expect(page.locator('.app-stage .ds-sk')).toHaveCount(0);
   await expect(menu(page).getByRole('link', { name: 'All sessions' })).toHaveText('All sessions');
+  // The commit's pane keeps no empty strip where its sessions would stand.
+  await expect(pane(page).getByRole('heading', { level: 2 })).toHaveText('Pushed change 1');
+  await expect(pane(page).locator('.anchor-block:empty')).toHaveCount(0);
   // The list of the reader's own work is not said to be empty either.
   await menu(page).getByRole('link', { name: /^On Hold/ }).click();
   await expect(page.locator('.app-stage')).not.toContainText('Nothing of yours');
