@@ -36,6 +36,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   sessions, or the sessions first when they come first. Nothing is said to be
   missing before it is read, and what was scrolled to, focused or picked stays
   where it is while the rest arrives.
+- In a narrow window the account pages no longer have a button above them that
+  lists the pages: the account menu leads to the same ones. Beside the page the
+  list stays. After a page is chosen in the menu, the keyboard's focus is on the
+  menu's button and not back at the start of the page.
 - A question before something that cannot be undone, such as deleting a team or
   revoking a recovery code, names what stays on its other button ("Keep the
   team") where it said "Cancel".
@@ -58,6 +62,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On a phone, the commit list of a repository could be pushed to the side when a
+  commit names three or more others, as after several cherry-picks. The names go
+  on in a new line now.
 - The keyboard's focus ring can be seen on the chosen theme, in high contrast
   too, and the time left of a maintenance no longer skips a second.
 - SAML verification no longer refuses two defaults of Okta and Microsoft Entra ID.

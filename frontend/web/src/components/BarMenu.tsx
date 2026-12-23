@@ -34,10 +34,12 @@ export function BarMenu({ label, name, icon = false, account = false, trigger, c
     const close = () => setOpen(false);
     const outside = (event: PointerEvent) => { if (!container.current?.contains(event.target as Node)) close(); };
     document.addEventListener('pointerdown', outside);
-    window.addEventListener('popstate', close);
+    // The chosen link goes with the list: where the bar stays, the focus goes to the button and not back to the start of the page.
+    const moved = () => { close(); button.current?.focus(); };
+    window.addEventListener('popstate', moved);
     return () => {
       document.removeEventListener('pointerdown', outside);
-      window.removeEventListener('popstate', close);
+      window.removeEventListener('popstate', moved);
     };
   }, [open]);
 

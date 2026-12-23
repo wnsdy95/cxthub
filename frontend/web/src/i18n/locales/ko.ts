@@ -76,7 +76,6 @@ export const ko = {
   addressTaken: '이미 사용 중인 주소입니다. 다른 주소를 입력하세요.',
   menu: '프로필 메뉴',
   navigation: '개인 메뉴',
-  allPages: '계정 화면 모두 보기',
   profile: '내 프로필',
   organizations: '내 조직',
   enterprises: '내 엔터프라이즈',

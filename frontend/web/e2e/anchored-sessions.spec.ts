@@ -737,6 +737,34 @@ test.describe('on a phone', () => {
     await expect(page.locator('.anchor-use')).toContainText(title);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
   });
+
+  test('a commit picked onto main four times names all of them, and the page stays as wide as the screen', async ({ page }) => {
+    const base = fixture('member', [], true);
+    const first = remotePages[''] as { branches: { name: string }[]; commits: { sha: string }[] };
+    const picks = ['1', '2', '3', '4'];
+    const picked = { ...first,
+      branches: [{ name: 'main', sha: sha('4') }, ...first.branches.filter(branch => branch.name !== 'main')],
+      commits: [...picks.map((letter, at) => ({ ...remoteCommit(letter, 41 + at, 'Quiet change', at ? picks[at - 1] : 'e'), copies: [sha('d')] })),
+        ...first.commits.map(commit => (commit.sha === sha('d') ? { ...commit, copies: picks.map(sha) } : commit))] };
+    await installApiFixture(page, request => (
+      !request.searchParams.has('before') && decodeURIComponent(request.pathname) === '/api/v1/repos/repo/remote-git' ? { body: picked } : base(request)));
+    for (const address of ['/alice/app?tab=sessions', `/alice/app?tab=sessions&commit=${sha('d')}`]) for (const width of [320, 360, 393]) {
+      await page.setViewportSize({ width, height: 740 });
+      await page.goto(address);
+      const box = page.locator('[data-relation="picked-as"]:visible');
+      await expect(box).toHaveText(`Cherry-picked as ${picks.map(letter => letter.repeat(10)).join(', ')}`);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth), `${address} at ${width}`).toBe(width);
+      // More than one line, each commit whole in the box, and no line that begins with a comma.
+      const drawn = await box.evaluate(element => {
+        const edge = element.getBoundingClientRect();
+        const items = [...element.children].map(child => child.getBoundingClientRect());
+        return { inside: items.every(item => item.left >= edge.left && item.right <= edge.right), lines: new Set(items.slice(1).map(item => Math.round(item.top))).size,
+          loose: [...element.childNodes].filter(node => node.nodeType === Node.TEXT_NODE && node.textContent!.trim()).length };
+      });
+      expect(drawn, `${address} at ${width}`).toMatchObject({ inside: true, loose: 0 });
+      expect(drawn.lines, `${address} at ${width}`).toBeGreaterThan(1);
+    }
+  });
 });
 
 test('a pull request merged by squash is drawn merged into the commit it became; a merge commit keeps its own line', async ({ page }) => {

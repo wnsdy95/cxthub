@@ -1,6 +1,6 @@
 // The commits of a repository with the graph beside them: one row and one link for each commit, its branches, how it
 // was merged and what a rebase or a cherry-pick made of it in words, and what explains it.
-import { Fragment, useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import type { AnchoredSelection } from '../route';
 import { anchoredCommitWorkedIn, anchoredKey, anchoredShortSha, type AnchoredCommitRow, type AnchoredIndex } from '../anchoredSessions';
 import { layoutGitGraph, rowLanes, type GitRow } from '../anchoredGraph';
@@ -86,7 +86,7 @@ export function Lanes({ row, lanes, width, missing }: { row: GitRow<AnchoredComm
 /** What a rebase, a force-push or a cherry-pick made of a commit, in words, each other commit linked. */
 export function CopyRelations({ commit, href, detail = false }: { commit: AnchoredCommitRow; href: AnchoredHref; detail?: boolean }) {
   const t = useT();
-  const link = (sha: string) => <AppLink key={sha} href={href({ kind: 'commit', sha })} data-relation-to={sha}><code>{anchoredShortSha(sha)}</code></AppLink>;
+  const link = (sha: string) => <AppLink href={href({ kind: 'commit', sha })} data-relation-to={sha}><code>{anchoredShortSha(sha)}</code></AppLink>;
   const parts: [string, string, string[]][] = [];
   if (commit.rebasedAs) parts.push(['rebased', t('anchored.rebasedAs'), [commit.rebasedAs]]);
   if (commit.pickedAs?.length) parts.push(['picked-as', t('anchored.pickedAs'), commit.pickedAs]);
@@ -97,7 +97,8 @@ export function CopyRelations({ commit, href, detail = false }: { commit: Anchor
     <>
       {parts.map(([kind, label, shas]) => (
         <span key={kind} className="ds-cg-rel ds-cg-rel-link anchor-relation" data-relation={kind}>
-          <span>{label}</span>{' '}{shas.map((sha, index) => <Fragment key={sha}>{index > 0 && ', '}{link(sha)}</Fragment>)}
+          {/* The box goes on in a new line where it is wider than the page. A comma stays with the commit before it. */}
+          <span>{label}</span>{' '}{shas.map((sha, index) => <span key={sha}>{link(sha)}{index < shas.length - 1 && ', '}</span>)}
         </span>
       ))}
     </>
