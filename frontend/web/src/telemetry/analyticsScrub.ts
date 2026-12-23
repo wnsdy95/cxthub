@@ -80,6 +80,21 @@ export function scrubPageAddress(address: string, ownOrigin: string = appOrigin(
 }
 
 /**
+ * Keeps in `properties` one of the SDK's listed properties, an address only as its route template. It says whether the
+ * name is one of these: an address that says nothing is dropped, and is not looked at again.
+ */
+function keepCommon(properties: Record<string, unknown>, name: string, value: unknown, ownOrigin: string): boolean {
+  if (ADDRESS_PROPERTIES.has(name)) {
+    const reduced = typeof value !== 'string' || value === '' ? '' : name.endsWith('pathname') ? routeTemplate(value) : scrubPageAddress(value, ownOrigin);
+    if (reduced !== '') properties[name] = reduced;
+    return true;
+  }
+  if (!ALLOWED_PROPERTIES.has(name)) return false;
+  properties[name] = value;
+  return true;
+}
+
+/**
  * A page view or a product event reduced to what is listed, or null for any other event. Addresses become route
  * templates; the title of the document, query strings, fragments and anything the library adds that is not listed are
  * dropped, and so is everything set on a person. A product event's own properties stay only when events.ts lists
@@ -94,13 +109,8 @@ export function scrubCapture(result: CaptureResult | null, ownOrigin: string = a
   const product = result.event !== PAGE_VIEW;
   const properties: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(result.properties ?? {})) {
-    if (ADDRESS_PROPERTIES.has(name)) {
-      if (typeof value !== 'string' || value === '') continue;
-      const reduced = name.endsWith('pathname') ? routeTemplate(value) : scrubPageAddress(value, ownOrigin);
-      if (reduced !== '') properties[name] = reduced;
-    } else if (ALLOWED_PROPERTIES.has(name)) {
-      properties[name] = value;
-    } else if (product ? allowedValue(result.event, name, value) : allowedPageViewValue(name, value)) {
+    if (keepCommon(properties, name, value, ownOrigin)) continue;
+    if (product ? allowedValue(result.event, name, value) : allowedPageViewValue(name, value)) {
       properties[name] = value;
     }
   }
@@ -141,13 +151,7 @@ function scrubWebVitals(result: CaptureResult, ownOrigin: string): CaptureResult
   const properties: Record<string, unknown> = {};
   let metrics = 0;
   for (const [name, value] of Object.entries(result.properties ?? {})) {
-    if (ADDRESS_PROPERTIES.has(name)) {
-      if (typeof value !== 'string' || value === '') continue;
-      const reduced = name.endsWith('pathname') ? routeTemplate(value) : scrubPageAddress(value, ownOrigin);
-      if (reduced !== '') properties[name] = reduced;
-    } else if (ALLOWED_PROPERTIES.has(name)) {
-      properties[name] = value;
-    }
+    keepCommon(properties, name, value, ownOrigin);
   }
   for (const metric of WEB_VITAL_NAMES) {
     const value = result.properties?.[`$web_vitals_${metric}_value`];
@@ -213,13 +217,8 @@ function scrubHeatmap(data: unknown, ownOrigin: string): Record<string, Record<s
 function scrubInteraction(result: CaptureResult, ownOrigin: string): CaptureResult | null {
   const properties: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(result.properties ?? {})) {
-    if (ADDRESS_PROPERTIES.has(name)) {
-      if (typeof value !== 'string' || value === '') continue;
-      const reduced = name.endsWith('pathname') ? routeTemplate(value) : scrubPageAddress(value, ownOrigin);
-      if (reduced !== '') properties[name] = reduced;
-    } else if (ALLOWED_PROPERTIES.has(name)) {
-      properties[name] = value;
-    } else if (name === '$event_type') {
+    if (keepCommon(properties, name, value, ownOrigin)) continue;
+    if (name === '$event_type') {
       if (typeof value === 'string' && INTERACTION_EVENT_TYPES.includes(value)) properties[name] = value;
     } else if (name === '$ce_version' || name === '$viewport_width' || name === '$viewport_height') {
       if (count(value)) properties[name] = value;

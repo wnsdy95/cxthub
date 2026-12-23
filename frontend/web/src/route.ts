@@ -189,7 +189,7 @@ export function findRepositoryByRoute(route: Route, list: Repo[]): Repo | undefi
  return list.length === 1 ? list[0] : undefined;
 }
 /** The tab an address shows. An address of a repository that names none shows the sessions tab. */
-export function resolvedRepositoryTab(route: Route, _repos: Repo[]): RepositoryTab | undefined {
+export function resolvedRepositoryTab(route: Route): RepositoryTab | undefined {
  return route?.kind === 'repository' || route?.kind === 'repositoryId' ? route.tab ?? 'sessions' : undefined;
 }
 function notifyRoute(): void { window.dispatchEvent(new PopStateEvent('popstate')); }

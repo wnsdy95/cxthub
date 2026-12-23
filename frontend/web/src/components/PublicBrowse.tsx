@@ -61,7 +61,7 @@ export function PublicBrowse({
   }, [repositoryMetadata, username, slug]);
   const routedRepo = findRepositoryByRoute(route, repos);
   const activeRepo = routedRepo;
-  const tab = resolvedRepositoryTab(route, repos);
+  const tab = resolvedRepositoryTab(route);
 
   // private or non-existent — Do not leak existence, redirect to login (no setState during render → effect).
   const notFound = !repositoryQuery.isLoading && !repositoryMetadata;
