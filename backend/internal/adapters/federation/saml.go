@@ -31,6 +31,10 @@ const (
 	samlMetadata = "urn:oasis:names:tc:SAML:2.0:metadata"
 	dsigNS       = "http://www.w3.org/2000/09/xmldsig#"
 	maxSAMLXML   = 256 << 10
+
+	// samlAcceptance is how long after its issue an assertion can still be
+	// accepted, however long the provider says it is valid.
+	samlAcceptance = 10 * time.Minute
 )
 
 // SAML supports the SP-initiated redirect/POST profile with one signed plaintext
@@ -151,8 +155,11 @@ func samlIDP(raw string) (*saml.EntityDescriptor, error) {
 	if xml.Unmarshal([]byte(raw), &md) != nil || len(md.IDPSSODescriptors) != 1 || md.EntityID == "" || len(md.EntityID) > 2048 {
 		return nil, errProvider
 	}
+	// An entity ID is a name: it is compared exactly and never fetched, so http
+	// (Okta's default issuer) is as good as https. The endpoints below are not
+	// names and stay https.
 	u, err := url.Parse(md.EntityID)
-	if err != nil || !u.IsAbs() || (u.Scheme != "https" && u.Scheme != "urn") {
+	if err != nil || !u.IsAbs() || (u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "urn") {
 		return nil, errProvider
 	}
 	now := time.Now()
@@ -479,11 +486,16 @@ func (*SAML) Verify(ctx context.Context, s outbound.SAMLSettings, id string, raw
 		return zero, errProvider
 	}
 	expires := a.Conditions.NotOnOrAfter
-	if a.Conditions.NotBefore.After(now.Add(time.Minute)) || expires.IsZero() || !now.Before(expires) || expires.After(now.Add(10*time.Minute)) || !now.Before(d.NotOnOrAfter) {
+	if a.Conditions.NotBefore.After(now.Add(time.Minute)) || expires.IsZero() || !now.Before(expires) || !now.Before(d.NotOnOrAfter) {
 		return zero, errProvider
 	}
 	if d.NotOnOrAfter.Before(expires) {
 		expires = d.NotOnOrAfter
+	}
+	// A provider may state a longer validity (Entra: an hour or more). It can
+	// only shorten ours, never extend it.
+	if limit := a.IssueInstant.Add(samlAcceptance); limit.Before(expires) {
+		expires = limit
 	}
 	if auth.SessionNotOnOrAfter != nil && auth.SessionNotOnOrAfter.Before(expires) {
 		expires = *auth.SessionNotOnOrAfter

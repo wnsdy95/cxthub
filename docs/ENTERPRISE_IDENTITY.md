@@ -304,8 +304,14 @@ ForceAuthn, persistent NameID, and exactly one signed plaintext assertion. Issue
 audience, recipient, destination and request ID must match exactly. Signed
 responses must also validate; response signing never substitutes for assertion
 signing. Only RSA/ECDSA SHA-256/384/512 signatures and SHA-256/384/512 digests are
-accepted. Assertions have at most ten minutes remaining validity, require fresh
-authentication and must be unexpired at receipt and completion. An authentication
+accepted. Assertions require fresh authentication and must be unexpired at receipt
+and completion. An assertion is accepted until the earliest of its `Conditions`
+and `SubjectConfirmationData` `NotOnOrAfter` and ten minutes after its
+`IssueInstant`: a provider that states a longer validity, such as Microsoft Entra
+ID with an hour or more, does not extend that. Its ID is kept as used past that
+time. The provider's entity ID may be an `https`, `http` or `urn` name (Okta's
+default begins with `http`); it is compared exactly and never fetched. The
+addresses the browser is sent to must be `https`. An authentication
 context is retained without inferring that it proves MFA. IdP-initiated login,
 transient/email subject identifiers, encrypted assertions, artifact binding,
 metadata aggregates and single logout are not supported. Unsupported input fails

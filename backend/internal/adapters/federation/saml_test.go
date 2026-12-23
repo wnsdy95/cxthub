@@ -50,7 +50,11 @@ func (f samlFixture) response(t *testing.T, a saml.Assertion, algorithm string) 
 }
 func (f samlFixture) responseID(t *testing.T, a saml.Assertion, algorithm, id string) []byte {
 	t.Helper()
-	r := saml.Response{ID: "response-one", Version: "2.0", IssueInstant: time.Now().UTC(), InResponseTo: id, Destination: f.settings.ACS, Issuer: &saml.Issuer{Value: "https://idp.example.test"}, Status: saml.Status{StatusCode: saml.StatusCode{Value: saml.StatusSuccess}}}
+	return f.responseFrom(t, a, algorithm, id, "https://idp.example.test")
+}
+func (f samlFixture) responseFrom(t *testing.T, a saml.Assertion, algorithm, id, issuer string) []byte {
+	t.Helper()
+	r := saml.Response{ID: "response-one", Version: "2.0", IssueInstant: time.Now().UTC(), InResponseTo: id, Destination: f.settings.ACS, Issuer: &saml.Issuer{Value: issuer}, Status: saml.Status{StatusCode: saml.StatusCode{Value: saml.StatusSuccess}}}
 	el := r.Element()
 	ae := a.Element()
 	if algorithm != "" {
@@ -134,9 +138,14 @@ func TestSAMLRejectsSignedInvalidClaims(t *testing.T) {
 		"second unrelated restriction": func(a *saml.Assertion) {
 			a.Conditions.AudienceRestrictions = append(a.Conditions.AudienceRestrictions, saml.AudienceRestriction{Audience: saml.Audience{Value: "other"}})
 		},
-		"expired":               func(a *saml.Assertion) { a.Conditions.NotOnOrAfter = time.Now().Add(-time.Second) },
-		"future":                func(a *saml.Assertion) { a.Conditions.NotBefore = time.Now().Add(5 * time.Minute) },
-		"long validity":         func(a *saml.Assertion) { a.Conditions.NotOnOrAfter = time.Now().Add(time.Hour) },
+		"expired": func(a *saml.Assertion) { a.Conditions.NotOnOrAfter = time.Now().Add(-time.Second) },
+		"future":  func(a *saml.Assertion) { a.Conditions.NotBefore = time.Now().Add(5 * time.Minute) },
+		"expired confirmation": func(a *saml.Assertion) {
+			a.Subject.SubjectConfirmations[0].SubjectConfirmationData.NotOnOrAfter = time.Now().Add(-time.Second)
+		},
+		"confirmation without an end": func(a *saml.Assertion) {
+			a.Subject.SubjectConfirmations[0].SubjectConfirmationData.NotOnOrAfter = time.Time{}
+		},
 		"stale authentication":  func(a *saml.Assertion) { a.AuthnStatements[0].AuthnInstant = time.Now().Add(-time.Hour) },
 		"future authentication": func(a *saml.Assertion) { a.AuthnStatements[0].AuthnInstant = time.Now().Add(time.Hour) },
 		"issuer":                func(a *saml.Assertion) { a.Issuer.Value = "https://wrong.example.test" },
@@ -160,6 +169,81 @@ func TestSAMLRejectsSignedInvalidClaims(t *testing.T) {
 				t.Fatal("invalid signed claims accepted")
 			}
 		})
+	}
+}
+
+// A provider's validity shortens ours and never extends it: Entra's assertions
+// say an hour and more, ours end ten minutes after the issue.
+func TestSAMLAcceptanceEndsTenMinutesAfterTheIssue(t *testing.T) {
+	f := newSAMLFixture(t)
+	for name, tc := range map[string]struct{ conditions, confirmation, want time.Duration }{
+		"both long":          {65 * time.Minute, 60 * time.Minute, 10 * time.Minute},
+		"long conditions":    {65 * time.Minute, 5 * time.Minute, 5 * time.Minute},
+		"long confirmation":  {5 * time.Minute, 65 * time.Minute, 5 * time.Minute},
+		"exactly the limit":  {10 * time.Minute, 10 * time.Minute, 10 * time.Minute},
+		"both short":         {5 * time.Minute, 4 * time.Minute, 4 * time.Minute},
+		"confirmation a day": {24 * time.Hour, 24 * time.Hour, 10 * time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := f.assertion()
+			// Not issued now, so that a limit counted from the receipt shows.
+			a.IssueInstant = time.Now().UTC().Add(-50 * time.Second).Truncate(time.Millisecond)
+			a.Conditions.NotOnOrAfter = a.IssueInstant.Add(tc.conditions)
+			a.Subject.SubjectConfirmations[0].SubjectConfirmationData.NotOnOrAfter = a.IssueInstant.Add(tc.confirmation)
+			proof, err := NewSAML().Verify(context.Background(), f.settings, "request-one", f.response(t, a, dsig.RSASHA256SignatureMethod), f.started)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := a.IssueInstant.Add(tc.want); !proof.ExpiresAt.Equal(want) {
+				t.Fatalf("accepted until %v after the issue, want %v", proof.ExpiresAt.Sub(a.IssueInstant), tc.want)
+			}
+		})
+	}
+}
+
+// Okta's default issuer begins with http. It is a name, compared exactly;
+// what we send a browser to stays https.
+func TestSAMLEntityIDIsANameNotAnAddress(t *testing.T) {
+	f := newSAMLFixture(t)
+	const name = "http://www.okta.example.test/exk1"
+	f.settings.Metadata = strings.Replace(f.settings.Metadata, `entityID="https://idp.example.test"`, `entityID="`+name+`"`, 1)
+	if issuer, err := NewSAML().Validate(context.Background(), f.settings); err != nil || issuer != name {
+		t.Fatal(issuer, err)
+	}
+	location, err := NewSAML().Authorize(context.Background(), f.settings, "request-one", strings.Repeat("a", 64))
+	if err != nil || !strings.HasPrefix(location, "https://idp.example.test/sso?") {
+		t.Fatal(location, err)
+	}
+	verify := func(issuer string) error {
+		a := f.assertion()
+		a.Issuer.Value = issuer
+		raw := f.responseFrom(t, a, dsig.RSASHA256SignatureMethod, "request-one", issuer)
+		_, err := NewSAML().Verify(context.Background(), f.settings, "request-one", raw, f.started)
+		return err
+	}
+	if err := verify(name); err != nil {
+		t.Fatal("the configured issuer was refused", err)
+	}
+	for _, other := range []string{"https://www.okta.example.test/exk1", name + "/", "http://www.okta.example.test/exk2"} {
+		if verify(other) == nil {
+			t.Fatal("another issuer was accepted", other)
+		}
+	}
+	for what, metadata := range map[string]string{
+		"an http sign-in address": strings.Replace(f.settings.Metadata, "https://idp.example.test/sso", "http://idp.example.test/sso", 1),
+		"another scheme":          strings.Replace(f.settings.Metadata, name, "ftp://www.okta.example.test/exk1", 1),
+		"a relative name":         strings.Replace(f.settings.Metadata, name, "exk1", 1),
+	} {
+		s := f.settings
+		s.Metadata = metadata
+		if _, err := NewSAML().Validate(context.Background(), s); err == nil {
+			t.Fatal("accepted", what)
+		}
+	}
+	s := f.settings
+	s.ACS = strings.Replace(s.ACS, "https://", "http://", 1)
+	if _, err := NewSAML().Validate(context.Background(), s); err == nil {
+		t.Fatal("accepted an http assertion consumer URL")
 	}
 }
 func TestSAMLRejectsSignatureAndXMLAttacks(t *testing.T) {

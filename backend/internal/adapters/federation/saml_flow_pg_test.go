@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewjam/saml"
+	"github.com/jackc/pgx/v5/pgxpool"
 	dsig "github.com/russellhaering/goxmldsig"
 	"github.com/wnsdy95/cxthub/backend/internal/adapters/auth"
 	delivery "github.com/wnsdy95/cxthub/backend/internal/adapters/delivery/http"
@@ -108,6 +110,12 @@ func newSAMLFlow(t *testing.T) *samlFlow {
 }
 func (f *samlFlow) start(t *testing.T, assertionID string) (string, []byte) {
 	t.Helper()
+	return f.startWith(t, assertionID, nil)
+}
+
+// startWith is start with an assertion that change made different.
+func (f *samlFlow) startWith(t *testing.T, assertionID string, change func(*saml.Assertion)) (string, []byte) {
+	t.Helper()
 	ctx := context.Background()
 	auth, err := f.ids.BeginSAML(ctx, f.user.ID, f.ep.ID, f.session.Token)
 	if err != nil {
@@ -122,6 +130,9 @@ func (f *samlFlow) start(t *testing.T, assertionID string) (string, []byte) {
 	assertion := f.f.assertion()
 	assertion.ID = assertionID
 	assertion.Subject.SubjectConfirmations[0].SubjectConfirmationData.InResponseTo = a.RequestID
+	if change != nil {
+		change(&assertion)
+	}
 	return state, f.f.responseID(t, assertion, dsig.RSASHA256SignatureMethod, a.RequestID)
 }
 func (f *samlFlow) request(method, path, token, body, contentType string) *httptest.ResponseRecorder {
@@ -320,6 +331,61 @@ func TestPGSAMLConcurrentCallbacksAndAssertionReplay(t *testing.T) {
 	state, raw = f.start(t, assertionID)
 	if _, err := f.ids.ReceiveSAML(ctx, f.ep.ID, state, raw); err == nil {
 		t.Fatal("assertion reused across request IDs")
+	}
+}
+
+// Entra's assertions are valid for 65 minutes. One is accepted once, and its
+// replay mark lasts past our acceptance by the clock skew, also when the
+// person's session at the provider ends within it.
+func TestPGSAMLLongAssertionIsAcceptedOnce(t *testing.T) {
+	for name, session := range map[string]time.Duration{"no session end": 0, "session ends first": 3 * time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			f := newSAMLFlow(t)
+			ctx := context.Background()
+			var issued time.Time
+			long := func(a *saml.Assertion) {
+				issued = a.IssueInstant
+				a.Conditions.NotOnOrAfter = issued.Add(65 * time.Minute)
+				a.Subject.SubjectConfirmations[0].SubjectConfirmationData.NotOnOrAfter = issued.Add(65 * time.Minute)
+				if session > 0 {
+					end := issued.Add(session)
+					a.AuthnStatements[0].SessionNotOnOrAfter = &end
+				}
+			}
+			assertionID := domain.NewID("assert_")
+			state, raw := f.startWith(t, assertionID, long)
+			first := issued
+			finish, err := f.ids.ReceiveSAML(ctx, f.ep.ID, state, raw)
+			if err != nil {
+				t.Fatal("a long assertion was refused", err)
+			}
+			if _, err = f.ids.CompleteSAML(ctx, f.session.Token, finish); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = f.ids.ReceiveSAML(ctx, f.ep.ID, state, raw); err == nil {
+				t.Fatal("the same response was accepted twice")
+			}
+			state, raw = f.startWith(t, assertionID, long)
+			if _, err = f.ids.ReceiveSAML(ctx, f.ep.ID, state, raw); !errors.Is(err, domain.ErrConflict) {
+				t.Fatal("the same assertion was accepted for another request", err)
+			}
+			pool, err := pgxpool.New(ctx, os.Getenv("CXT_TEST_DSN"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+			var marked time.Time
+			if err = pool.QueryRow(ctx, `SELECT expires_at FROM enterprise_saml_replays WHERE enterprise_id=$1 AND assertion_id=$2`, f.ep.ID, assertionID).Scan(&marked); err != nil {
+				t.Fatal(err)
+			}
+			accepted := 10 * time.Minute
+			if session > 0 {
+				accepted = session
+			}
+			if marked.Before(first.Add(accepted + time.Minute).Truncate(time.Millisecond)) {
+				t.Fatalf("the replay mark ends %v after the issue, the acceptance %v", marked.Sub(first), accepted)
+			}
+		})
 	}
 }
 func TestPGSAMLRechecksRevocationAtReceiptAndFinish(t *testing.T) {
