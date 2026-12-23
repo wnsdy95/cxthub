@@ -106,6 +106,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ones by what left them: "Before the rebase" or "Before the force-push". In high contrast
   the graph keeps its lines and shows which commit is open.
 
+### Changed
+
+- An organization, enterprise or repository that is deleted for good keeps no
+  display name, logo or settings in the database: only identifiers, dates and
+  who created, owned and deleted it. Migration 0215 does the same for what was
+  deleted for good before. It has no rights script.
+
 ### Fixed
 
 - A page opened in the seconds in which a new version of the web reaches the web host's
