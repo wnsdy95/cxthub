@@ -1,0 +1,19 @@
+The plan of {{name}} is not renewed
+
+The {{kind}} {{name}} was restored, but your automatic payment by PayPal did not go on. It is cancelled, and nothing more will be charged.
+
+Nobody pays for the plan now. It is paid for until {{paid_until}} and is not renewed after that.
+
+Plan: {{plan}}
+Restored: {{restored}}
+Paid until: {{paid_until}}
+
+You do not have to do anything. To keep a plan, an owner of the {{kind}} can subscribe again under Settings > Billing. The new subscription is paid for from the day it is bought. Without a plan everything stays readable, but above the limits of Free it takes no new uploads.
+
+You receive this because you paid for {{name}}.
+
+This address does not receive replies. Write to {{contact}}.
+
+CXTHub: https://cxthub.io
+Terms: https://cxthub.io/legal/terms
+Refunds: https://cxthub.io/legal/refund

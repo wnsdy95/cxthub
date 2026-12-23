@@ -215,7 +215,8 @@ func writeDeletionEmail(ctx context.Context, db interface {
 	return mapPGConstraint(err)
 }
 
-// DeletionRightsMissing checks the rights the script of 0208 gives the API.
+// DeletionRightsMissing checks the rights the scripts of 0208 and 0214 give the
+// API.
 func (s *PostgresStore) DeletionRightsMissing(ctx context.Context) ([]string, error) {
 	missing, err := s.tableRightsMissing(ctx, "public.", everyTableRight("deletion_emails"))
 	if err != nil {
@@ -236,6 +237,7 @@ func (s *PostgresStore) DeletionRightsMissing(ctx context.Context) ([]string, er
 		"cxt_next_final_repository(text)",
 		"cxt_finish_deletion()",
 		"cxt_drop_final_audit_sinks(timestamptz)",
+		"cxt_erase_final_audit(integer)",
 	} {
 		var held bool
 		if err := s.db(ctx).QueryRow(ctx, `SELECT has_function_privilege('public.'||$1, 'EXECUTE')`, function).Scan(&held); err != nil {

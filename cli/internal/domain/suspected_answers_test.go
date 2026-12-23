@@ -73,3 +73,26 @@ func TestSuspectedAnswersAreOfWhatWasAsked(t *testing.T) {
 		}
 	}
 }
+
+// Of what was uploaded before, looking changes no policy, not even for a
+// string answered as masked before; the answer given then does.
+func TestOnlyAnAnswerChangesWhatWasUploadedBefore(t *testing.T) {
+	state := SuspectedState{Uploaded: map[string]string{"claude/s": "2031-01-02T04:00:00Z"}, Questions: []SuspectedQuestion{{Code: "S-AAAA", Strings: []SuspectedString{
+		{Number: 1, HMAC: "a", Answer: SuspectedMaskHere}, {Number: 2, HMAC: "b", Answer: SuspectedNotSecret}, {Number: 3, HMAC: "c"}, {Number: 4, HMAC: "d", Answer: SuspectedMaskHere}}}}}
+	state.ScanUploaded()
+	if state.Uploaded != nil || state.Sent["claude/s"] == "" {
+		t.Fatalf("%v %v", state.Uploaded, state.Sent)
+	}
+	strs := state.Questions[0].Strings
+	for index := range strs[:3] {
+		strs[index].FoundSent()
+	}
+	if strs[0].Answer != "" || strs[1].Answer != SuspectedNotSecret || state.SentOpen() != 2 || state.SentMaskedDigest() != "" {
+		t.Fatalf("after looking: %+v, %d open, digest %q", strs, state.SentOpen(), state.SentMaskedDigest())
+	}
+	strs[0].Answer = SuspectedMaskHere
+	strs[0].FoundSent()
+	if strs[0].Answer != SuspectedMaskHere || state.SentMaskedDigest() == "" {
+		t.Error("an answer given since does not count")
+	}
+}

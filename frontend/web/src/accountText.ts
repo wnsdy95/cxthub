@@ -39,6 +39,7 @@ export function errorText(t: Translate, error: unknown): string {
     if (error.status === 401) return t('accountErrors.signedOut');
     if (error.status === 403) return t('accountErrors.forbidden');
     if (error.status === 404) return t('accountErrors.notFound');
+    if (error.code === 'managed_by_github_team') return t('accountErrors.managedByGitHubTeam');
     if (error.code === 'managed_by_group') return t('accountErrors.managedByGroup');
     if (error.status === 409 || error.status === 412) return t('accountErrors.conflict');
     if (error.status === 429) return t('accountErrors.tooMany');
@@ -99,7 +100,8 @@ export const AUDIT_ACTIONS = [
   'enterprise.ip_allowlist.lockout_confirmed', 'enterprise.ip_allowlist.repaired', 'enterprise.ip_allowlist.denied',
   'enterprise.retention.set', 'enterprise.retention.removed', 'enterprise.retention.hold_placed', 'enterprise.retention.hold_released', 'enterprise.retention.run',
   'enterprise.group.mapping_created', 'enterprise.group.mapping_removed', 'enterprise.group.access_changed', 'enterprise.group.access_restored',
-  'enterprise.group.stay_kept', 'enterprise.group.stay_removed',
+  'enterprise.group.stay_kept', 'enterprise.group.stay_removed', 'enterprise.group.github_team_members_changed', 'enterprise.group.github_team_deleted',
+  'enterprise.group.source_lost', 'enterprise.group.source_ended', 'enterprise.group.source_recovered',
   'organization.deleted', 'organization.setting_change.requested', 'organization.enterprise.join.requested',
   'organization.enterprise.join.accepted', 'organization.enterprise.join.declined', 'organization.enterprise.join.cancelled',
   'repository.deleted', 'repository.setting_change.requested', 'repository.access_settings.updated', 'repository.profile.updated',

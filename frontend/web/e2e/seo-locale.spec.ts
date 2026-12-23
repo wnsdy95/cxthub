@@ -63,6 +63,11 @@ test('each public page names its title, description and canonical address; priva
   await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /pay only for the people with write access/);
   await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', 'https://cxthub.io/pricing');
 
+  await page.goto('/guide');
+  await expect(page).toHaveTitle('Guide: Claude Code and Codex in a team · CXTHub');
+  await expect(canonical).toHaveAttribute('href', 'https://cxthub.io/guide');
+  await expect(robots).toHaveCount(0);
+
   await page.goto('/legal/terms');
   await expect(page).toHaveTitle('Terms of Service · CXTHub');
   await expect(canonical).toHaveAttribute('href', 'https://cxthub.io/legal/terms');
@@ -82,6 +87,7 @@ test('without JavaScript the page shows what CXTHub is, with links to sign up, p
   await expect(page.getByRole('heading', { level: 1 })).toContainText('CXTHub');
   await expect(page.getByRole('link', { name: 'Sign up' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Pricing' })).toHaveAttribute('href', '/pricing');
+  await expect(page.getByRole('link', { name: 'Guide for teams' })).toHaveAttribute('href', '/guide');
   await expect(page.getByRole('link', { name: 'Documentation' })).toBeVisible();
   await context.close();
 });

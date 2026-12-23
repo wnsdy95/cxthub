@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -50,6 +51,10 @@ func (f *suspectedQuestionsFake) Take(context.Context, string) ([]domain.Suspect
 	return f.refused, nil
 }
 
+func (f *suspectedQuestionsFake) ScanUploaded(context.Context, string) (domain.SuspectedScan, error) {
+	return domain.SuspectedScan{}, nil
+}
+
 func suspectedAskedForTest() []domain.SuspectedAsked {
 	return []domain.SuspectedAsked{
 		{Code: "S-AAAA", Session: domain.SessionUploadKey{Provider: "claude", SessionID: "one"}, Turn: 12, At: "2031-01-02T14:32:09Z", Prompt: "check the deploy settings", Source: "output of `cat .env`",
@@ -73,7 +78,7 @@ func TestSuspectedQuestionsAreAnsweredAtATerminal(t *testing.T) {
 		"nobody there any more":       {"m", nil, 0},
 	} {
 		fake, out := &suspectedQuestionsFake{asked: suspectedAskedForTest()}, &bytes.Buffer{}
-		released, err := askSuspected(context.Background(), fake, "/work", suspectedTerminal{in: strings.NewReader(c.typed), out: out, person: true, answers: true})
+		released, err := askSuspected(context.Background(), fake, "/work", suspectedTerminal{in: strings.NewReader(c.typed), out: out, person: true})
 		if err != nil || released != c.released || !reflect.DeepEqual(fake.answers, c.want) {
 			t.Errorf("%s: %d released, %v, answers %v, want %v\n%s", name, released, err, fake.answers, c.want, out)
 		}
@@ -106,7 +111,7 @@ func TestSuspectedQuestionsTakeNoAnswerWithoutAPerson(t *testing.T) {
 
 func TestOneShownSuspectedQuestionIsAnsweredToo(t *testing.T) {
 	fake := &suspectedQuestionsFake{asked: suspectedAskedForTest()[1:]}
-	terminal := suspectedTerminal{in: strings.NewReader("n\n"), out: &bytes.Buffer{}, person: true, answers: true}
+	terminal := suspectedTerminal{in: strings.NewReader("n\n"), out: &bytes.Buffer{}, person: true}
 	if released, err := showSuspected(context.Background(), fake, "/work", "S-BBBB", false, terminal); err != nil || released != 1 || !reflect.DeepEqual(fake.answers, []string{"S-BBBB.1=not_secret"}) {
 		t.Fatalf("%d released, %v, %v", released, err, fake.answers)
 	}
@@ -127,7 +132,7 @@ func TestACodingAgentIsNoPerson(t *testing.T) {
 	}
 	defer read.Close()
 	defer write.Close()
-	if terminal := terminalOf(read, write); terminal.person || terminal.answers {
+	if terminal := terminalOf(read, write); terminal.person {
 		t.Error("a pipe is taken for a terminal")
 	}
 }
@@ -231,6 +236,56 @@ func TestAnAgentIsGivenTheQuestionsToAsk(t *testing.T) {
 	fake.answers = nil
 	if err := maskSuspected(context.Background(), fake, "/work", "s-aaaa.2", terminal); err != nil || !reflect.DeepEqual(fake.answers, []string{"S-AAAA.2=mask"}) {
 		t.Errorf("answers %v, %v", fake.answers, err)
+	}
+}
+
+// In Codex nothing is noted, since no answer in its records counts, and what
+// a person has to say is not offered.
+func TestACodexAgentIsGivenTheQuestionsToAsk(t *testing.T) {
+	var asked []domain.SuspectedAsked
+	for _, code := range []string{"S-AAAA", "S-BBBB", "S-CCCC", "S-DDDD"} {
+		asked = append(asked, domain.SuspectedAsked{Code: code, Total: 2, Source: "output of `env`", Strings: []domain.SuspectedAskedString{{Number: 2, Kind: "entropy_run", Length: 40, Shown: "abcd…wxyz"}}})
+	}
+	fake, out := &suspectedQuestionsFake{asked: asked, giveErr: errors.New("read-only")}, &bytes.Buffer{}
+	terminal := suspectedTerminal{in: strings.NewReader("n\n"), out: out, codex: true}
+	if _, err := askSuspected(context.Background(), fake, "/work", terminal); err != nil {
+		t.Fatal(err)
+	}
+	if fake.given != nil || fake.answers != nil {
+		t.Errorf("given %v, answers %v", fake.given, fake.answers)
+	}
+	type call struct {
+		Questions []struct {
+			ID, Header, Question string
+			Options              []domain.SuspectedOption
+		}
+	}
+	var calls []call
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(line, "{") {
+			var one call
+			decoder := json.NewDecoder(strings.NewReader(line))
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(&one); err != nil {
+				t.Fatal(err)
+			}
+			calls = append(calls, one)
+		}
+	}
+	if len(calls) != 2 || len(calls[0].Questions) != 3 || len(calls[1].Questions) != 1 {
+		t.Fatalf("calls %+v", calls)
+	}
+	first := calls[0].Questions[0]
+	if first.ID != "s_aaaa_2" || first.Header != "S-AAAA.2" || len(first.Options) != 2 || first.Options[0].Label != "Mask on this computer only S-AAAA.2" || first.Options[1].Label != "Decide in a terminal S-AAAA.2" {
+		t.Errorf("%+v", first)
+	}
+	for _, want := range []string{"request_user_input", "cxt secrets suspected mask <code>", "Do not answer for them", "cxt secrets suspected show <code>"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out.String(), `"Not a secret S-`) || strings.Contains(out.String(), "AskUserQuestion") {
+		t.Error(out)
 	}
 }
 

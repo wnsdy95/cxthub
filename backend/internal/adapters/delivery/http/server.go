@@ -32,6 +32,7 @@ type Backend interface {
 	Commit(ctx context.Context, in inbound.CommitInput) (inbound.CommitOutput, error)
 	EnsureRepo(ctx context.Context, actorID string, repo domain.Repo) (domain.Repo, error)
 	ListRepos(ctx context.Context, team string) ([]domain.Repo, error)
+	RepoIDsByRepository(ctx context.Context, repositoryIDs []string) (map[string]domain.ContentHash, error)
 	GetRepo(ctx context.Context, id domain.ContentHash) (domain.Repo, error)
 	PatchRepoProfile(context.Context, domain.ContentHash, inbound.RepoProfilePatch) (domain.Repo, error)
 	PutSettings(ctx context.Context, repoID domain.ContentHash, bundle domain.SettingsBundle) error
@@ -941,6 +942,8 @@ func mapError(err error) (code string, status int) {
 		return "deletion_no_owner", http.StatusBadRequest
 	case errors.Is(err, domain.ErrEmailUnavailable):
 		return "email_unavailable", http.StatusServiceUnavailable
+	case errors.Is(err, domain.ErrManagedByGitHubTeam):
+		return "managed_by_github_team", http.StatusConflict
 	case errors.Is(err, domain.ErrManagedByGroup):
 		return "managed_by_group", http.StatusConflict
 	case errors.Is(err, domain.ErrInvitationRequired):

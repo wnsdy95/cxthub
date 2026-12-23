@@ -10,7 +10,7 @@ import { EntryCard } from './EntryCard';
 import { Failure } from './Failure';
 import { Field, SecretInput } from './Form';
 import { PasswordReset } from './PasswordReset';
-import { LoadingNote } from './SpaceParts';
+import { LoadingNote } from './Skeleton';
 
 /** `code` is what the link holds, and `forPassword` what it says it is for: the code itself no longer tells once it is used. */
 export function AccountEmail({ code, forPassword, onSignIn }: { code: string; forPassword: boolean; onSignIn: () => void }) {

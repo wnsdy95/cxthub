@@ -56,8 +56,9 @@ for (const width of [375, 1440]) test(`at ${width} px nothing moves when the fil
   await page.route(/\/assets\/BillingSettings-[^/]+\.js$/, async (route) => { await fileHeld; await route.continue(); });
   await page.route((url) => url.pathname === '/api/v1/billing', async (route) => { await dataHeld; await route.fulfill({ status: 503, json: { error: { code: 'billing_unavailable', message: 'off' } } }); });
   await page.goto('/settings/billing');
-  const places = () => page.locator('main, main h1, main [role="status"], main .ds-sk').evaluateAll((all) => all.map((each) => { const { x, y, width: w, height } = each.getBoundingClientRect(); return [x, y, w, height]; }));
-  await expect(page.locator('main [role="status"]')).toBeVisible();
+  const places = () => page.locator('main, main h1, main .ds-sk, main .ds-sk .bill-space').evaluateAll((all) => all.map((each) => { const { x, y, width: w, height } = each.getBoundingClientRect(); return [x, y, w, height]; }));
+  await expect(page.getByRole('status')).toHaveText('Loading');
+  await expect(page.locator('main .ds-sk')).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   const before = await places();
   expect(before).toHaveLength(4);

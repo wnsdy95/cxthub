@@ -101,6 +101,8 @@ var commandCatalog = []commandGroup{
 			summary: "add a string masked as a suspected secret to the team's encrypted .cxtsecrets, once a person said so"},
 		{names: []string{"secrets"}, usage: "secrets suspected mask <code>", reference: "`cxt secrets`",
 			summary: "keep the strings of a question masked and be asked about them no more"},
+		{names: []string{"secrets"}, usage: "secrets suspected --scan-uploaded", reference: "`cxt secrets`",
+			summary: "look for suspected secrets in the conversations uploaded before the setting was turned on, too"},
 		{names: []string{"hooks"}, usage: "hooks install|uninstall", reference: "`cxt hooks`",
 			summary: "manage Git hooks manually"},
 		{names: []string{"hooks"}, usage: "hooks install|uninstall --user", reference: "`cxt hooks`",

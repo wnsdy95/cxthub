@@ -1,5 +1,5 @@
 # CXTHub — https://cxthub.io
-# Public pages (the landing page, pricing, the legal pages, profiles and public repositories) may be crawled.
+# Public pages (the landing page, pricing, the guide, the legal pages, profiles and public repositories) may be crawled.
 # Settings, invitations, sign-in and consent screens, and the API are for signed-in people only.
 User-agent: *
 Allow: /

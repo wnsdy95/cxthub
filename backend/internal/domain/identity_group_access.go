@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -14,6 +15,9 @@ import (
 // ErrManagedByGroup: a membership that a mapped group gives is not removed
 // by hand, because the group would give it again.
 var ErrManagedByGroup = errors.New("a group of the identity provider gives this membership: take the person out of the group, or remove the group's mapping")
+
+// ErrManagedByGitHubTeam: a mapped GitHub team gives the membership.
+var ErrManagedByGitHubTeam = fmt.Errorf("%w: it is a GitHub team; take the person out of it on GitHub, or remove the team's mapping", ErrManagedByGroup)
 
 const (
 	// IdentityGroupMappings is how many targets one group is mapped to.
@@ -53,6 +57,11 @@ const (
 	// IdentityGroupOrganizationRestored: a deleted organization came back,
 	// and its groups may have changed meanwhile.
 	IdentityGroupOrganizationRestored IdentityGroupCause = "organization_restored"
+	// IdentityGroupSourceLost: the service that names the group could not be
+	// read for so long that what it gave ended.
+	IdentityGroupSourceLost IdentityGroupCause = "source_lost"
+	// IdentityGroupAccountUnlinked: a person unlinked their GitHub account.
+	IdentityGroupAccountUnlinked IdentityGroupCause = "account_unlinked"
 )
 
 // IdentityGroupMapping gives the people of a group membership of an
@@ -74,12 +83,14 @@ func ValidateIdentityGroupChangeID(id string) error  { return validatePrefixedHe
 // IdentityGroupChange is a change that gave or ended access. Given and Ended
 // count people in an organization; Ended also names who can be restored.
 type IdentityGroupChange struct {
-	ID           string             `json:"id"`
-	EnterpriseID string             `json:"enterprise_id"`
-	GroupID      string             `json:"group_id"`
-	GroupName    string             `json:"group_name"`
-	MappingID    string             `json:"mapping_id,omitempty"`
-	Cause        IdentityGroupCause `json:"cause"`
+	ID           string `json:"id"`
+	EnterpriseID string `json:"enterprise_id"`
+	GroupID      string `json:"group_id"`
+	GroupName    string `json:"group_name"`
+	MappingID    string `json:"mapping_id,omitempty"`
+	// Source is where the group comes from. It decides who an undo skips.
+	Source IdentityGroupSource `json:"-"`
+	Cause  IdentityGroupCause  `json:"cause"`
 	// Actor is who the enterprise's audit log names, Account the account an
 	// organization's log does.
 	Actor     string    `json:"actor"`
@@ -105,6 +116,7 @@ type IdentityGroupAccess struct {
 	TeamID         string
 	GroupID        string
 	GroupName      string
+	Source         IdentityGroupSource
 	MappingID      string
 	ChangeID       string
 	// ByHand: someone gave this team membership, and it ended with the
@@ -146,8 +158,9 @@ type IdentityGroupPreview struct {
 }
 
 // IdentityGroupRestored is what an undo did, in memberships. The others were
-// skipped: Already a member, Deactivated by the company, team or
-// organization Gone, or in an organization the owner does Not own. Total and
+// skipped: Already a member, Deactivated by the company (for a GitHub team
+// also who left the organization by themselves or unlinked the GitHub account),
+// team or organization Gone, or in an organization the owner does Not own. Total and
 // Left are of the whole undo, the other counts of one request.
 type IdentityGroupRestored struct {
 	Organizations int  `json:"organizations"`
@@ -159,4 +172,65 @@ type IdentityGroupRestored struct {
 	Total         int  `json:"total"`
 	Left          int  `json:"left"`
 	More          bool `json:"more"`
+}
+
+const (
+	// GitHubGroupRead is how often the mapped GitHub teams of an organization
+	// are read, and GitHubGroupRetry how soon again after a read failed.
+	GitHubGroupRead  = 5 * time.Minute
+	GitHubGroupRetry = time.Minute
+	// GitHubGroupUnreachable is how long GitHub may not answer before the
+	// teams count as lost.
+	GitHubGroupUnreachable = 24 * time.Hour
+	// GitHubGroupGrace is how long lost teams still give what they gave.
+	GitHubGroupGrace = 7 * 24 * time.Hour
+)
+
+// GitHubGroupSource is what is known of reading the mapped GitHub teams of an
+// organization. LostAt is set while they cannot be read; EndedAt once what
+// they gave ended for that, GitHubGroupGrace later.
+type GitHubGroupSource struct {
+	OrganizationID string `json:"organization_id"`
+	NamespaceID    string `json:"-"`
+	// AccountID is the GitHub organization the mapped teams belong to.
+	AccountID    int64  `json:"-"`
+	EnterpriseID string `json:"-"`
+	// MappedBy is the owner whose mapping is the oldest: the organization's
+	// log names them for what the teams do.
+	MappedBy   string     `json:"-"`
+	ReadAt     time.Time  `json:"read_at"`
+	LostAt     *time.Time `json:"lost_at,omitempty"`
+	LostReason string     `json:"lost_reason,omitempty"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+}
+
+// EndsAt is when what lost teams gave ends.
+func (s GitHubGroupSource) EndsAt() time.Time { return s.LostAt.Add(GitHubGroupGrace) }
+
+// IdentityGroupLeaver is a person who left an organization by themselves.
+// GitHub teams do not add them again until they accept an invitation or
+// choose to come back.
+type IdentityGroupLeaver struct {
+	OrganizationID string    `json:"organization_id"`
+	UserID         string    `json:"user_id"`
+	LeftAt         time.Time `json:"left_at"`
+	User           *User     `json:"user,omitempty"`
+}
+
+// UnprovisionedPerson has access through GitHub teams, while the enterprise's
+// identity provider has not named them.
+type UnprovisionedPerson struct {
+	UserID          string   `json:"user_id"`
+	OrganizationIDs []string `json:"organization_ids"`
+	User            *User    `json:"user,omitempty"`
+}
+
+// LeftOrganization is an organization a person left by themselves and can come
+// back to without an invitation.
+type LeftOrganization struct {
+	ID     string    `json:"id"`
+	Name   string    `json:"name"`
+	Slug   string    `json:"slug"`
+	Logo   string    `json:"logo,omitempty"`
+	LeftAt time.Time `json:"left_at"`
 }

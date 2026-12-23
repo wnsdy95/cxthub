@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '../src/i18n/index.tsx';
 import { api, ApiError } from '../src/api.ts';
 import { Deletions } from '../src/components/Deletions.tsx';
-import { chosenNames, deletionErrorKey, finalBlock, leftOutUnasked, namesReady, ownerStays, restoreBlock, type Deletion } from '../src/deletions.ts';
+import { chosenNames, deletionErrorKey, finalBlock, leftOutUnasked, namesReady, ownerStays, refusedNames, restoreBlock, type Deletion } from '../src/deletions.ts';
 
 const owner = { user_id: 'u1', username: 'alice', name: 'Alice', role: 'owner' };
 const member = { user_id: 'u2', username: 'bob', name: '', role: 'member' };
@@ -50,6 +50,16 @@ test('one owner stays; who owns a repository through its organization is for the
   assert.equal(ownerStays(deletion, new Set(['u1'])), false);
   assert.equal(ownerStays({ ...deletion, kind: 'repository' }, new Set(['u1'])), true);
   assert.equal(ownerStays({ ...deletion, people: [] }, new Set()), true);
+});
+
+test('a refused name is marked only where it is known which one it is', () => {
+  const [organization, repository] = deletion.names;
+  const list = (...taken: string[]) => ({ ...deletion, names: [organization, repository].map((name) => ({ ...name, taken: taken.includes(name.id) })) });
+  assert.deepEqual(refusedNames(list('ent_1'), {}), ['ent_1'], 'taken since the list was read');
+  assert.deepEqual(refusedNames(list('ent_1'), { ent_1: 'acme-2' }), ['ent_1'], 'the only new name');
+  assert.deepEqual(refusedNames(list('ent_1', 'ws_1'), { ent_1: 'acme-2' }), ['ws_1'], 'another one was taken on the way');
+  assert.deepEqual(refusedNames(list('ent_1', 'ws_1'), { ent_1: 'acme-2', ws_1: 'app-2' }), [], 'one of two: the server does not say which');
+  assert.deepEqual(refusedNames(list(), {}), [], 'the list could not be read again');
 });
 
 test('a taken name needs a new one, and only those are sent', () => {

@@ -22,7 +22,8 @@ import { AnchoredEvents } from './AnchoredEvents';
 import { CommitRefs, Notes, OriginNote, PullLink, Reading, SessionsKnown, sessionTitle, SessionLinks, type AnchoredHref } from './AnchoredParts';
 import { Failure } from './Failure';
 import { Markdown } from './Markdown';
-import { Skeleton } from './Skeleton';
+import { ConversationShape, Part, RefsShape, SegmentShape } from './RepositoryShapes';
+import { Line, Word } from './Skeleton';
 import { MadeBySession, WorkedIn } from './WorkedIn';
 
 /** How many segments the switcher lists before the rest are asked for. */
@@ -47,6 +48,7 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
   const known = useContext(SessionsKnown);
   const reading = useContext(Reading);
   const commit: AnchoredCommitRow | undefined = index.commitBySha.get(sha);
+  const unread = !commit && (reading.sessions || reading.remote);
   const links = (commit?.links ?? []).filter(link => index.sessions.has(anchoredKey(link.provider, link.session_id)));
   const chosen = links.find(link => segment && link.provider === segment.provider && link.session_id === segment.id && link.segment_no === segment.no) ?? links[0];
   const merged = commit?.merged !== undefined ? index.pulls.find(pull => pull.number === commit.merged) : undefined;
@@ -57,9 +59,10 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
   return (
     <article className="anchor-commit-pane" aria-labelledby={`${panel}-title`}>
       <header className="anchor-block">
-        <h2 id={`${panel}-title`} className="ds-h2 ds-any anchor-commit-title">{commit?.subject || (commit || !(reading.sessions || reading.remote) ? t('anchored.noSubject') : <code>{anchoredShortSha(sha)}</code>)}</h2>
+        <h2 id={`${panel}-title`} className="ds-h2 ds-any anchor-commit-title">{commit?.subject || (unread ? <><span className="ds-vh">{anchoredShortSha(sha)}</span><Word>Make retries safe to repeat</Word></> : t('anchored.noSubject'))}</h2>
         <p className="anchor-meta-row">
-          {(commit || !(reading.sessions || reading.remote)) && <code>{anchoredShortSha(sha)}</code>}
+          <code>{anchoredShortSha(sha)}</code>
+          {unread && <Word>Alex · 2026-12-20 12:30</Word>}
           {commit && (commit.author || commit.at) && <span>{commit.author}{commit.author && commit.at && ' · '}{commit.at && <time dateTime={commit.at}>{when(commit.at)}</time>}</span>}
           {commit?.heads.map(name => (
             <AppLink key={name} className="ds-cg-branch" style={lane === undefined ? undefined : { '--c': laneColor(lane) } as React.CSSProperties} href={href({ kind: 'branch', name })}>
@@ -87,10 +90,10 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
         <CommitSegments repo={repo} index={index} sha={sha} links={links} chosen={chosen} href={href} onSelect={select} onHighlight={onHighlight} panel={panel}
           mode={view ?? DEFAULT_CONVERSATION_MODE} setMode={next => replacePath(href({ kind: 'commit', sha, ...(base ? { base } : {}),
             ...(segment ? { segment } : {}), ...viewOf(next) }))} />
-      ) : (
+      ) : reading.sessions && !merged ? <Part shape={<SegmentShape />} /> : (reading.sessions || known || (!merged && origin)) && (
         <section className="anchor-block">
           {/* What explains it comes with the sessions. */}
-          {reading.sessions && <Skeleton />}
+          {reading.sessions && <Part shape={<p className="anchor-empty"><Line>{t('anchored.mergeSessionsBelow')}</Line></p>} />}
           {known && <p className="anchor-empty">{t(merged ? 'anchored.mergeSessionsBelow' : 'anchored.noContext')}</p>}
           {!reading.sessions && !merged && origin && <OriginNote origin={origin} />}
         </section>
@@ -129,7 +132,7 @@ function CommitSegments({ repo, index, sha, links, chosen, href, onSelect, onHig
     <>
       <section className="anchor-block anchor-segments" aria-label={t('anchored.segmentsHere')}>
         {many ? <SegmentSwitcher index={index} links={links} chosen={chosen} rangeOf={rangeOf} onSelect={onSelect} onHighlight={onHighlight} panel={panel} />
-          : <SegmentRow index={index} summary={summary} link={chosen} range={rangeOf(chosen)} solo onHighlight={onHighlight} />}
+          : <SegmentRow index={index} summary={summary} link={chosen} range={rangeOf(chosen)} reading={segmentsQ.isPending} solo onHighlight={onHighlight} />}
         {segmentsQ.error && <Failure message={t('anchored.segmentsFailed')} error={segmentsQ.error} retry={() => void segmentsQ.refetch()} />}
       </section>
       <div id={panel} role={many ? 'tabpanel' : undefined} aria-labelledby={many ? `${panel}-${links.indexOf(chosen)}` : undefined}>
@@ -174,14 +177,15 @@ function CommitSegments({ repo, index, sha, links, chosen, href, onSelect, onHig
 }
 
 /** What names one segment: the tool, what its session is about, whose it is, and which part of the session, when. */
-function SegmentRow({ index, summary, link, range, solo = false, onHighlight }: {
-  index: AnchoredIndex; summary: AnchoredSessionSummary; link: CommitLink; range?: { commands: number; started_at?: string; ended_at?: string }; solo?: boolean; onHighlight?: (shas: string[]) => void;
+function SegmentRow({ index, summary, link, range, reading = false, solo = false, onHighlight }: {
+  index: AnchoredIndex; summary: AnchoredSessionSummary; link: CommitLink; range?: { commands: number; started_at?: string; ended_at?: string }; /** What it took is still read. */ reading?: boolean; solo?: boolean; onHighlight?: (shas: string[]) => void;
 }) {
   const t = useT();
   const Name = solo ? 'h3' : 'span';
   const computer = summary.machine ? computerText(summary.machine, summary.uploader_display_name || summary.uploader_name, t('anchored.aMember'), t) : '';
   const parts: ReactNode[] = [
     <span key="no" className="ds-segsw-no" title={t(`anchored.rule_${link.rule}`)}>{t('anchored.segmentOf', { no: link.segment_no, total: summary.segments })}</span>,
+    !range && reading && <Word key="reading">{t('anchored.commandCount', { count: 41 })}</Word>,
     range && <span key="commands">{t('anchored.commandCount', { count: range.commands })}</span>,
     range?.started_at && <span key="time"><time dateTime={range.started_at}>{when(range.started_at, true)}</time>{range.ended_at && <> – <time dateTime={range.ended_at}>{when(range.ended_at, true)}</time></>}</span>,
     summary.shared && <span key="by" className="ds-b" title={t('anchored.sharedBy', { name: summary.uploader_name || t('anchored.aMember') })}>{summary.uploader_name || t('anchored.aMember')}</span>,
@@ -283,10 +287,10 @@ function SegmentConversation({ repo, index, link, summary, sha, href, mode, setM
     <section className="anchor-conversation" aria-labelledby={title}>
       <header className="anchor-conversation-bar">
         <h3 id={title} className="ds-lbl">{t('anchored.conversation')}</h3>
-        {readable && <ConversationModes mode={mode} setMode={setMode} />}
+        {(readable || sessionQ.isLoading) && <ConversationModes mode={mode} setMode={setMode} />}
       </header>
       <div className="anchor-stream">
-        {sessionQ.isLoading ? <Skeleton label={t('anchored.loading')} />
+        {sessionQ.isLoading ? <Part shape={<ConversationShape />} />
           : sessionQ.error ? <Failure message={t('anchored.sessionReadFailed')} error={sessionQ.error} retry={() => void sessionQ.refetch()} />
           : !readable || !body?.content ? <p className="anchor-empty">{t(part?.hidden ? 'anchored.segmentNotOpen' : 'anchored.noContent')}</p> : (
             <>
@@ -334,7 +338,7 @@ function Compare({ index, base, sha, href }: { index: AnchoredIndex; base: strin
         {t('anchored.compare')}: <AppLink href={href({ kind: 'commit', sha: base, base })}><code>{anchoredShortSha(base)}</code></AppLink> → <code>{anchoredShortSha(sha)}</code>
         {range.comparable && <span className="ds-small"> · {t('anchored.compareCount', { count: range.shas.length })}</span>}
       </h3>
-      {!range.comparable && remote ? <Skeleton /> : !range.comparable ? <p className="ds-small">{t('anchored.compareUnknown')}</p>
+      {!range.comparable && remote ? <Part shape={<RefsShape />} /> : !range.comparable ? <p className="ds-small">{t('anchored.compareUnknown')}</p>
         : range.shas.length === 0 ? <p className="ds-small">{t('anchored.compareNone')}</p>
           : <CommitRefs shas={range.shas} index={index} href={href} />}
       {range.comparable && !range.complete && <p className="ds-small">{t('anchored.compareIncomplete')}</p>}

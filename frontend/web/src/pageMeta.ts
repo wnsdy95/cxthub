@@ -1,6 +1,6 @@
 // The document title, meta description, canonical address and robots rule of each page, set on every navigation.
 //
-// Public pages (the landing page, pricing, the legal pages, profiles and public repository pages) get an English title,
+// Public pages (the landing page, pricing, the guide, the legal pages, profiles and public repository pages) get an English title,
 // description and canonical address, since search engines and link previews read them. Every other screen is for a
 // signed-in person or one visit (settings, invitations, device sign-in, consent, not found) and is marked noindex.
 //
@@ -49,6 +49,12 @@ export function pageMeta(route: Route, signInShown = false): PageMeta {
         '/pricing',
         `Pricing · ${SITE_NAME}`,
         'CXTHub pricing: start free and pay only for the people with write access. Everyone who only reads is free, and so are public repositories.',
+      );
+    case 'guide':
+      return indexed(
+        '/guide',
+        `Guide: Claude Code and Codex in a team · ${SITE_NAME}`,
+        'How a team shares the context of its Claude Code and Codex sessions with CXTHub: set-up, a day in a team, the MCP tools, reviews, hand-overs and secrets.',
       );
     case 'legal':
       if (route.doc === 'privacy') return indexed('/legal/privacy', `Privacy Policy · ${SITE_NAME}`, 'The privacy policy of CXTHub, the hosted service at cxthub.io.');

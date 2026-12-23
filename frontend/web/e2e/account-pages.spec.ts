@@ -16,6 +16,7 @@ async function accountFixture(page: Page, options: { empty?: boolean; anonymous?
     if (method === 'GET') reads.push(pathname);
     if (pathname === '/api/v1/me') return authenticated ? { body: user } : { status: 401, body: { error: { message: 'Sign in required' } } };
     if (pathname === '/api/v1/auth/session' && method === 'DELETE') { authenticated = false; return { body: { status: 'ok' } }; }
+    if (pathname === '/api/v1/organizations/left') return { body: [] };
     if (pathname === '/api/v1/organizations') return failList ? { status: 403, body: { error: { message: 'Cannot load organizations' } } } : { body: options.empty ? [] : [organization] };
     if (pathname === '/api/v1/enterprises') return { body: options.empty ? [] : [enterprise] };
     if (pathname === '/api/v1/github/connections') return { body: { enabled: false, identity: null, owners: [] } };
@@ -157,7 +158,7 @@ for (const section of ['organizations', 'enterprises'] as const) {
     const fixture = await accountFixture(page, { empty: true });
     const isOrganization = section === 'organizations';
     await page.goto(`/settings/${section}`);
-    await expect(page.locator('main .ds-soft')).toBeVisible();
+    await expect(page.locator('main p.ds-soft')).toBeVisible();
     await page.getByRole('link', { name: isOrganization ? 'Create organization' : 'Create enterprise', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/settings/${section}/new$`));
     await page.reload();

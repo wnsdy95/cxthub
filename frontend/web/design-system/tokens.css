@@ -137,6 +137,7 @@
   --ref-time-100:                100ms;
   --ref-time-160:                160ms;
   --ref-time-240:                240ms;
+  --ref-time-300:                300ms;
   --ref-time-600:                600ms;
   --ref-time-800:                800ms;  /* long enough to reach a scrollbar before it hides */
   --ref-curve-1:                 cubic-bezier(0.2, 0, 0, 1);
@@ -375,6 +376,7 @@
   --duration-stagger:            var(--ref-time-80);  /* between the parts of that reveal */
   /* Waits are no motion: they stay as they are under prefers-reduced-motion. */
   --delay-intent:                var(--ref-time-100);  /* a pointer that only passes over starts nothing */
+  --delay-loading:               var(--ref-time-300);  /* a wait shorter than this shows nothing: a skeleton would only flash */
   --delay-linger:                var(--ref-time-800);  /* what shows by itself stays this long after its reason is gone */
   --easing-out:                  var(--ref-curve-1);
   --easing-in-out:               var(--ref-curve-2);

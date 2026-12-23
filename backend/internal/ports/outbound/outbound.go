@@ -24,6 +24,8 @@ type MetadataStore interface {
 	RepositoryReader
 	PutRepo(ctx context.Context, repo domain.Repo) (domain.Repo, error) // idempotent (same id returns existing)
 	ListRepos(ctx context.Context, team string) ([]domain.Repo, error)
+	// RepoIDsByRepository answers, in one read, the content id of each listed repository. One without content, or with more than one, is left out.
+	RepoIDsByRepository(ctx context.Context, repositoryIDs []string) (map[string]domain.ContentHash, error)
 
 	// UpdateRepoAbout updates About(description/website/topics).
 	UpdateRepoAbout(ctx context.Context, id domain.ContentHash, description, website string, topics []string) error

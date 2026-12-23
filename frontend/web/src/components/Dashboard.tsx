@@ -16,6 +16,7 @@ import {
   type AnchoredSelection,
 } from '../route';
 import {
+  useEarlyReads,
   useMe,
   useRepositories,
   useMembers,
@@ -38,7 +39,8 @@ import { Failure } from './Failure';
 import { Field, Section, Select } from './Form';
 import { SetupSteps } from './SetupSteps';
 import { useAsk } from './Sheet';
-import { Skeleton } from './Skeleton';
+import { ButtonShape, RowsShape } from './Shapes';
+import { Count, Line, LoadingNote, Read } from './Skeleton';
 import { useDateFormat } from './SpaceParts';
 import type { CopyOutcome } from '../copyText';
 import { RepositoryStorageBanner } from './RepositoryStorage';
@@ -83,9 +85,13 @@ export function Dashboard() {
   const repositoriesQ = useRepositories();
   const repositories = repositoriesQ.data ?? NONE;
   // Guard against null with [] (backend can return null for empty lists — destructuring defaults only cover undefined).
-  const membersQ = useMembers(selectedId);
+  const [path, setPath] = useState(() => ({ pathname: location.pathname, search: location.search }));
+  const route = parseRoute(path.pathname, path.search);
+  // The address says which repository it is, from the first drawing on.
+  const selected = findByRoute(route, repositories) ?? repositories.find((w) => w.id === selectedId) ?? null;
+  const membersQ = useMembers(selected?.id ?? null);
   const members = membersQ.data ?? [];
-  const reposQ = useRepos(selectedId);
+  const reposQ = useRepos(selected?.id ?? null);
   const repos = reposQ.data ?? [];
 
   // A repository has one stable content identity; routes never select an arbitrary child.
@@ -94,7 +100,6 @@ export function Dashboard() {
   // URL (/<username>/<slug>) → synchronize selection. The URL is the source of truth on entry, refresh, and back navigation.
   // slug → id interpretation requires a list, so the path is kept in state and reinterpreted with the list.
   // (navigate/replacePath synthesizes popstate events, so a single listener is sufficient).
-  const [path, setPath] = useState(() => ({ pathname: location.pathname, search: location.search }));
   useEffect(() => {
     const onChange = () => setPath({ pathname: location.pathname, search: location.search });
     window.addEventListener('popstate', onChange);
@@ -117,7 +122,6 @@ export function Dashboard() {
     }
   }, [repositoriesQ.isSuccess, repositories, path, selectRepository]);
 
-  const route = parseRoute(path.pathname, path.search);
   const routedRepo = findRepositoryByRoute(route, repos);
   const activeRepo = routedRepo;
 
@@ -130,7 +134,6 @@ export function Dashboard() {
     });
   }
 
-  const selected = repositories.find((w) => w.id === selectedId) ?? null;
   // My role — UI gating (security boundary is server requireRepoRole).
   const role = myRole(selected, user?.id, members);
 
@@ -140,16 +143,18 @@ export function Dashboard() {
   const tab: 'connections' | 'members' | 'sessions' | 'settings' = routedTab ?? 'sessions';
   const anchoredSelection = route?.kind === 'repository' || route?.kind === 'repositoryId' ? route.anchored : undefined;
   const err = repositoriesQ.error;
+  // While the list is read, the names in the address are what is known.
+  const address = selected ?? (repositoriesQ.isLoading && route?.kind === 'repository' ? { id: '', owner_username: route.username, slug: route.slug } : null);
   // What `cxt setup` connects a clone of the code repository with.
-  const setupAddress = selected ? `${location.origin}/${selected.owner_username}/${selected.slug}` : '';
-
-  const shell = Boolean(selected && activeRepo && tab === 'sessions');
+  const setupAddress = address ? `${location.origin}/${address.owner_username}/${address.slug}` : '';
+  useEarlyReads(tab === 'sessions' ? findByRoute(route, repositories)?.context_repo_id : undefined);
+  const shell = Boolean(address && (activeRepo || reposQ.isPending) && tab === 'sessions');
   const menu = useSideMenu();
-  const href = (selection?: AnchoredSelection) => anchoredPath(selected!, selection);
-  const tabs: AppBarTab[] = selected ? [
+  const href = (selection?: AnchoredSelection) => anchoredPath(address!, selection);
+  const known: AppBarTab[] = selected ? [
     { href: anchoredPath(selected), label: t('dashboard.sessions'), current: tab === 'sessions' },
-    { href: repositoryPath(selected, 'connections'), label: t('dashboard.connected'), count: reposQ.isSuccess ? repos.length : undefined, current: tab === 'connections' },
-    { href: repositoryPath(selected, 'members'), label: t('dashboard.members'), count: membersQ.isSuccess ? members.length : undefined, current: tab === 'members' },
+    { href: repositoryPath(selected, 'connections'), label: t('dashboard.connected'), count: reposQ.isSuccess ? repos.length : reposQ.isPending ? null : undefined, current: tab === 'connections' },
+    { href: repositoryPath(selected, 'members'), label: t('dashboard.members'), count: membersQ.isSuccess ? members.length : membersQ.isPending ? null : undefined, current: tab === 'members' },
     // The settings are an owner's: anyone else is told so where they are.
     ...(selected.visibility === 'public' || atLeast(role, 'owner') ? [{
       href: repositoryPath(selected, 'settings'), label: t('dashboard.settings'), current: tab === 'settings',
@@ -159,25 +164,27 @@ export function Dashboard() {
         setAccessNotice(t('dashboard.repositoryAccessDenied'));
       },
     }] : []),
-  ].map((entry) => ({ ...entry, onOpen: (event) => { setAccessNotice(null); entry.onOpen?.(event); } })) : [];
+  ] : address ? [{ href: anchoredPath(address), label: t('dashboard.sessions'), current: tab === 'sessions' }] : [];
+  const tabs = known.map((entry) => ({ ...entry, onOpen: (event: MouseEvent<HTMLAnchorElement>) => { setAccessNotice(null); entry.onOpen?.(event); } }));
+
+  const strip = <>
+    {err && <RepositoriesFailed error={err} />}
+    <EnterpriseAccessBanner />
+    {selected && atLeast(role, 'owner') && <RepositoryStorageBanner key={selected.id} repositoryId={selected.id} />}
+  </>;
 
   return (
     <div className={`app ds${shell ? ' app-shell' : ''}`} lang={locale}>
-      <AppBar home={user ? `/${encodeURIComponent(user.username)}` : '/'} menu={shell ? menu : undefined} tabs={selected ? tabs : undefined} tabsLabel={t('dashboard.tabsAria')}
+      <AppBar home={user ? `/${encodeURIComponent(user.username)}` : '/'} menu={shell ? menu : undefined} tabs={address ? tabs : undefined} tabsLabel={t('dashboard.tabsAria')}
         crumb={selected && <Breadcrumb key={selected.id} owner={selected.owner_username} name={selected.name} isPrivate={selected.visibility !== 'public'}
-          repositories={repositories} currentId={selected.id} onSelect={goRepository} />}
-        search={selected && activeRepo && <SessionSearch selection={anchoredSelection} href={href} />}>
+          repositories={repositories} currentId={selected.id} onSelect={goRepository} /> || address && <Breadcrumb owner={address.owner_username} name={address.slug} />}
+        search={(activeRepo || shell) && <SessionSearch selection={anchoredSelection} href={href} />}>
         {user && <HeaderActions user={user} />}
       </AppBar>
       {accessNotice && <Toast message={accessNotice} onClose={() => setAccessNotice(null)} />}
-      {shell && selected && activeRepo ? (
-        <AnchoredView key={activeRepo.id} repo={activeRepo} title={selected.name} member={atLeast(role, 'member')} manage={atLeast(role, 'maintainer')} archived={Boolean(selected.archived)} selection={anchoredSelection}
-          href={href} setupAddress={setupAddress} details={<RepositoryDetails repo={activeRepo} repositoryMetadata={selected} role={role} />}
-          strip={<>
-            {err && <RepositoriesFailed error={err} />}
-            <EnterpriseAccessBanner />
-            {atLeast(role, 'owner') && <RepositoryStorageBanner key={selected.id} repositoryId={selected.id} />}
-          </>} />
+      {shell && address ? (
+        <AnchoredView key={`${address.owner_username}/${address.slug}`} repo={activeRepo} title={selected?.name ?? address.slug} member={!selected || atLeast(role, 'member')} manage={atLeast(role, 'maintainer')} archived={Boolean(selected?.archived)}
+          selection={anchoredSelection} href={href} setupAddress={setupAddress} strip={strip} details={selected && activeRepo && <RepositoryDetails repo={activeRepo} repositoryMetadata={selected} role={role} />} />
       ) : <main className="ds-wrap ds-page-main">
         <div className="ds-stack ds-wide app-notices">
           {err && <RepositoriesFailed error={err} />}
@@ -185,15 +192,15 @@ export function Dashboard() {
           {selected && user && atLeast(role, 'owner') && <RepositoryStorageBanner key={selected.id} repositoryId={selected.id} />}
         </div>
         {selected ? (
-          tab === 'members' ? <MembersTab repository={selected} members={members} role={role} />
-            : tab === 'connections' ? <CodeRepositoriesTab repository={selected} repos={repos} setupAddress={setupAddress} />
+          tab === 'members' ? membersQ.error && !membersQ.data ? <Failure error={membersQ.error} retry={() => void membersQ.refetch()} /> : <MembersTab repository={selected} members={membersQ.data ?? (membersQ.isPending ? undefined : [])} role={role} />
+            : tab === 'connections' ? reposQ.error && !reposQ.data ? <RepositoriesFailed error={reposQ.error} /> : <CodeRepositoriesTab repository={selected} repos={reposQ.isPending ? undefined : repos} setupAddress={setupAddress} />
               : tab === 'settings' ? <>
                 <h1 className="ds-page-title">{t('dashboard.repositorySettings')}</h1>
                 {user && atLeast(role, 'owner') ? <RepositorySettings repositoryMetadata={selected} /> : <div className="ds-stack ds-stack-l ds-wide">
                   <AccessDenied message={user && role ? `${t('dashboard.repositoryAccessDenied')} ${t('dashboard.askOwner', { role: t(`roles.${role}_name`) })}` : t('dashboard.repositoryAccessDenied')} />
                   {user && role && <SettingChangeRequest kind="repository" targetId={selected.id} choices={repositorySettingChoices(t)} />}
                 </div>}
-              </> : reposQ.isPending ? <Skeleton label={t('common.loadingLabel')} /> : reposQ.error ? <RepositoriesFailed error={reposQ.error} /> : <>
+              </> : reposQ.error ? <RepositoriesFailed error={reposQ.error} /> : <>
                 <h1 className="ds-vh">{t('dashboard.sessions')}</h1>
                 <div className="ds-empty">
                   <p><b>{t('dashboard.sessionsEmptyLead')}</b></p>
@@ -201,7 +208,7 @@ export function Dashboard() {
                   <p className="ds-soft ds-read">{t('dashboard.sessionsEmptyTail')}</p>
                 </div>
               </>
-        ) : repositoriesQ.isLoading ? <Skeleton label={t('common.loadingLabel')} /> : (
+        ) : repositoriesQ.isLoading ? <LoadingNote /> : (
           <div className="ds-empty">
             <h1 className="ds-h2">{t('dashboard.pickRepository')}</h1>
             <AppLink className="ds-btn ds-btn-1" href={repositoryCreationPath()}>{t('createMenu.repository')}</AppLink>
@@ -213,12 +220,19 @@ export function Dashboard() {
 }
 
 /** The clones of the code repository connected with cxt setup, or how to connect the first one. */
-function CodeRepositoriesTab({ repository, repos, setupAddress }: { repository: Repository; repos: Repo[]; setupAddress: string }) {
+function CodeRepositoriesTab({ repository, repos, setupAddress }: { repository: Repository; /** Not given while they are read. */ repos?: Repo[]; setupAddress: string }) {
   const t = useT();
   return (
     <div className="ds-stack ds-wide">
-      <h1>{t('dashboard.connectedRepos')} <span className="ds-count">{repos.length}</span></h1>
-      {repos.length > 0 ? <>
+      <h1>{t('dashboard.connectedRepos')} <Count of={repos?.length} /></h1>
+      {/* A repository has one clone at least once it is connected, and seldom more: one row. */}
+      {!repos ? <Read pending shape={<>
+        <p className="ds-soft ds-read">{t('dashboard.connectedHint')}</p>
+        <ul className="ds-rows"><li>
+          <div><p className="ds-name ds-mono"><Line>github.com/acme-labs/checkout-service</Line></p><p className="ds-meta">{t('dashboard.setupAddress')}: <span className="ds-mono ds-any remote">{setupAddress}</span></p></div>
+          <div className="ds-acts"><ButtonShape>{t('common.copy')}</ButtonShape><ButtonShape>{t('dashboard.openCodeRepo')}</ButtonShape><ButtonShape>{t('dashboard.viewRepoSessions')}</ButtonShape></div>
+        </li></ul>
+      </>} /> : repos.length > 0 ? <>
         <p className="ds-soft ds-read">{t('dashboard.connectedHint')}</p>
         <ul className="ds-rows">
           {repos.map((repo) => {
@@ -251,7 +265,7 @@ function CodeRepositoriesTab({ repository, repos, setupAddress }: { repository: 
 }
 
 /** The people of a repository with their roles, then the links that invite more, then what each role may do. */
-function MembersTab({ repository, members, role }: { repository: Repository; members: Membership[]; role: Role | null }) {
+function MembersTab({ repository, members, role }: { repository: Repository; /** Not given while they are read. */ members?: Membership[]; role: Role | null }) {
   const t = useT();
   const user = useMe().data;
   const roleLabel = useRoleLabels();
@@ -262,9 +276,10 @@ function MembersTab({ repository, members, role }: { repository: Repository; mem
   const [ask, sheet] = useAsk();
   return <>
     <div className="ds-stack ds-wide">
-      <h1>{t('dashboard.members')} <span className="ds-count">{members.length}</span></h1>
+      <h1>{t('dashboard.members')} <Count of={members?.length} /></h1>
+      <Read keep pending={!members} shape={<RowsShape avatar name="Alex Park" lines={['alex@example.com']} acts={isOwner ? <><Select small className="role-select"><option>{roleLabel.member}</option></Select><ButtonShape>{t('common.remove')}</ButtonShape></> : <span className="ds-meta"><Line>{roleLabel.member}</Line></span>} />}>
       <ul className="ds-rows members">
-        {members.map((member) => {
+        {members?.map((member) => {
           const isPrimary = member.user_id === repository.owner_id; // The primary owner's role is fixed, and nobody removes them.
           const isSelf = member.user_id === user?.id;
           const name = member.user?.nickname || member.user?.name || member.user_id;
@@ -292,7 +307,7 @@ function MembersTab({ repository, members, role }: { repository: Repository; mem
             </li>
           );
         })}
-      </ul>
+      </ul></Read>
       {error && <Failure error={error} />}
       {sheet}
     </div>
@@ -309,7 +324,8 @@ function InvitePanel({ repositoryId }: { repositoryId: string }) {
   const { date } = useDateFormat();
   const createInv = useCreateInvite();
   const revoke = useRevokeInvite();
-  const invites = useInvites(repositoryId, true).data ?? [];
+  const invitesQ = useInvites(repositoryId, true);
+  const invites = invitesQ.data ?? [];
   const [role, setRole] = useState('member');
   const [email, setEmail] = useState('');
   const [expDays, setExpDays] = useState(1); // 0 = never
@@ -328,7 +344,7 @@ function InvitePanel({ repositoryId }: { repositoryId: string }) {
   }
 
   return (
-    <Section title={<>{t('dashboard.invites')} <span className="ds-count">{list.length}</span></>} lead={t('dashboard.inviteHint')}>
+    <Section title={<>{t('dashboard.invites')} {(invitesQ.data || !invitesQ.error) && <Count of={invitesQ.isPending ? undefined : list.length} />}</>} lead={t('dashboard.inviteHint')}>
       <div className="ds-stack ds-wide">
         <form className="ds-form" onSubmit={make} aria-label={t('dashboard.createInvite')}>
           <div className="ds-row ds-row-fields">
@@ -352,7 +368,7 @@ function InvitePanel({ repositoryId }: { repositoryId: string }) {
           <h3>{showAll ? t('dashboard.allHistory') : t('dashboard.onlyPending')}</h3>
           <button type="button" className="ds-btn ds-btn-s" onClick={() => setShowAll(!showAll)}>{showAll ? t('dashboard.onlyPending') : t('dashboard.allHistory')}</button>
         </div>
-        {list.length > 0 ? (
+        <Read keep pending={invitesQ.isPending} shape={<RowsShape name={t('dashboard.anyoneWithLink')} lines={[`${roleLabel.member} · Dec 22, 2026`]} acts={<><span className="ds-b">{t('dashboard.inviteStatus_pending')}</span><ButtonShape>{t('dashboard.revoke')}</ButtonShape></>} />}>{invitesQ.error && !invitesQ.data ? <Failure error={invitesQ.error} retry={() => void invitesQ.refetch()} /> : list.length > 0 ? (
           <ul className="ds-rows invites">
             {list.map((invite) => {
               const expired = Boolean(invite.expires_at) && new Date(invite.expires_at!) < new Date();
@@ -376,7 +392,7 @@ function InvitePanel({ repositoryId }: { repositoryId: string }) {
               );
             })}
           </ul>
-        ) : <p className="ds-soft">{showAll ? t('dashboard.noInviteHistory') : t('dashboard.noPendingInvites')}</p>}
+        ) : <p className="ds-soft">{showAll ? t('dashboard.noInviteHistory') : t('dashboard.noPendingInvites')}</p>}</Read>
         {sheet}
       </div>
     </Section>

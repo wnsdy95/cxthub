@@ -54,6 +54,12 @@ async function fixture(page: Page, list: Deletion[], locale = 'en') {
   });
   return { state, unexpected };
 }
+/** The words over the list that say what was done, with the focus on them. */
+async function expectSaid(page: Page, words: string) {
+  const note = page.getByRole('status').filter({ hasText: words });
+  await expect(note).toBeVisible();
+  await expect.poll(() => note.evaluate((element) => document.activeElement !== document.body && Boolean(document.activeElement?.contains(element)))).toBe(true);
+}
 const card = (page: Page, name: string) => page.locator('main .ds-rows > li').filter({ has: page.getByRole('heading', { name, exact: true }) });
 
 test('the page the e-mails link to restores an organization without one person, and asks for a new name when it is taken', async ({ page }) => {
@@ -81,7 +87,7 @@ test('the page the e-mails link to restores an organization without one person, 
   await expect(submit).toBeDisabled();
   await name.fill('acme-2');
   await submit.click();
-  await expect(page.getByRole('status')).toContainText('acme is restored.');
+  await expectSaid(page, 'acme is restored.');
   await expect(card(page, 'acme')).toHaveCount(0);
   expect(state.writes.at(-1)).toEqual({ method: 'POST', pathname: '/api/v1/deletions/del_org/restore', body: { names: { org: 'acme-2' }, without: ['u3'] } });
   expect(errors.filter((error) => !error.message.includes('409'))).toEqual([]);
@@ -93,20 +99,66 @@ test('deleting for good waits for the typed name, and a released hold leaves the
   await page.goto('/settings/deletions');
   await expect(card(page, 'bigco/ledger')).toContainText('Kept by a legal hold');
   await card(page, 'bigco/ledger').getByRole('button', { name: 'Release the legal hold' }).click();
-  await page.getByRole('dialog', { name: 'Release the legal hold on bigco/ledger?' }).getByRole('button', { name: 'Release the legal hold' }).click();
+  const asked = page.getByRole('dialog', { name: 'Release the legal hold on bigco/ledger?' });
+  await expect(asked.getByRole('button', { name: 'Keep the legal hold', exact: true })).toBeFocused();
+  // Refused: the button is there again, and so is the focus.
+  await page.route('**/legal-holds', (route) => route.fulfill({ status: 409, json: { error: { code: 'deletion_decided', message: 'decided' } } }), { times: 1 });
+  await asked.getByRole('button', { name: 'Release the legal hold' }).click();
+  await expect(card(page, 'bigco/ledger')).toContainText('It was restored or is being deleted for good already.');
+  await expect(card(page, 'bigco/ledger').getByRole('button', { name: 'Release the legal hold' })).toBeFocused();
+  // Released: its button is gone, and the focus goes on in the same row.
+  await page.keyboard.press('Enter');
+  await asked.getByRole('button', { name: 'Release the legal hold' }).click();
   await expect(card(page, 'bigco/ledger')).toContainText('Can be deleted for good from');
+  await expect(card(page, 'bigco/ledger').getByRole('button', { name: 'Release the legal hold' })).toHaveCount(0);
+  await expect(card(page, 'bigco/ledger').getByRole('button', { name: 'Restore bigco/ledger' })).toBeFocused();
 
   await card(page, 'alice/prototype').getByRole('button', { name: 'Delete for good' }).click();
   const dialog = page.getByRole('dialog', { name: 'Delete alice/prototype for good' });
   const submit = dialog.getByRole('button', { name: 'Delete for good' });
+  await expect(dialog.getByRole('button', { name: 'Keep it', exact: true })).toBeEnabled();
   await dialog.getByRole('textbox').fill('alice/prototyp');
   await expect(submit).toBeDisabled();
   await dialog.getByRole('textbox').fill('alice/prototype');
   await submit.click();
-  await expect(page.getByRole('status')).toContainText('is being deleted for good');
+  await expectSaid(page, 'alice/prototype is being deleted for good');
   await expect(card(page, 'alice/prototype').getByRole('button')).toHaveCount(0);
   expect(state.writes.map((write) => [write.method, write.pathname, write.body])).toEqual([
     ['DELETE', '/api/v1/deletions/del_held/legal-holds', null], ['DELETE', '/api/v1/deletions/del_old', { confirm: 'alice/prototype' }]]);
+});
+
+test('of several new names only what the server says is marked, and the buttons of a row stay when a part opens', async ({ page }) => {
+  const enterprise: Deletion = { ...organization, id: 'del_ep', kind: 'enterprise', subject_id: 'ep', name: 'holding', names: [
+    { id: 'ep', kind: 'enterprise', name: 'holding', taken: true }, { id: 'org', kind: 'organization', name: 'acme', taken: true }, { id: 'org2', kind: 'organization', name: 'labs', taken: false }] };
+  const { state } = await fixture(page, [enterprise]);
+  await page.goto('/settings/deletions');
+  const restore = card(page, 'holding').getByRole('button', { name: 'Restore holding' });
+  const before = await restore.boundingBox();
+  await card(page, 'holding').getByText('3 people get access back').click();
+  await expect(card(page, 'holding').getByText('Bob Lee')).toBeVisible();
+  expect(await restore.boundingBox()).toEqual(before);
+
+  await restore.click();
+  const dialog = page.getByRole('dialog', { name: 'Restore holding' });
+  const field = (name: string) => dialog.getByLabel(`\u201c${name}\u201d is taken. Enter a new name.`);
+  await field('holding').fill('holding-2');
+  await field('acme').fill('acme-2');
+  const refuse = async (taken: string[]) => page.route('**/restore', (route) => {
+    state.list = state.list.map((deletion) => ({ ...deletion, names: deletion.names.map((name) => ({ ...name, taken: taken.includes(name.id) })) }));
+    return route.fulfill({ status: 409, json: { error: { code: 'deletion_name_taken', message: 'taken' } } });
+  }, { times: 1 });
+  // One of the two new names is taken, and the server does not say which: neither is marked, one line says it.
+  await refuse(['ep', 'org']);
+  await dialog.getByRole('button', { name: 'Restore', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('A name is taken. Enter another.');
+  await expect(dialog.locator('[aria-invalid="true"]')).toHaveCount(0);
+  // A third name was taken on the way: only its field is new, marked and in focus.
+  await refuse(['ep', 'org', 'org2']);
+  await dialog.getByRole('button', { name: 'Restore', exact: true }).click();
+  await expect(field('labs')).toBeFocused();
+  await expect(field('labs')).toHaveAccessibleDescription('A name is taken. Enter another.');
+  await expect(dialog.locator('[aria-invalid="true"]')).toHaveCount(1);
+  await expect(field('acme')).toHaveValue('acme-2');
 });
 
 for (const [width, locale, words] of [[1280, 'en-US', en], [375, 'ko-KR', ko]] as const) {
@@ -155,15 +207,14 @@ test('the real server: a deleted organization is listed with its people and come
   const sheet = page.getByRole('dialog', { name: `Delete ${slug}?` });
   await expect(sheet).toContainText('Repositories deleted with it: 1');
   await sheet.getByRole('button', { name: 'I agree' }).click();
-  await expect(page).toHaveURL('/');
-
-  await page.goto('/settings/deletions');
+  await expect(page).toHaveURL('/settings/deletions');
+  await expectSaid(page, `${slug} is deleted. You can restore it here.`);
   await expect(card(page, slug)).toContainText('1 person gets access back');
   await expect(card(page, slug)).toContainText('Comes back with it: 1 item');
   await expect(card(page, slug).getByRole('button', { name: 'Delete for good' })).toBeDisabled();
   await card(page, slug).getByRole('button', { name: `Restore ${slug}` }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Restore', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText(`${slug} is restored.`);
+  await expectSaid(page, `${slug} is restored.`);
   await expect(page.getByText('Nothing is deleted.')).toBeVisible();
   expect((await (await request.get(`/api/v1/organizations/${organization.id}/repositories`)).json()).map((repository: { slug: string }) => repository.slug)).toEqual(['app']);
 });
@@ -200,7 +251,7 @@ test('the real server: a hold is released and a deletion older than three months
   await card(page, name).getByRole('button', { name: 'Delete for good' }).click();
   await page.getByRole('dialog').getByRole('textbox').fill(name);
   await page.getByRole('dialog').getByRole('button', { name: 'Delete for good' }).click();
-  await expect(page.getByRole('status')).toContainText(`${name} is being deleted for good.`);
+  await expect(page.getByRole('main').getByRole('status')).toContainText(`${name} is being deleted for good.`);
   // The content goes in the background: until then it is listed without a button, afterwards not at all.
   await expect(card(page, name).getByRole('button')).toHaveCount(0);
 });

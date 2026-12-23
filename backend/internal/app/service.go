@@ -52,6 +52,9 @@ type Service struct {
 	// searchKept and searchUnkept say, once a search asked, whether this
 	// server may read what keeping them takes (anchoredSearchStore).
 	searchKept, searchUnkept atomic.Bool
+	// searchPacked and searchUnpacked say the same of the packs
+	// (searchPackStore).
+	searchPacked, searchUnpacked atomic.Bool
 	// searchTurns has one person's searches run one after another.
 	searchTurns anchoredSearchTurns
 }
@@ -429,6 +432,15 @@ func (s *Service) ListRepos(ctx context.Context, team string) ([]domain.Repo, er
 		}
 		return repos, nil
 	})
+}
+
+// RepoIDsByRepository answers the content id of each listed repository, in one
+// read however many there are. The caller decides who may see them.
+func (s *Service) RepoIDsByRepository(ctx context.Context, repositoryIDs []string) (map[string]domain.ContentHash, error) {
+	if len(repositoryIDs) == 0 {
+		return nil, nil
+	}
+	return s.meta.RepoIDsByRepository(ctx, repositoryIDs)
 }
 
 func (s *Service) GetRepo(ctx context.Context, id domain.ContentHash) (domain.Repo, error) {

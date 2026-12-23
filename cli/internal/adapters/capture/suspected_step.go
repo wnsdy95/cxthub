@@ -135,8 +135,11 @@ type SuspectedReading struct {
 	// uploaded is when the last record uploaded before the setting was
 	// turned on was written; records up to it are not looked through.
 	uploaded time.Time
-	strings  map[string]*domain.SuspectedString
-	passed   map[string]bool
+	// sent is the same once a person asked for those records to be looked
+	// through: what stands in them left as written.
+	sent    time.Time
+	strings map[string]*domain.SuspectedString
+	passed  map[string]bool
 }
 
 // OpenSuspected begins the step for a session. It returns nil when the step
@@ -166,6 +169,9 @@ func OpenSuspected(repoRoot string, provider domain.ProviderKind, sessionID stri
 	}
 	if at := mode.State.Uploaded[r.key()]; at != "" {
 		r.uploaded, _ = time.Parse(time.RFC3339Nano, at)
+	}
+	if at := mode.State.Sent[r.key()]; at != "" {
+		r.sent, _ = time.Parse(time.RFC3339Nano, at)
 	}
 	for q := range mode.State.Questions {
 		for i := range mode.State.Questions[q].Strings {
@@ -318,6 +324,13 @@ func (r *SuspectedReading) looks(at string) bool {
 	return err != nil || written.After(r.uploaded)
 }
 
+// wasSent reports whether what was written at at was uploaded before the
+// step looked at it.
+func (r *SuspectedReading) wasSent(at string) bool {
+	written, err := time.Parse(time.RFC3339Nano, at)
+	return err == nil && !r.sent.IsZero() && !written.After(r.sent)
+}
+
 // suspectedDecision is what becomes of the strings of a read.
 type suspectedDecision struct {
 	// masked and released are values with their HMACs. fresh are the masked
@@ -452,8 +465,13 @@ func (r *SuspectedReading) Finish(ctx context.Context, parts []*SuspectedPart, l
 		return a.at < b.at
 	})
 	places := map[string]domain.SuspectedPlace{}
+	var sent []string
 	for value, first := range met {
 		sum := mask[value]
+		// Where it was met first: a later record may be the one asked about.
+		if held := r.strings[sum]; (held == nil || !held.Sent) && r.wasSent(parts[first.part].Events[first.event].Ts) {
+			sent = append(sent, sum)
+		}
 		if _, isFresh := d.fresh[value]; !isFresh && r.hasPlace(sum) {
 			continue
 		}
@@ -473,7 +491,7 @@ func (r *SuspectedReading) Finish(ctx context.Context, parts []*SuspectedPart, l
 		opened = append(opened, mask[value])
 	}
 	note = r.mode.State.HeldDigest(opened...)
-	if len(fresh) == 0 && len(places) == 0 && len(d.passed) == 0 {
+	if len(fresh) == 0 && len(places) == 0 && len(d.passed) == 0 && len(sent) == 0 {
 		return note, false, nil
 	}
 	err = SuspectedStrings.Update(r.root, func(state *domain.SuspectedState) error {
@@ -490,6 +508,11 @@ func (r *SuspectedReading) Finish(ctx context.Context, parts []*SuspectedPart, l
 		for value, place := range places {
 			if held := state.String(mask[value]); held != nil && !placedIn(held.Places, place) {
 				held.Places = append(held.Places, place)
+			}
+		}
+		for _, sum := range sent {
+			if held := state.String(sum); held != nil {
+				held.FoundSent()
 			}
 		}
 		kept := map[string]bool{}

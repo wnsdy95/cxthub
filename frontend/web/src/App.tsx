@@ -6,16 +6,17 @@ import { enterpriseAccessRefusal } from './api';
 import { useUiStore } from './store';
 import { heldByWeb, repositoryPath, parseRoute, replacePath, findByRoute, navigate } from './route';
 import { useMe, useAcceptInvite, useRepositories } from './hooks';
-import { useT } from './i18n';
+import { useLocale, useT } from './i18n';
 import { Login } from './components/Login';
 import { EnterpriseFrame, EnterpriseWaiting } from './components/EnterpriseFrame';
 import { onDemand } from './components/OnDemand';
 import { onPageShows, onPartsRead, pageShows, partsRead } from './onDemand';
-import { accountEmail, enterprise, enterpriseJoin, workspace } from './parts';
-import { LoadingNote } from './components/SpaceParts';
+import { accountEmail, enterprise, enterpriseJoin, guide, workspace } from './parts';
+import { LoadingNote, ReadingStatus } from './components/Skeleton';
 import { Landing } from './components/Landing';
 import { Pricing } from './components/Pricing';
 import { LegalPage } from './components/Legal';
+import type { OpenSignIn } from './components/MarketingChrome';
 import { NotFound } from './components/NotFound';
 import { MaintenanceBand, MaintenancePage, ServerBack, useServerStatus } from './components/Maintenance';
 import { Notices } from './components/Notices';
@@ -35,12 +36,19 @@ const Dashboard = onDemand(workspace, (file) => file.Dashboard, Booting);
 const DeviceApprove = onDemand(workspace, (file) => file.DeviceApprove, Booting);
 const GitHubSettingsSaved = onDemand(workspace, (file) => file.GitHubSettingsSaved, Booting);
 const InvitationPage = onDemand(workspace, (file) => file.InvitationPage, Booting);
+const GUIDES = { en: onDemand(guide.en, (page) => page, Booting), ko: onDemand(guide.ko, (page) => page, Booting) };
 const MCPConsent = onDemand(workspace, (file) => file.MCPConsent, Booting);
 const PublicBrowse = onDemand(workspace, (file) => file.PublicBrowse, Booting);
 const SettingChangeRequestPage = onDemand(workspace, (file) => file.SettingChangeRequestPage, Booting);
 const UserProfile = onDemand(workspace, (file) => file.UserProfile, Booting);
 const EnterpriseProfile = onDemand(enterprise, (file) => file.EnterpriseProfile, EnterpriseWaiting);
 const EnterpriseJoinPage = onDemand(enterpriseJoin, (file) => file.EnterpriseJoinPage, EnterpriseJoinWaiting);
+
+/** The guide in the reader's language. */
+function Guide(props: { onSignIn?: OpenSignIn }) {
+  const Page = GUIDES[useLocale()];
+  return <Page {...props} />;
+}
 
 function AccountEmailWaiting({ children }: { children?: ReactNode }) {
   const t = useT();
@@ -68,6 +76,7 @@ const queryClient = new QueryClient({
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      <ReadingStatus />
       <ServerBack />
       <Root />
     </QueryClientProvider>
@@ -242,6 +251,7 @@ function Root() {
       if (!forceLogin && r?.kind === 'pricing') {
         return <Pricing onSignIn={openSignIn} />;
       }
+      if (!forceLogin && r?.kind === 'guide') return <Guide onSignIn={openSignIn} />;
       if (!forceLogin && r?.kind === 'legal') {
         return <LegalPage key={r.doc} doc={r.doc} lang={r.lang} onSignIn={openSignIn} />;
       }
@@ -268,6 +278,7 @@ function Root() {
     if (r?.kind === 'device') return <DeviceApprove code={r.code} />;
     if (r?.kind === 'mcpConsent') return <MCPConsent requestId={r.request} />;
     if (r?.kind === 'pricing') return <Pricing />;
+    if (r?.kind === 'guide') return <Guide />;
     if (r?.kind === 'legal') return <LegalPage key={r.doc} doc={r.doc} lang={r.lang} />;
     if (r?.kind === 'enterprise') return <EnterpriseFrame><EnterpriseProfile slug={r.slug} /></EnterpriseFrame>;
     if (r?.kind === 'enterpriseJoin') return <EnterpriseJoinPage key={r.slug} slug={r.slug} />;
@@ -280,8 +291,10 @@ function Root() {
 
 function AuthenticatedRepository({ route }: { route: Extract<NonNullable<ReturnType<typeof parseRoute>>, { kind: 'repository' }> }) {
   const repositories = useRepositories();
-  if (repositories.isLoading) return <Booting />;
-  if (repositories.isError) return <Dashboard />;
+  const silent = useServerStatus().phase === 'checking';
+  if (repositories.isLoading && silent) return <Booting />;
+  // The page stands while the list is read, and is the same one when the repository turns out to be in it.
+  if (repositories.isLoading || repositories.isError) return <Dashboard />;
 
   if (findByRoute(route, repositories.data ?? [])) return <Dashboard />;
 

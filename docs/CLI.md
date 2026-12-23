@@ -1795,11 +1795,12 @@ it lacks, and Git is not asked about more summaries than it takes to find
 three. A session is not given what it wrote itself.
 
 Where `secrets.suspected` is `ask` and strings wait for an answer, a start or
-prompt hook of Claude Code also gives one line: how many strings were masked,
+prompt hook also gives one line: how many strings were masked,
 and that the agent is to run `cxt secrets suspected` and ask the person, not
 answer itself. It is given when a session starts and at the first prompt after
-new questions, from what is on the computer, whatever the server answers. A
-run without a person (`claude -p`, the Agent SDK) and Codex are not told.
+new questions, from what is on the computer, whatever the server answers.
+Codex's hooks give the same line. A run without a person (`claude -p`, the Agent
+SDK, `codex exec`, an agent another Codex agent started) is not told.
 
 The text of the summaries begins with a header. It names the branch, the history the summaries
 were found in (along that branch as cxthub read it from GitHub, in the history
@@ -1941,6 +1942,7 @@ cxt secrets push [-p <passphrase>] [--remember] [--rotate]
 cxt secrets pull [-p <passphrase>] [--remember] [--force]
 cxt secrets suspected [show <code> [--reveal]]
 cxt secrets suspected mask <code>
+cxt secrets suspected --scan-uploaded
 cxt secrets add --suspected <code>
 cxt secrets suspected --count [--json] [--timings]
 ```
@@ -2004,7 +2006,8 @@ of it. In a terminal the command then asks:
   what the server holds already is not sent again.
 
 In that way answers are taken only in a terminal of your own, not from a coding
-agent's shell or a pipe, and not yet on Windows.
+agent's shell or a pipe. On Windows that is a console (Windows Terminal,
+PowerShell, `cmd`) or the window of Git Bash.
 
 **In a Claude Code conversation** the agent asks you. A hook tells it that
 strings wait; it runs `cxt secrets suspected`, which then also prints the exact
@@ -2024,7 +2027,18 @@ say either all the same, it tells you that it was not taken. A cloud session has
 no terminal of yours, so there a string can only stay masked. An answer does not
 count either when a hook filled it in or changed it, or when the question timed out; the next `cxt secrets suspected` in that
 session says so. The agent itself can only mask:
-`cxt secrets suspected mask <code>`. In a Codex session, answer in a terminal.
+`cxt secrets suspected mask <code>`.
+
+**In a Codex conversation** the agent asks you too, with Codex's question tool in
+Plan mode and in a message in any other mode, where Codex does not offer that
+tool. You can choose to mask, which the agent notes with
+`cxt secrets suspected mask <code>`, or to decide in a terminal. That command
+writes in the Git directory, which Codex's sandbox keeps read-only, so Codex may
+ask you to let it run outside the sandbox; without it the string stays masked and
+is asked about again. "Not a secret" and adding to the team keys are never taken
+in Codex, not in its terminal either: its records do not show whether a person
+or a program answered. Say so in a terminal of your own:
+`cxt secrets suspected show <code>`.
 
 `cxt secrets add --suspected <code>` adds a string to the team keys once you said
 so. After that pick the agent runs it; in your own terminal, running it is your
@@ -2063,6 +2077,22 @@ Turning the setting off, or `secrets.scrub off` while strings are masked, also
 takes a terminal of your own. After `secrets.suspected off` nothing new is
 masked or asked about, and what was masked stays so until you say it is not a
 secret. With `secrets.scrub off` the step does nothing.
+
+`suspected --scan-uploaded` is for what was uploaded before the setting was
+turned on, which cxt does not look through unless you ask. It reads those
+conversations again from the tools' records on this computer, says how many
+strings that look like secrets went out as written, and asks about them as above.
+It uploads and changes nothing by itself. When you answer that a string is to be
+masked, the conversations are uploaded again in the background with it masked, and
+take the place of the stored ones; for one you uploaded yourself, run `cxt push`.
+A string without an answer is masked too in any conversation that is uploaded
+again, for this or because the session went on. A string you had answered about
+before is asked about once more if it turns out that it went out as written.
+This does not take back what was sent. Others may have read a string meanwhile, and the pieces of the earlier text stay in the
+server's storage until its operator removes unused ones, so **change every one
+that is a real key**. A conversation whose records are no longer on this computer
+stays as it was uploaded; the command says how many there are. It needs
+`secrets.suspected ask`.
 
 `suspected --count` counts the strings in this repository's Claude Code and
 Codex sessions that look like a secret but are neither masked by the

@@ -26,7 +26,10 @@ type SuspectedState struct {
 	// Uploaded names the sessions that were uploaded before the setting was
 	// turned on, with the time of the last record uploaded then. Those
 	// records are not looked through: that is done only on request.
-	Uploaded  map[string]string   `json:"uploaded,omitempty"`
+	Uploaded map[string]string `json:"uploaded,omitempty"`
+	// Sent is what Uploaded was before a person asked for those records to be
+	// looked through too. A string met in them left as written once.
+	Sent      map[string]string   `json:"sent,omitempty"`
 	Questions []SuspectedQuestion `json:"questions,omitempty"`
 	// Passed are the HMACs of strings a tracked file held when they were
 	// first met. They stay so, whatever HEAD is later: the same records and
@@ -58,6 +61,8 @@ type SuspectedString struct {
 	// masked.
 	Answer     SuspectedAnswer `json:"answer,omitempty"`
 	AnsweredAt string          `json:"answered_at,omitempty"`
+	// Sent says that it was uploaded as written before it was asked about.
+	Sent bool `json:"sent,omitempty"`
 	// Places holds the first place in each session the string was met in;
 	// the first is the one the question names.
 	Places []SuspectedPlace `json:"places"`
@@ -115,6 +120,62 @@ func (s *SuspectedState) String(sum string) *SuspectedString {
 		}
 	}
 	return nil
+}
+
+// ScanUploaded lifts the marks of what was uploaded before the setting was
+// turned on: those records are looked through from now on.
+func (s *SuspectedState) ScanUploaded() {
+	for session, at := range s.Uploaded {
+		if s.Sent == nil {
+			s.Sent = map[string]string{}
+		}
+		if s.Sent[session] == "" {
+			s.Sent[session] = at
+		}
+	}
+	s.Uploaded = nil
+}
+
+// FoundSent marks a string held masked as uploaded as written before. An
+// answer that it is masked was given without knowing that, and changes from
+// now on what was uploaded: it is asked about again.
+func (s *SuspectedString) FoundSent() {
+	if !s.Sent && s.Held() {
+		s.Answer, s.AnsweredAt = "", ""
+	}
+	s.Sent = true
+}
+
+// SentOpen counts the strings uploaded as written before that nobody has
+// answered about.
+func (s SuspectedState) SentOpen() int {
+	count := 0
+	for _, question := range s.Questions {
+		for _, held := range question.Strings {
+			if held.Sent && held.Answer == "" {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+// SentMaskedDigest names the set of strings uploaded as written before that
+// are masked by an answer; empty when there is none.
+func (s SuspectedState) SentMaskedDigest() string {
+	var masked []string
+	for _, question := range s.Questions {
+		for _, held := range question.Strings {
+			if held.Sent && held.Answer != "" && held.Held() {
+				masked = append(masked, held.HMAC)
+			}
+		}
+	}
+	if len(masked) == 0 {
+		return ""
+	}
+	sort.Strings(masked)
+	return Fingerprint(masked)
 }
 
 // HoldsAny reports whether any string is held masked.

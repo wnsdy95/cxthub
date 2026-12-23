@@ -212,3 +212,25 @@ func (s AnchoredSession) ShowComputerInSummary(summary AnchoredSessionSummary, l
 	}
 	return summary
 }
+
+// WithoutComputer is the report without the names of the computers it was
+// worked on, for an uploader whose account is deleted, and whether it named
+// any.
+func (b AnchoredSessionBody) WithoutComputer() (AnchoredSessionBody, bool) {
+	out := b.Canonical()
+	named := out.Machine != ""
+	out.Machine = ""
+	origins := make([]*AnchoredOrigin, 0, len(out.Segments)+1)
+	for _, segment := range out.Segments {
+		origins = append(origins, segment.Origin)
+	}
+	if out.Uncommitted != nil {
+		origins = append(origins, out.Uncommitted.Origin)
+	}
+	for _, origin := range origins {
+		if origin != nil && origin.Computer != "" {
+			origin.Computer, named = "", true
+		}
+	}
+	return out, named
+}

@@ -40,7 +40,7 @@ var captureLeftoverChanged = []string{
 // and the columns they add to tables that stay, are left out of the image and
 // checked on their own.
 var (
-	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "storage_repository_accounts", "storage_repository_objects", "storage_repository_ledger", "enterprise_join_requests", "billing_coverage_refunds", "anchored_session_replaced_reports", "setting_change_requests", "setting_change_emails", "collector_names", "upload_tokens", "billing_contracts", "billing_contract_invoices", "billing_contract_events", "enterprise_audit_sinks", "enterprise_audit_outbox", "storage_kept_blobs", "blob_remote_bodies", "blob_remote_deletions", "enterprise_access_policies", "enterprise_access_denials", "enterprise_ip_policies", "enterprise_ip_denials", "enterprise_scim_tokens", "enterprise_scim_users", "enterprise_retention_policies", "repository_legal_holds", "blob_rewrites", "identity_groups", "identity_group_members", "identity_group_mappings", "identity_group_grants", "identity_group_changes", "identity_group_ended", "identity_group_pending", "deletions", "deletion_subjects", "deletion_records", "deletion_emails", "email_outcomes", "notice_emails"}
+	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "storage_repository_accounts", "storage_repository_objects", "storage_repository_ledger", "enterprise_join_requests", "billing_coverage_refunds", "anchored_session_replaced_reports", "setting_change_requests", "setting_change_emails", "collector_names", "upload_tokens", "billing_contracts", "billing_contract_invoices", "billing_contract_events", "enterprise_audit_sinks", "enterprise_audit_outbox", "storage_kept_blobs", "blob_remote_bodies", "blob_remote_deletions", "enterprise_access_policies", "enterprise_access_denials", "enterprise_ip_policies", "enterprise_ip_denials", "enterprise_scim_tokens", "enterprise_scim_users", "enterprise_retention_policies", "repository_legal_holds", "blob_rewrites", "identity_groups", "identity_group_members", "identity_group_mappings", "identity_group_grants", "identity_group_changes", "identity_group_ended", "identity_group_pending", "deletions", "deletion_subjects", "deletion_records", "deletion_emails", "email_outcomes", "notice_emails", "search_packs", "search_pack_groups", "search_repositories", "billing_pauses", "identity_group_leavers", "identity_group_sources"}
 	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity", "show_computer_name", "computer_key", "computer_numbers"}, "repositories": {"replaced_report_retention_days", "deleted_at", "deleted_by", "purged_at", "storage_waived"}, "repos": {"push_origin_wait_days"}, "repo_blobs": {"change_xid"},
 		"namespaces": {"deleted_at"}, "organizations": {"deleted_at"}, "enterprises": {"deleted_at"},
 		"reported_collectors": {"short_lived", "cloud_provider", "cloud_session", "cloud_transcript", "stopped_at", "stopped_by"}}
@@ -196,8 +196,8 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 38 {
-		test.Fatal("apply 0171 to 0209 with the operator path", n, err)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 43 {
+		test.Fatal("apply 0171 to 0214 with the operator path", n, err)
 	}
 	// 0184 adds a column no repository has a value in: no retention period.
 	if set := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE replaced_report_retention_days IS NOT NULL`); set != "0" {
@@ -285,6 +285,18 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM email_outcomes)||' '||(SELECT count(*) FROM notice_emails)`); added != "0 0" {
 		test.Fatal("what 0209 added", added)
 	}
+	// 0211 adds an empty table: no deletion paused a plan.
+	if added := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM billing_pauses`); added != "0" {
+		test.Fatal("what 0211 added", added)
+	}
+	// 0212 adds an empty table: nobody left an organization of GitHub teams.
+	if added := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM identity_group_leavers`); added != "0" {
+		test.Fatal("what 0212 added", added)
+	}
+	// 0213 adds an empty table: no GitHub team is mapped.
+	if added := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM identity_group_sources`); added != "0" {
+		test.Fatal("what 0213 added", added)
+	}
 	// 0177 gives a repository without a space its user's personal space;
 	// every repository of the fixture has one already.
 	if spaceless := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE NULLIF(owner_namespace_id,'') IS NULL`); spaceless != "0" {
@@ -339,7 +351,7 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
  FROM pg_proc function WHERE pronamespace='public'::regnamespace
  AND NOT EXISTS(SELECT 1 FROM pg_depend WHERE classid='pg_proc'::regclass AND objid=function.oid AND deptype='e')
  AND NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgfoid=function.oid)
- AND proname NOT IN ('cxt_archive_deletion','cxt_archive_rows','cxt_archived_secrets','cxt_deletion_family','cxt_deletion_above','cxt_deletion_heir','cxt_forget_archived_repositories','cxt_forget_archived_access','cxt_forget_archived_account','cxt_deletion_parents','cxt_deletion_repositories','cxt_deletion_roles','cxt_drop_final_audit_sinks','cxt_finalize_deletion','cxt_finish_deletion','cxt_next_final_repository','cxt_read_deletion','cxt_release_deletion_holds','cxt_reseal_archived','cxt_restore_deletion','cxt_restore_rows','cxt_waiting_deletions','cxt_waive_deletion_storage',
+ AND proname NOT IN ('cxt_archive_deletion','cxt_archive_rows','cxt_archived_secrets','cxt_deletion_family','cxt_deletion_above','cxt_deletion_heir','cxt_forget_archived_repositories','cxt_forget_archived_access','cxt_forget_archived_account','cxt_deletion_parents','cxt_deletion_repositories','cxt_deletion_roles','cxt_drop_final_audit_sinks','cxt_erase_final_audit','cxt_finalize_deletion','cxt_finish_deletion','cxt_next_final_repository','cxt_read_deletion','cxt_release_deletion_holds','cxt_reseal_archived','cxt_restore_deletion','cxt_restore_rows','cxt_waiting_deletions','cxt_waive_deletion_storage',
   'cxt_billing_put_policy','cxt_billing_put_repository_policy','cxt_purge_deleted_repo','cxt_purge_deleted_repo_rows','cxt_release_deleted_enterprise','cxt_release_deleted_organization','cxt_release_deleted_repository','cxt_release_repository_path','cxt_reset_catalog','cxt_storage_apply','cxt_storage_move','cxt_storage_reconcile','cxt_storage_recount','cxt_storage_refresh_key','cxt_storage_repository_apply','cxt_storage_repository_reconcile','cxt_storage_repository_refresh_key','cxt_storage_settle_repository_measure','cxt_storage_settle_space_measure','prune_doc_read_block_hashes_v3')`); left != "" {
 		test.Fatal("functions that nothing calls are left", left)
 	}

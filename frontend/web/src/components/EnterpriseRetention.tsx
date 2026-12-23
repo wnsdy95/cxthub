@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
+import { useEnterpriseRefresh } from '../hooks';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import {
@@ -9,7 +10,9 @@ import {
 } from '../enterpriseRetention';
 import { Field, Note, Section, useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
-import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
+import { ErrorText, useDateFormat } from './SpaceParts';
+import { ButtonShape, RowsShape } from './Shapes';
+import { Line, Read } from './Skeleton';
 
 /**
  * The enterprise's retention period for session content and the legal holds on its repositories. Owners change
@@ -25,7 +28,7 @@ export function EnterpriseRetention({ id, owner }: { id: string; owner: boolean 
   const [preview, setPreview] = useState<RetentionPreview | null>(null);
   const text = draft ?? (data?.days ? String(data.days) : '');
   const days = parseEnterpriseRetentionDays(text);
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
+  const refresh = useEnterpriseRefresh(id, key);
   const saved = (next: RetentionView) => { qc.setQueryData<RetentionView>(key, next); };
   const count = useMutation({ mutationFn: (value: number) => api.previewEnterpriseRetention(id, value), onSuccess: setPreview });
   const save = useMutation({
@@ -64,8 +67,17 @@ export function EnterpriseRetention({ id, owner }: { id: string; owner: boolean 
   const error = count.error || begin.error || save.error || remove.error || hold.error || view.error;
   if (data && !data.available) return <Section anchor="retention" title={t('enterpriseRetention.title')}><p className="ds-soft">{t('enterpriseRetention.unavailable')}</p></Section>;
   const pending = data?.configured && data.effective_at && new Date(data.effective_at).getTime() > Date.now();
+  const editor = owner && !view.isError && <form className="ds-form" onSubmit={(event) => { event.preventDefault(); if (days !== null) begin.mutate(days); }}>
+      <Field label={t('enterpriseRetention.days')} hint={t('enterpriseRetention.grace')} error={text !== '' && days === null && t('enterpriseRetention.daysInvalid')} narrow>{(control) => <input {...control} className="ds-input" type="number" inputMode="numeric" min={MIN_ENTERPRISE_RETENTION_DAYS} max={MAX_ENTERPRISE_RETENTION_DAYS} step={1}
+        value={text} onChange={(event) => { setDraft(event.target.value); setPreview(null); }} disabled={busy} />}</Field>
+      <div className="ds-row">
+        <button className="ds-btn ds-btn-1" disabled={busy || days === null || (data?.configured && days === data.days && !pending)}>{t('enterpriseRetention.save')}</button>
+        <button type="button" className="ds-btn" disabled={busy || days === null} onClick={() => { if (days !== null) count.mutate(days); }}>{t('enterpriseRetention.preview')}</button>
+        {data?.configured && <button type="button" className="ds-btn" disabled={busy} onClick={() => ask({ text: t('enterpriseRetention.removeConfirm'), action: t('enterpriseRetention.remove'), run: () => remove.mutate() })}>{t('enterpriseRetention.remove')}</button>}
+      </div>
+    </form>;
   return <Section anchor="retention" title={t('enterpriseRetention.title')} lead={t('enterpriseRetention.note')} className="enterprise-retention"><div className="ds-stack ds-wide">
-    {view.isPending && <LoadingNote />}
+    <Read pending={view.isPending} shape={<><p><Line>{t('enterpriseRetention.none')}</Line></p>{editor}</>}>
     {data && !data.configured && <p>{t('enterpriseRetention.none')}</p>}
     {data?.configured && <div className="ds-stack ds-stack-s">
       {pending ? <>
@@ -76,15 +88,8 @@ export function EnterpriseRetention({ id, owner }: { id: string; owner: boolean 
         date: dateTime(data.last_run_at), sessions: String(data.last_run_sessions ?? 0), reports: String(data.last_run_replaced_reports ?? 0),
       })}{data.last_run_failed ? ` ${t('enterpriseRetention.lastRunFailed', { failed: String(data.last_run_failed) })}` : ''}</p>}
     </div>}
-    {owner && data && <form className="ds-form" onSubmit={(event) => { event.preventDefault(); if (days !== null) begin.mutate(days); }}>
-      <Field label={t('enterpriseRetention.days')} hint={t('enterpriseRetention.grace')} error={text !== '' && days === null && t('enterpriseRetention.daysInvalid')} narrow>{(control) => <input {...control} className="ds-input" type="number" inputMode="numeric" min={MIN_ENTERPRISE_RETENTION_DAYS} max={MAX_ENTERPRISE_RETENTION_DAYS} step={1}
-        value={text} onChange={(event) => { setDraft(event.target.value); setPreview(null); }} disabled={busy} />}</Field>
-      <div className="ds-row">
-        <button className="ds-btn ds-btn-1" disabled={busy || days === null || (data.configured && days === data.days && !pending)}>{t('enterpriseRetention.save')}</button>
-        <button type="button" className="ds-btn" disabled={busy || days === null} onClick={() => { if (days !== null) count.mutate(days); }}>{t('enterpriseRetention.preview')}</button>
-        {data.configured && <button type="button" className="ds-btn" disabled={busy} onClick={() => ask({ text: t('enterpriseRetention.removeConfirm'), action: t('enterpriseRetention.remove'), run: () => remove.mutate() })}>{t('enterpriseRetention.remove')}</button>}
-      </div>
-    </form>}
+    {editor}
+    </Read>
     {preview && <Note level={preview.deletes_more ? 'warn' : 'info'} word={t('common.noteWord')} role="status">
       {preview.deletes_more
         ? <p>{t('enterpriseRetention.previewResult', { date: dateTime(preview.first_deletion_at), sessions: String(preview.sessions), reports: String(preview.replaced_reports), repositories: String(preview.repositories) })}</p>
@@ -92,10 +97,10 @@ export function EnterpriseRetention({ id, owner }: { id: string; owner: boolean 
       {preview.held_sessions > 0 && <p className="ds-small">{t('enterpriseRetention.previewHeld', { sessions: String(preview.held_sessions), repositories: String(preview.held_repositories) })}</p>}
     </Note>}
     <ErrorText error={error} />
-    {data && <div className="ds-stack ds-wide">
+    {(data || view.isPending) && <div className="ds-stack ds-wide">
       <h3>{t('enterpriseRetention.holdsTitle')}</h3>
       <p className="ds-meta ds-read">{t('enterpriseRetention.holdsNote')}</p>
-      {data.repositories.length === 0 ? <p className="ds-soft">{t('enterpriseRetention.holdsNone')}</p> : <ul className="ds-rows enterprise-retention-holds">
+      <Read pending={!data} shape={<RowsShape name={['ds-mono ds-any', 'acme-labs/ledger-core']} lines={[t('enterpriseRetention.notHeld')]} acts={owner && <ButtonShape>{t('enterpriseRetention.hold')}</ButtonShape>} />}>{data && <>{data.repositories.length === 0 ? <p className="ds-soft">{t('enterpriseRetention.holdsNone')}</p> : <ul className="ds-rows enterprise-retention-holds">
         {data.repositories.map((repository) => { const name = retentionRepositoryName(repository); return <li key={repository.id}>
           <div><p className="ds-mono ds-any">{name}</p>
           <p className="ds-meta">{repository.hold ? t('enterpriseRetention.held', { date: date(repository.hold.held_at) }) : t('enterpriseRetention.notHeld')}</p></div>
@@ -106,7 +111,7 @@ export function EnterpriseRetention({ id, owner }: { id: string; owner: boolean 
           }}>{repository.hold ? t('enterpriseRetention.release') : t('enterpriseRetention.hold')}<span className="ds-vh"> {name}</span></button></div>}
         </li>; })}
       </ul>}
-      {data.more_repositories && <p className="ds-meta">{t('enterpriseRetention.holdsMore')}</p>}
+      {data.more_repositories && <p className="ds-meta">{t('enterpriseRetention.holdsMore')}</p>}</>}</Read>
     </div>}
     {sheet}{leaving}
   </div></Section>;

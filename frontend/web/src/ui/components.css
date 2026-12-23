@@ -235,6 +235,7 @@ body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-
 /* ---- Rows, cards, tables, facts ---- */
 .ds-rows { width: 100%; border-top: var(--border-width-hairline) solid var(--color-ink); }
 .ds-rows > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-4); align-items: center; padding: var(--space-3) 0; border-bottom: var(--border-width-hairline) solid var(--color-hairline); }
+.ds-rows-top > li { align-items: start; }
 .ds-rows > li:last-child { border-bottom-color: var(--color-ink); }
 .ds-rows > li > :first-child { min-width: 0; }
 .ds-rows > li > :first-child:not(.ds-row) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-half); }
@@ -284,10 +285,38 @@ body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-
 .ds-meter { width: 100%; height: var(--meter-height); border: var(--border-width-hairline) solid var(--color-ink); }
 .ds-meter i { display: block; height: 100%; background: var(--color-ink); }
 .ds-empty { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); justify-items: start; padding: var(--space-6) 0; }
-.ds-sk { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); width: 100%; padding: var(--space-3) 0; border: solid var(--color-hairline); border-width: var(--border-width-hairline) 0; }
-.ds-sk i { height: var(--space-3); background: var(--color-hairline); }
-.ds-sk i:nth-child(odd) { width: 70%; }
-.ds-sk i:nth-child(even) { width: 40%; }
+/* ---- What stands for what is still read: the content's own markup, with pieces in place of the words ----
+   Hidden for --delay-loading while it takes its room. --waited is what an earlier skeleton of the page waited already. */
+.ds-sk { animation: ds-sk-in 0s calc(var(--delay-loading) - var(--waited, 0ms)) both; pointer-events: none; user-select: none; }
+@keyframes ds-sk-in { from { visibility: hidden; } to { visibility: visible; } }
+/* A bar for each line the words take: the middle half of a line is this much of its letters' height. */
+:is(.ds-sk, .ds-sk *).ds-sk-line { font-style: normal; color: transparent; background: linear-gradient(transparent 18%, var(--sk-color, var(--color-hairline)) 18% 82%, transparent 82%); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+:is(.ds-sk, .ds-sk *).ds-sk-line[style] { position: relative; display: inline-block; width: var(--w); max-width: 100%; background: none; }
+:is(.ds-sk, .ds-sk *).ds-sk-line::before { content: attr(data-words) "\200b"; }
+:is(.ds-sk, .ds-sk *).ds-sk-line[style]::after { content: ""; position: absolute; inset: 25% 0; background: var(--sk-color, var(--color-hairline)); }
+.ds-sk .ds-sk-text .ds-sk-line { display: block; }
+/* What has an edge keeps it, in the quiet color: a badge, a button, a field, a switch, a meter. The words in it are not seen. */
+.ds-sk.ds-sk.ds-sk :is(.ds-sk-box, .ds-b, .ds-btn, .ds-input, .ds-sel, .ds-check input, .ds-switch, .ds-switch i, .ds-meter, .ds-cmd, .ds-card, .ds-choices, .ds-note, .ds-box, .ds-seg, .ds-seg label) { border-color: var(--sk-color, var(--color-hairline)); background: none; box-shadow: none; }
+.ds-sk-box.ds-sk-box.ds-sk-box.ds-sk { border-color: var(--sk-color, var(--color-hairline)); background: none; color: transparent; }
+.ds-sk.ds-sk.ds-sk :is(.ds-sk-box, .ds-b, .ds-btn, .ds-input, .ds-switch, .ds-note > b, .ds-seg label) { color: transparent; }
+.ds-sk.ds-sk.ds-sk.ds-sk :is(.ds-sk-full, .ds-av) { background: var(--sk-color, var(--color-hairline)); box-shadow: none; color: transparent; }
+.ds-sk :is(.ds-sel, .ds-btn) > svg, .ds-sk .ds-savebar > span, .ds-sk .ds-meter > i { visibility: hidden; }
+.ds-sk.ds-sk.ds-sk :is(.ds-check input, .ds-switch i)::before { content: none; }
+.app-bar .ds-sk { --sk-color: var(--color-slab-rule); }
+/* The skeleton and what comes lie in one place, which is as high as the higher of the two. */
+.ds-sk-room { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; width: 100%; }
+.ds-sk-room > * { grid-area: 1 / 1; min-width: 0; }
+.ds-sk-room > .ds-sk.is-done { visibility: hidden; animation: none; }
+/* Of a grid of cards one row stands, however many columns it has. */
+.ds-sk .ds-cards { grid-template-rows: auto; grid-auto-rows: 0; row-gap: 0; overflow: hidden; }
+/* The days of the token activity are not known, only that there are seven of each: one bar for each. */
+.ds-sk .heatmap-grid[data-view="weekdays"] { width: 100%; }
+.ds-sk .heatmap-stack { background: var(--color-hairline); }
+.ds-sk .heatmap-grid .heatmap-cell { visibility: hidden; }
+.ds-sk .heatmap-row { position: relative; }
+.ds-sk .heatmap-row::after { content: ""; position: absolute; inset: 0 0 0 var(--sk-from, 0); background: var(--color-hairline); }
+.ds-sk [data-view="weekdays"] > .heatmap-row { --sk-from: calc(var(--space-9) + var(--space-6)); }
+@media (forced-colors: active) { .ds-sk :is(.ds-sk-box, .ds-b, .ds-btn, .ds-input, .ds-check input, .ds-switch i, .ds-meter, .ds-av), :is(.ds-sk, .ds-sk *).ds-sk-line { --sk-color: GrayText; forced-color-adjust: none; } }
 .ds-note > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); justify-items: start; min-width: 0; }
 /* ---- Avatar ---- */
 .ds-av { display: inline-grid; place-content: center; flex: none; width: var(--avatar-size); height: var(--avatar-size); overflow: hidden; background: var(--color-ink); color: var(--color-paper); font-size: var(--font-size-11); line-height: 1; font-weight: var(--font-weight-bold); letter-spacing: 0; }

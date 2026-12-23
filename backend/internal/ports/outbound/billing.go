@@ -20,6 +20,12 @@ type BillingProvider interface {
 	// the subscription in a state that cannot be cancelled (already
 	// cancelled, expired, or never approved).
 	CancelSubscription(ctx context.Context, subscriptionID, reason string) error
+	// SuspendSubscription stops the payments of an active subscription, and
+	// ActivateSubscription lets those of a suspended one go on. Both answer
+	// domain.ErrConflict when the provider holds the subscription in another
+	// state, which includes the one asked for: what holds is read after.
+	SuspendSubscription(ctx context.Context, subscriptionID, reason string) error
+	ActivateSubscription(ctx context.Context, subscriptionID, reason string) error
 	// ReviseQuantity asks the provider to change a subscription's quantity.
 	// ApproveURL is set when the subscriber must approve the change.
 	ReviseQuantity(context.Context, BillingRevision) (BillingProviderRevision, error)
@@ -131,11 +137,37 @@ type BillingWebhookDelivery struct {
 	Body             []byte
 }
 
+// BillingPauseStore keeps the plans deletions stopped. Every change of a pause
+// names the version it was read with, and answers domain.ErrBillingPauseMoved
+// when another came first.
+type BillingPauseStore interface {
+	// AddBillingPause records a pause; domain.ErrConflict when one of the
+	// subscription is open.
+	AddBillingPause(ctx context.Context, pause domain.BillingPause) error
+	ChangeBillingPause(ctx context.Context, pause domain.BillingPause) error
+	// OpenBillingPause answers the pause of a subscription that is not done,
+	// domain.ErrNotFound when there is none.
+	OpenBillingPause(ctx context.Context, provider, subscriptionID string) (domain.BillingPause, error)
+	// ListBillingPauses answers the pauses of a deletion, or the open ones
+	// of all with "".
+	ListBillingPauses(ctx context.Context, deletionID string) ([]domain.BillingPause, error)
+	// ClaimBillingPause gives the caller the next due pause until lease;
+	// domain.ErrNotFound when none is due.
+	ClaimBillingPause(ctx context.Context, now, lease time.Time) (domain.BillingPause, error)
+	// WakeBillingPause makes a pause due now.
+	WakeBillingPause(ctx context.Context, id string, now time.Time) error
+	// ReopenBillingSubscription takes back the end a deletion put on a
+	// subscription and gives it a status. False: it has another end, which
+	// stays.
+	ReopenBillingSubscription(ctx context.Context, pause domain.BillingPause, status domain.BillingStatus, now time.Time) (bool, error)
+}
+
 // BillingStore keeps subscriptions and processed provider events, answers
 // who manages a subject, and puts the storage policies entitlements decide
 // on the spaces. Only the PostgreSQL store implements it; without it billing
 // is unavailable.
 type BillingStore interface {
+	BillingPauseStore
 	// SaveBillingSubscription inserts or replaces a subscription by its
 	// provider ID. A stored subscription keeps its subject and its buyer:
 	// saving one under another subject answers domain.ErrConflict. A second

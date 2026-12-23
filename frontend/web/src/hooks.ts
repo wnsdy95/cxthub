@@ -4,7 +4,7 @@
 // Tokens are stored in HttpOnly cookies, which JS cannot read, so cookie validity is determined by the single judge, the `me` query on the server.
 import { errorCategory, track, trackedOutcome, type ErrorCategory, type EventProperties } from './telemetry/events';
 import { useEffect, useRef } from 'react';
-import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData, queryOptions } from '@tanstack/react-query';
+import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData, queryOptions, infiniteQueryOptions, type QueryKey } from '@tanstack/react-query';
 import { api, ServerDownError, type UserPatch } from './api';
 import { documentReadRetry } from './readRetry';
 import type { User } from './types';
@@ -370,13 +370,40 @@ export function useFollowViewRevision(repoId: string | null) {
   }, [qc, repoId, revision]);
 }
 
+// What the Sessions tab reads first, shared by its hooks and by the early start below.
+const anchoredSessionsRead = (repoId: string | null) => queryOptions({ queryKey: ['anchored-sessions', repoId], queryFn: ({ signal }) => api.anchoredSessions(repoId as string, signal) });
+const branchLifetimesRead = (repoId: string | null) => queryOptions({ queryKey: ['branch-lifetimes', repoId], queryFn: ({ signal }) => api.branchLifetimes(repoId as string, signal) });
+const reportedWorktreesRead = (repoId: string | null) => queryOptions({ queryKey: ['reported-worktrees', repoId], queryFn: ({ signal }) => api.reportedWorktrees(repoId as string, signal) });
+const anchoredNotesRead = (repoId: string | null) => queryOptions({ queryKey: ['anchored-notes', repoId], queryFn: ({ signal }) => api.anchoredNotes(repoId as string, signal) });
+const pushOriginsRead = (repoId: string | null) => queryOptions({ queryKey: ['push-origins', repoId], queryFn: ({ signal }) => api.pushOrigins(repoId as string, signal) });
+const remoteGitRead = (repoId: string | null) => infiniteQueryOptions({
+  queryKey: ['remote-git', repoId],
+  queryFn: ({ pageParam, signal }) => api.remoteGit(repoId as string, pageParam, signal),
+  initialPageParam: '',
+  getNextPageParam: page => page.next || undefined,
+});
+/**
+ * Starts what the Sessions tab reads as soon as the id of the content is known, while the page still waits for `repos`.
+ * The tab finds each read under way. Without an id nothing starts here, and the tab reads as it always did.
+ */
+export function useEarlyReads(repoId: string | undefined) {
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!repoId) return;
+    void qc.prefetchInfiniteQuery(remoteGitRead(repoId));
+    void qc.prefetchQuery(anchoredSessionsRead(repoId));
+    void qc.prefetchQuery(branchLifetimesRead(repoId));
+    void qc.prefetchQuery(reportedWorktreesRead(repoId));
+    void qc.prefetchQuery(anchoredNotesRead(repoId));
+    void qc.prefetchQuery(pushOriginsRead(repoId));
+  }, [qc, repoId]);
+}
 // Anchored sessions — the caller's own reports. The lists are read again when
 // the repository's mark moved (useFollowViewRevision), on request, and as a
 // fallback every SESSIONS_FALLBACK_MS.
 export function useAnchoredSessions(repoId: string | null) {
   return useQuery({
-    queryKey: ['anchored-sessions', repoId],
-    queryFn: ({ signal }) => api.anchoredSessions(repoId as string, signal),
+    ...anchoredSessionsRead(repoId),
     enabled: Boolean(repoId),
     retry: false,
     refetchInterval: SESSIONS_FALLBACK_MS,
@@ -384,8 +411,7 @@ export function useAnchoredSessions(repoId: string | null) {
 }
 export function useBranchLifetimes(repoId: string | null) {
   return useQuery({
-    queryKey: ['branch-lifetimes', repoId],
-    queryFn: ({ signal }) => api.branchLifetimes(repoId as string, signal),
+    ...branchLifetimesRead(repoId),
     enabled: Boolean(repoId),
     retry: false,
     refetchInterval: SESSIONS_FALLBACK_MS,
@@ -477,8 +503,7 @@ export function useAnchoredSessionCalls(repoId: string | null, provider: string 
 }
 export function useReportedWorktrees(repoId: string | null) {
   return useQuery({
-    queryKey: ['reported-worktrees', repoId],
-    queryFn: ({ signal }) => api.reportedWorktrees(repoId as string, signal),
+    ...reportedWorktreesRead(repoId),
     enabled: Boolean(repoId),
     retry: false,
     refetchInterval: SESSIONS_FALLBACK_MS,
@@ -488,8 +513,7 @@ export function useReportedWorktrees(repoId: string | null) {
 // answered with, because the server masks the text before it keeps it.
 export function useAnchoredNotes(repoId: string | null) {
   return useQuery({
-    queryKey: ['anchored-notes', repoId],
-    queryFn: ({ signal }) => api.anchoredNotes(repoId as string, signal),
+    ...anchoredNotesRead(repoId),
     enabled: Boolean(repoId),
     retry: false,
   });
@@ -526,8 +550,7 @@ export function useDeleteAnchoredNote() {
 // Where the pushes came from. A server without the route leaves the tab as it was: commits without a label.
 export function usePushOrigins(repoId: string | null) {
   return useQuery({
-    queryKey: ['push-origins', repoId],
-    queryFn: ({ signal }) => api.pushOrigins(repoId as string, signal),
+    ...pushOriginsRead(repoId),
     enabled: Boolean(repoId),
     retry: false,
     refetchInterval: SESSIONS_FALLBACK_MS,
@@ -573,10 +596,7 @@ export function useGitHubConnection(repoId: string | null) {
 }
 export function useRemoteGit(repoId: string | null) {
   return useInfiniteQuery({
-    queryKey: ['remote-git', repoId],
-    queryFn: ({ pageParam, signal }) => api.remoteGit(repoId as string, pageParam, signal),
-    initialPageParam: '',
-    getNextPageParam: page => page.next || undefined,
+    ...remoteGitRead(repoId),
     enabled: Boolean(repoId),
     retry: false,
     refetchInterval: SESSIONS_FALLBACK_MS,
@@ -750,4 +770,13 @@ export function useLogout(surface: 'account_menu' | 'device_page' = 'account_men
       qc.getMutationCache().clear();
     },
   });
+}
+
+/**
+ * What to run after a change in the settings of an enterprise: reads again the section's own query (`key`), those of the
+ * other sections it shows in, and the enterprise's audit log. The mutation stays pending until they are read (trackedOutcome).
+ */
+export function useEnterpriseRefresh(id: string, key: QueryKey, ...more: QueryKey[]) {
+  const qc = useQueryClient();
+  return () => Promise.all([key, ...more, ['enterpriseAudit', id]].map((queryKey) => qc.invalidateQueries({ queryKey })));
 }

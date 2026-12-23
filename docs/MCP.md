@@ -108,8 +108,9 @@ hexadecimal digits). No tool takes or answers a document hash.
 
 The tools answer under the rule the Sessions tab answers under. The signed-in
 account reads its own sessions in full. Of another account's session it reads
-the parts that are pushed: a segment once its commit is on GitHub, the part
-after the last commit once its branch is. `session_read` lists the readable
+the parts that are open: a segment once its commit is on GitHub, a sub-session
+once the point that started it is. The part after the last commit is not, also
+when its branch is pushed. `session_read` lists the readable
 spans in `open_events` and goes on past a part that is not pushed. An archived
 session is left out of `session_list`, `session_commit`, `session_summaries`
 and `session_search`.

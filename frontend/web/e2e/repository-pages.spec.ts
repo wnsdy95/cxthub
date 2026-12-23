@@ -109,6 +109,7 @@ for (const [width, locale, words] of [[1440, 'en-US', en], [375, 'ko-KR', ko]] a
         sent.push(route.request().postDataJSON());
         return route.fulfill({ status: 204 });
       });
+      await page.route('**/api/v1/deletions', (route) => route.fulfill({ json: { deletions: [] } }));
       const name = 'acme-labs/checkout-service';
       const button = page.getByRole('listitem').filter({ hasText: words.namespace.deleteTitle_repository }).getByRole('button', { name: words.common.delete, exact: true });
       await button.click();
@@ -134,8 +135,20 @@ for (const [width, locale, words] of [[1440, 'en-US', en], [375, 'ko-KR', ko]] a
       await button.click();
       expect(sent).toEqual([]);
       await agree.click();
-      await expect(page).toHaveURL('/');
+      // It ends where it can be restored, and says so; the address of what is gone does not stay in the history.
+      await expect(page).toHaveURL('/settings/deletions');
+      const said = page.getByRole('status').filter({ hasText: words.deletions.deleted.replace('{name}', name) });
+      await expect(said).toBeInViewport({ ratio: 1 });
+      expect(await said.evaluate((note) => document.activeElement?.contains(note) && document.activeElement !== document.body)).toBe(true);
+      await expectAccessible(page, `after deleting ${width}`);
       expect(sent).toEqual([{ confirm: name }]);
+      // Said once: not again when the page is opened later.
+      await page.getByRole('button', { name: words.accountNav.menu }).click();
+      await page.getByRole('navigation', { name: words.accountNav.menu }).getByRole('link', { name: words.accountNav.organizations, exact: true }).click();
+      await expect(page).toHaveURL('/settings/organizations');
+      await page.goBack();
+      await expect(page).toHaveURL('/settings/deletions');
+      await expect(said).toHaveCount(0);
       done();
     });
   });

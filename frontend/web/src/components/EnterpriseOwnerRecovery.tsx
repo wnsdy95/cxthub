@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
+import { useEnterpriseRefresh } from '../hooks';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
 import type { PreparedOwnerRecovery } from '../federation';
@@ -8,7 +9,8 @@ import { useSsoAtStake } from './EnterpriseAccessPolicy';
 import { Field, Note, SecretInput, Section } from './Form';
 import { ShownOnce } from './ShownOnce';
 import { useAsk } from './Sheet';
-import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
+import { ErrorText, useDateFormat } from './SpaceParts';
+import { Line, Read } from './Skeleton';
 
 export function EnterpriseOwnerRecovery({ id }: { id: string }) {
  const t = useT(); const qc = useQueryClient(); const { dateTime } = useDateFormat();
@@ -17,7 +19,7 @@ export function EnterpriseOwnerRecovery({ id }: { id: string }) {
  const assessment = useQuery({ queryKey: ['credentialAssessment', id], queryFn: () => api.credentialAssessment(id) });
  const [draft, setDraft] = useState<PreparedOwnerRecovery>();
  const [confirmation, setConfirmation] = useState(''); const [code, setCode] = useState('');
- const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['credentialAssessment', id] }), qc.invalidateQueries({ queryKey: ['enterpriseAccessPolicy', id] }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
+ const refresh = useEnterpriseRefresh(id, key, ['credentialAssessment', id], ['enterpriseAccessPolicy', id]);
  // Secrets stay only in mounted component state; never in query/mutation data,
  // persistent storage, URLs or error text. Commands recheck all displayed state.
  const prepare = useMutation({ gcTime: 0, mutationFn: async () => { const p = await api.prepareOwnerRecovery(id, query.data!.revision); setDraft(p); setConfirmation(''); }, onSettled: refresh });
@@ -38,12 +40,18 @@ export function EnterpriseOwnerRecovery({ id }: { id: string }) {
   }, Math.max(1, Math.min(...deadlines) - Date.now() + 100));
   return () => window.clearTimeout(timer);
  }, [until, data?.repair_until, draft, qc, id]);
+ // Whether this browser was verified just now decides what the section asks first.
+ const waiting = query.isPending || (query.data?.available === true && assessment.isPending);
  const error = query.error || prepare.error || confirm.error || revoke.error || redeem.error;
  return <Section title={t('ownerRecovery.title')} lead={t('ownerRecovery.note')} className="owner-recovery"><div className="ds-stack ds-wide">
   <ErrorText error={error} />
-  {query.isPending && <LoadingNote />}
+  {waiting && <Read pending shape={<>
+   <p><Line>{t('ownerRecovery.unprepared')}</Line></p>
+   <div className="ds-row"><button type="button" className="ds-btn">{t('ownerRecovery.prepare')}</button><button type="button" className="ds-btn">{t('ownerRecovery.refresh')}</button></div>
+   <details className="ds-stack-details"><summary>{t('ownerRecovery.use')}</summary></details>
+  </>} />}
   {data && !data.available && <p className="ds-soft">{t('enterpriseIdentity.unavailable')}</p>}
-  {data?.available && <>
+  {data?.available && !waiting && <>
    <p role="status">{t(`ownerRecovery.${data.state}`)}</p>
    {data.repair_until && new Date(data.repair_until).getTime() > Date.now() && <p className="ds-small">{t('ownerRecovery.repairUntil')} <time dateTime={data.repair_until}>{dateTime(data.repair_until)}</time></p>}
    {!fresh && <Note level="warn" word={t('common.noteWord')}><p>{t('ownerRecovery.verifyFirst')}</p></Note>}

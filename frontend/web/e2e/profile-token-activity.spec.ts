@@ -427,7 +427,7 @@ test('an error is quiet and can be retried; a server without the endpoint shows 
   const answered = renderedAnswer(page, isActivity);
   await page.reload();
   expect((await answered).status()).toBe(404);
-  await expect(page.locator('.ds-cards, [aria-labelledby="first-repository-title"]')).toHaveCount(1);
+  await expect(page.locator('.ds-cards:not(.ds-sk *), [aria-labelledby="first-repository-title"]')).toHaveCount(1);
   await expect(section(page)).toHaveCount(0);
   expect(errors).toEqual([]);
   expect(fixture.unexpected).toEqual([]);

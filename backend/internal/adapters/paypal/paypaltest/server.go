@@ -50,6 +50,9 @@ type Subscription struct {
 	Quantity        int
 	Status          domain.BillingStatus
 	NextBillingTime *time.Time
+	// resumes is the next billing time a suspended one had, which an
+	// activation gives back.
+	resumes         *time.Time
 	PendingQuantity int
 	PendingPlanID   string
 	// Payer is the PayPal account that approved it; empty, each
@@ -82,6 +85,15 @@ type Server struct {
 	Down bool
 	// IgnoreCancel makes a cancellation answer 204 and change nothing.
 	IgnoreCancel bool
+	// IgnoreSuspend does the same to a suspension.
+	IgnoreSuspend bool
+	// LoseAnswers makes requests to these paths ("cancel", "suspend" or
+	// "activate") do what they ask and answer 503, as when PayPal's answer
+	// is lost.
+	LoseAnswers map[string]bool
+	// ActivatedNextBilling, when set, is the next billing time an activation
+	// gives instead of the one the subscription had.
+	ActivatedNextBilling *time.Time
 	// payments are the completed payments of each subscription (Pay).
 	payments map[string][]Payment
 	// Refunds are the refunds made, by payment ID.
@@ -128,7 +140,7 @@ func New() *Server {
 	random := make([]byte, 4)
 	_, _ = rand.Read(random)
 	s := &Server{subscriptions: map[string]*Subscription{}, Requests: map[string]int{}, Bodies: map[string][]byte{}, PlanPrices: map[string]domain.BillingCyclePrice{}, FixedPlans: map[string]bool{}, prefix: strings.ToUpper(hex.EncodeToString(random)),
-		payments: map[string][]Payment{}, Refunds: map[string][]Refund{}, refundsByRequest: map[string]Refund{}, RefuseRefunds: map[string]bool{}}
+		payments: map[string][]Payment{}, Refunds: map[string][]Refund{}, refundsByRequest: map[string]Refund{}, RefuseRefunds: map[string]bool{}, LoseAnswers: map[string]bool{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	return s
 }
@@ -283,6 +295,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.get(w, strings.TrimPrefix(path, "billing/subscriptions/"))
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "billing/subscriptions/") && strings.HasSuffix(path, "/cancel"):
 		s.cancel(w, strings.TrimSuffix(strings.TrimPrefix(path, "billing/subscriptions/"), "/cancel"))
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "billing/subscriptions/") && strings.HasSuffix(path, "/suspend"):
+		s.suspend(w, strings.TrimSuffix(strings.TrimPrefix(path, "billing/subscriptions/"), "/suspend"))
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "billing/subscriptions/") && strings.HasSuffix(path, "/activate"):
+		s.activate(w, strings.TrimSuffix(strings.TrimPrefix(path, "billing/subscriptions/"), "/activate"))
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "billing/subscriptions/") && strings.HasSuffix(path, "/revise"):
 		s.revise(w, strings.TrimSuffix(strings.TrimPrefix(path, "billing/subscriptions/"), "/revise"), raw)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "billing/plans/"):
@@ -368,6 +384,49 @@ func (s *Server) get(w http.ResponseWriter, id string) {
 }
 
 func (s *Server) cancel(w http.ResponseWriter, id string) {
+	s.change(w, id, "cancel", func(sub *Subscription) bool {
+		if sub.Status != domain.BillingActive && sub.Status != domain.BillingSuspended {
+			return false
+		}
+		if !s.IgnoreCancel {
+			sub.Status, sub.NextBillingTime, sub.resumes = domain.BillingCancelled, nil, nil
+		}
+		return true
+	})
+}
+
+func (s *Server) suspend(w http.ResponseWriter, id string) {
+	s.change(w, id, "suspend", func(sub *Subscription) bool {
+		if sub.Status != domain.BillingActive {
+			return false
+		}
+		if !s.IgnoreSuspend {
+			sub.Status, sub.NextBillingTime, sub.resumes = domain.BillingSuspended, nil, sub.NextBillingTime
+		}
+		return true
+	})
+}
+
+// activate gives a suspended subscription the next billing time it had, as the
+// sandbox did on the same day. What it does later is not known, so
+// ActivatedNextBilling overrides it.
+func (s *Server) activate(w http.ResponseWriter, id string) {
+	s.change(w, id, "activate", func(sub *Subscription) bool {
+		if sub.Status != domain.BillingSuspended {
+			return false
+		}
+		sub.Status, sub.NextBillingTime, sub.resumes = domain.BillingActive, sub.resumes, nil
+		if s.ActivatedNextBilling != nil {
+			next := s.ActivatedNextBilling.UTC().Truncate(time.Second)
+			sub.NextBillingTime = &next
+		}
+		return true
+	})
+}
+
+// change does one change of a subscription's status; do answers false when
+// its status does not allow it.
+func (s *Server) change(w http.ResponseWriter, id, name string, do func(*Subscription) bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sub, ok := s.subscriptions[id]
@@ -375,12 +434,13 @@ func (s *Server) cancel(w http.ResponseWriter, id string) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"name": "RESOURCE_NOT_FOUND"})
 		return
 	}
-	if sub.Status != domain.BillingActive && sub.Status != domain.BillingSuspended {
+	if !do(sub) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"name": "UNPROCESSABLE_ENTITY", "details": []map[string]any{{"issue": "SUBSCRIPTION_STATUS_INVALID"}}})
 		return
 	}
-	if !s.IgnoreCancel {
-		sub.Status, sub.NextBillingTime = domain.BillingCancelled, nil
+	if s.LoseAnswers[name] {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"name": "SERVICE_UNAVAILABLE"})
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

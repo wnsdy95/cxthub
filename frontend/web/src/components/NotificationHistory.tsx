@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
 import { Failure } from './Failure';
-import { Skeleton } from './Skeleton';
+import { Line, Read } from './Skeleton';
 import { useDateFormat } from './SpaceParts';
 
 const LEVELS = { pending: '', running: 'info', retrying: 'warn', delivered: 'ok', attention: 'bad' } as const;
@@ -17,7 +17,9 @@ export function NotificationHistory({ repository }: { repository: string }) {
   const retry = useMutation({ mutationFn: (id: string) => api.retryNotification(repository, id), onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications', repository] }) });
   return <div className="ds-stack ds-wide">
     <p className="ds-soft ds-read">{t('notifications.hint')} {t('notifications.retryHint')}</p>
-    {query.isPending && <Skeleton label={t('common.loadingLabel')} rows={2} />}
+    {query.isPending && <Read pending shape={<ul className="ds-rows">{Array.from({ length: 8 }, (_, at) => <li key={at}><article>
+      <p className="ds-row"><span className="ds-b">{t('notifications.delivered')}</span><span><Line>alex pushed 3 commits to ledger-core</Line></span></p>
+      <p className="ds-meta"><Line>{`Dec 22, 2026, 9:12 AM · ${t('notifications.attempts')}: 1`}</Line></p></article></li>)}</ul>} />}
     {query.isError && <Failure message={t('notifications.unavailable')} error={query.error} retry={() => void query.refetch()} />}
     {retry.isError && <Failure message={t('notifications.retryFailed')} error={retry.error} />}
     {query.data?.length === 0 && <p>{t('notifications.empty')}</p>}

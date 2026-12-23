@@ -30,6 +30,7 @@ const cases: Array<[string, string]> = [
   ['/connect/github', '/connect/github'],
   ['/connect/mcp?request=req_0123', '/connect/mcp'],
   ['/pricing', '/pricing'],
+  ['/guide', '/guide'],
   ['/legal/terms', '/legal/terms'],
   ['/legal/refund?x=1', '/legal/refund'],
   ['/legal/privacy', '/legal/privacy'],

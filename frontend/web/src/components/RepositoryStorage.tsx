@@ -6,6 +6,7 @@ import { usageLabel, type RepositoryStorage } from '../billing';
 import { AppLink } from './AppLink';
 import { Failure } from './Failure';
 import { Note } from './Form';
+import { Line, Read } from './Skeleton';
 import { useDateFormat } from './SpaceParts';
 
 /**
@@ -18,8 +19,8 @@ import { useDateFormat } from './SpaceParts';
 export function RepositoryStorageUsage({ repositoryId, isPublic = false }: { repositoryId: string; isPublic?: boolean }) {
   const t = useT();
   const usage = useQuery({ queryKey: ['repository-storage', repositoryId], queryFn: ({ signal }) => api.repositoryStorage(repositoryId, signal), retry: false });
-  return <div className="ds-stack ds-wide" aria-busy={usage.isPending || undefined}>
-    {usage.isPending ? <><p role="status">{t('repositoryStorage.loading')}</p><div className="ds-sk" aria-hidden="true"><i /><i /></div></>
+  return <div className="ds-stack ds-wide">
+    {usage.isPending ? <Read pending shape={<><p><strong><Line>{t('repositoryStorage.used', { used: '4.1 GiB', limit: '10 GiB' })}</Line></strong></p>{!isPublic && <div className="ds-meter" />}<p className="ds-meta"><Line w="70%" /></p></>} />
       : usage.isError ? <RepositoryStorageError error={usage.error} retry={() => void usage.refetch()} />
         : <RepositoryStorageView storage={usage.data} isPublic={isPublic} />}
   </div>;

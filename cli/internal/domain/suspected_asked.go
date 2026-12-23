@@ -18,6 +18,9 @@ type SuspectedAsked struct {
 	Strings []SuspectedAskedString
 	// Total is how many strings the question has, answered ones too.
 	Total int
+	// Sent says that a string of it was uploaded as written before it was
+	// asked about.
+	Sent bool
 	// Gone says that the record cannot be read any more, so nothing else is
 	// known. The strings stay masked.
 	Gone bool
@@ -61,6 +64,17 @@ type SuspectedAskedList struct {
 	// ToAdd are the codes of the strings a person said to add to the team
 	// keys that are not in .cxtsecrets yet.
 	ToAdd []string
+}
+
+// SuspectedScan is what looking through the conversations uploaded before
+// the setting was turned on gave.
+type SuspectedScan struct {
+	// Read, Unread and Gone count the sessions uploaded from this clone:
+	// looked through, not readable now, and no longer on this computer.
+	Read, Unread, Gone int
+	// Sent is how many strings that were uploaded as written wait for an
+	// answer.
+	Sent int
 }
 
 // ShortenSuspected shortens a string for a person to know it by: at most four

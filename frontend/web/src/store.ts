@@ -21,6 +21,9 @@ interface UiState {
   /** The last repository request an Enterprise's Require SSO policy refused, until the person dismisses it. */
   enterpriseAccess: EnterpriseAccessRefusal | null;
   setEnterpriseAccess: (refusal: EnterpriseAccessRefusal | null) => void;
+  /** The name of what was deleted just now, until the page Deleted has said so. */
+  justDeleted: string | null;
+  setJustDeleted: (name: string | null) => void;
 }
 
 function read(key: string): string | null {
@@ -34,6 +37,8 @@ export const useUiStore = create<UiState>((set) => ({
   selectedRepositoryId: null,
   enterpriseAccess: null,
   setEnterpriseAccess: (refusal) => set({ enterpriseAccess: refusal }),
+  justDeleted: null,
+  setJustDeleted: (name) => set({ justDeleted: name }),
   selectRepository: (id) => set({ selectedRepositoryId: id }),
   menuOpen: read('cxt:menu') !== 'closed',
   setMenuOpen: (open) => { write('cxt:menu', open ? 'open' : 'closed'); set({ menuOpen: open }); },

@@ -9,6 +9,36 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Where `cxt config secrets.suspected ask` is set, a Codex session is told too
+  that strings wait for your answer, and its agent asks you: with Codex's
+  question tool in Plan mode, in a message otherwise. There you can keep a string
+  masked; "Not a secret" and adding to the team keys take your own terminal,
+  because Codex's records do not show whether a person answered.
+- `cxt secrets suspected` takes your answers in a Windows terminal too.
+- `cxt secrets suspected --scan-uploaded` looks for text that looks like a secret
+  in the conversations uploaded before you set `secrets.suspected ask`, only when
+  you run it. It lists and asks; the conversations are uploaded again, masked,
+  only once you answer. Change every string that is a real key: others may have
+  read it.
+- GitHub teams in an Enterprise's settings: an owner of the Enterprise and of
+  its organization can give the people of a GitHub team access to the
+  organization, and to one of its teams, without inviting each of them. The page
+  says first how many it adds. Only people who verified their GitHub account and
+  agreed to this are added; they are told by e-mail. When the teams can no longer
+  be read, the page and an e-mail say why and until when; the access ends after
+  seven days, with an undo. Where an identity provider sends people, the page
+  names who has access through GitHub only. Apply migrations 0212 and 0213 and
+  run `schemas/db/runtime_rights/0212.sql` and `0213.sql` before starting the API.
+- Anyone can leave an organization by themselves, on its page; owners do it at
+  the end of its settings. The page says first what they lose and what stays.
+  GitHub teams do not add them again until they accept an invitation or choose to
+  come back.
+- A guide for teams at `/guide`, in English and Korean: what CXTHub keeps and
+  what stays private, set-up for Claude Code and Codex, a day in a team, the MCP
+  tools and prompts for them, reading the history, handing over and reviewing,
+  and secrets. The footer of the public pages and a repository without sessions
+  lead to it. `guide` can no longer be taken as the name of an account or an
+  organization.
 - The web app announces a planned maintenance: from a week before it, every page
   says at its top when it is, in the reader's time zone, until the reader closes
   it. `frontend/web/public/maintenance.json` names the site it is for in
@@ -28,9 +58,44 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The sign-up form and the Google and GitHub buttons say that signing up agrees
   to the terms and confirms the age of 14, with links to the terms and the
   privacy policy. A build that publishes other terms, or none, shows nothing.
+- A deletion pauses the paid plans of what it deletes instead of cancelling
+  them: the payments are suspended at PayPal at once, and a restore within the
+  period already paid for lets the plan and its automatic payment go on until
+  and from the same day. Once that period is over, or when it is deleted for
+  good, the subscription is cancelled. The payments do not go on when the
+  account that pays has no access any more. `GET /api/v1/deletions` says in
+  `plans` what comes back, the account that pays is told by e-mail after a
+  restore, the owners' e-mail about a deletion names the plan it pauses, and
+  `cxt-admin billing-pause` lets the operator decide when PayPal would charge
+  too early. Apply migration 0211 and run `schemas/db/runtime_rights/0211.sql`
+  before starting the API.
+- `cxt-admin account` lets the operator delete an account on request: it shows
+  what the deletion does, then cancels the plans the person pays for, deletes
+  the personal repositories for good and empties the account, which others see
+  as "Deleted account". The names of the person's computers go out of the
+  session reports that stay in other people's repositories. It refuses while the
+  person is the only owner of an organization or enterprise. An answer from the
+  account's e-mail address proves who asks; ending an organization or
+  enterprise deleted less than three months before also needs an online meeting.
+  Nobody can take a handle that looks like a deleted account's. The steps are in
+  `docs/INSTALLATION.md`.
 
 ### Changed
 
+- The audit log of an organization or enterprise is erased one year after it was
+  deleted for good; before, it was kept without an end. A legal hold keeps it.
+  Apply migration 0214 and run `schemas/db/runtime_rights/0214.sql` before
+  starting the API.
+- While the pages of an account, an organization, an enterprise and billing are
+  read, the shape of what comes stands in its place, so little moves when it is
+  there. It shows only after 300 ms; until a list is read, the page no longer
+  shows a count of 0 or says that there is nothing. A screen reader hears
+  "Loading" once for the page.
+- A repository's page stands at once with the names in its address, and its
+  commits, menu and conversation hold their place while they are read. The
+  sessions of a commit stay on one line of its row, or on a line of their own on
+  a phone; the open commit shows all of them. The menu no longer explains On
+  Hold; the page On Hold does.
 - A table that is wider than the page fades at the edge that hides more of it and
   says "More columns" above its right end, until the end is reached. Before,
   nothing told a reader on a phone that there was more.
@@ -41,10 +106,18 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   sessions, or the sessions first when they come first. Nothing is said to be
   missing before it is read, and what was scrolled to, focused or picked stays
   where it is while the rest arrives.
+- After a repository, an organization or an enterprise is deleted, the app opens
+  Settings > Deleted and says that it was deleted and can be restored there.
+  Before, it went to the start page without a word. The safe buttons there say
+  what stays: "Keep it" and "Keep the legal hold".
 - In a narrow window the account pages no longer have a button above them that
   lists the pages: the account menu leads to the same ones. Beside the page the
   list stays. After a page is chosen in the menu, the keyboard's focus is on the
   menu's button and not back at the start of the page.
+- The list of a person's repositories and the public entry of a repository tell
+  `context_repo_id`, the id of its content, to whoever may read that content. The
+  page of a repository then starts its reads one answer earlier. With a server
+  that does not tell it, the page reads as before.
 - A question before something that cannot be undone, such as deleting a team or
   revoking a recovery code, names what stays on its other button ("Keep the
   team") where it said "Cancel".
@@ -84,12 +157,30 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Article 11 of the terms says that nothing is sent to PostHog after Decline.
 - The legal documents are read with the legal pages and no longer with the first
   page: about 8 kB less for everybody else.
+- The session search, on the Sessions tab and through MCP `session_search`,
+  answers from an index of the words in current conversations. It finds and
+  shows exactly what it did. On a database with a tenth of a CPU a search for
+  a word takes 10 to 20 ms where a word not searched for before took up to one
+  and a half seconds, and the first search after a start half a second instead
+  of two. A phrase of very common words can still take seconds. Migration 0210
+  adds the tables, and the server fills them in the background: about 15 MB for
+  each 100,000 messages. It needs the rights script
+  `schemas/db/runtime_rights/0210.sql`; without it the search works as before.
+  See `docs/DATABASE_MIGRATIONS.md`.
+- Whoever could delete a repository, its admins too, may delete it for good after
+  the three months. Organizations and enterprises stay with their owners.
 
 ### Fixed
 
+- Under Settings > Deleted, the keyboard's focus no longer gets lost when
+  something is restored, deleted for good or released from a legal hold. When one
+  of several new names is taken, the others are not marked as wrong, and the
+  buttons of a row stay where they are when a part of it is opened.
 - On a phone, the commit list of a repository could be pushed to the side when a
   commit names three or more others, as after several cherry-picks. The names go
   on in a new line now.
+- The SAML settings no longer say that the provider's assertions must be valid for
+  at most ten minutes. Longer ones are taken too, for ten minutes after their issue.
 - The keyboard's focus ring can be seen on the chosen theme, in high contrast
   too, and the time left of a maintenance no longer skips a second.
 - SAML verification no longer refuses two defaults of Okta and Microsoft Entra ID.
@@ -125,6 +216,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the sessions whose records are still on the computer.
 - `cxt update --check` no longer names a time of an automatic install where cxt
   installs nothing by itself, as on Windows or with automatic updates off.
+- Search lists the commits that only uploaded sessions name, not GitHub, newest
+  first. With more than twenty of them the newest could be missing.
 
 ## [0.5.0] - 2026-12-23
 

@@ -6,6 +6,7 @@ import { entryErrorMessage, isGone } from '../entryErrors';
 import { EntryCard } from './EntryCard';
 import { Failure } from './Failure';
 import { Note } from './Form';
+import { LoadingNote } from './Skeleton';
 import { errorCategory, track } from '../telemetry/events';
 
 export function MCPConsent({ requestId }: { requestId: string }) {
@@ -61,7 +62,7 @@ export function MCPConsent({ requestId }: { requestId: string }) {
 
   return (
     <EntryCard title={t(unusable ? 'oauth.unusableTitle' : 'oauth.title')} badge={t('oauth.chip')}>
-      {!request && !failure && <><p role="status">{t('oauth.loading')}</p><div className="ds-sk" aria-hidden="true"><i /><i /><i /><i /></div></>}
+      {!request && !failure && <LoadingNote text={t('oauth.loading')} />}
       {request && (
         <>
           <p className="entry-client">{descriptionBefore}<b>{request.client_name}</b>{descriptionAfter}</p>

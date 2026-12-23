@@ -90,6 +90,8 @@ type Handler struct {
 	// is told about it; pending holds it until it is written.
 	notice  func(worktree string) string
 	pending string
+	// gave says that what was pending was written.
+	gave bool
 	// suspected gives the line about strings masked as suspected secrets
 	// that wait for the person's answer, empty when there is nothing to say,
 	// and told, called once the line was written.
@@ -310,6 +312,7 @@ func (h *Handler) act(ctx context.Context, provider domain.ProviderKind, event, 
 	if h.claim != nil && !h.claim(ctx, string(provider), event, append([]byte(cwd+"\x00"), input...)) {
 		return nil
 	}
+	h.gave = false
 	var told func()
 	if h.suspected != nil {
 		var line string
@@ -328,14 +331,13 @@ func (h *Handler) act(ctx context.Context, provider domain.ProviderKind, event, 
 		}
 	}
 	err := h.giveSummary(ctx, summaries, provider, event, summarize, sessionID, above)
-	written := err == nil
 	// The tool reads one answer of a hook: what the summary did not take
 	// with it is written now.
 	if h.pending != "" {
-		werr := h.writeContext(event, nil)
-		written, err = werr == nil, errors.Join(err, werr)
+		err = errors.Join(err, h.writeContext(event, nil))
 	}
-	if written && told != nil {
+	// A summary that fails after its note took the line along still told it.
+	if h.gave && told != nil {
 		told()
 	}
 	return err
@@ -373,7 +375,8 @@ func (h *Handler) giveSummary(ctx context.Context, summaries inbound.BranchSumma
 }
 
 func (h *Handler) writeContext(event string, entries []string) error {
-	if h.pending != "" {
+	pending := h.pending != ""
+	if pending {
 		entries = append([]string{h.pending}, entries...)
 		h.pending = ""
 	}
@@ -394,5 +397,6 @@ func (h *Handler) writeContext(event string, entries []string) error {
 	if err == nil && n != len(b) {
 		return io.ErrShortWrite
 	}
+	h.gave = h.gave || pending && err == nil
 	return err
 }

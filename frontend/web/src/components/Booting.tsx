@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import mark from '../assets/cxt-mark-dark-theme.svg';
 import { useT } from '../i18n';
+import { useReading } from '../reading';
 import { useServerStatus } from './Maintenance';
 
 /**
@@ -10,10 +11,11 @@ import { useServerStatus } from './Maintenance';
 export function Booting({ children }: { children?: ReactNode }) {
   const t = useT();
   const checking = useServerStatus().phase === 'checking';
+  useReading(!checking && !children);
   return (
     <div className="app ds" aria-busy={!checking && !children}>
       <div className="app-bar"><div className="app-bar-row"><span className="app-bar-logo"><img src={mark} alt="" /><span>CXTHub</span></span></div></div>
-      {children ? <main className="ds-wrap ds-page-main">{children}</main> : <p className={checking ? 'app-checking' : 'ds-vh'} role="status">{t(checking ? 'maintenance.checking' : 'common.loadingPage')}</p>}
+      {children ? <main className="ds-wrap ds-page-main">{children}</main> : checking && <p className="app-checking" role="status">{t('maintenance.checking')}</p>}
     </div>
   );
 }

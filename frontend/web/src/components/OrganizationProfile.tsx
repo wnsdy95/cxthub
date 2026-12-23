@@ -2,6 +2,7 @@ import { GitHubConnectionsLink } from './GitHubConnections';
 import { RenameSpace } from './NamespaceAdministration';
 import { DeleteOrganization } from './DeleteSpace';
 import { JoinRequestForm, JoinRequests } from './EnterpriseJoins';
+import { LeaveOrganization, LeaveOrganizationRow } from './LeaveOrganization';
 import { InvitationManager } from './CollaborationInvitations';
 import { OrganizationTeams } from './OrganizationTeams';
 import { StorageUsage } from './StorageUsage';
@@ -36,11 +37,13 @@ import type {
 import { AvatarSpace, AvatarSquare } from './Avatar';
 import { Check, Field, SaveBar, Section, Select } from './Form';
 import { PictureUpload } from './PictureUpload';
-import { RepositoryCards } from './RepositoryCards';
+import { CardsShape, RepositoryCards } from './RepositoryCards';
 import { DangerSection, SpaceShell } from './SpaceShell';
 import { AppLink } from './AppLink';
 import { onEscape } from './fold';
-import { AuditList, downloadAudit, ErrorText, LoadingNote } from './SpaceParts';
+import { AuditList, downloadAudit, ErrorText } from './SpaceParts';
+import { ADDRESS, ButtonShape, RoleShape, RowsShape } from './Shapes';
+import { Count, LoadingNote, Read, Word } from './Skeleton';
 import { organizationSettingChoices, SettingChangeRequest } from './SettingChangeRequest';
 
 
@@ -67,6 +70,7 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
   });
   const joined: Organization | null = privateOrganization.data ?? listed;
   const organization: Organization | PublicOrganization = joined ?? data;
+  const unread = !joined && privateOrganization.isError;
   const [tab, setTab] = useState<OrganizationTab>(() => organizationTabFromSearch(location.search));
   // The member list is read where it is shown, or, from an older server, to learn the role.
   const members = useOrganizationMembers(joinedId && (!roleFromName || tab === 'people' || tab === 'audit') ? joinedId : null);
@@ -85,6 +89,8 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
   // the role the page holds may be the signed-out one, and no tab is left on its account.
   const nameRefreshing = useIsFetching({ queryKey: ['publicNamespace'] }) > 0;
   const leave = !account.isPending && leaveOrganizationTab(tab, { signedIn: Boolean(me), organizationsLoaded: roleFromName ? !nameRefreshing : !organizations.isPending, joined: Boolean(joinedId), roleLoaded: roleFromName || !members.isPending, canAdmin });
+  // From an older server: whether the viewer belongs here, and may see an administrators' tab, is still read.
+  const unsure = !roleFromName && (account.isPending || (Boolean(me) && (joinedId ? members.isPending : organizations.isPending)));
   useEffect(() => {
     if (leave) select('repositories');
   }, [leave]);
@@ -97,29 +103,34 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
   return (
     <SpaceShell space={organization} kind={t('organization.label')} role={role && spaceRoleLabel(t, role)} tab={tab} onTab={select} tabsLabel={t('organization.tabsAria')}
       tabs={shown.map((id) => ({ id, label: labels[id], href: organizationTabAddress(location.pathname, location.search, id) }))}
-      facts={<p className="ds-meta">{joinedId ? t('organization.roleLabel', { role: role ? spaceRoleLabel(t, role) : t('organization.roleLoading') }) : t('organization.publicProfile')}</p>}>
+      facts={<><p className="ds-meta">{!joinedId ? t('organization.publicProfile') : role || !members.isPending ? t('organization.roleLabel', { role: spaceRoleLabel(t, role) }) : <Word>{t('organization.roleLabel', { role: spaceRoleLabel(t, 'member') })}</Word>}</p>
+        {joinedId && role && role !== 'owner' && <LeaveOrganization organization={{ id: joinedId, name: organization.name, effective_role: role }} />}</>}>
       {tab === 'repositories' && (
         <OrganizationRepositories
           publicRepositories={data.repositories ?? []}
           organizationId={joinedId}
+          unsure={unsure && !joinedId}
           organizationSlug={organization.slug}
           role={role}
         />
       )}
+      {unsure && tab !== 'repositories' && (!joinedId || (!canAdmin && (ADMIN_TABS as readonly string[]).includes(tab))) && <LoadingNote />}
       {tab === 'teams' && joinedId && <OrganizationTeams organizationId={joinedId} canCreate={canAdmin} />}
-      {joinedId && !joined && (tab === 'people' || tab === 'storage' || tab === 'settings') && (privateOrganization.isError ? <ErrorText error={privateOrganization.error} /> : <LoadingNote />)}
-      {tab === 'people' && joined && (members.isError ? <ErrorText error={members.error} /> : members.isPending ? <LoadingNote /> : (
-        <OrganizationPeople organization={organization as Organization} members={members.data ?? []} role={role} />
+      {joinedId && !joined && (tab === 'people' || tab === 'storage' || tab === 'settings') && <ErrorText error={privateOrganization.error} />}
+      {tab === 'people' && joinedId && !unread && (members.isError ? <ErrorText error={members.error} /> : (
+        <OrganizationPeople organization={organization} members={joined ? members.data : undefined} role={role} />
       ))}
       {tab === 'policies' && joinedId && <OrganizationPolicies organizationId={joinedId} canAdmin={canAdmin} canOwner={role === 'owner'} />}
       {tab === 'audit' && joinedId && canAdmin && <OrganizationAudit organizationId={joinedId} organizationName={organization.name} members={members.data ?? []} />}
-      {tab === 'storage' && joined && canAdmin && <StorageUsage namespace={joined.namespace_id} canReconcile={role === 'owner'} />}
+      {tab === 'storage' && joinedId && !unread && canAdmin && <StorageUsage namespace={joined?.namespace_id ?? null} canReconcile={role === 'owner'} />}
+      {tab === 'settings' && joinedId && !joined && !unread && canAdmin && <Read pending shape={<OrganizationSettings organization={organization} canRename={role === 'owner'} />} className="ds-wide" />}
       {tab === 'settings' && joined && canAdmin && <div className="ds-wide">
         <OrganizationSettings organization={organization as Organization} namespace={joined.namespace_id} canRename={role === 'owner'} />
         {role === 'owner' && <Section title={t('enterprise.joinTitle')} lead={t('enterprise.joinHint')}><div className="ds-stack ds-stack-l ds-wide"><JoinRequestForm organizationId={organization.id} /><JoinRequests organizationId={organization.id} /></div></Section>}
         {(role === 'owner' || (organization as Organization).can_delete === true) && <DangerSection>
           {role === 'owner' && <RenameSpace key={organization.slug} kind="organization" id={organization.id} slug={organization.slug} />}
           <DeleteOrganization organization={organization as Organization} />
+          {role === 'owner' && <LeaveOrganizationRow organization={{ id: organization.id, name: organization.name, effective_role: role }} />}
         </DangerSection>}
       </div>}
     </SpaceShell>
@@ -131,11 +142,14 @@ const TAB_ORDER: readonly OrganizationTab[] = ['repositories', 'teams', 'people'
 function OrganizationRepositories({
   publicRepositories,
   organizationId,
+  unsure,
   organizationSlug,
   role,
 }: {
   publicRepositories: PublicRepository[];
   organizationId: string | null;
+  /** Whether the reader belongs here is not known, so neither is which repositories they see. */
+  unsure: boolean;
   organizationSlug: string;
   role?: OrganizationRole;
 }) {
@@ -146,6 +160,8 @@ function OrganizationRepositories({
   const repositories: Array<Repository | PublicRepository> = organizationId
     ? privateRepositories.data ?? []
     : publicRepositories;
+  // Until the reader's own repositories are read, it is not known which cards they may open.
+  const pending = unsure || Boolean(organizationId) && (privateRepositories.isPending || personalAccess.isPending);
   const accessible = useMemo(
     () => new Set((personalAccess.data ?? []).map((repository) => repository.id)),
     [personalAccess.data],
@@ -158,25 +174,27 @@ function OrganizationRepositories({
   return (
     <section className="ds-stack ds-wide" aria-labelledby="organization-repositories">
       <div className="ds-row ds-row-end">
-        <h2 id="organization-repositories">{t('common.repositories')} <span className="ds-count">{repositories.length}</span></h2>
+        <h2 id="organization-repositories">{t('common.repositories')} {!privateRepositories.isError && <Count of={pending ? undefined : repositories.length} />}</h2>
         {canCreate && <AppLink className="ds-btn ds-btn-1" href={`${repositoryCreationPath()}?owner=${encodeURIComponent(organizationSlug)}`}>{t('createMenu.repository')}</AppLink>}
       </div>
-      {repositories.length === 0 ? <p className="ds-soft">{t('organization.noRepositories')}</p>
-        : <RepositoryCards<Repository | PublicRepository> repositories={repositories} canOpen={(repository) => repository.visibility === 'public' || accessible.has(repository.id)} />}
+      <ErrorText error={privateRepositories.error} />
+      <Read pending={pending} shape={<CardsShape />}>{repositories.length === 0 ? !privateRepositories.isError && <p className="ds-soft">{t('organization.noRepositories')}</p>
+        : <RepositoryCards<Repository | PublicRepository> repositories={repositories} canOpen={(repository) => repository.visibility === 'public' || accessible.has(repository.id)} />}</Read>
     </section>
   );
 }
 
 function OrganizationPeople({
   organization,
-  members,
+  members: listed,
   role,
 }: {
-  organization: Organization;
-  members: OrganizationMembership[];
+  organization: Organization | PublicOrganization;
+  members: OrganizationMembership[] | undefined;
   role?: OrganizationRole;
 }) {
   const t = useT();
+  const members = listed ?? [];
   const update = useUpdateOrganizationMember();
   const remove = useRemoveOrganizationMember();
   const [removing, setRemoving] = useState('');
@@ -203,9 +221,11 @@ function OrganizationPeople({
   return (
     <>
     <section className="ds-stack ds-wide" aria-labelledby="organization-members">
-      <h2 id="organization-members">{t('organization.members')} <span className="ds-count">{members.length}</span></h2>
+      <h2 id="organization-members">{t('organization.members')} <Count of={listed?.length} /></h2>
       <p className="ds-meta ds-read">{t('organization.accessSeparation')}</p>
       <ErrorText error={update.error ?? remove.error} />
+      <Read keep pending={!listed} shape={<RowsShape avatar name="Alex Park" lines={[[ADDRESS, '@alex-park']]}
+        acts={<>{canAssignOwner ? <Select small><option>{spaceRoleLabel(t, 'member')}</option></Select> : <RoleShape />}{canAssignOwner && <ButtonShape>{t('common.remove')}</ButtonShape>}</>} />}>
       <ul className="ds-rows">
         {members.map((member) => {
           const display = member.user?.nickname || member.user?.name || member.user?.username || member.user_id;
@@ -271,31 +291,34 @@ function OrganizationPeople({
           );
         })}
       </ul>
+      </Read>
     </section>
     {canAdmin && <InvitationManager kind="organization" spaceId={organization.id} owner={canAssignOwner} />}
     </>
   );
 }
 
+/** What the form of the policies holds while it is only a shape. */
+const UNREAD_POLICY: OrganizationPolicy = { organization_id: '', repository_creation: 'admins', default_repository_visibility: 'private', allow_public_repositories: false, break_glass_enabled: false, break_glass_max_minutes: 0, updated_at: '' };
+
 function OrganizationPolicies({ organizationId, canAdmin, canOwner }: { organizationId: string; canAdmin: boolean; canOwner: boolean }) {
   const t = useT();
   const query = useOrganizationPolicy(organizationId);
   const effective = useQuery({ queryKey: ['organizationEffectivePolicy', organizationId], queryFn: () => api.effectiveOrganizationPolicy(organizationId) });
   const update = useUpdateOrganizationPolicy();
-  const [draft, setDraft] = useState<OrganizationPolicy | null>(null);
+  const [drafted, setDraft] = useState<OrganizationPolicy | null>(null);
   useEffect(() => {
     if (query.data) setDraft((previous) => previous ?? query.data);
   }, [query.data]);
-  if (query.isError && !draft) return <ErrorText error={query.error} />;
-  if (!draft) return <LoadingNote />;
+  if (query.isError && !drafted) return <ErrorText error={query.error} />;
+  const pending = !drafted || effective.isPending;
+  const draft = drafted ?? UNREAD_POLICY;
   const stored = query.data;
-  const changed = !stored || draft.repository_creation !== stored.repository_creation || draft.default_repository_visibility !== stored.default_repository_visibility
-    || draft.allow_public_repositories !== stored.allow_public_repositories || (draft.default_repository_role ?? '') !== (stored.default_repository_role ?? '');
+  // Nothing is changed before there is something to change.
+  const changed = drafted !== null && stored !== undefined && (draft.repository_creation !== stored.repository_creation || draft.default_repository_visibility !== stored.default_repository_visibility
+    || draft.allow_public_repositories !== stored.allow_public_repositories || (draft.default_repository_role ?? '') !== (stored.default_repository_role ?? ''));
   const off = !canAdmin || update.isPending;
-
-  return (
-    <div className="ds-wide">
-      <Section title={t('organization.policies')} lead={t('organization.policyEnforcedOnly')}>
+  const form = (
         <form className="ds-form" onSubmit={(event) => {
           event.preventDefault();
           update.mutate({
@@ -309,10 +332,10 @@ function OrganizationPolicies({ organizationId, canAdmin, canOwner }: { organiza
             },
           }, { onSuccess: (policy) => setDraft(policy) });
         }}>
-          {effective.data && <details className="ds-stack-details"><summary>{t('enterprise.inherited')}</summary><dl className="ds-dl">
+          {(effective.data || pending) && <details className="ds-stack-details"><summary>{t('enterprise.inherited')}</summary>{effective.data && <dl className="ds-dl">
             <dt>{t('enterprise.creation')}</dt><dd>{effective.data.repository_creation === 'admins' ? t('enterprise.adminsOnly') : t('organization.allMembers')}</dd>
             <dt>{t('organization.allowPublic')}</dt><dd>{effective.data.allow_public_repositories ? t('common.yes') : t('common.no')}</dd>
-          </dl></details>}
+          </dl>}</details>}
           <ErrorText error={effective.error} />
           <Field label={t('organization.repositoryCreation')}>{(control) => <Select {...control} disabled={off} value={draft.repository_creation} onChange={(event) => setDraft({ ...draft, repository_creation: event.target.value as 'admins' | 'members' })}>
             <option value="admins">{t('organization.adminsOnly')}</option>
@@ -334,7 +357,11 @@ function OrganizationPolicies({ organizationId, canAdmin, canOwner }: { organiza
           {canAdmin && <SaveBar dirty={changed} saving={update.isPending} />}
           <ErrorText error={update.error} />
         </form>
-      </Section>
+  );
+
+  return (
+    <div className="ds-wide">
+      <Section title={t('organization.policies')} lead={t('organization.policyEnforcedOnly')}><Read pending={pending} shape={form}>{form}</Read></Section>
       {!canOwner && <div className="ds-sec"><SettingChangeRequest kind="organization" targetId={organizationId} choices={organizationSettingChoices(t, canAdmin)} /></div>}
     </div>
   );
@@ -354,6 +381,7 @@ function OrganizationAudit({ organizationId, organizationName, members }: { orga
   return <AuditList
     title={t('organization.audit')}
     loading={audit.isLoading}
+    correlated
     error={audit.error}
     onExport={() => downloadAudit('organization-audit.jsonl', events)}
     more={audit.hasNextPage ? { pending: audit.isFetchingNextPage, load: () => void audit.fetchNextPage() } : undefined}
@@ -366,7 +394,7 @@ function OrganizationAudit({ organizationId, organizationName, members }: { orga
   />;
 }
 
-function OrganizationSettings({ organization, namespace, canRename }: { organization: Organization; namespace: string; canRename: boolean }) {
+function OrganizationSettings({ organization, namespace, canRename }: { organization: Organization | PublicOrganization; namespace?: string; canRename: boolean }) {
   const t = useT();
   const update = useUpdateOrganization();
   const [name, setName] = useState(organization.name);

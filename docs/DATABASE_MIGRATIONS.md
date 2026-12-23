@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 208-file SQL bundle, from
-`0001_init.sql` through `0209_email_outcomes.sql` (0186 is not used).
+This source release requires the complete 213-file SQL bundle, from
+`0001_init.sql` through `0214_deleted_audit_retention.sql` (0186 is not used).
 Its catalog digest is
-`215840053bc4bf39e6717aa788dd5b192c3523f0f3939df5f8ef4c82cfcfd6c6`, matching
+`67dacac843b5f85eb10860a3efa9d453535798495f1d6c735ae9b66b021a26d1`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -267,6 +267,40 @@ empty tables, `email_outcomes` and `notice_emails`, and adds five columns with
 defaults to `deletion_emails`. The API of this release does not start without
 `schemas/db/runtime_rights/0209.sql`. Follow [Upgrading to
 0209](#upgrading-to-0209).
+
+**`0210_search_packs.sql` only adds; it destroys nothing and changes no row.**
+It adds three empty tables, `search_packs`, `search_pack_groups` and
+`search_repositories`, that the API fills in the background: an index of the
+words of current conversations, with which the session search answers from a
+few rows. It holds only what other tables also hold, and may be emptied at any
+time. A trigger on `repositories.deleted_at` deletes a repository's rows as
+soon as the repository is deleted; after a restore they are filled again.
+Follow [Upgrading to 0210](#upgrading-to-0210).
+
+**`0211_billing_pauses.sql` only adds; it destroys nothing.** It creates one
+empty table, `billing_pauses`, with a trigger on `deletions`, and replaces two
+functions of 0208. The API of this release does not start without
+`schemas/db/runtime_rights/0211.sql`. Follow [Upgrading to
+0211](#upgrading-to-0211).
+
+**`0212_github_groups.sql` only adds; it destroys nothing.** It creates one
+empty table, `identity_group_leavers`, adds the column `source` to
+`identity_group_changes`, allows two more causes there, and replaces one
+function of 0208. The API of this release does not start without
+`schemas/db/runtime_rights/0212.sql`. Follow [Upgrading to
+0212](#upgrading-to-0212).
+
+**`0213_github_group_sources.sql` only adds; it destroys nothing.** It creates
+one empty table, `identity_group_sources`, and replaces one function of 0208.
+The API of this release does not start without
+`schemas/db/runtime_rights/0213.sql`. Follow [Upgrading to
+0213](#upgrading-to-0213).
+
+**`0214_deleted_audit_retention.sql` only adds; applying it destroys nothing.**
+It creates one function. From then on the API of this release erases the audit
+log of what was deleted for good more than a year ago, and does not start
+without `schemas/db/runtime_rights/0214.sql`. Follow [Upgrading to
+0214](#upgrading-to-0214).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -745,6 +779,67 @@ only reads `repos` nothing. The API checks these rights at start.
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0209.sql
 ```
 
+Migration 0210 creates three tables, `search_packs`, `search_pack_groups` and
+`search_repositories`. Its script gives a principal that writes `repos` read,
+insert and update rights on them and delete on `search_packs` (packs are put
+together and replaced, and their groups go with them), and a principal that
+only reads `repos` (the MCP server's) `SELECT` on all three.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0210.sql
+```
+
+Without it nothing fails: the session search answers as before 0210, the API
+does not fill the tables, and each server's log says so once and names this
+script. Rights are read when a server starts, so run it before starting them.
+
+Both also call `pg_control_system()`, to tell stored row versions of this
+database server from those of another. PostgreSQL lets everyone execute it. On
+a server where that was revoked they do without the tables in the same way, and
+the log names the function. No script can give the right back but one that a
+superuser runs. To see it, as the server's account:
+
+```sql
+SELECT has_function_privilege('pg_control_system()', 'EXECUTE');
+```
+
+Migration 0211 creates one table: the plans that deletions paused. Its script
+gives a principal that writes `repos` read, insert and update rights on it, and
+a principal that only reads `repos` nothing. The API checks these rights at
+start.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0211.sql
+```
+
+Migration 0212 creates one table: who left an organization that GitHub teams
+give access to. Its script gives a principal that writes `repos` read, insert,
+update and delete rights on it, and a principal that only reads `repos`
+nothing. The API checks these rights at start.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0212.sql
+```
+
+Migration 0213 creates one table: how reading the GitHub teams of an
+organization goes. Its script gives a principal that writes `repos` read,
+insert, update and delete rights on it, and a principal that only reads `repos`
+nothing. The API checks these rights at start.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0213.sql
+```
+
+Migration 0214 creates one function, which erases the audit log of an
+organization or enterprise a year after it was deleted for good. Its script
+lets a principal that writes `repos` execute it, and gives a principal that
+only reads `repos` nothing. Nobody gets the right to delete audit events
+otherwise. The API checks this right at start.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0214.sql
+```
+
 One script comes without a migration: `schemas/db/runtime_rights/0062.sql` lets
 a principal that writes `repos` delete from `github_identities`. Run it before
 the release in which a person can unlink their GitHub account; without it only
@@ -963,6 +1058,226 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0214
+
+With it the audit log of an organization or enterprise goes [one year after it
+was deleted for good](REPOSITORY_ORGANIZATIONS.md#deleting-and-restoring). It
+creates one function, `cxt_erase_final_audit`, and reads, changes and locks no
+table. The year is part of the function, so the API's account can erase nothing
+sooner.
+
+After `--apply`, run `schemas/db/runtime_rights/0214.sql` as the migration
+principal, check without `--apply`, and start this release's API, MCP and
+workers. **Without the rights step the API does not start** and names the
+script. MCP needs no new right. A server of the previous release refuses to
+start once 0214 is applied (`schema mismatch`); prefer to fix forward.
+
+The API's maintenance of deleted repositories does the rest, once a minute and
+at most 20 batches of 500 events of each log. It logs `deleted organizations
+and enterprises: erased N audit event(s), a year after they were deleted for
+good`, without naming them. What it erased comes back only from a backup. Until
+the first deletion for good is a year old it erases nothing. To see that it
+worked, and what it will erase, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0214_deleted_audit_retention.sql';
+SELECT r.rolname, has_function_privilege(r.oid, 'public.cxt_erase_final_audit(integer)', 'EXECUTE')  -- true for the API's account, false for MCP's
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+SELECT kind, state_at + interval '1 year' AS erased_from FROM deletions WHERE state = 'final' AND kind <> 'repository' ORDER BY state_at LIMIT 10;
+```
+
+### Upgrading to 0213
+
+With it an owner can map a [GitHub team](GITHUB_CONNECTIONS.md#4-team-connections--implemented)
+to an organization. It creates one empty table, `identity_group_sources`: for
+each organization with a mapped GitHub team, when its teams were read, when
+they are read next, and since when they cannot be read. It replaces
+`cxt_finish_deletion` once more, so that this row goes with an organization
+deleted for good. It reads no table; the foreign key takes a `SHARE ROW
+EXCLUSIVE` lock on `organizations` for milliseconds. `lock_timeout` is 5 s,
+after which it stops and changes nothing.
+
+A database that holds 0211 applies 0212 and 0213 in one window. After
+`--apply`, run `schemas/db/runtime_rights/0212.sql` and then
+`schemas/db/runtime_rights/0213.sql` as the migration principal, check without
+`--apply`, and start this release's API, MCP and workers. **Without the rights
+step the API does not start** and names the scripts. MCP needs no new right. A
+server of the previous release refuses to start once 0213 is applied (`schema
+mismatch`); prefer to fix forward.
+
+Nobody's access changes until an owner maps a GitHub team. That needs the
+GitHub App, with the organization permission **Members: read** and its events
+([setup](GITHUB_CONNECTIONS.md)); without the App nothing is read. The API then
+reads the mapped teams of each organization every five minutes, a few requests
+each time, and at once after a webhook. Watch its log for `GitHub teams:`.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0213_github_group_sources.sql';
+SELECT count(*) FROM identity_group_sources;  -- 0
+SELECT r.rolname, has_table_privilege(r.oid, 'public.identity_group_sources', 'DELETE')  -- true for the API's account, false for MCP's
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+### Upgrading to 0212
+
+It prepares the tables of [groups that give
+access](ENTERPRISE_IDENTITY.md#what-a-group-gives-access-to) for GitHub teams.
+It creates one empty table, `identity_group_leavers`: who left an organization
+by themselves, so that its GitHub teams do not add them again. Each row of
+`identity_group_changes` gets a `source`, which is `scim` for what is there,
+and `cxt_finish_deletion` is replaced: an organization deleted for good takes
+its GitHub teams, their changes and that list with it. A restore leaves the
+list as it is. Nobody's access changes.
+
+The table's foreign keys take a `SHARE ROW EXCLUSIVE` lock on `organizations`
+and `users`, and `identity_group_changes`, which holds the changes of 30 days,
+is locked while its rows are read once. That takes milliseconds;
+`lock_timeout` is 5 s, after which it stops and changes nothing.
+
+After `--apply`, run `schemas/db/runtime_rights/0212.sql` as the migration
+principal, check without `--apply`, and start this release's API, MCP and
+workers. **Without the rights step the API does not start** and names the
+script. MCP needs no new right, and nothing has to be configured. A server of
+the previous release refuses to start once 0212 is applied (`schema
+mismatch`); prefer to fix forward.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0212_github_groups.sql';
+SELECT count(*) FROM identity_group_changes WHERE source <> 'scim';  -- 0
+SELECT r.rolname, has_table_privilege(r.oid, 'public.identity_group_leavers', 'DELETE')  -- true for the API's account, false for MCP's
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+### Upgrading to 0211
+
+It creates one empty table, `billing_pauses`: each paid plan that a deletion
+stopped, from before PayPal is asked until nothing is left to do about it. It
+adds a trigger to `deletions`, for which it takes a `SHARE ROW EXCLUSIVE` lock,
+and replaces `cxt_next_final_repository` and `cxt_finish_deletion`: the content
+of what is deleted for good stays until its payments are cancelled. It reads no
+table and takes milliseconds at any size; `lock_timeout` is 5 s, after which it
+stops and changes nothing.
+
+From this release on a deletion suspends the payments at PayPal instead of
+cancelling them, and a restore within the period paid for lets the plan and its
+payments go on ([Deleting and
+restoring](REPOSITORY_ORGANIZATIONS.md#deleting-and-restoring)). What was
+deleted before has no row: its plans were cancelled, and it comes back without
+them.
+
+After `--apply`, run `schemas/db/runtime_rights/0211.sql` as the migration
+principal, check without `--apply`, and start this release's API, MCP and
+workers. **Without the rights step the API does not start** and names the
+script. MCP needs no new right, and nothing has to be configured. A server of
+the previous release refuses to start once 0211 is applied (`schema
+mismatch`); prefer to fix forward. Payments suspended at PayPal stay suspended
+while the API is stopped: nothing is charged for what is deleted.
+
+The API's worker looks every minute at what is due and tries again what PayPal
+did not take, after a minute at first and then up to every hour. It writes
+`billing: operator alert:` lines when PayPal has not taken something for about
+an hour (then daily), when a restored plan's period ended and PayPal has not
+said whether its payments go on (it keeps the plan and asks for 72 hours, then
+cancels), when a restored plan's payments could not go on before the next one
+was due (it cancels them: from an hour before that date it never activates
+them, because it is not known whether PayPal would charge what fell due
+meanwhile), when something deleted was active at PayPal, and when PayPal would
+charge a restored plan before the period paid for ends. In the last case it
+suspends the payments again and waits for a decision, repeating the line daily;
+without one it cancels when the period ends:
+
+```sh
+cxt-admin billing-pause --list
+cxt-admin billing-pause --id bps_... --activate --apply   # take the date PayPal gives
+cxt-admin billing-pause --id bps_... --cancel --apply     # end the payments
+```
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0211_billing_pauses.sql';
+SELECT count(*) FROM billing_pauses;  -- 0
+SELECT r.rolname, has_table_privilege(r.oid, 'public.billing_pauses', 'UPDATE')  -- true for the API's account, false for MCP's
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+### Upgrading to 0210
+
+The session search finds every message that holds a query anywhere in it, also
+inside a word. Until 0210 it asked the trigram index of all texts of the
+server for that, which took a small database (a tenth of a CPU) up to several
+seconds. 0210 adds the tables of an index made for this search
+([Session search](ARCHITECTURE.md#session-search)):
+
+- `search_packs` and `search_pack_groups`: the words of a repository's current
+  conversations, each once, with the messages that hold it;
+- `search_repositories`: how far each repository is indexed, and its session
+  reports as a search reads them, for a server that has just started.
+
+The migration creates them empty, with a trigger on `repositories` and foreign
+keys to `repos` (a short `SHARE ROW EXCLUSIVE` lock on each, bounded by
+`lock_timeout`, 5 s). It reads and writes no row. In order, in the maintenance
+window with every API, MCP and worker process stopped (the offline sequence
+above):
+
+1. Take the backup the offline sequence requires, and delete it within 30 days
+   as [0208](#upgrading-to-0208) says.
+2. Apply the migrations with this release's operator image
+   (`cxt-admin migrate --apply`, as the migration principal).
+3. Run `schemas/db/runtime_rights/0210.sql` as the migration principal (or the
+   rights job, which runs every script).
+4. Start this release's API, MCP and worker. Each verifies the whole
+   catalog, and a server of the previous release refuses the database.
+
+The process that runs the background maintenance then fills the tables
+(`search-packs`): one repository after another, in pieces, resting four times
+as long as each piece took. Nothing needs to be started or configured, and a
+restart goes on where it stopped. In a test with 227,000 messages in 2,700
+sessions, on a tenth of a CPU for the database, it took under two minutes and
+7 seconds of database CPU. Until a conversation is indexed, a search looks in
+it as before. The log has a line for each repository it indexed
+(`search packs: repository ...: ... documents of ... events in ... packs`).
+
+Expect about 15 MB of disk for each 100,000 messages of current conversations,
+and about 2 KB for each session. To see how far it is:
+
+```sql
+SELECT count(*) AS packs, sum(events) AS messages,
+       pg_size_pretty(pg_total_relation_size('search_packs')
+         + pg_total_relation_size('search_pack_groups')
+         + pg_total_relation_size('search_repositories')) AS size
+FROM search_packs;
+```
+
+The rows of a repository are deleted with it, in the transaction that deletes
+it, and are not kept while its deletion can still be undone; a restored
+repository is indexed again within minutes. Words that only a replaced or
+removed session held stay in the tables for up to about six hours. No reader is
+shown them: a search decides on the stored report what the reader may see, and
+shows text only from a document the repository still holds.
+
+If the tables should ever be suspected, empty them as the migration principal
+and the API fills them again, while searches go on as before 0210:
+
+```sql
+BEGIN;
+DELETE FROM search_packs;
+DELETE FROM search_repositories;
+COMMIT;
+```
+
+0210 is not undone by editing the migration history. Since it only adds, a
+fault in this release is fixed forward. If the previous release must run
+again, restore the backup of step 1 as for earlier releases.
 
 ### Upgrading to 0209
 
@@ -1711,17 +2026,19 @@ What one deletion does, in one transaction under the identity lock:
 
 - **At most 500 repositories.** A deletion of an organization or enterprise
   with more is refused with 409 (`too many repositories to delete at once;
-  delete some repositories first`) before anything is cancelled, since every
+  delete some repositories first`) before anything is stopped at PayPal, since every
   upload waits for the identity lock meanwhile.
 - **Billing first.** A live operator contract (`cxt-admin billing-contract`)
   refuses the deletion with 409 until the operator ends it. A live PayPal
-  subscription of what is deleted is cancelled before the transaction
-  (reason `Deleted on CXTHub`); one PayPal already cancelled counts as done.
+  subscription of what is deleted is suspended before the transaction (reason
+  `Deleted on CXTHub`; before 0211 it was cancelled), and `billing_pauses` says
+  so first; one never approved is cancelled, and one PayPal already cancelled
+  counts as done.
   Any other PayPal failure refuses the deletion (502, or 503 without billing)
   and nothing is deleted. A subscription that became live meanwhile refuses
-  it with 409. When the transaction fails after a cancellation, the error
-  says the plans were cancelled already; deleting again takes them as
-  cancelled. The subscription rows stay, marked cancelled; a checkout
+  it with 409. When the transaction fails after a suspension, the payments are
+  activated again, by the worker if PayPal does not answer or the process
+  stopped. The subscription rows stay, marked ended; a checkout
   approved later for a deleted subject is refused at activation.
 - **The tombstone.** The row stays with `deleted_at` (and `deleted_by` for a
   repository). Its name is scrubbed: an organization's, namespace's or
@@ -1740,7 +2057,8 @@ What one deletion does, in one transaction under the identity lock:
   Pending repository transfers are cancelled.
 - **What stays as history:** audit events (`repository.deleted`,
   `organization.deleted`, `enterprise.deleted`, in the organization's and the
-  enterprise's logs), billing rows and the storage ledgers. An enterprise's
+  enterprise's logs; from 0214 on the logs of a deleted organization or
+  enterprise go a year after it was deleted for good), billing rows and the storage ledgers. An enterprise's
   audit sink stays until its outbox is delivered.
 - An organization is deleted with its repositories, an enterprise with its
   organizations and theirs.

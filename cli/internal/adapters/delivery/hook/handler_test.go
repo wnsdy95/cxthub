@@ -41,6 +41,7 @@ type hookSummaries struct {
 	inputs   []inbound.BranchSummaryInput
 	text     string
 	err      error
+	after    error // once the summary was written
 	emitted  []error
 	deadline bool
 }
@@ -53,7 +54,7 @@ func (f *hookSummaries) DeliverBranchSummary(ctx context.Context, in inbound.Bra
 	}
 	err := emit(f.text)
 	f.emitted = append(f.emitted, err)
-	return err
+	return errors.Join(err, f.after)
 }
 
 type hookWriter func([]byte) (int, error)
@@ -330,7 +331,13 @@ func TestHandlerSaysThatSuspectedSecretsWait(t *testing.T) {
 	if !reflect.DeepEqual(starts, []bool{true, false, false}) {
 		t.Errorf("starts: %v", starts)
 	}
-	summaries.err, told = nil, 0
+	// A summary that fails after a part of it was written took the line along.
+	summaries.text, summaries.err, summaries.after, told = "NOTE", nil, offline, 0
+	output.Reset()
+	if err := run(t, h, domain.ProviderClaude, "SessionStart", payload, &output); !errors.Is(err, offline) || told != 1 || givenContext(t, output.Bytes(), "SessionStart") != "3 STRINGS WAIT\n\nNOTE" {
+		t.Errorf("%v, told %d times: %s", err, told, &output)
+	}
+	summaries.after, starts, told = nil, starts[:3], 0
 	h.stdout = hookWriter(func([]byte) (int, error) { return 0, closed })
 	for _, text := range []string{"SUMMARY", ""} {
 		summaries.text = text

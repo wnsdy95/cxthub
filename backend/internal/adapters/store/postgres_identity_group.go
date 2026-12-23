@@ -129,6 +129,10 @@ func (s *PostgresStore) PutIdentityGroup(ctx context.Context, g domain.IdentityG
 			return domain.ErrConflict
 		}
 	}
+	return s.putIdentityGroupMembers(ctx, g, added, removed)
+}
+
+func (s *PostgresStore) putIdentityGroupMembers(ctx context.Context, g domain.IdentityGroup, added, removed []string) error {
 	if len(removed) > 0 {
 		if _, err := s.db(ctx).Exec(ctx, `DELETE FROM identity_group_members WHERE group_id=$1 AND subject=ANY($2::text[])`, g.ID, removed); err != nil {
 			return err
@@ -191,9 +195,11 @@ func (s *PostgresStore) UnknownSCIMUsers(ctx context.Context, enterpriseID strin
 // IdentityGroupRightsMissing checks the rights that SCIM Groups, deleting a
 // provisioned identity (which leaves its groups), deleting an enterprise and
 // every change of an organization's or a team's members (which marks the
-// membership as given by hand) need: the tables of 0206 and of 0207.
+// membership as given by hand) need: the tables of 0206, 0207, 0212
+// and 0213.
 func (s *PostgresStore) IdentityGroupRightsMissing(ctx context.Context) ([]string, error) {
 	return s.tableRightsMissing(ctx, "public.", everyTableRight(
 		"identity_groups", "identity_group_members", "identity_group_mappings", "identity_group_grants",
-		"identity_group_changes", "identity_group_ended", "identity_group_pending"))
+		"identity_group_changes", "identity_group_ended", "identity_group_pending",
+		"identity_group_leavers", "identity_group_sources"))
 }

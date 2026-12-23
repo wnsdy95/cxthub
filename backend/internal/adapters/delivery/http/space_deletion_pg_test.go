@@ -18,19 +18,19 @@ import (
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
 
-// deletionHook runs after each cancellation a deletion makes at PayPal,
+// deletionHook runs after each plan a deletion stops at PayPal,
 // between the deletion's billing preflight and its transaction.
 type deletionHook struct {
 	app.SpaceDeletionBilling
 	after func()
 }
 
-func (h deletionHook) CancelForDeletion(ctx context.Context, id string) error {
-	err := h.SpaceDeletionBilling.CancelForDeletion(ctx, id)
+func (h deletionHook) PauseForDeletion(ctx context.Context, id string, pause domain.BillingPause) (bool, error) {
+	paused, err := h.SpaceDeletionBilling.PauseForDeletion(ctx, id, pause)
 	if h.after != nil {
 		h.after()
 	}
-	return err
+	return paused, err
 }
 
 func (f *billingPG) deleteSpace(path, token, confirm string) (int, map[string]any) {
@@ -74,12 +74,12 @@ func (f *billingPG) stored(id string) domain.BillingSubscription {
 	return sub
 }
 
-// A repository on Basic: deleting it cancels the subscription at PayPal at
+// A repository on Basic: deleting it suspends the subscription at PayPal at
 // once, with no refund, and ends it on CXTHub, where its row stays. The
-// typed name must match; PayPal failing or not applying the cancellation
+// typed name must match; PayPal failing or not applying the suspension
 // refuses the deletion with nothing deleted; a deleted repository answers
 // 404 and its name can be used again at once.
-func TestPGSpaceDeletionCancelsTheRepositorysPlan(t *testing.T) {
+func TestPGSpaceDeletionPausesTheRepositorysPlan(t *testing.T) {
 	f := newBillingPG(t, time.Now().Add(-time.Hour))
 	alice, aliceToken := f.login("deleting")
 	_, bobToken := f.login("bystander")
@@ -109,9 +109,9 @@ func TestPGSpaceDeletionCancelsTheRepositorysPlan(t *testing.T) {
 		t.Fatalf("PayPal down: %d %v", status, out)
 	}
 	// PayPal answering but keeping it active: 502 as well.
-	f.fake.IgnoreCancel = true
+	f.fake.IgnoreSuspend = true
 	status, out = f.deleteSpace(path, aliceToken, name)
-	f.fake.IgnoreCancel = false
+	f.fake.IgnoreSuspend = false
 	if status != http.StatusBadGateway {
 		t.Fatalf("PayPal keeping it active: %d %v", status, out)
 	}
@@ -122,10 +122,10 @@ func TestPGSpaceDeletionCancelsTheRepositorysPlan(t *testing.T) {
 	if status, out := f.deleteSpace(path, aliceToken, name); status != http.StatusNoContent {
 		t.Fatalf("deletion: %d %v", status, out)
 	}
-	if got := f.fake.Subscription(sub).Status; got != domain.BillingCancelled {
+	if got := f.fake.Subscription(sub).Status; got != domain.BillingSuspended {
 		t.Fatalf("at PayPal: %s", got)
 	}
-	if stored := f.stored(sub); stored.Status != domain.BillingCancelled || stored.EndedAt == nil || stored.Entitles(time.Now()) {
+	if stored := f.stored(sub); stored.Status != domain.BillingSuspended || stored.EndedAt == nil || stored.Entitles(time.Now()) {
 		t.Fatalf("the subscription's row: %+v", stored)
 	}
 	if _, err := f.st.GetRepository(f.ctx, repo.ID); !errors.Is(err, domain.ErrNotFound) {
@@ -193,10 +193,10 @@ func TestPGSpaceDeletionTakesACancelledSubscriptionAsDone(t *testing.T) {
 	}
 }
 
-// A subscription bought between the cancellations at PayPal and the deletion
+// A subscription bought between the suspensions at PayPal and the deletion
 // refuses it with 409, and the authority is decided again in the deletion's
-// transaction: an admin demoted in between is refused. Tried again, the
-// deletion cancels everything and deletes the organization with its
+// transaction: an admin demoted in between is refused, and the payments go on. Tried again, the
+// deletion suspends everything and deletes the organization with its
 // repositories.
 func TestPGSpaceDeletionDecidesAgainInItsTransaction(t *testing.T) {
 	f := newBillingPG(t, time.Now().Add(-time.Hour))
@@ -215,22 +215,26 @@ func TestPGSpaceDeletionDecidesAgainInItsTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	firstSub := f.subscribe(aliceToken, repositoryOf(first.ID), "basic", "monthly", 0)
-	// The admin is demoted while PayPal cancels.
+	// The admin is demoted while PayPal suspends.
 	f.ids.SetSpaceDeletionBilling(deletionHook{SpaceDeletionBilling: f.billing, after: func() {
 		if err := f.ids.UpdateOrganizationMember(f.ctx, alice.ID, org.ID, bob.ID, domain.OrganizationMember); err != nil {
 			t.Error(err)
 		}
 	}})
-	// PayPal cancelled before the refusal: the error says a retry takes it
-	// as cancelled.
-	if status, out := f.deleteSpace("/api/v1/repositories/"+first.ID, bobToken, org.Slug+"/first"); status != http.StatusForbidden ||
-		!strings.Contains(errorMessage(out), "already cancelled at PayPal; deleting it again") {
+	if status, out := f.deleteSpace("/api/v1/repositories/"+first.ID, bobToken, org.Slug+"/first"); status != http.StatusForbidden {
 		t.Fatalf("deletion by an admin demoted meanwhile: %d %v", status, out)
 	}
+	goesOn := func(id string) {
+		t.Helper()
+		if stored := f.stored(id); f.fake.Subscription(id).Status != domain.BillingActive || stored.Status != domain.BillingActive || !stored.Entitles(time.Now()) {
+			t.Fatalf("the payments after a refused deletion: %s %+v", f.fake.Subscription(id).Status, stored)
+		}
+	}
+	goesOn(firstSub)
 	if _, err := f.st.GetRepository(f.ctx, first.ID); err != nil {
 		t.Fatalf("the refused deletion deleted: %v", err)
 	}
-	// A Basic is bought for the other repository while PayPal cancels.
+	// A Basic is bought for the other repository while PayPal suspends.
 	var secondSub string
 	f.ids.SetSpaceDeletionBilling(deletionHook{SpaceDeletionBilling: f.billing, after: func() {
 		if secondSub == "" {
@@ -238,10 +242,11 @@ func TestPGSpaceDeletionDecidesAgainInItsTransaction(t *testing.T) {
 		}
 	}})
 	status, out := f.deleteSpace("/api/v1/organizations/"+org.ID, aliceToken, org.Slug)
-	if status != http.StatusConflict || !strings.Contains(errorMessage(out), "subscription was bought") ||
-		!strings.Contains(errorMessage(out), "already cancelled at PayPal") {
+	if status != http.StatusConflict || !strings.Contains(errorMessage(out), "subscription was bought") {
 		t.Fatalf("deletion with a subscription bought meanwhile: %d %v", status, out)
 	}
+	goesOn(firstSub)
+	goesOn(secondSub)
 	if _, err := f.st.GetOrganization(f.ctx, org.ID); err != nil {
 		t.Fatalf("the refused deletion deleted: %v", err)
 	}
@@ -256,7 +261,7 @@ func TestPGSpaceDeletionDecidesAgainInItsTransaction(t *testing.T) {
 		t.Fatalf("deletion: %d %v", status, out)
 	}
 	for _, id := range []string{firstSub, secondSub} {
-		if f.fake.Subscription(id).Status != domain.BillingCancelled || f.stored(id).EndedAt == nil {
+		if f.fake.Subscription(id).Status != domain.BillingSuspended || f.stored(id).EndedAt == nil {
 			t.Fatalf("subscription %s: %s %+v", id, f.fake.Subscription(id).Status, f.stored(id))
 		}
 	}
@@ -310,7 +315,7 @@ func TestPGSpaceDeletionOperatorPlansAndNoPayPal(t *testing.T) {
 	if ended, err := f.st.GetBillingSubscription(f.ctx, domain.BillingProviderOperator, grant.SubscriptionID); err != nil || ended.EndedAt == nil || ended.Entitles(time.Now()) {
 		t.Fatalf("the grant: %+v %v", ended, err)
 	}
-	// No PayPal: a live PayPal subscription is cancelled nowhere, so nothing
+	// No PayPal: a live PayPal subscription is suspended nowhere, so nothing
 	// is deleted.
 	repo, err := f.ids.CreateRepository(f.ctx, owner, "paid-"+domain.NewID("")[:8])
 	if err != nil {

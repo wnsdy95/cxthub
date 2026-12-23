@@ -84,7 +84,7 @@ export function PublicBar({ onSignIn, crumb }: { onSignIn?: OpenSignIn; crumb?: 
  * published, it links to both; when they are this build's own pages, it also
  * shows who operates the service, as the law asks a seller online to.
  */
-export function MarketingFooter({ current }: { current?: LegalDocument | 'pricing' }) {
+export function MarketingFooter({ current }: { current?: LegalDocument | 'pricing' | 'guide' }) {
   const t = useT();
   const legal = legalLinksReady();
   const here = (page: string) => (current === page ? 'page' as const : undefined);
@@ -101,6 +101,7 @@ export function MarketingFooter({ current }: { current?: LegalDocument | 'pricin
         </div>
         <ul>
           <li><MarketingLink to="/pricing" current={current === 'pricing'}>{t('landing.navPricing')}</MarketingLink></li>
+          <li><MarketingLink to="/guide" current={current === 'guide'}>{t('landing.guide')}</MarketingLink></li>
           {legal && <li><a href={LEGAL_LINKS.terms} aria-current={here('terms')}>{t('pricing.legalTerms')}</a></li>}
           {legal && <li><a href={LEGAL_LINKS.refund} aria-current={here('refund')}>{t('pricing.legalRefund')}</a></li>}
           {legal && ownTermsPage(LEGAL_LINKS.terms) && <li><a href={LEGAL_PATHS.privacy} aria-current={here('privacy')}>{t('pricing.legalPrivacy')}</a></li>}

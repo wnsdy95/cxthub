@@ -375,8 +375,11 @@ func TestOrganizationOwnerReadsWritesAndDiscoversAllRepositories(t *testing.T) {
 	if code := doJSONAs(t, ownerToken, http.MethodGet, repoBase+"/anchored-sessions", nil, nil); code != http.StatusOK {
 		t.Fatalf("break-glass read code %d", code)
 	}
-	if code := doJSONAs(t, ownerToken, http.MethodGet, repositoryPath, nil, nil); code != http.StatusOK {
-		t.Fatalf("break-glass Repository entry code %d", code)
+	var entry struct {
+		ContextRepoID domain.ContentHash `json:"context_repo_id"`
+	}
+	if code := doJSONAs(t, ownerToken, http.MethodGet, repositoryPath, nil, &entry); code != http.StatusOK || entry.ContextRepoID != repoID {
+		t.Fatalf("break-glass Repository entry code %d, content id %q", code, entry.ContextRepoID)
 	}
 	var repos []domain.Repo
 	if code := doJSONAs(t, ownerToken, http.MethodGet, ts.URL+"/api/v1/repos?repository="+url.QueryEscape(repository.ID), nil, &repos); code != http.StatusOK || len(repos) != 1 || repos[0].ID != repoID {

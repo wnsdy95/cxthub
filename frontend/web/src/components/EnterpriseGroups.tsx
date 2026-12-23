@@ -1,17 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { arriveAt } from '../arrival';
-import { useOrganizations } from '../hooks';
+import { useEnterpriseRefresh, useOrganizations } from '../hooks';
 import { useT } from '../i18n';
 import { spaceRoleLabel } from '../accountText';
 import { trackedOutcome } from '../telemetry/events';
 import { restoreAll, undoState, type GroupChange, type GroupMapping, type GroupRestored, type GroupStay, type IdentityGroup } from '../enterpriseGroups';
 import type { Organization } from '../types';
+import { scimActiveTokens } from '../enterpriseSCIM';
 import { AskRow } from './AskRow';
+import { Leavers, LostGitHubTeams, MapGitHubTeam, UnprovisionedPeople, useGitHubTeams } from './EnterpriseGitHubTeams';
 import { Field, Section, Select } from './Form';
 import { useAsk } from './Sheet';
-import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
+import { ErrorText, useDateFormat } from './SpaceParts';
+import { ButtonShape, RowsShape } from './Shapes';
+import { Line, Read } from './Skeleton';
 
 const CHANGES_FIRST = 10;
 
@@ -34,12 +38,11 @@ function useArrival(ready: boolean) {
 }
 
 /**
- * What the identity provider's groups give access to. Owners and admins of the enterprise see it. Mapping a group,
+ * What the identity provider's groups, and GitHub teams, give access to. Owners and admins of the enterprise see it. Mapping a group,
  * undoing a change and settling who stayed behind need an owner of the enterprise who also owns the organization.
  */
-export function EnterpriseGroups({ id, owner, organizations }: { id: string; owner: boolean; organizations: Organization[] }) {
+export function EnterpriseGroups({ id, owner, organizations, reading }: { id: string; owner: boolean; organizations: Organization[]; /** The organizations are still read. */ reading: boolean }) {
   const t = useT();
-  const qc = useQueryClient();
   const { dateTime } = useDateFormat();
   const key = ['enterpriseGroups', id];
   const view = useQuery({
@@ -47,14 +50,17 @@ export function EnterpriseGroups({ id, owner, organizations }: { id: string; own
     // A large change takes effect in steps: follow it until it is done.
     refetchInterval: (query) => (query.state.data?.changes.some((change) => change.pending) ? 5000 : false),
   });
+  // Whom the provider has not named matters once there is a provider. The section about SCIM reads the same.
+  const scim = useQuery({ queryKey: ['enterpriseSCIM', id], queryFn: () => api.enterpriseSCIM(id) });
   const mine = useOrganizations();
   const owned = useMemo(() => {
     const own = new Set((mine.data ?? []).filter((organization) => organization.effective_role === 'owner').map((organization) => organization.id));
     return organizations.filter((organization) => own.has(organization.id));
   }, [mine.data, organizations]);
+  const github = useGitHubTeams(owned, owner && owned.length > 0 && Boolean(view.data?.sources));
   const [ask, sheet] = useAsk();
   const [allChanges, setAllChanges] = useState(false);
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
+  const refresh = useEnterpriseRefresh(id, key);
   const removal = useMutation({ mutationFn: (mapping: GroupMapping) => api.removeEnterpriseGroupMapping(id, mapping.id), ...trackedOutcome('enterprise_setting_changed', { setting: 'groups', action: 'removed' }, refresh) });
   const askRemoval = useMutation({
     mutationFn: (of: { group: IdentityGroup; mapping: GroupMapping }) => api.previewEnterpriseGroupRemoval(id, of.mapping.id),
@@ -67,7 +73,10 @@ export function EnterpriseGroups({ id, owner, organizations }: { id: string; own
     }),
   });
   const settle = useMutation({ mutationFn: (of: { stay: GroupStay; action: 'keep' | 'remove' }) => api.settleEnterpriseGroupStay(id, of.stay, of.action), onSettled: refresh });
-  const data = view.data;
+  // A row says the name of its organization, and has a button for its owner. Which forms there are comes with GitHub, and
+  // whether people are missing at the provider with SCIM: one part, which waits for all of them.
+  const pending = view.isPending || reading || (owner && mine.isPending) || github.reading || (Boolean(view.data?.unprovisioned?.length) && scim.isPending);
+  const data = pending ? undefined : view.data;
   const arrival = useArrival(Boolean(data?.available));
   // The section about SCIM says why there are none.
   if (data && !data.available) return null;
@@ -81,21 +90,33 @@ export function EnterpriseGroups({ id, owner, organizations }: { id: string; own
   const whoCan = (organization: string) => owner && mine.isSuccess && !owns(organization)
     && <p className="ds-meta ds-any">{t('enterpriseGroups.otherOwner', { organization: names.get(organization) ?? organization })}</p>;
   const mapped = data?.groups.filter((group) => group.mappings.length > 0) ?? [];
+  const provided = data?.groups.filter((group) => group.source !== 'github') ?? [];
+  // The forms are folded away, but for a first mapping where there is only one kind to make.
+  const first = (github.loaded || !github.offered) && mapped.length === 0;
   const changes = data?.changes ?? [];
+  const nameOf = (organization: string) => names.get(organization) ?? organization;
   const busy = removal.isPending || askRemoval.isPending || settle.isPending;
   return <Section anchor="groups" title={t('enterpriseGroups.title')} lead={t('enterpriseGroups.note')} className="enterprise-groups"><div className="ds-stack ds-stack-l ds-wide">
-    {view.isPending && <LoadingNote />}
+    {pending && <Read pending className="ds-stack ds-stack-l ds-wide" shape={<>
+      <div className="ds-stack ds-wide"><h3>{t('enterpriseGroups.mappings')}</h3><p className="ds-meta"><Line>{t('enterpriseGroups.mapped', { count: '3', total: '12' })}</Line></p>
+        <RowsShape name={['ds-name ds-any', 'Engineering']} lines={[['ds-meta ds-any', t('enterpriseGroups.gives', { target: 'Acme Labs' })]]} acts={owner && <ButtonShape>{t('enterpriseGroups.unmap')}</ButtonShape>} /></div>
+      <div className="ds-stack ds-wide"><h3>{t('enterpriseGroups.changes')}</h3><p className="ds-meta ds-read">{t('enterpriseGroups.changesNote')}</p>
+        <RowsShape name="Engineering" lines={['Dec 22, 2026, 9:12 AM']} /></div>
+    </>} />}
     <ErrorText error={view.error ?? removal.error ?? askRemoval.error ?? settle.error} />
+    {data?.sources && <LostGitHubTeams sources={data.sources} name={nameOf} />}
     {data && <div className="ds-stack ds-wide">
       <h3>{t('enterpriseGroups.mappings')}</h3>
-      <p className="ds-meta">{data.groups.length === 0 ? t('enterpriseGroups.noGroups') : t('enterpriseGroups.mapped', { count: String(mapped.length), total: String(data.groups.length) })}</p>
+      <p className="ds-meta">{provided.length === 0 ? t('enterpriseGroups.noGroups') : t('enterpriseGroups.mapped', { count: String(provided.filter((group) => group.mappings.length > 0).length), total: String(provided.length) })}</p>
       {mapped.length > 0 && <ul className="ds-rows">{mapped.flatMap((group) => group.mappings.map((mapping) => <li key={mapping.id}>
-        <div><p className="ds-name ds-any">{group.display_name}</p><p className="ds-meta ds-any">{t('enterpriseGroups.gives', { target: target(mapping) })}</p>{whoCan(mapping.organization_id)}</div>
+        <div><p className="ds-row"><span className="ds-name ds-any">{group.display_name}</span>{group.source === 'github' && <span className="ds-b">{t('enterpriseGroups.githubTeam')}</span>}</p><p className="ds-meta ds-any">{t('enterpriseGroups.gives', { target: target(mapping) })}</p>{whoCan(mapping.organization_id)}</div>
         {owns(mapping.organization_id) && <div className="ds-acts"><button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => askRemoval.mutate({ group, mapping })}>{t('enterpriseGroups.unmap')}<span className="ds-vh"> {group.display_name}: {target(mapping)}</span></button></div>}
       </li>))}</ul>}
       {!owner && <p className="ds-meta ds-read">{t('enterpriseGroups.ownerOnly')}</p>}
-      {owner && data.groups.length > 0 && !mine.isPending && (owned.length > 0 ? <MapGroup id={id} groups={data.groups} organizations={owned} ask={ask} onDone={refresh} /> : <p className="ds-meta">{t('enterpriseGroups.ownNone')}</p>)}
+      {owner && (owned.length > 0 ? provided.length > 0 && <MapGroup id={id} open={first && github.connected.length === 0} groups={provided} organizations={owned} ask={ask} onDone={refresh} /> : <p className="ds-meta">{t('enterpriseGroups.ownNone')}</p>)}
+      {github.offered && <MapGitHubTeam id={id} github={github} open={first && github.connected.length > 0 && provided.length === 0} ask={ask} onDone={refresh} />}
     </div>}
+    {data?.unprovisioned && data.unprovisioned.length > 0 && scimActiveTokens(scim.data) > 0 && <UnprovisionedPeople people={data.unprovisioned} total={data.unprovisioned_total ?? data.unprovisioned.length} name={nameOf} />}
     {data && data.stays.length > 0 && <div className="ds-stack ds-wide">
       <h3>{t('enterpriseGroups.stays', { count: String(data.stays.length) })}</h3>
       <p className="ds-meta ds-read">{t('enterpriseGroups.staysNote')}</p>
@@ -110,6 +131,7 @@ export function EnterpriseGroups({ id, owner, organizations }: { id: string; own
           : <li key={rowKey}>{about}</li>;
       })}</ul>
     </div>}
+    {data?.leavers && data.leavers.length > 0 && <Leavers leavers={data.leavers} name={nameOf} />}
     {data && <div className="ds-stack ds-wide" id={CHANGES_ID} role="group" aria-labelledby={`${CHANGES_ID}-title`}>
       <h3 className="ds-focus-quiet" id={`${CHANGES_ID}-title`} ref={arrival} tabIndex={-1}>{t('enterpriseGroups.changes')}</h3>
       <p className="ds-meta ds-read">{t('enterpriseGroups.changesNote')}</p>
@@ -122,7 +144,7 @@ export function EnterpriseGroups({ id, owner, organizations }: { id: string; own
 }
 
 /** Maps a group: the answer to "who gets access" comes before the question. */
-function MapGroup({ id, groups, organizations, ask, onDone }: { id: string; groups: IdentityGroup[]; organizations: Organization[]; ask: ReturnType<typeof useAsk>[0]; onDone: () => unknown }) {
+function MapGroup({ id, open, groups, organizations, ask, onDone }: { id: string; open: boolean; groups: IdentityGroup[]; organizations: Organization[]; ask: ReturnType<typeof useAsk>[0]; onDone: () => unknown }) {
   const t = useT();
   // Whoever owns one organization has nothing to choose there.
   const blank = { group: '', organization: organizations.length === 1 ? organizations[0].id : '', team: '' };
@@ -147,7 +169,7 @@ function MapGroup({ id, groups, organizations, ask, onDone }: { id: string; grou
     },
   });
   const busy = create.isPending || preview.isPending;
-  return <form className="ds-form" onSubmit={(event) => { event.preventDefault(); create.reset(); preview.mutate(); }}>
+  return <details className="ds-stack-details" open={open}><summary>{t('enterpriseGroups.mapTitle')}</summary><form className="ds-form" aria-label={t('enterpriseGroups.mapTitle')} onSubmit={(event) => { event.preventDefault(); create.reset(); preview.mutate(); }}>
     <Field label={t('enterpriseGroups.group')}>{(control) => <Select {...control} required value={form.group} disabled={busy} onChange={(event) => setForm({ ...form, group: event.target.value })}>
       <option value="">{t('enterpriseGroups.choose')}</option>{groups.map((group) => <option key={group.id} value={group.id}>{group.display_name}</option>)}</Select>}</Field>
     <Field label={t('enterpriseGroups.organization')} hint={t('enterpriseGroups.organizationHint')}>{(control) => <Select {...control} required value={form.organization} disabled={busy} onChange={(event) => setForm({ ...form, organization: event.target.value, team: '' })}>
@@ -156,7 +178,7 @@ function MapGroup({ id, groups, organizations, ask, onDone }: { id: string; grou
       <option value="">{t('enterpriseGroups.noTeam')}</option>{(form.organization ? teams.data ?? [] : []).map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}</Select>}</Field>
     <button className="ds-btn" disabled={busy || !form.group || !form.organization} aria-busy={busy || undefined}>{t('enterpriseGroups.preview')}</button>
     <ErrorText error={create.error ?? preview.error ?? teams.error} />
-  </form>;
+  </form></details>;
 }
 
 /** One change, and its undo: one button that repeats the request until everything is back, and goes on after a reload. */

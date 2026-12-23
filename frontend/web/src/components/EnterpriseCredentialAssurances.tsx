@@ -1,20 +1,25 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
+import { useEnterpriseRefresh } from '../hooks';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
-import type { AssurancePolicy, CredentialApprovalInput } from '../federation';
+import type { AssurancePolicy, CredentialApprovalInput, CredentialAssurancesView } from '../federation';
 import { useAskToVerifyAgain } from './EnterpriseAccessPolicy';
 import { Field, Note, Section } from './Form';
-import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
+import { ErrorText, useDateFormat } from './SpaceParts';
+import { Read, Said } from './Skeleton';
+
+/** What the section holds while it is only a shape. */
+const UNREAD: CredentialAssurancesView = {
+ available: true, policy: { enterprise_id: '', revision: '', max_age_hours: 8 }, browser_proof: { protocol: 'oidc', connection_revision: '', policy_revision: '' },
+ credentials: ['1', '2', '3'].map((id) => ({ id, kind: 'cli', label: 'Laptop', hint: '9f2c', created_at: '2026-12-22T09:12:00Z', expires_at: '2026-12-22T09:12:00Z', state: 'unapproved' })),
+};
 
 export function EnterpriseCredentialAssurances({ id, owner }: { id: string; owner: boolean }) {
  const t = useT(); const qc = useQueryClient(); const key = ['credentialAssurances', id]; const { dateTime } = useDateFormat();
  const query = useQuery({ queryKey: key, queryFn: () => api.credentialAssurances(id) });
- const refresh = () => Promise.all([
-  qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] }),
-  qc.invalidateQueries({ queryKey: ['enterpriseOIDC', id] }), qc.invalidateQueries({ queryKey: ['enterpriseSAML', id] }),
- ]);
+ const refresh = useEnterpriseRefresh(id, key, ['enterpriseOIDC', id], ['enterpriseSAML', id]);
  const approve = useMutation({ mutationFn: ({ target, proof }: { target: string; proof: CredentialApprovalInput }) => api.approveCredential(id, target, proof), ...trackedOutcome('enterprise_setting_changed', { setting: 'credential_assurance', action: 'approved' }, refresh) });
  const revoke = useMutation({ mutationFn: (target: string) => api.revokeCredentialAssurance(id, target), ...trackedOutcome('enterprise_setting_changed', { setting: 'credential_assurance', action: 'revoked' }, refresh) });
  const data = query.data; const error = query.error || approve.error || revoke.error;
@@ -29,25 +34,26 @@ export function EnterpriseCredentialAssurances({ id, owner }: { id: string; owne
  }, [data, qc, id]);
  return <Section title={t('credentialAssurance.title')} lead={t('credentialAssurance.note')}><div className="ds-stack ds-wide">
   <ErrorText error={error} />
-  {query.isPending && <LoadingNote />}
   {data && !data.available && <p className="ds-soft">{t('enterpriseIdentity.unavailable')}</p>}
-  {data?.available && <>
-   {data.browser_proof ? <p className="ds-soft">{t('credentialAssurance.ready')}</p> : <Note level="warn" word={t('common.noteWord')}><p>{t('credentialAssurance.verifyFirst')}</p></Note>}
+  <Read pending={query.isPending} shape={body(UNREAD)}>{data?.available && body(data)}</Read>
+ </div></Section>;
+
+ function body(data: CredentialAssurancesView) { return <>
+   {data.browser_proof ? <p className="ds-soft"><Said>{t('credentialAssurance.ready')}</Said></p> : <Note level="warn" word={t('common.noteWord')}><p>{t('credentialAssurance.verifyFirst')}</p></Note>}
    <p><button type="button" className="ds-btn ds-btn-s" disabled={query.isFetching} onClick={() => { void refresh(); }}>{t('credentialAssurance.refresh')}</button></p>
    {data.credentials.length === 0 && <p className="ds-soft">{t('credentialAssurance.empty')}</p>}
    {data.credentials.length > 0 && <ul className="ds-rows">{data.credentials.map(c => { const name = `${c.kind.toUpperCase()} · ${c.label || t('credentialAssurance.unnamed')}${c.hint ? ` · …${c.hint}` : ''}`; return <li key={c.id} title={c.id} data-credential={c.id}>
-    <div><p className="ds-row"><span className="ds-name">{name}</span><span className={`ds-b${c.state === 'approved' ? ' ds-b-ok' : c.state === 'revoked' ? ' ds-b-bad' : ''}`}>{t(`credentialAssurance.${c.state}`)}</span></p>
+    <div><p className="ds-row"><span className="ds-name"><Said>{name}</Said></span><span className={`ds-b${c.state === 'approved' ? ' ds-b-ok' : c.state === 'revoked' ? ' ds-b-bad' : ''}`}>{t(`credentialAssurance.${c.state}`)}</span></p>
      {c.verified_until && <p className="ds-meta">{t('credentialAssurance.until')} <time dateTime={c.verified_until}>{dateTime(c.verified_until)}</time></p>}
-     <p className="ds-meta">{t('credentialAssurance.created')} <time dateTime={c.created_at}>{dateTime(c.created_at)}</time> · {t('credentialAssurance.expires')} <time dateTime={c.expires_at}>{dateTime(c.expires_at)}</time></p>
+     <p className="ds-meta"><Said>{t('credentialAssurance.created')} <time dateTime={c.created_at}>{dateTime(c.created_at)}</time> · {t('credentialAssurance.expires')} <time dateTime={c.expires_at}>{dateTime(c.expires_at)}</time></Said></p>
     </div>
     <div className="ds-acts">
      <button type="button" className="ds-btn ds-btn-s" disabled={!data.browser_proof || approve.isPending || revoke.isPending} onClick={() => { if (data.browser_proof) approve.mutate({ target: c.id, proof: data.browser_proof }); }}>{t(c.state === 'approved' ? 'credentialAssurance.renew' : 'credentialAssurance.approve')}<span className="ds-vh"> {name}</span></button>
      {c.state !== 'unapproved' && c.state !== 'revoked' && <button type="button" className="ds-btn ds-btn-s" disabled={approve.isPending || revoke.isPending} onClick={() => revoke.mutate(c.id)}>{t('credentialAssurance.revoke')}<span className="ds-vh"> {name}</span></button>}
     </div>
    </li>; })}</ul>}
-   {data.policy && (owner ? <AssurancePolicyEditor key={data.policy.revision} id={id} policy={data.policy} onSaved={refresh} /> : <p className="ds-soft">{t('credentialAssurance.duration')}: {data.policy.max_age_hours}h</p>)}
-  </>}
- </div></Section>;
+   {data.policy && (owner ? <AssurancePolicyEditor key={data.policy.revision} id={id} policy={data.policy} onSaved={refresh} /> : <p className="ds-soft">{t('credentialAssurance.duration')}: <Said>{data.policy.max_age_hours}h</Said></p>)}
+  </>; }
 }
 
 function AssurancePolicyEditor({ id, policy, onSaved }: { id: string; policy: AssurancePolicy; onSaved: () => Promise<unknown> }) {

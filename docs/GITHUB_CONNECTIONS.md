@@ -76,9 +76,33 @@ provider verification are reported separately from code completion.
   again. Manual grants, installations they connected and signing in with GitHub
   stay. The GitHub account can then be verified by another CXTHub account.
 - `team_access_at` of a verified account is when the person agreed that GitHub
-  teams may make them a member of an organization without an invitation. No
-  release does that yet. Connecting an installation verifies the account too,
-  but does not agree to this.
+  teams may make them a member of an organization without an invitation.
+  Connecting an installation verifies the account too, but does not agree to
+  this.
+- An owner of an Enterprise and of its organization can map a GitHub team to the
+  organization, and to one of its teams (`identity_group_github.go`). The people
+  in it who verified their account and agreed become members, never more. They
+  are told by e-mail. The form is in the Enterprise's settings, under Access by
+  groups.
+  - Only mapped teams are read: every five minutes, and at once after a webhook.
+    Only a complete read changes anything, and a person loses access only when
+    two reads in a row miss them.
+  - Teams that cannot be read (disconnected, connected to another GitHub
+    organization, the App removed, suspended or refused, or no answer for a day)
+    keep what they gave for seven days. The Enterprise's owners and admins are
+    told at once. Then it ends, as a change that an owner can undo for 30 days.
+    It comes back by itself when the teams can be read again, but while the
+    Enterprise has a SCIM token only for people the provider has named; an
+    owner's undo restores the others too.
+  - A team deleted on GitHub ends its access at once, with the same undo.
+  - A person can leave the organization by themselves. That is remembered for
+    that organization: the team does not add them again until they accept an
+    invitation or return. What a group of an identity provider gives cannot be
+    left: there the company decides. The button is on the organization's page, for
+    owners in its danger zone; coming back is under My organizations.
+  - While the Enterprise has a SCIM token, a GitHub team adds only people whom
+    the provider named. Who had access before keeps it until the provider names
+    them; the Enterprise's groups list them (`unprovisioned`).
 - Validate offboarding, nested teams, missing external identities, manual grants,
   permission changes and synchronization failures.
 

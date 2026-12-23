@@ -5,7 +5,9 @@ import { mcpServerUrl } from '../urls';
 import { errorCategory, track } from '../telemetry/events';
 import { AskRow } from './AskRow';
 import { Section } from './Form';
-import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
+import { ErrorText, useDateFormat } from './SpaceParts';
+import { ButtonShape, RowsShape } from './Shapes';
+import { Read } from './Skeleton';
 
 /** The agents this person let read their repositories, and what was done with those permissions. */
 export function MCPApplications() {
@@ -27,15 +29,14 @@ export function MCPApplications() {
     <Section anchor="mcp" title={t('mcpApplications.title')} lead={t('mcpApplications.hint')}>
       <div className="ds-stack ds-wide">
         <ErrorText error={apps.error ?? audit.error ?? revoke.error} />
-        {apps.isPending && <LoadingNote />}
-        {apps.data?.length === 0 && <p className="ds-soft ds-read">{t('mcpApplications.empty', { url: mcpServerUrl(location.origin) })}</p>}
+        <Read keep pending={apps.isPending} shape={<RowsShape name="Coding assistant" badge={t('mcpApplications.readOnly')} acts={<ButtonShape>{t('mcpApplications.revoke')}</ButtonShape>} />}>{apps.data?.length === 0 && <p className="ds-soft ds-read">{t('mcpApplications.empty', { url: mcpServerUrl(location.origin) })}</p>}
         {Boolean(apps.data?.length) && <ul className="ds-rows">
           {apps.data!.map((app) => (
             <AskRow key={app.client_id} action={t('mcpApplications.revoke')} name={app.name} question={t('mcpApplications.revokeConfirm', { name: app.name })} busy={revoke.isPending} onDo={() => revoke.mutate(app.client_id)}>
               <div><p className="ds-row"><span className="ds-name" title={app.client_id}>{app.name}</span><span className="ds-b">{app.scope === 'mcp:read' ? t('mcpApplications.readOnly') : app.scope}</span></p></div>
             </AskRow>
           ))}
-        </ul>}
+        </ul>}</Read>
         <p><button type="button" className="ds-btn ds-btn-s" disabled={apps.isFetching} onClick={() => void apps.refetch()}>{t('mcpApplications.refresh')}</button></p>
         {events.length > 0 && <details className="ds-stack-details">
           <summary>{t('mcpApplications.audit')}</summary>

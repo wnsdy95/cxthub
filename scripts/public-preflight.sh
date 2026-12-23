@@ -176,7 +176,9 @@ while IFS= read -r -d '' file; do
     echo "[public-check] symbolic links are not allowed in the public export: $file" >&2
     exit 1
   fi
-  if [ -f "$file" ] && [ "$file" != "frontend/web/src/i18n/locales/ko.ts" ] && [ "$file" != "frontend/web/src/i18n/locales/ko.legal.ts" ]; then
+  if [ -f "$file" ] && [ "$file" != "frontend/web/src/i18n/locales/ko.ts" ] &&
+    [ "$file" != "frontend/web/src/i18n/locales/ko.legal.ts" ] &&
+    [ "$file" != "frontend/web/src/i18n/locales/guide.ko.ts" ]; then
     printf '%s\0' "$file" >&3
   fi
 done <"$candidate_list" 3>"$english_list"
@@ -195,7 +197,8 @@ then
 fi
 
 # Korean is intentionally retained only in the product's Korean locale: its
-# texts, and its legal documents beside them.
+# texts, its legal documents beside them, and the Korean text of the guide,
+# which is read with its page.
 # Reject CJK scripts elsewhere so accidental untranslated or machine-generated
 # fragments cannot enter the English-only public source tree. grep names the
 # text files, and rg searches those. xargs exits the same way when one call
@@ -208,7 +211,7 @@ if ! cjk="$(LC_ALL=C xargs -0 sh -c 'grep -Il --null . -- "$@"; status=$?; [ "$s
   exit 1
 fi
 if [ -n "$cjk" ]; then
-  echo "[public-check] non-English CJK text outside ko.ts and ko.legal.ts:" >&2
+  echo "[public-check] non-English CJK text outside the Korean locale files:" >&2
   printf '%s\n' "$cjk" >&2
   exit 1
 fi

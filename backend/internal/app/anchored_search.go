@@ -3,12 +3,15 @@ package app
 import (
 	"context"
 	"log"
+	"maps"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
+	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
 // anchoredSearchSession is one conversation the query is looked for in: the
@@ -28,15 +31,42 @@ type anchoredSearchFound struct {
 	// (anchoredSearchDirectory).
 	blocks   map[domain.ContentHash][]domain.ConversationBlock
 	unlisted map[domain.ContentHash]struct{}
+	// packs holds the words of the other documents, or is nil. unpacked
+	// names those it held before the search went on without it: they are
+	// unlisted, and it is known that they are indexed.
+	packs    *searchPackSet
+	unpacked map[domain.ContentHash]struct{}
+}
+
+// withPacks is what was found with other packs, or none. The documents these
+// do not hold are among those it does not say it of yet where their texts are.
+func (f anchoredSearchFound) withPacks(packs *searchPackSet) anchoredSearchFound {
+	unlisted, unpacked := maps.Clone(f.unlisted), maps.Clone(f.unpacked)
+	if unlisted == nil {
+		unlisted = map[domain.ContentHash]struct{}{}
+	}
+	if unpacked == nil {
+		unpacked = map[domain.ContentHash]struct{}{}
+	}
+	for _, session := range f.sessions {
+		for _, part := range session.parts {
+			if f.packs.holds(part.Doc) && !packs.holds(part.Doc) {
+				unlisted[part.Doc], unpacked[part.Doc] = struct{}{}, struct{}{}
+			}
+		}
+	}
+	f.unlisted, f.unpacked, f.packs = unlisted, unpacked, packs
+	return f
 }
 
 // anchoredSearchTimes says where the time of one search went: the reports,
-// where the texts of the conversations are, the block texts read from the
-// store and how many, the text index, the hits themselves, and who spoke in
-// them.
+// the packs, where the texts of the other conversations are, the lists of
+// events read from the packs and how many groups of them, a look at the texts
+// of what these name and at how many, the block texts read from the store and
+// how many, the text index, the hits themselves, and who spoke in them.
 type anchoredSearchTimes struct {
-	reports, places, reading, matching, events, marks time.Duration
-	blocks                                            int
+	reports, packs, places, words, held, reading, matching, events, marks time.Duration
+	groups, looked, blocks                                                int
 }
 
 // SearchAnchored looks for one query in everything the sessions tab shows
@@ -79,8 +109,8 @@ func (s *Service) SearchAnchored(ctx context.Context, repo domain.ContentHash, r
 	}
 	result.Hits = append(result.Hits, segments...)
 	result.Truncated = result.Truncated || truncated
-	log.Printf("session search: %d ms (repository %d, of it reports %d, places %d, %d texts read %d, index %d, hits %d, speakers %d), %d sessions, %d hits", time.Since(began).Milliseconds(), listed.Sub(began).Milliseconds(),
-		took.reports.Milliseconds(), took.places.Milliseconds(), took.blocks, took.reading.Milliseconds(), took.matching.Milliseconds(), took.events.Milliseconds(), took.marks.Milliseconds(), len(found.sessions), len(result.Hits))
+	log.Printf("session search: %d ms (repository %d, of it reports %d, packs %d, places %d, %d word groups read %d, %d events looked at %d, %d texts read %d, index %d, hits %d, speakers %d), %d sessions, %d hits", time.Since(began).Milliseconds(), listed.Sub(began).Milliseconds(),
+		took.reports.Milliseconds(), took.packs.Milliseconds(), took.places.Milliseconds(), took.groups, took.words.Milliseconds(), took.looked, took.held.Milliseconds(), took.blocks, took.reading.Milliseconds(), took.matching.Milliseconds(), took.events.Milliseconds(), took.marks.Milliseconds(), len(found.sessions), len(result.Hits))
 	return result, nil
 }
 
@@ -100,7 +130,12 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 	}
 	commits := map[string]struct{}{}
 	if read {
-		pulls, err := remote.ListRemotePulls(ctx, repo)
+		var pulls []domain.RemotePull
+		if titles, short := remote.(outbound.RemotePullTitles); short {
+			pulls, err = titles.ListRemotePullTitles(ctx, repo)
+		} else {
+			pulls, err = remote.ListRemotePulls(ctx, repo)
+		}
 		if err != nil {
 			return found, err
 		}
@@ -151,33 +186,44 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 	if err != nil {
 		return found, err
 	}
-	local := 0
+	local := []domain.AnchoredSearchHit{}
+	placed := map[string]int{}
 	for _, report := range directory.reports {
 		view, ok := report.view(actor)
 		if !ok {
 			continue
 		}
+		if content := report.session.Body.Content; content != nil {
+			found.sessions = append(found.sessions, anchoredSearchSession{parts: content.Parts, view: view})
+		}
 		// A commit only a report names: one the remote does not hold, or one
 		// of a repository the server has not read.
+		if !strings.Contains(report.commits, query) {
+			continue
+		}
 		for _, segment := range view.Body.Segments {
 			for _, commit := range segment.Commits {
 				if _, listed := commits[commit.SHA]; listed || (!strings.Contains(strings.ToLower(commit.Subject), query) && !strings.HasPrefix(commit.SHA, query)) {
 					continue
 				}
-				commits[commit.SHA] = struct{}{}
-				if local == limit {
-					found.result.Truncated = true
-					continue
+				at, again := placed[commit.SHA]
+				if !again {
+					placed[commit.SHA] = len(local)
+					local = append(local, domain.AnchoredSearchHit{Kind: domain.AnchoredHitCommit, Title: commit.Subject, Commit: commit.SHA, At: commit.CreatedAt})
+				} else if local[at].At == nil {
+					local[at].At = commit.CreatedAt
 				}
-				local++
-				found.result.Hits = append(found.result.Hits, domain.AnchoredSearchHit{Kind: domain.AnchoredHitCommit, Title: commit.Subject, Commit: commit.SHA, At: commit.CreatedAt})
 			}
 		}
-		if content := report.session.Body.Content; content != nil {
-			found.sessions = append(found.sessions, anchoredSearchSession{parts: content.Parts, view: view})
-		}
 	}
-	found.blocks, found.unlisted = directory.blocks, directory.unlisted
+	// Reports come in the order of their sessions, and a report names its
+	// commits oldest first: the newest are chosen only when all are known.
+	sort.Slice(local, func(i, j int) bool { return newerSearchHit(local[i], local[j]) })
+	if len(local) > limit {
+		local, found.result.Truncated = local[:limit], true
+	}
+	found.result.Hits = append(found.result.Hits, local...)
+	found.blocks, found.unlisted, found.packs = directory.blocks, directory.unlisted, directory.packs
 	notes, err := s.ListAnchoredNotes(ctx, repo)
 	if err != nil {
 		return found, err
@@ -198,6 +244,20 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 			NoteID: note.ID, Target: &target, At: &written})
 	}
 	return found, nil
+}
+
+// newerSearchHit puts the newest hit first, as the commits of the remote are
+// listed, and hits without a time last.
+func newerSearchHit(a, b domain.AnchoredSearchHit) bool {
+	switch {
+	case a.At == nil || b.At == nil:
+		if (a.At == nil) != (b.At == nil) {
+			return b.At == nil
+		}
+	case !a.At.Equal(*b.At):
+		return a.At.After(*b.At)
+	}
+	return a.Commit > b.Commit
 }
 
 // anchoredSpeakerPrefix is how much of a matched event is read to learn

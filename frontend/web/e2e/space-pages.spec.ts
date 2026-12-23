@@ -304,7 +304,8 @@ test('a group is mapped only after the page has said who gets access', async ({ 
     return spacePagesAnswer(request);
   });
   await settled(page, enterprise('settings'));
-  const groups = page.getByRole('region', { name: en.enterpriseGroups.title, exact: true });
+  const groups = page.getByRole('form', { name: en.enterpriseGroups.mapTitle, exact: true });
+  await page.getByText(en.enterpriseGroups.mapTitle, { exact: true }).click();
   await groups.getByLabel(en.enterpriseGroups.group, { exact: true }).selectOption('g2');
   // Only the organization this person owns is offered.
   await expect(groups.getByLabel(en.enterpriseGroups.organization, { exact: true }).locator('option')).toHaveCount(2);
@@ -406,14 +407,14 @@ test('an owner of the enterprise is told in each row whose organization it is, a
   // One of the two organizations is the reader's: only the rows of the other one say who can change them.
   await expect(groups.getByText(others('\ud604\uc7a5 \uae30\ub85d \uc5f0\uad6c\uc18c'))).toHaveCount(2);
   await expect(groups.getByText(others('Acme Labs'))).toHaveCount(0);
-  await expect(groups.getByRole('button', { name: new RegExp(`^${en.enterpriseGroups.unmap}`) })).toHaveCount(1);
+  await expect(groups.getByRole('button', { name: new RegExp(`^${en.enterpriseGroups.unmap}`) })).toHaveCount(2);
 });
 
 test('an owner of the enterprise who owns none of its organizations sees everything and changes nothing', async ({ page }) => {
   const groups = await openGroups(page, (body) => body, { owns: false });
   await settled(page, enterprise('settings'));
   await expect(groups.getByText(en.enterpriseGroups.ownNone)).toBeVisible();
-  await expect(groups.getByText(/can change this/)).toHaveCount(4);
+  await expect(groups.getByText(/can change this/)).toHaveCount(5);
   await expect(groups.getByRole('button')).toHaveCount(0);
   await expect(groups.getByRole('combobox')).toHaveCount(0);
   await expectNoAxeViolations(page, 'groups, owner of no organization');
@@ -433,7 +434,7 @@ test('without groups the page says where they come from', async ({ page }) => {
   await settled(page, enterprise('settings'));
   await expect(groups.getByText(en.enterpriseGroups.noGroups)).toBeVisible();
   await expect(groups.getByText(en.enterpriseGroups.noChanges)).toBeVisible();
-  await expect(groups.getByRole('combobox')).toHaveCount(0);
+  await expect(groups.getByRole('form', { name: en.enterpriseGroups.mapTitle, exact: true })).toHaveCount(0);
 });
 
 test('an undo that fails part way says so and goes on when asked', async ({ page }) => {
@@ -637,4 +638,163 @@ test('the audit logs say what happened in words, not in the names of the server'
     await expect(page.getByRole('main')).toContainText(last);
     await expect(page.getByRole('main')).not.toContainText(/(repository|enterprise|organization|anchored_session)\.[a-z]/);
   }
+});
+
+test('a GitHub team is mapped only after the page has said how many it adds', async ({ page }) => {
+  const sent: unknown[] = [];
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+  await page.clock.setFixedTime(new Date(NOW));
+  await installApiFixture(page, (request) => {
+    if (request.method === 'POST' && request.pathname.endsWith('/github-teams/mapping-preview')) return { body: { joining: 5, members: 1, waiting: 3, losing: 0, losing_team: 0, teams_by_hand: 0 } };
+    if (request.method === 'POST' && request.pathname.endsWith('/github-teams/mappings')) { sent.push(request.body); return { body: { id: 'gm9' } }; }
+    return spacePagesAnswer(request);
+  });
+  await settled(page, enterprise('settings'));
+  const form = page.getByRole('form', { name: en.enterpriseGroups.githubTitle, exact: true });
+  // Something is mapped already, so the forms are folded away.
+  await expect(form).toBeHidden();
+  await page.getByText(en.enterpriseGroups.githubTitle, { exact: true }).click();
+  // The one connected organization this person owns is chosen already.
+  await expect(form.getByLabel(en.enterpriseGroups.organization, { exact: true })).toHaveValue('org-acme');
+  await form.getByLabel(en.enterpriseGroups.githubTeam, { exact: true }).selectOption('8');
+  await form.getByLabel(en.enterpriseGroups.teamField, { exact: true }).selectOption('team-2');
+  await form.getByRole('button', { name: en.enterpriseGroups.preview, exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('5 become members now; 1 already are.');
+  await expect(dialog).toContainText('3 people in the team are not added');
+  expect(sent).toEqual([]);
+  await dialog.getByRole('button', { name: en.enterpriseGroups.githubMap, exact: true }).click();
+  await expect.poll(() => sent).toEqual([{ organization_id: 'org-acme', github_team_id: 8, team_id: 'team-2' }]);
+});
+
+test('GitHub teams that cannot be read say why and when the access ends', async ({ page }) => {
+  const lost = { organization_id: 'org-acme', read_at: '2026-12-20T09:00:00Z', lost_at: '2026-12-20T09:05:00Z', lost_reason: 'removed' };
+  let source: object = lost;
+  const groups = await openGroups(page, (body) => ({ ...body, sources: [source] }));
+  await settled(page, enterprise('settings'));
+  const note = groups.getByRole('status').filter({ hasText: 'Acme Labs' });
+  await expect(note).toContainText(en.enterpriseGroups.lost_removed);
+  await expect(note).toContainText('Nobody has lost access yet');
+  await expect(note).toContainText('Dec 27, 2026');
+  await expectNoAxeViolations(page, 'lost GitHub teams');
+  source = { ...lost, ended_at: '2026-12-21T09:05:00Z' };
+  await settled(page, enterprise('settings'));
+  await expect(note).toContainText('ended on Dec 21, 2026');
+});
+
+test('before the first SCIM token the page says who keeps access through GitHub, afterwards it names them', async ({ page }) => {
+  let tokens = true;
+  await page.clock.setFixedTime(new Date(NOW));
+  await installApiFixture(page, (request) => {
+    const answer = spacePagesAnswer(request);
+    return !tokens && answer && request.pathname.endsWith('/ent-group/scim') ? { body: { ...(answer.body as object), tokens: [] } } : answer;
+  });
+  await settled(page, enterprise('identity'));
+  const before = page.getByText(en.enterpriseSCIM.beforeTokenPeople.replace('{count}', '2'));
+  const named = page.getByRole('heading', { name: en.enterpriseGroups.unprovisioned.replace('{count}', '2') });
+  const see = async (tab: string) => { await settled(page, enterprise(tab)); return { before: await before.count(), named: await named.count() }; };
+  const both = async () => { const all = [await see('identity'), await see('settings')]; return { before: all[0].before + all[1].before, named: all[0].named + all[1].named }; };
+  expect(await both()).toEqual({ before: 0, named: 1 });
+  tokens = false;
+  expect(await both()).toEqual({ before: 1, named: 0 });
+});
+
+test('a member leaves an organization from its page, and comes back from the list', async ({ page }) => {
+  const sent: string[] = [];
+  let member = true, refuse: { code: string; message: string } | null = { code: 'managed_by_group', message: 'no' };
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+  await page.clock.setFixedTime(new Date(NOW));
+  await installApiFixture(page, (request) => {
+    const answer = spacePagesAnswer(request, { role: 'member' });
+    if (request.method === 'POST' && /\/organizations\/org-acme\/(leave|return)$/.test(request.pathname)) {
+      if (refuse) return { status: 409, body: { error: refuse } };
+      member = request.pathname.endsWith('return');
+      sent.push(request.pathname.split('/').pop()!);
+      return { body: { status: 'done' } };
+    }
+    if (request.pathname === '/api/v1/organizations') return { body: (answer!.body as { id: string }[]).filter((each) => member || each.id !== 'org-acme') };
+    if (request.pathname === '/api/v1/organizations/left') return { body: member ? [] : [{ id: 'org-acme', name: 'Acme Labs', slug: 'acme-labs', left_at: NOW }] };
+    return answer;
+  });
+  await settled(page, '/acme-labs');
+  const leave = page.getByRole('button', { name: en.organization.leave, exact: true });
+  await leave.click();
+  const dialog = page.getByRole('dialog', { name: 'Leave Acme Labs?' });
+  await expect(dialog).toContainText('What stays: access someone gave you directly to a repository');
+  await expectNoAxeViolations(page, 'leaving an organization');
+  await dialog.getByRole('button', { name: en.organization.leave, exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText(en.organization.leaveManaged);
+  refuse = null;
+  await leave.click();
+  await dialog.getByRole('button', { name: en.organization.leave, exact: true }).click();
+  await expect(page).toHaveURL(/\/settings\/organizations$/);
+  await page.getByRole('button', { name: `${en.organization.comeBack} Acme Labs` }).click();
+  await expect(page.getByRole('heading', { name: en.organization.leftTitle })).toHaveCount(0);
+  await expect(page.getByRole('main').getByRole('link', { name: /Acme Labs/ })).toBeVisible();
+  expect(sent).toEqual(['leave', 'return']);
+});
+
+test('the link of the e-mail to somebody a GitHub team added opens the question once', async ({ page }) => {
+  await open(page);
+  await settled(page, '/settings/organizations?leave=org-acme');
+  const dialog = page.getByRole('dialog', { name: 'Leave Acme Labs?' });
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL(/\/settings\/organizations$/);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
+
+test('an owner leaves from the danger zone, and the last one is told what to do first', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+  await page.clock.setFixedTime(new Date(NOW));
+  await installApiFixture(page, (request) => (request.method === 'POST' && request.pathname.endsWith('/org-acme/leave')
+    ? { status: 409, body: { error: { code: 'conflict', message: 'last owner' } } } : spacePagesAnswer(request)));
+  await settled(page, '/acme-labs');
+  const leave = page.getByRole('button', { name: en.organization.leave, exact: true });
+  await expect(leave).toHaveCount(0);
+  await settled(page, organization('settings'));
+  await leave.click();
+  await page.getByRole('dialog', { name: 'Leave Acme Labs?' }).getByRole('button', { name: en.organization.leave, exact: true }).click();
+  await expect(page.getByRole('region', { name: en.settings.dangerZone }).getByRole('alert')).toContainText(en.organization.leaveLastOwner);
+  await expectNoAxeViolations(page, 'the last owner cannot leave');
+});
+
+test('the form for a first mapping is open only where there is one kind to make', async ({ page }) => {
+  const github = page.getByRole('form', { name: en.enterpriseGroups.githubTitle, exact: true });
+  const provider = page.getByRole('form', { name: en.enterpriseGroups.mapTitle, exact: true });
+  let groups: object[] = [];
+  await openGroups(page, (body) => ({ ...body, groups }));
+  await settled(page, enterprise('settings'));
+  await expect(github).toBeVisible();
+  await expect(provider).toHaveCount(0);
+  groups = [{ id: 'g2', display_name: 'Designers', source: 'scim', updated_at: NOW, mappings: [] }];
+  await settled(page, enterprise('settings'));
+  await expect(page.getByText(en.enterpriseGroups.mapTitle, { exact: true })).toBeVisible();
+  await expect(github).toBeHidden();
+  await expect(provider).toBeHidden();
+});
+
+test('with a server from before GitHub teams the pages show what it knows, and nothing it cannot do', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+  await page.clock.setFixedTime(new Date(NOW));
+  await installApiFixture(page, (request) => {
+    if (request.pathname === '/api/v1/organizations/left') return { status: 404, body: { error: { code: 'not_found', message: 'not found' } } };
+    const answer = spacePagesAnswer(request);
+    if (!answer || !request.pathname.endsWith('/ent-group/groups')) return answer;
+    const { available, groups, changes, stays } = answer.body as Record<string, unknown>;
+    return { body: { available, groups, changes, stays } };
+  });
+  await settled(page, enterprise('settings'));
+  const groups = page.getByRole('region', { name: en.enterpriseGroups.title, exact: true });
+  await expect(groups.getByText(en.enterpriseGroups.mapTitle, { exact: true })).toBeVisible();
+  await expect(groups.getByText(en.enterpriseGroups.githubTitle, { exact: true })).toHaveCount(0);
+  await settled(page, enterprise('identity'));
+  await settled(page, organization('settings'));
+  await expect(page.getByRole('region', { name: en.settings.dangerZone })).toBeVisible();
+  await expect(page.getByRole('button', { name: en.organization.leave, exact: true })).toHaveCount(0);
+  await settled(page, '/settings/organizations');
+  await expect(page.getByRole('main').getByRole('link', { name: /Acme Labs/ })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(errors.filter((error) => !/404/.test(String(error)))).toEqual([]);
 });

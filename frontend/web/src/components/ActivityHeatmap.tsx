@@ -30,6 +30,7 @@ import {
   type Layout,
   type Position,
 } from '../activityHeatmap';
+import { Said, useUnread } from './Skeleton';
 
 /** useLayoutEffect in the browser, useEffect where React renders to a string (it warns about the former there). */
 
@@ -275,10 +276,12 @@ export function ActivityHeatmap({
     } else setHover(null);
   }
 
+  const unread = useUnread();
   const cellName = (day: HeatDay) => t('heatmap.cell', { date: formats.longDate(day.day), value: describeValue(day.value) });
   const rowName = (name: string, total: number, active: number) => t('heatmap.rowSummary', { name, value: describeValue(total), count: active });
 
   function renderCell(day: HeatDay | null, at: Position) {
+    if (unread) return at.col === 0 && <div key={positionKey(at)} className="heatmap-cell" />; // One holds the height of its row.
     if (!day) return <div key={positionKey(at)} role="gridcell" className="heatmap-cell" data-empty="" />;
     const isActive = position?.row === at.row && position.col === at.col;
     return (
@@ -313,22 +316,22 @@ export function ActivityHeatmap({
       <dl className="ds-stats heatmap-stats">
         <div>
           <dt>{t('heatmap.statTotal')}</dt>
-          <dd title={formats.number(totals.total)}>
+          <dd title={unread ? undefined : formats.number(totals.total)}><Said like="34.8M">
             <span aria-hidden="true">{formats.compact(totals.total)}</span>
             <span className="ds-vh">{formats.number(totals.total)}</span>
-          </dd>
+          </Said></dd>
         </div>
         <div>
           <dt>{t('heatmap.statActive')}</dt>
-          <dd>{formats.number(totals.activeDays)}</dd>
+          <dd><Said like="220">{formats.number(totals.activeDays)}</Said></dd>
         </div>
         <div>
           <dt>{t('heatmap.statLongest')}</dt>
-          <dd>{t('heatmap.days', { count: totals.longestStreak })}</dd>
+          <dd><Said like={t('heatmap.days', { count: 12 })}>{t('heatmap.days', { count: totals.longestStreak })}</Said></dd>
         </div>
         <div>
           <dt>{t('heatmap.statCurrent')}</dt>
-          <dd>{t('heatmap.days', { count: totals.currentStreak })}</dd>
+          <dd><Said like={t('heatmap.days', { count: 12 })}>{t('heatmap.days', { count: totals.currentStreak })}</Said></dd>
         </div>
       </dl>
       <div className="heatmap-body">
@@ -360,7 +363,7 @@ export function ActivityHeatmap({
             aria-describedby={`${ids}-keys`}
             className="heatmap-grid"
             data-view={view}
-            style={layout.kind === 'calendar' ? cssVars({ '--heatmap-weeks': layout.weeks }) : layout.kind === 'months' ? cssVars({ '--heatmap-stack-rows': layout.stackRows }) : undefined}
+            style={layout.kind === 'calendar' ? cssVars({ '--heatmap-weeks': layout.weeks }) : layout.kind === 'months' ? cssVars({ '--heatmap-stack-rows': unread ? 8 : layout.stackRows }) : undefined}
             onKeyDown={onKeyDown}
             onFocus={onFocus}
             onBlur={onBlur}
@@ -409,7 +412,7 @@ function GridRows({ layout, formats, rowName, renderCell }: {
     return layout.rows.map((row, rowIndex) => (
       <div key={row.key} role="row" className="heatmap-row">
         <div role="rowheader" className="heatmap-rowhead" aria-label={rowName(formats.weekdayLong(row.head), row.total, row.active)}>
-          {formats.weekdayShort(row.head)} · {formats.compact(row.total)}
+          {formats.weekdayShort(row.head)} · <Said like="4.9M">{formats.compact(row.total)}</Said>
         </div>
         {row.cells.map((cell, col) => renderCell(cell, { row: rowIndex, col }))}
       </div>

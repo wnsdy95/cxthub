@@ -271,6 +271,25 @@ func (s *FSStore) GetSecretsEnvelope(_ context.Context, repoID domain.ContentHas
 	return data, nil
 }
 
+// RepoIDsByRepository answers the content id of each listed repository that has exactly one.
+func (s *FSStore) RepoIDsByRepository(ctx context.Context, repositoryIDs []string) (map[string]domain.ContentHash, error) {
+	repos, err := s.ListRepos(ctx, "default")
+	if err != nil {
+		return nil, err
+	}
+	found := make(map[string][]domain.ContentHash, len(repositoryIDs))
+	for _, repo := range repos {
+		found[repo.RepositoryID] = append(found[repo.RepositoryID], repo.ID)
+	}
+	out := make(map[string]domain.ContentHash, len(repositoryIDs))
+	for _, id := range repositoryIDs {
+		if len(found[id]) == 1 {
+			out[id] = found[id][0]
+		}
+	}
+	return out, nil
+}
+
 // ListRepos returns all repos (v1: simplified team visibility, no filtering applied).
 func (s *FSStore) ListRepos(_ context.Context, _ string) ([]domain.Repo, error) {
 	entries, err := os.ReadDir(filepath.Join(s.dataDir, "repos"))

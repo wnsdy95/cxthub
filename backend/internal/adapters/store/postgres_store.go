@@ -173,6 +173,31 @@ func (s *PostgresStore) PutRepo(ctx context.Context, repo domain.Repo) (domain.R
 	return s.GetRepo(ctx, repo.ID)
 }
 
+// RepoIDsByRepository reads the content ids of the listed repositories in one
+// statement, with the same conditions as ListRepos.
+func (s *PostgresStore) RepoIDsByRepository(ctx context.Context, repositoryIDs []string) (map[string]domain.ContentHash, error) {
+	rows, err := s.db(ctx).Query(ctx, `SELECT repository_id, min(id) FROM repos WHERE team='default' AND repository_id = ANY($1)
+ AND NOT EXISTS (SELECT 1 FROM repositories w WHERE w.id=repos.repository_id AND w.deleted_at IS NOT NULL)
+ GROUP BY repository_id HAVING count(*)=1`, repositoryIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]domain.ContentHash, len(repositoryIDs))
+	for rows.Next() {
+		var repositoryID string
+		var id domain.ContentHash
+		if err := rows.Scan(&repositoryID, &id); err != nil {
+			return nil, err
+		}
+		if err := validateHash(id); err != nil {
+			return nil, err
+		}
+		out[repositoryID] = id
+	}
+	return out, rows.Err()
+}
+
 // ListRepos leaves out the content stores of deleted repositories, which stay
 // until their grace ends and which nobody reads.
 func (s *PostgresStore) ListRepos(ctx context.Context, team string) ([]domain.Repo, error) {

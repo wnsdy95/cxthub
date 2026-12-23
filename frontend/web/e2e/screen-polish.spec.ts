@@ -238,7 +238,7 @@ for (const after of ['revoked', 'accepted'] as const) {
       await expect(page.locator('main .ds-b')).toHaveText('Cancelled');
     } else {
       await expect(page.getByRole('alert')).toHaveCount(0);
-      await expect(page.getByRole('status')).toContainText('Membership confirmed');
+      await expect(page.getByRole('main').getByRole('status')).toContainText('Membership confirmed');
       await expect(page.locator('main .ds-name')).toHaveText('You joined the organization Acme as Member');
     }
     await expect(page.getByText('You’re invited to join', { exact: false })).toHaveCount(0);

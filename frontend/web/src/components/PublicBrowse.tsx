@@ -21,14 +21,13 @@ import { useLocale, useT } from '../i18n';
 import { AnchoredView } from './AnchoredView';
 import { AccessDenied } from './AccessDenied';
 import { AppLink } from './AppLink';
-import { LoadingNote } from './SpaceParts';
-import { useMe, useRepositories } from '../hooks';
+import { useEarlyReads, useMe, useRepositories } from '../hooks';
 import { HeaderActions } from './HeaderActions';
 import { RepositoryDetails } from './RepositoryDetails';
 import { SessionSearch } from './SessionSearch';
 import { useSideMenu } from './SideMenu';
 import { Failure } from './Failure';
-import { Skeleton } from './Skeleton';
+import { LoadingNote } from './Skeleton';
 
 export function PublicBrowse({
   route,
@@ -64,6 +63,7 @@ export function PublicBrowse({
   const routedRepo = findRepositoryByRoute(route, repos);
   const activeRepo = routedRepo;
   const tab = resolvedRepositoryTab(route);
+  useEarlyReads(tab === 'sessions' || tab === undefined ? repositoryMetadata?.context_repo_id : undefined);
 
   // private or non-existent — Do not leak existence, redirect to login (no setState during render → effect).
   const notFound = !repositoryQuery.isLoading && !repositoryMetadata;
@@ -72,9 +72,8 @@ export function PublicBrowse({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when nothing is found; onLogin is a new function in every render.
   }, [notFound]);
 
-  if (repositoryQuery.isLoading || (notFound && onLogin)) return <main className="ds ds-wrap ds-page-main"><LoadingNote /></main>;
   // Signed in: the same words for a private and a missing repository, in the app's header, with a way on.
-  if (notFound) {
+  if (notFound && !onLogin) {
     return (
       <div className="app ds" lang={locale}>
         <AppBar home="/">{me && <HeaderActions user={me} />}</AppBar>
@@ -84,37 +83,38 @@ export function PublicBrowse({
       </div>
     );
   }
-  if (!repositoryMetadata) return null;
+  // Until the server has answered, the names in the address are what is known.
+  const address = repositoryMetadata ?? { id: '', owner_username: username, slug, name: slug };
 
-  const shell = Boolean(activeRepo) && (tab === 'sessions' || tab === undefined);
-  const href = (selection?: AnchoredSelection) => anchoredPath(repositoryMetadata, selection);
-  const open = repositoryMetadata.visibility === 'public';
+  const shell = (Boolean(activeRepo) || reposQ.isPending) && (tab === 'sessions' || tab === undefined);
+  const href = (selection?: AnchoredSelection) => anchoredPath(address, selection);
+  const open = repositoryMetadata?.visibility === 'public';
   // A visitor who is not signed in is told what this page is; a reader let in for an emergency, what that means.
-  const about = open ? !me && (
+  const about = !repositoryMetadata ? null : open ? !me && (
     <p className="ds-small public-about">{t('anchored.publicAbout')} <AppLink href="/">{t('anchored.publicAboutLink')}</AppLink></p>
   ) : <div className="ds-note ds-note-warn" role="note"><b>{t('organization.emergencyReadOnly')}</b><p>{t('organization.emergencySessionNotice')}</p></div>;
   return (
     <div className={`app ds${shell ? ' app-shell' : ''}`} lang={locale}>
       <AppBar home="/" menu={shell ? menu : undefined} tabsLabel={t('dashboard.tabsAria')}
-        tabs={[{ href: anchoredPath(repositoryMetadata), label: t('dashboard.sessions'), current: tab === 'sessions' || tab === undefined }]}
-        crumb={<Breadcrumb key={repositoryMetadata.id} owner={repositoryMetadata.owner_username} name={repositoryMetadata.name} isPrivate={!open} badge={open && me ? t('common.publicView') : undefined}
-          repositories={me ? repositories : undefined} currentId={repositoryMetadata.id} onSelect={(entry) => navigate(repositoryPath(entry))} />}
+        tabs={[{ href: anchoredPath(address), label: t('dashboard.sessions'), current: tab === 'sessions' || tab === undefined }]}
+        crumb={<Breadcrumb key={address.id} owner={address.owner_username} name={address.name} isPrivate={repositoryMetadata ? !open : undefined} badge={open && me ? t('common.publicView') : undefined}
+          repositories={me && repositoryMetadata ? repositories : undefined} currentId={address.id} onSelect={(entry) => navigate(repositoryPath(entry))} />}
         search={shell && <SessionSearch selection={route.anchored} href={href} />}>
         {me && <HeaderActions user={me} />}
         {onLogin && <button type="button" className="app-bar-btn" onClick={() => { navigate('/'); onLogin(); }}>{t('common.signIn')}</button>}
       </AppBar>
-      {shell && activeRepo ? (
+      {shell ? (
         // Whoever may view the repository reads its sessions as far as they are pushed.
-        <AnchoredView key={activeRepo.id} repo={activeRepo} title={repositoryMetadata.name} member={false} selection={route.anchored} href={href} strip={about}
-          details={<RepositoryDetails repo={activeRepo} repositoryMetadata={repositoryMetadata} role={null} />} />
+        <AnchoredView key={`${username}/${slug}`} repo={activeRepo} title={address.name} member={false} selection={route.anchored} href={href} strip={about}
+          details={repositoryMetadata && activeRepo && <RepositoryDetails repo={activeRepo} repositoryMetadata={repositoryMetadata} role={null} />} />
       ) : (
         <main className="ds-wrap ds-page-main ds-stack ds-wide">
-          <h1>{repositoryMetadata.name}</h1>
+          <h1>{address.name}</h1>
           {about}
-          {tab === 'settings' ? (
+          {!repositoryMetadata ? <LoadingNote /> : tab === 'settings' ? (
             <AccessDenied message={onLogin ? `${t('dashboard.repositoryAccessDenied')} ${t('dashboard.signInAsOwner')}` : t('dashboard.repositoryAccessDenied')}
               onSignIn={onLogin ? () => onLogin() : undefined} />
-          ) : reposQ.isPending ? <Skeleton label={t('common.loadingLabel')} /> : reposQ.error ? <Failure error={reposQ.error} retry={() => void reposQ.refetch()} /> : <p className="ds-empty">{t('common.noPushedSessions')}</p>}
+          ) : reposQ.error ? <Failure error={reposQ.error} retry={() => void reposQ.refetch()} /> : <p className="ds-empty">{t('common.noPushedSessions')}</p>}
         </main>
       )}
     </div>

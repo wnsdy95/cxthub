@@ -112,4 +112,7 @@ type SuspectedQuestions interface {
 	// and Take applies what the records of those sessions say was answered.
 	Give(ctx context.Context, cwd, session string, cards []domain.SuspectedCard) error
 	Take(ctx context.Context, cwd string) ([]domain.SuspectedRefusal, error)
+	// ScanUploaded looks through the conversations uploaded before the
+	// setting was turned on.
+	ScanUploaded(ctx context.Context, cwd string) (domain.SuspectedScan, error)
 }

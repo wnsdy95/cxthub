@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -11,14 +12,19 @@ import (
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
-// SpaceDeletionBilling cancels, at the payment provider, a paid plan of a
+// SpaceDeletionBilling stops, at the payment provider, a paid plan of a
 // repository, organization or enterprise being deleted. BillingService is
 // one; without one, nothing with a live PayPal subscription can be deleted.
 type SpaceDeletionBilling interface {
-	CancelForDeletion(ctx context.Context, subscriptionID string) error
+	// PauseForDeletion suspends a subscription, recorded as pause; false
+	// when it has ended or was never active, and nothing can come back.
+	PauseForDeletion(ctx context.Context, subscriptionID string, pause domain.BillingPause) (bool, error)
+	// ReleaseForDeletion lets go on what was suspended for a deletion that
+	// was not committed.
+	ReleaseForDeletion(ctx context.Context, deletionID string) error
 }
 
-// SetSpaceDeletionBilling sets what cancels the paid plans of what is
+// SetSpaceDeletionBilling sets what stops the paid plans of what is
 // deleted.
 func (s *IdentityService) SetSpaceDeletionBilling(billing SpaceDeletionBilling) {
 	s.deletionBilling = billing
@@ -291,10 +297,10 @@ func (s *IdentityService) DeleteEnterprise(ctx context.Context, actor, enterpris
 }
 
 // deleteSpace deletes what decide answers: it decides once to find the paid
-// plans, cancels the live PayPal subscriptions at PayPal (no refund), then
+// plans, suspends the live PayPal subscriptions at PayPal (no refund), then
 // decides again in the identity transaction, where it ends the plans and
 // deletes. A subscription bought in between refuses the deletion, which is
-// then tried again.
+// then tried again. Whatever fails lets the payments go on.
 // deletionRepositoryLimit is how many repositories one deletion deletes at
 // most. They are all deleted in one transaction under the exclusive identity
 // lock, which every upload waits for.
@@ -322,7 +328,7 @@ func (s *IdentityService) deleteSpace(ctx context.Context, actor string, decide 
 	if err != nil {
 		return err
 	}
-	// Before anything is cancelled at PayPal.
+	// Before anything is stopped at PayPal.
 	if err := s.checkDeletionSize(scope); err != nil {
 		return err
 	}
@@ -332,14 +338,14 @@ func (s *IdentityService) deleteSpace(ctx context.Context, actor string, decide 
 		return err
 	}
 	if len(live) > 0 && s.deletionBilling == nil {
-		return fmt.Errorf("%w: PayPal is not configured, and a paid plan of what this deletes must be cancelled there first", domain.ErrBillingUnavailable)
+		return fmt.Errorf("%w: PayPal is not configured, and a paid plan of what this deletes must be stopped there first", domain.ErrBillingUnavailable)
 	}
-	cancelled := map[string]bool{}
-	for _, id := range live {
-		if err := s.deletionBilling.CancelForDeletion(ctx, id); err != nil {
-			return err
+	plans := deletionPlans{deletionID: domain.NewID("del_"), ended: map[string]bool{}, paused: map[string]bool{}}
+	if err := s.stopDeletedPlans(ctx, plans, live); err != nil {
+		if release := s.releaseDeletedPlans(ctx, plans); release != nil {
+			log.Printf("deletions: nothing was deleted; the paused payments go on when PayPal answers: %v", release)
 		}
-		cancelled[id] = true
+		return err
 	}
 	var stays string
 	err = s.withIdentity(ctx, func(ctx context.Context) error {
@@ -351,29 +357,31 @@ func (s *IdentityService) deleteSpace(ctx context.Context, actor string, decide 
 			return err
 		}
 		now := time.Now().UTC()
-		if err := s.endDeletionBilling(ctx, scope, cancelled, now); err != nil {
+		if err := s.endDeletionBilling(ctx, scope, plans, now); err != nil {
 			return err
 		}
 		if len(scope.organizations) == 0 && scope.enterprise == nil && len(scope.repositories) == 1 {
 			stays = scope.repositories[0].OwnerNamespaceID
 		}
-		return s.applyDeletion(ctx, store, actor, scope, now)
+		return s.applyDeletion(ctx, store, plans.deletionID, actor, scope, now)
 	})
 	if err == nil && stays != "" {
 		// Counting can take a second for a large space, so it does not hold
 		// the identity lock; the daily count would correct it too.
 		s.recountSpace(ctx, store, stays, "")
 	}
-	if err != nil && len(cancelled) > 0 {
-		// Nothing was deleted, but PayPal has cancelled: a retry takes the
-		// cancelled subscriptions as done.
-		return fmt.Errorf("%w (its paid plans were already cancelled at PayPal; deleting it again takes them as cancelled)", err)
+	if len(plans.paused) > 0 {
+		// After a deletion, what left its scope meanwhile; after a refusal,
+		// everything.
+		if release := s.releaseDeletedPlans(ctx, plans); release != nil {
+			log.Printf("deletions: the paused payments of what is not deleted go on when PayPal answers: %v", release)
+		}
 	}
 	return err
 }
 
 // liveBillingStatus is a PayPal subscription that renews, or may: it is
-// cancelled at PayPal before what it pays for is deleted.
+// stopped at PayPal before what it pays for is deleted.
 func liveBillingStatus(status domain.BillingStatus) bool {
 	return status == domain.BillingActive || status == domain.BillingApproved || status == domain.BillingSuspended
 }
@@ -393,12 +401,12 @@ func liveContract(ctx context.Context, store outbound.BillingStore, sub domain.B
 
 // deletionBillingPreflight answers the live PayPal subscriptions of what a
 // deletion deletes, and refuses one that a live operator contract pays for.
-func (s *IdentityService) deletionBillingPreflight(ctx context.Context, scope deletionScope, now time.Time) ([]string, error) {
+func (s *IdentityService) deletionBillingPreflight(ctx context.Context, scope deletionScope, now time.Time) ([]domain.BillingSubscription, error) {
 	store, ok := s.repositories.(outbound.BillingStore)
 	if !ok {
 		return nil, nil
 	}
-	var live []string
+	var live []domain.BillingSubscription
 	err := store.WithinBilling(ctx, func(ctx context.Context) error {
 		live = nil
 		for _, subject := range scope.subjects {
@@ -416,7 +424,7 @@ func (s *IdentityService) deletionBillingPreflight(ctx context.Context, scope de
 					return fmt.Errorf("%w: %w", domain.ErrConflict, domain.ErrDeletionContract)
 				}
 				if sub.Provider == domain.BillingProviderPayPal && liveBillingStatus(sub.Status) {
-					live = append(live, sub.SubscriptionID)
+					live = append(live, sub)
 				}
 			}
 		}
@@ -426,11 +434,12 @@ func (s *IdentityService) deletionBillingPreflight(ctx context.Context, scope de
 }
 
 // endDeletionBilling ends, in the deletion's transaction, every subscription
-// of what it deletes that still entitles or renews: the PayPal ones were
-// cancelled at PayPal, and the operator's grants end. The rows stay as
-// history. A live PayPal subscription that was not cancelled was bought
-// after the preflight, and a contract recorded since then still refuses.
-func (s *IdentityService) endDeletionBilling(ctx context.Context, scope deletionScope, cancelled map[string]bool, now time.Time) error {
+// of what it deletes that still entitles or renews, and records what a
+// restore brings back: the PayPal ones were suspended at PayPal, and the
+// operator's grants end. The rows stay as history. A live PayPal subscription
+// that was not stopped was bought after the preflight, and a contract
+// recorded since then still refuses.
+func (s *IdentityService) endDeletionBilling(ctx context.Context, scope deletionScope, plans deletionPlans, now time.Time) error {
 	store, ok := s.repositories.(outbound.BillingStore)
 	if !ok {
 		return nil
@@ -450,18 +459,21 @@ func (s *IdentityService) endDeletionBilling(ctx context.Context, scope deletion
 				} else if contract {
 					return fmt.Errorf("%w: %w", domain.ErrConflict, domain.ErrDeletionContract)
 				}
-				live := liveBillingStatus(sub.Status)
-				if sub.Provider == domain.BillingProviderPayPal && live && !cancelled[sub.SubscriptionID] {
+				live, stopped := liveBillingStatus(sub.Status), plans.ended[sub.SubscriptionID]
+				if sub.Provider == domain.BillingProviderPayPal && live && !stopped && !plans.paused[sub.SubscriptionID] {
 					return fmt.Errorf("%w: %w", domain.ErrConflict, domain.ErrDeletionSubscriptionAppeared)
 				}
-				if !live && !sub.Entitles(now) {
+				if plans.paused[sub.SubscriptionID] || sub.Entitles(now) && !(live && stopped) {
+					if err := s.pauseDeleted(ctx, store, plans, sub, now); err != nil {
+						return err
+					}
 					continue
 				}
-				if live {
-					sub.Status = domain.BillingCancelled
+				if !live {
+					continue
 				}
 				ended := now
-				sub.EndedAt, sub.UpdatedAt = &ended, now
+				sub.Status, sub.EndedAt, sub.UpdatedAt = domain.BillingCancelled, &ended, now
 				if _, err := store.SaveBillingSubscription(ctx, sub); err != nil {
 					return err
 				}
@@ -474,7 +486,7 @@ func (s *IdentityService) endDeletionBilling(ctx context.Context, scope deletion
 // applyDeletion writes the audit events, cancels the pending transfers,
 // ends the GitHub bindings and deletes, in the identity transaction: the
 // repositories first, then the organizations, then the enterprise.
-func (s *IdentityService) applyDeletion(ctx context.Context, store outbound.SpaceDeletionStore, actor string, scope deletionScope, now time.Time) error {
+func (s *IdentityService) applyDeletion(ctx context.Context, store outbound.SpaceDeletionStore, id, actor string, scope deletionScope, now time.Time) error {
 	repositories := map[string]bool{}
 	for _, repository := range scope.repositories {
 		repositories[repository.ID] = true
@@ -483,7 +495,7 @@ func (s *IdentityService) applyDeletion(ctx context.Context, store outbound.Spac
 	for _, organization := range scope.organizations {
 		namespaces[organization.NamespaceID] = true
 	}
-	if err := s.archiveDeletion(ctx, store, actor, scope, now); err != nil {
+	if err := s.archiveDeletion(ctx, store, id, actor, scope, now); err != nil {
 		return err
 	}
 	if err := s.cancelDeletedTransfers(ctx, actor, scope, namespaces, now); err != nil {
@@ -541,8 +553,8 @@ func (s *IdentityService) applyDeletion(ctx context.Context, store outbound.Spac
 }
 
 // archiveDeletion keeps what a deletion is about to take away.
-func (s *IdentityService) archiveDeletion(ctx context.Context, store outbound.SpaceDeletionStore, actor string, scope deletionScope, now time.Time) error {
-	deletion := domain.SpaceDeletion{ID: domain.NewID("del_"), DeletedBy: actor, DeletedAt: now}
+func (s *IdentityService) archiveDeletion(ctx context.Context, store outbound.SpaceDeletionStore, id, actor string, scope deletionScope, now time.Time) error {
+	deletion := domain.SpaceDeletion{ID: id, DeletedBy: actor, DeletedAt: now}
 	switch {
 	case scope.enterprise != nil:
 		deletion.Kind, deletion.SubjectID, deletion.Name = domain.SpaceEnterprise, scope.enterprise.ID, scope.enterprise.Slug
@@ -652,20 +664,29 @@ func (s *IdentityService) unbindDeletedRepositories(ctx context.Context, actor s
 	return nil
 }
 
-// CancelForDeletion cancels a subscription at PayPal because what it pays
-// for is being deleted; nothing is refunded. One PayPal cannot cancel any
+// CancelForDeletion cancels a subscription that was never active at PayPal,
+// because what it would pay for is being deleted. One PayPal cannot cancel any
 // more (already cancelled, or never approved) or does not know is done. Any
 // other failure, or a subscription PayPal still holds active, refuses the
 // deletion.
 func (b *BillingService) CancelForDeletion(ctx context.Context, subscriptionID string) error {
-	err := b.provider.CancelSubscription(ctx, subscriptionID, "Deleted on CXTHub")
+	return ProviderDeletionBilling{b.provider}.CancelForDeletion(ctx, subscriptionID)
+}
+
+// ProviderDeletionBilling cancels at the provider without the rest of the
+// billing service, for the operator's command.
+type ProviderDeletionBilling struct{ Provider outbound.BillingProvider }
+
+// CancelForDeletion is BillingService.CancelForDeletion.
+func (b ProviderDeletionBilling) CancelForDeletion(ctx context.Context, subscriptionID string) error {
+	err := b.Provider.CancelSubscription(ctx, subscriptionID, "Deleted on CXTHub")
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
 		return nil
 	case err != nil && !errors.Is(err, domain.ErrConflict):
 		return err
 	}
-	read, err := b.provider.GetSubscription(ctx, subscriptionID)
+	read, err := b.Provider.GetSubscription(ctx, subscriptionID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil
 	}

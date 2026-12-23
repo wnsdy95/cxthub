@@ -85,6 +85,7 @@ Every command of this group is also `cxt segments <command>`.
 - [`cxt secrets suspected [show <code> [--reveal]]`](docs/CLI.md#cxt-secrets): list the strings masked as suspected secrets, and answer about them in a terminal, or let the agent ask you (`cxt config secrets.suspected ask`)
 - [`cxt secrets add --suspected <code>`](docs/CLI.md#cxt-secrets): add a string masked as a suspected secret to the team's encrypted .cxtsecrets, once a person said so
 - [`cxt secrets suspected mask <code>`](docs/CLI.md#cxt-secrets): keep the strings of a question masked and be asked about them no more
+- [`cxt secrets suspected --scan-uploaded`](docs/CLI.md#cxt-secrets): look for suspected secrets in the conversations uploaded before the setting was turned on, too
 - [`cxt hooks install|uninstall`](docs/CLI.md#cxt-hooks): manage Git hooks manually
 - [`cxt hooks install|uninstall --user`](docs/CLI.md#cxt-hooks): add, or remove and keep off, the agent hooks in ~/.claude/settings.json and ~/.codex/hooks.json
 - [`cxt config <key> [value]`](docs/CLI.md#cxt-config): inspect or set segments.auto, capture.identity, secrets.scrub, secrets.suspected, secrets.redact, secrets.minlen
