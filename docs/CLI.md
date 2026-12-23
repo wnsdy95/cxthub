@@ -1518,8 +1518,16 @@ prints what starts it (`claude --resume …` or `codex resume …`).
   When the branch cannot be made, the session is still there and the command
   says both.
 
-Nothing is uploaded by a fork. The new session is a session of its tool like
-any other: once it is used, the collector reads it and uploads it as yours.
+Nothing is uploaded by the fork itself. The new session is a session of its tool
+like any other and is uploaded as yours: one for Codex once it is used, one for
+Claude Code with the next upload even before it is used, then with the copied
+conversation and no commits.
+
+**Whose commits.** The commits of the copied part stay with the session they
+were made in; the new session has those made in it. In a Claude Code session,
+cxt marks the records it copied (`"cxtCopied"`) to tell them apart. A Claude Code
+session that cxt 0.5.0 or earlier made has no such mark and counts the copied
+commits as its own too.
 
 **What another tool is shown.** Claude Code writes lines of its own on your side
 of a conversation, such as its caveat about local commands after `/clear`, and so
@@ -1532,8 +1540,7 @@ thread in `~/.codex/thread_history_<n>.sqlite`, which is where cxt reads them,
 but only of a thread whose file says it is kept so (`"history_mode":
 "paginated"`). When that database exists, the new session is written in that
 form, each earlier message and tool call as an item. Otherwise it is written in
-the older form, which older versions of Codex need. The commits of the
-earlier part stay with the session they were made in.
+the older form, which older versions of Codex need.
 
 cxt 0.5.0 always wrote the older form, and what was done in such a session was
 not uploaded. cxt now reads the session's file for these: every message, command

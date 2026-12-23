@@ -472,6 +472,7 @@ const (
 	strictBranch
 	strictEntrypoint
 	strictPrompt
+	strictCopied
 	strictSubtype
 	strictVersion
 	strictTextFields
@@ -482,7 +483,7 @@ const (
 	strictOrigin
 )
 
-var strictEntryNames = []string{"type", "uuid", "sessionId", "timestamp", "cwd", "gitBranch", "entrypoint", "promptId", "subtype", "version",
+var strictEntryNames = []string{"type", "uuid", "sessionId", "timestamp", "cwd", "gitBranch", "entrypoint", "promptId", "cxtCopied", "subtype", "version",
 	"message", "sourceToolAssistantUUID", "toolUseResult", "isCompactSummary", "origin"}
 
 var (
@@ -559,6 +560,11 @@ func strictLine(line []byte, look *claudeLook) (out claudeParsedLine, ok bool) {
 			return claudeParsedLine{}, false
 		}
 	}
+	copied, read := r.value(texts[strictCopied])
+	if !read {
+		return claudeParsedLine{}, false
+	}
+	entry.Copied = claudeLenientString(copied)
 	if entry.Type == "attachment" {
 		out.peek = peekClaudeEntry(line, *entry)
 		// What was queued is the codec's to read.

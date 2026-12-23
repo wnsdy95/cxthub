@@ -181,6 +181,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   nothing, so `cxt doctor` said that the thread keeps its history in an older
   rollout file. Sessions that cxt 0.5.0 made are read too, from their file; do
   not run `codex migrate-rollouts` on them before, as it leaves out the commands.
+- A session continued in Claude Code with `cxt fork` no longer counts the commits
+  of the part it copied as its own; they stay with the session they were made in.
+  This holds for sessions made from now on.
 - A Codex session made from a Claude Code conversation no longer shows Claude
   Code's own lines, such as the caveat after `/clear`, as your messages. The
   model is still given them.
