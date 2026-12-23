@@ -163,7 +163,7 @@ view, and, for a product event, the properties listed for it.
 PostHog derives an approximate location from the connection an event
 arrives on (its GeoIP enrichment, `$geoip_*`), and the IP address is
 discarded (**Discard client IP data**, below). The web app sends no location
-of its own. The banner and the terms say so.
+of its own. The privacy policy and the terms say so.
 
 - **Events from 20 December 2026 on** keep only the **country** (and its
   continent), the **region** (first-level subdivision) and the **time zone**:
@@ -546,7 +546,9 @@ Times are grouped by the day in Seoul, the same day the terms use.
   the current visit. No URL, referrer or person property is stored there.
 - **The choice** is kept in `localStorage` under `cxt.analytics-consent`
   (`granted` or `denied`). The banner (`ConsentBanner.tsx`, in English and
-  Korean) offers Accept and Decline; the **Analytics choice** link at the foot
+  Korean) says in short what is sent without an answer, what consent adds, how
+  long it is kept and what Decline does, links to section 8 of the privacy
+  policy, and offers Accept and Decline; the **Analytics choice** link at the foot
   of the home, pricing and legal pages, and in the terms' personal-data
   article, shows it again.
 - **Withdrawing** (Decline after Accept) also switches back to `'memory'`,

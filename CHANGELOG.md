@@ -68,6 +68,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   what was waiting to be sent, in every open tab. The SDK is not loaded for a
   visitor who declined. Someone who has not answered is still counted
   anonymously.
+- The analytics choice says in three sentences what is sent and what consent
+  adds, and links to section 8 of the privacy policy. On a phone it takes about
+  a third of the screen.
 
 ### Fixed
 
