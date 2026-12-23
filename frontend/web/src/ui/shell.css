@@ -44,6 +44,7 @@
 .app-menu-panel { position: absolute; z-index: var(--z-menu); top: calc(100% + var(--space-2)); right: 0; min-width: var(--menu-min-width); max-width: calc(100vw - var(--space-6)); padding: var(--space-1) 0; border: var(--border-width-hairline) solid var(--color-ink); background: var(--color-paper); color: var(--color-ink); font-size: var(--font-size-13); line-height: var(--line-height-13); }
 .app-menu-panel[data-from="start"] { right: auto; left: 0; }
 .app-menu-panel :is(a, button) { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--button-height-large); padding: var(--space-2) var(--space-4); text-align: left; text-decoration: none; }
+.app-menu-panel a[aria-current] { font-weight: var(--font-weight-bold); }
 .app-menu-panel :is(a, button):hover { background: var(--color-ink); color: var(--color-paper); }
 .app-menu-panel :is(a, button):focus-visible { outline-color: var(--color-ink); outline-offset: var(--focus-offset-inset); }
 .app-menu-panel :is(a, button):hover:focus-visible { outline-color: var(--color-paper); }

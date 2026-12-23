@@ -112,8 +112,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   what stays: "Keep it" and "Keep the legal hold".
 - In a narrow window the account pages no longer have a button above them that
   lists the pages: the account menu leads to the same ones. Beside the page the
-  list stays. After a page is chosen in the menu, the keyboard's focus is on the
-  menu's button and not back at the start of the page.
+  list stays. The menu marks the page that is open. After a page is chosen in it,
+  the keyboard's focus is on the menu's button and not back at the start of the
+  page.
 - The list of a person's repositories and the public entry of a repository tell
   `context_repo_id`, the id of its content, to whoever may read that content. The
   page of a repository then starts its reads one answer earlier. With a server
