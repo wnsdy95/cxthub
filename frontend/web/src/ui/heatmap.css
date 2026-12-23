@@ -7,7 +7,7 @@
 
 /* Weekday labels stay outside the scroll box, so they remain while the weeks scroll. */
 .heatmap-body { display: flex; align-items: flex-start; min-width: 0; }
-.heatmap-axis { flex: none; display: grid; grid-template-rows: repeat(7, var(--heatmap-cell-size)); row-gap: var(--heatmap-cell-gap); width: var(--heatmap-axis);
+.heatmap-axis { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(7, var(--heatmap-cell-size)); row-gap: var(--heatmap-cell-gap); width: var(--heatmap-axis);
   padding-top: calc(var(--space-1) + var(--size-icon) + var(--heatmap-cell-gap)); }
 .heatmap-axis span, .heatmap-month-labels span, .heatmap-rowhead, .heatmap-month-name { font-family: var(--font-mono); font-size: var(--font-size-11); letter-spacing: 0; color: var(--color-ink-soft); white-space: nowrap; }
 .heatmap-axis span, .heatmap-rowhead { line-height: var(--heatmap-cell-size); }
@@ -33,10 +33,10 @@
 .heatmap-month-labels, .heatmap-grid[data-view="calendar"] .heatmap-row { display: grid; grid-template-columns: repeat(var(--heatmap-weeks), var(--heatmap-cell-size)); column-gap: var(--heatmap-cell-gap); }
 .heatmap-month-labels { width: max-content; height: var(--size-icon); margin-bottom: var(--heatmap-cell-gap); }
 .heatmap-month-labels span { grid-row: 1; line-height: var(--size-icon); }
-.heatmap-grid[data-view="calendar"] { display: grid; gap: var(--heatmap-cell-gap); }
+.heatmap-grid[data-view="calendar"] { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--heatmap-cell-gap); }
 
 /* Weekdays: one bar for each weekday, its heaviest days first. */
-.heatmap-grid[data-view="weekdays"] { display: grid; gap: var(--space-1); }
+.heatmap-grid[data-view="weekdays"] { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
 .heatmap-grid[data-view="weekdays"] .heatmap-row { display: flex; align-items: center; gap: var(--heatmap-cell-gap); }
 .heatmap-rowhead { flex: none; width: calc(var(--space-9) + var(--space-6)); padding-right: var(--space-2); overflow: hidden; text-overflow: ellipsis; }
 

@@ -42,6 +42,7 @@
 :is(.app-bar, .pub-bar) .ds-av { background: var(--color-on-slab); color: var(--color-slab); }
 .ds-av img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .app-menu-panel { position: absolute; z-index: var(--z-menu); top: calc(100% + var(--space-2)); right: 0; min-width: var(--menu-min-width); max-width: calc(100vw - var(--space-6)); padding: var(--space-1) 0; border: var(--border-width-hairline) solid var(--color-ink); background: var(--color-paper); color: var(--color-ink); font-size: var(--font-size-13); line-height: var(--line-height-13); }
+.app-menu-panel[data-from="start"] { right: auto; left: 0; }
 .app-menu-panel :is(a, button) { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--button-height-large); padding: var(--space-2) var(--space-4); text-align: left; text-decoration: none; }
 .app-menu-panel :is(a, button):hover { background: var(--color-ink); color: var(--color-paper); }
 .app-menu-panel :is(a, button):focus-visible { outline-color: var(--color-ink); outline-offset: var(--focus-offset-inset); }
@@ -72,7 +73,7 @@
 
 /* ---- Frame of the sessions tab: the page is as tall as the window and each pane scrolls inside itself ---- */
 .app-shell { display: flex; flex-direction: column; height: calc(100dvh - var(--consent-height, 0px) - var(--band-height, 0px) - var(--notice-height, 0px)); }
-.app-strip { flex: none; display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-6); border-bottom: var(--border-width-hairline) solid var(--color-ink); }
+.app-strip { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding: var(--space-3) var(--space-6); border-bottom: var(--border-width-hairline) solid var(--color-ink); }
 .app-strip:empty { display: none; }
 .app-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: var(--layout-menu-width) minmax(0, 1fr); }
 .app-body[data-menu="closed"] { grid-template-columns: minmax(0, 1fr); }
@@ -176,7 +177,7 @@
 }
 @media (max-width: 600px) {
   /* Signed in, the theme moves into the account's menu. */
-  .app-bar:has(.app-account) .app-bar-row > .ds-theme { display: none; }
+  :is(.app-bar, .pub-bar):has(.app-account) :is(.app-bar-row, .pub-bar-row) > .ds-theme { display: none; }
   .app-menu-theme { display: block; padding: var(--space-3) var(--space-4); border-top: var(--border-width-hairline) solid var(--color-hairline); }
   .app-menu-theme .ds-theme { border-color: var(--color-ink); }
   .app-menu-theme .ds-theme label { gap: var(--space-2); width: auto; min-height: var(--size-control); padding: 0 var(--space-3); color: var(--color-ink); }
