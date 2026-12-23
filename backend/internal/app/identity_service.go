@@ -1091,9 +1091,10 @@ func (s *IdentityService) acceptRepositoryInvite(ctx context.Context, user domai
 	}
 	// Only new joins are notified — invite links are idempotent (accept), so re-clicks by existing members are silent.
 	if !wasMember {
+		// The notice leaves for an address the repository's managers chose, such as a chat: it never carries an e-mail address.
 		who := user.Username
 		if who == "" {
-			who = user.Email
+			who = "someone without a username"
 		}
 		if err := enqueueRepositoryNotification(ctx, s.repositories, repositoryRecord, "member_joined", fmt.Sprintf("cxthub: %s — %s joined as %s", repositoryRecord.Name, who, inv.Role)); err != nil {
 			return domain.Repository{}, err

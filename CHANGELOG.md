@@ -28,6 +28,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The notice a repository sends to its webhook when somebody joins names the
+  username only. For a member without one it carried the e-mail address.
 - On a phone the menus of the landing and pricing pages opened past the left
   side of the screen for people who were signed in. They stand at the right end
   of the bar now, and a menu that would pass the left side opens to the right.
