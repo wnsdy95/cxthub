@@ -53,6 +53,8 @@ export interface TokenActivity {
 }
 
 export interface Repository {
+  /** Id of the repository's content, for a caller who may read it. Absent without content, and from a server before it told the id: `repos` names it then. */
+  context_repo_id?: string;
   /** Server-computed direct/team/Organization Owner permission for the caller. */
   effective_role?: '' | 'viewer' | 'puller' | 'member' | 'maintainer' | 'owner';
   can_transfer_ownership?: boolean;
@@ -89,6 +91,8 @@ export interface Repository {
 
 /** Allowlist repository field for public endpoints. No operational policy or webhook capability. */
 export interface PublicRepository {
+  /** Id of the repository's content, for a caller who may read it. Absent without content, and from a server before it told the id: `repos` names it then. */
+  context_repo_id?: string;
   id: string;
   name: string;
   slug: string;

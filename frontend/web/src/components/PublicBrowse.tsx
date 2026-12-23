@@ -22,7 +22,7 @@ import { AnchoredView } from './AnchoredView';
 import { AccessDenied } from './AccessDenied';
 import { AppLink } from './AppLink';
 import { LoadingNote } from './SpaceParts';
-import { useMe, useRepositories } from '../hooks';
+import { useEarlyReads, useMe, useRepositories } from '../hooks';
 import { HeaderActions } from './HeaderActions';
 import { RepositoryDetails } from './RepositoryDetails';
 import { SessionSearch } from './SessionSearch';
@@ -64,6 +64,7 @@ export function PublicBrowse({
   const routedRepo = findRepositoryByRoute(route, repos);
   const activeRepo = routedRepo;
   const tab = resolvedRepositoryTab(route);
+  useEarlyReads(tab === 'sessions' || tab === undefined ? repositoryMetadata?.context_repo_id : undefined);
 
   // private or non-existent — Do not leak existence, redirect to login (no setState during render → effect).
   const notFound = !repositoryQuery.isLoading && !repositoryMetadata;

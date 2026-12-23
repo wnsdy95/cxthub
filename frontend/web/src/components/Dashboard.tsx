@@ -16,6 +16,7 @@ import {
   type AnchoredSelection,
 } from '../route';
 import {
+  useEarlyReads,
   useMe,
   useRepositories,
   useMembers,
@@ -142,6 +143,7 @@ export function Dashboard() {
   const err = repositoriesQ.error;
   // What `cxt setup` connects a clone of the code repository with.
   const setupAddress = selected ? `${location.origin}/${selected.owner_username}/${selected.slug}` : '';
+  useEarlyReads(tab === 'sessions' ? findByRoute(route, repositories)?.context_repo_id : undefined);
 
   const shell = Boolean(selected && activeRepo && tab === 'sessions');
   const menu = useSideMenu();

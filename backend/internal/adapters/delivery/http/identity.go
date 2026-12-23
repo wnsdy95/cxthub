@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -639,6 +640,9 @@ type publicRepositoryView struct {
 	PublicRole    string            `json:"public_role,omitempty"`
 	Archived      bool              `json:"archived,omitempty"`
 	CreatedAt     time.Time         `json:"created_at"`
+	// ContextRepoID names the repository's content, for a caller who may read
+	// it; the client then reads that content without asking for the id first.
+	ContextRepoID domain.ContentHash `json:"context_repo_id,omitempty"`
 }
 
 func publicRepositoryViewOf(repositoryRecord domain.Repository) publicRepositoryView {
@@ -653,7 +657,26 @@ func publicRepositoryViewOf(repositoryRecord domain.Repository) publicRepository
 func (s *Server) publicRepository(w http.ResponseWriter, r *http.Request) {
 	viewer, _ := userFrom(r.Context())
 	out, err := s.id.ReadableRepository(r.Context(), r.PathValue("username"), r.PathValue("slug"), viewer.ID)
-	s.respond(w, publicRepositoryViewOf(out), err)
+	view := publicRepositoryViewOf(out)
+	if err == nil {
+		view.ContextRepoID = s.contextRepoIDs(r.Context(), []string{out.ID})[out.ID]
+	}
+	s.respond(w, view, err)
+}
+
+// contextRepoIDs reads the content ids of repositories whose content the
+// caller may read. The id only saves the client a round trip, so an answer
+// without it is better than none: a failed read is logged and leaves it out.
+func (s *Server) contextRepoIDs(ctx context.Context, repositoryIDs []string) map[string]domain.ContentHash {
+	if len(repositoryIDs) == 0 {
+		return nil
+	}
+	ids, err := s.b.RepoIDsByRepository(ctx, repositoryIDs)
+	if err != nil {
+		log.Printf("content ids of repositories not read: %q", err)
+		return nil
+	}
+	return ids
 }
 
 // publicUser is the user profile entry point (/<username>) — user + publicly accessible repositories.
@@ -772,7 +795,19 @@ func (s *Server) listRepositories(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.respond(w, s.repositoryAccessList(r.Context(), u.ID, out), err)
+	views := s.repositoryAccessList(r.Context(), u.ID, out)
+	// Whoever has no role in a listed repository may not read its content and is not told its id.
+	readable := make([]string, 0, len(views))
+	for _, view := range views {
+		if view.EffectiveRole != "" {
+			readable = append(readable, view.ID)
+		}
+	}
+	ids := s.contextRepoIDs(r.Context(), readable)
+	for i := range views {
+		views[i].ContextRepoID = ids[views[i].ID]
+	}
+	s.respond(w, views, err)
 }
 
 func (s *Server) listMembers(w http.ResponseWriter, r *http.Request) {

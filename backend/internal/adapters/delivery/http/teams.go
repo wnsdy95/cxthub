@@ -145,6 +145,9 @@ type repositoryAccessView struct {
 	EffectiveRole        domain.MemberRole `json:"effective_role"`
 	CanTransferOwnership bool              `json:"can_transfer_ownership"`
 	CanDelete            bool              `json:"can_delete"`
+	// ContextRepoID names the repository's content, for a caller who may read
+	// it; the client then reads that content without asking for the id first.
+	ContextRepoID domain.ContentHash `json:"context_repo_id,omitempty"`
 }
 
 func (s *Server) repositoryAccess(ctx context.Context, actor string, repository domain.Repository) repositoryAccessView {

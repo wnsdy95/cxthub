@@ -120,6 +120,9 @@ test('the sessions cannot be read: the commits stay, it is said once, and a retr
   await expect(page.locator('body')).not.toContainText(EMPTY);
   await expect(page.locator('.app-stage .ds-sk')).toHaveCount(0);
   await expect(menu(page).getByRole('link', { name: 'All sessions' })).toHaveText('All sessions');
+  // The commit's pane keeps no empty strip where its sessions would stand.
+  await expect(pane(page).getByRole('heading', { level: 2 })).toHaveText('Pushed change 1');
+  await expect(pane(page).locator('.anchor-block:empty')).toHaveCount(0);
   // The list of the reader's own work is not said to be empty either.
   await menu(page).getByRole('link', { name: /^On Hold/ }).click();
   await expect(page.locator('.app-stage')).not.toContainText('Nothing of yours');
@@ -264,3 +267,80 @@ for (const [view, words] of [['commit=' + sha(900), 'Kept change 1'], ['branch=m
     await expect(page.locator('.app-stage')).toContainText(words);
   });
 }
+
+/** What the Sessions tab reads first of the repository's content. */
+const FIRST_READS = ['remote-git', 'anchored-sessions', 'branch-lifetimes', 'worktrees', 'anchored-notes', 'push-origins'].map((name) => `/api/v1/repos/repo/${name}`);
+const reads = (asked: string[]) => asked.filter((path) => FIRST_READS.includes(path)).sort();
+/** Answers as a server that tells the id of the content with the repository. */
+const telling = (request: ApiRequest): ApiResponse | undefined => {
+  const answer = answers(request);
+  return request.pathname === '/api/v1/repositories' ? { body: [{ ...(answer!.body as object[])[0], context_repo_id: 'repo' }] } : answer;
+};
+
+test('with the id of the content in the list, everything is read before repos answers, and only once', async ({ page }) => {
+  const { asked, release } = await hold(page, ['repos'], telling);
+  await page.goto('/alex/app');
+  await expect.poll(() => reads(asked)).toEqual([...FIRST_READS].sort());
+  await expect(page.locator('main')).not.toContainText(EMPTY);
+  release('repos');
+  await expect(row(page, 1)).toContainText('1 segment');
+  expect(reads(asked)).toEqual([...FIRST_READS].sort());
+});
+
+test('reads that are under way when the tab opens are neither cancelled nor repeated', async ({ page }) => {
+  const sent: string[] = [];
+  const cancelled: string[] = [];
+  page.on('request', (request) => sent.push(new URL(request.url()).pathname));
+  page.on('requestfailed', (request) => cancelled.push(new URL(request.url()).pathname));
+  const { release } = await hold(page, ['repos', 'remote-git', 'anchored-sessions'], telling);
+  await page.goto('/alex/app');
+  await expect.poll(() => reads(sent)).toEqual([...FIRST_READS].sort());
+  release('repos');
+  await expect(page.locator('.app-stage')).toBeVisible();
+  release('remote-git');
+  await expect(rows(page)).toHaveCount(100);
+  release('anchored-sessions');
+  await expect(row(page, 1)).toContainText('1 segment');
+  expect(reads(sent)).toEqual([...FIRST_READS].sort());
+  expect(reads(cancelled)).toEqual([]);
+});
+
+test('without the id, from a server before it or for a repository without content, the page waits for repos as before', async ({ page }) => {
+  const { asked, release } = await hold(page, ['repos']);
+  await page.goto('/alex/app');
+  await expect.poll(() => asked).toContain('/api/v1/repositories/repository/members');
+  expect(reads(asked)).toEqual([]);
+  release('repos');
+  await expect(row(page, 1)).toContainText('1 segment');
+  expect(reads(asked)).toEqual([...FIRST_READS].sort());
+});
+
+test('another tab than the sessions starts none of their reads', async ({ page }) => {
+  const { asked } = await hold(page, [], telling);
+  await page.goto('/alex/app?tab=members');
+  await expect.poll(() => asked).toContain('/api/v1/repos');
+  await expect(page.locator('main')).toContainText('member');
+  expect(reads(asked)).toEqual([]);
+});
+
+test('an early read that fails is read again by the tab, and the rest shows', async ({ page }) => {
+  let failed = 0;
+  const { release } = await hold(page, ['repos'], (request) => (request.pathname === '/api/v1/repos/repo/anchored-sessions' && failed++ === 0
+    ? { status: 500, body: { error: { code: 'internal', message: 'no answer' } } } : telling(request)));
+  await page.goto('/alex/app');
+  await expect.poll(() => failed).toBe(1);
+  release('repos');
+  await expect(row(page, 1)).toContainText('1 segment');
+});
+
+test('a visitor of a public repository gets the same early start', async ({ page }) => {
+  const { asked, release } = await hold(page, ['repos'], (request) => (
+    request.pathname === '/api/v1/me' ? { status: 401, body: { error: { code: 'unauthorized', message: 'signed out' } } }
+      : request.pathname === '/api/v1/public/repositories/alex/app' ? { body: { id: 'repository', name: 'app', slug: 'app', owner_username: 'alex', visibility: 'public', created_at: at(99), context_repo_id: 'repo' } }
+        : answers(request)));
+  await page.goto('/alex/app');
+  await expect.poll(() => reads(asked)).toEqual([...FIRST_READS].sort());
+  release('repos');
+  await expect(row(page, 1)).toContainText('1 segment');
+  expect(reads(asked)).toEqual([...FIRST_READS].sort());
+});
