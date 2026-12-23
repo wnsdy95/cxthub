@@ -7,6 +7,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-24
+
 ### Added
 
 - Where `cxt config secrets.suspected ask` is set, a Codex session is told too
@@ -233,6 +235,19 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   installs nothing by itself, as on Windows or with automatic updates off.
 - Search lists the commits that only uploaded sessions name, not GitHub, newest
   first. With more than twenty of them the newest could be missing.
+
+### Upgrade notes
+
+- Server: in a maintenance window, before the new API and MCP servers start,
+  apply migrations 0210 to 0214, then run the scripts 0210 to 0214 of
+  `schemas/db/runtime_rights` in that order. See "Upgrading to 0210" to
+  "Upgrading to 0214" in docs/DATABASE_MIGRATIONS.md. For access through GitHub
+  teams the GitHub App needs the organization permission "Members: read".
+- macOS and Linux: nothing to do; computers with automatic updates install
+  cxt 0.6.0 by themselves. No conversation is uploaded again.
+- Windows: run `cxt update`.
+- Sessions that cxt 0.5.0 continued in Codex: nothing to do. They are uploaded
+  from their files. Do not run `codex migrate-rollouts` on them before that.
 
 ## [0.5.0] - 2026-12-23
 
@@ -3062,7 +3077,8 @@ the upgrade notes before deploying.
 - Workspace access control, pending-session review, shared settings, and
   end-to-end encrypted secret-mask distribution.
 
-[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/wnsdy95/cxthub/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/wnsdy95/cxthub/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/wnsdy95/cxthub/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/wnsdy95/cxthub/compare/v0.3.5...v0.4.0

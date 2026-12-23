@@ -1546,9 +1546,10 @@ cxt 0.5.0 always wrote the older form, and what was done in such a session was
 not uploaded. cxt now reads the session's file for these: every message, command
 and result in it. It reads the file whole or not at all: when it holds a kind
 of record cxt does not know, the thread is listed as unread and the reason names
-it. Nothing has to be done for them. Do not run `codex migrate-rollouts` on one
-before it is uploaded: it leaves out the commands, and with them the link to the
-commits.
+it. Only Codex's notes for its own screen (`event_msg`) are passed over when cxt
+does not know their kind. Nothing has to be done for them. Do not run
+`codex migrate-rollouts` on one before it is uploaded: it leaves out the
+commands, and with them the link to the commits.
 
 Reading a long conversation takes one request for every 64 KiB of it.
 
