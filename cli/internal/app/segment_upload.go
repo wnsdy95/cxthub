@@ -798,9 +798,6 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		if r.auto != nil {
 			u.remembered = r.auto.state.Sessions[u.key]
 		}
-		// refusal is the server's code for a refusal of the report that
-		// another upload meets again, which the session's log keeps.
-		refusal := ""
 		// A server that refused where reports were worked is sent them
 		// without it, and they are remembered so, until it is asked again.
 		if r.withoutOrigin {
@@ -885,96 +882,10 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		}
 		var receipt domain.AnchoredSessionReceipt
 		if !known {
-			s.sending(u.held, u.id)
-			receipt, err = s.remote.PutAnchoredSession(ctx, r.repoID, u.upload)
-			u.remembered.Sent, u.remembered.BodyHash = "", ""
-			if err == nil && (receipt.WithoutSpawnCall || receipt.WithoutOrigin) {
-				// The server took the report only without the spawning
-				// call's identifier, or without where it was worked. What it
-				// holds is what was sent and is remembered, so a later run
-				// offers them again.
-				u.upload.Body = receipt.Sent(u.upload.Body)
-			}
-			switch {
-			case err == nil && receipt.WithoutOrigin:
-				r.withoutOrigin = true
-				if r.auto != nil {
-					r.auto.state.OriginRefusedAt = s.timeNow().UTC().Format(time.RFC3339Nano)
-				}
-			case err == nil && u.upload.Body.NamesOrigin() && r.auto != nil:
-				r.auto.state.OriginRefusedAt = ""
-			}
+			receipt, err = r.sendReport(ctx, u)
 		}
-		switch {
-		case known:
-			// The server already stored exactly this report.
-			u.session.State = domain.SegmentPushUnchanged
-			r.result.Unchanged++
-			r.skipped[u.key] = true
-		case err == nil && receipt.Changed:
-			u.session.State, u.session.Revision = domain.SegmentPushStored, receipt.Revision
-			r.result.Stored++
-			u.remembered.Sent, u.remembered.BodyHash = r.sentName(u), receipt.BodyHash
-		case err == nil:
-			u.session.State, u.session.Revision = domain.SegmentPushUnchanged, receipt.Revision
-			r.result.Unchanged++
-			u.remembered.Sent, u.remembered.BodyHash = r.sentName(u), receipt.BodyHash
-		case serverCode(err) == "conversation_kept":
-			// This run could not upload the conversation, and the server
-			// keeps the earlier report with its conversation rather than
-			// take one without it. The next run reads the conversation again
-			// and sends both.
-			u.session.State = domain.SegmentPushKept
-			u.session.Reason = "the server keeps the earlier report of this session and its conversation, because this run could not upload the conversation; the next run tries again"
-			r.result.Kept++
-			if u.session.Content == domain.SegmentContentNotUploaded {
-				r.result.ContentNotUploaded--
-			}
-			if u.session.ContentReason == "" {
-				u.session.ContentReason = "this run found no conversation in the session's records"
-			}
-			// Whatever this run made of the records, the next one reads
-			// them again.
-			u.remembered.ContentKey, u.remembered.Content, u.remembered.FirstEvent, u.remembered.Events = "", nil, nil, nil
-		case refusesHeldWork(err, u.upload.Body):
-			// A server from before the rule refuses the whole report. It is
-			// not refused for good: runs build reports without the rule for
-			// a while (CollectorState.HeldWorkRefusedAt) and send it again.
-			u.session.State, u.session.Reason = domain.SegmentPushRefused, "the server does not take a commit linked by the files the session wrote yet (holds-written-files); it needs a newer server"
-			r.result.Refused++
-			if r.auto != nil {
-				u.session.Reason = "the server does not take a commit linked by the files the session wrote yet (holds-written-files); the next automatic runs send the report without such links"
-				r.auto.state.HeldWorkRefusedAt = s.timeNow().UTC().Format(time.RFC3339Nano)
-			}
-			if u.session.Content == domain.SegmentContentNotUploaded {
-				r.result.ContentNotUploaded--
-			}
-		case refusedSessionReport(err):
-			u.session.State, u.session.Reason = domain.SegmentPushRefused, err.Error()
-			r.result.Refused++
-			r.refusedForGood[u.key] = serverCode(err) != "content_not_held"
-			if r.refusedForGood[u.key] {
-				refusal = refusalCode(err)
-			}
-			// The report did not go up, so it is no report on the server
-			// without its conversation.
-			if u.session.Content == domain.SegmentContentNotUploaded {
-				r.result.ContentNotUploaded--
-			}
-			if serverCode(err) == "content_not_held" {
-				// The report named a part sealed in an earlier run, which
-				// this run did not upload again, and the server no longer
-				// holds it. The next run reads the whole conversation and
-				// uploads every part.
-				u.remembered.ContentKey, u.remembered.Content, u.remembered.FirstEvent, u.remembered.Events = "", nil, nil, nil
-				u.remembered.PartsEpoch, u.remembered.Parts = "", nil
-			}
-		default:
-			// Not signed in, not a member, or the server cannot be reached:
-			// the remaining sessions would fail the same way.
-			if r.auto != nil {
-				r.auto.state.Sessions[u.key] = u.remembered
-			}
+		refusal, err := r.settle(u, known, receipt, err)
+		if err != nil {
 			return r.result, r.stopped(err)
 		}
 		// The report is on the server: its token usage goes with it, pinned
