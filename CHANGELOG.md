@@ -7,6 +7,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- A search in a repository's sessions keeps the pull requests, branches and
+  commit subjects it reads of the Git hosting provider in the server's memory,
+  at most 16 MB of all repositories together, and reads a list again only when
+  it changed. On a small database this was most of what a search still took.
+  There is no migration. See `docs/ARCHITECTURE.md`.
+
 ### Fixed
 
 - With `CXT_WEB_PROXY_SECRET` set on Vercel, the web matches addresses in any

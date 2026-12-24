@@ -341,7 +341,7 @@ search reads them, with a mark of the row version each was read from. A process
 that has just started reads this one row, and only those reports whose mark
 changed since.
 
-Beyond the packs, the process keeps three things in memory, each within a fixed
+Beyond the packs, the process keeps four things in memory, each within a fixed
 size:
 
 - The sessions of the repositories searched last, as their uploader and as
@@ -354,6 +354,18 @@ size:
   holds them. The first search of a repository has them read in the background
   for the next ones.
 - Who spoke and when, for the messages found before.
+- The pull requests, branches and commit subjects of the repositories searched
+  last, at most 16 MB of all repositories together. The row of
+  `remote_git_state` holds a random mark for each of the three lists. Every
+  write that changes a list gives it another mark in the same transaction, so a
+  search reads this one row and then only the lists whose mark is another. The
+  revision of the repository would not do: it moves when a pass over the
+  provider ends, and what the pass stores is found before. A list without a
+  mark, as a server from before the marks leaves it, is read for each search
+  until the next pass begins. Of a repository with more than 20,000 commits the
+  database finds the subjects, for each search. After a change that was made to
+  the three tables by hand, `UPDATE remote_git_state SET body = body - 'marks'`
+  has every process read them again.
 
 In a document that no pack holds, what is not in memory is asked of the trigram
 index of the database. So is a query of nothing but a few symbols with space

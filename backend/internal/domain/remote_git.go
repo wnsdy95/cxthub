@@ -325,6 +325,40 @@ type RemoteGitState struct {
 	Unreadable []string `json:"unreadable,omitempty"`
 }
 
+// RemoteGitMarks say which stored version of each list of a cache is the
+// current one: its pull requests, its branches and its commits. The marks mean
+// nothing by themselves: another mark for the same list means that what is
+// stored may have changed, and the same mark that it has not. An empty one
+// tells nothing of its list.
+type RemoteGitMarks struct {
+	Pulls    string `json:"pulls,omitempty"`
+	Branches string `json:"branches,omitempty"`
+	Commits  string `json:"commits,omitempty"`
+}
+
+// NewRemoteGitMark returns a mark that no list ever had. It is drawn and not
+// counted: a list that is started over never gets one it had before.
+func NewRemoteGitMark() string { return NewID("") }
+
+// Complete returns the marks with a new one for each list that has none.
+func (m RemoteGitMarks) Complete() RemoteGitMarks {
+	for _, mark := range []*string{&m.Pulls, &m.Branches, &m.Commits} {
+		if *mark == "" {
+			*mark = NewRemoteGitMark()
+		}
+	}
+	return m
+}
+
+// RemoteCommitTitle is a stored commit as a search compares it. Lower is its
+// subject in lower case, as the store that holds it puts it.
+type RemoteCommitTitle struct {
+	SHA         string
+	Subject     string
+	Lower       string
+	CommittedAt time.Time
+}
+
 // NewRemoteGitState returns the state of a cache nothing was read into yet.
 // Its first pass is due at once.
 func NewRemoteGitState(repo ContentHash, origin string, now time.Time) RemoteGitState {

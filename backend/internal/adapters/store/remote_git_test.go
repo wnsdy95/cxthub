@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -399,6 +400,167 @@ func TestFSRemoteGitPersistence(t *testing.T) {
 	if _, err := storage.GetRemoteGitState(ctx, repo); !errors.Is(err, domain.ErrIntegrity) {
 		t.Fatalf("the state beside it: %v", err)
 	}
+}
+
+// checkRemoteGitLists is what both stores promise a search that keeps the
+// lists of a repository: whatever changes a list gives it another mark, and
+// nothing else does.
+func checkRemoteGitLists(t *testing.T, ctx context.Context, storage interface {
+	outbound.RemoteGitStore
+	outbound.RemoteGitLists
+}, repo domain.ContentHash) {
+	t.Helper()
+	marks := func() domain.RemoteGitMarks {
+		t.Helper()
+		state, marks, err := storage.GetMarkedRemoteGitState(ctx, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plain, err := storage.GetRemoteGitState(ctx, repo); err != nil || !reflect.DeepEqual(plain, state) {
+			t.Fatalf("the state with its marks:\n got %+v\nwant %+v\n%v", state, plain, err)
+		}
+		return marks
+	}
+	if _, _, err := storage.GetMarkedRemoteGitState(ctx, repo); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("the marks of a repository never read: %v", err)
+	}
+	claim := func(origin string, at int) domain.RemoteGitState {
+		t.Helper()
+		state, err := storage.ClaimRemoteGitSync(ctx, repo, origin, remoteGitStoreTime(at), time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	state := claim(remoteGitStoreOrigin, 0)
+	known := marks()
+	seen := map[string]string{}
+	// moved checks which lists have another mark than before, and that no
+	// mark was ever there before.
+	moved := func(what string, want ...string) {
+		t.Helper()
+		now, got := marks(), []string{}
+		for _, list := range []struct{ name, before, now string }{{"pulls", known.Pulls, now.Pulls}, {"branches", known.Branches, now.Branches}, {"commits", known.Commits, now.Commits}} {
+			if list.now == "" {
+				t.Fatalf("%s: the %s have no mark", what, list.name)
+			}
+			if list.now == list.before {
+				continue
+			}
+			got = append(got, list.name)
+			if earlier, again := seen[list.now]; again {
+				t.Fatalf("%s: the %s have the mark that %s", what, list.name, earlier)
+			}
+			seen[list.now] = "the " + list.name + " got when " + what
+		}
+		if known = now; !slices.Equal(got, want) {
+			t.Fatalf("%s: the marks of %v moved, want %v", what, got, want)
+		}
+	}
+	known = domain.RemoteGitMarks{}
+	moved("the first pass began", "pulls", "branches", "commits")
+
+	a, b := remoteGitStoreSHA("a"), remoteGitStoreSHA("b")
+	put := func(commits ...domain.RemoteCommit) {
+		t.Helper()
+		if _, err := storage.PutRemoteCommits(ctx, repo, commits); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replace := func(branches ...domain.RemoteBranch) {
+		t.Helper()
+		if err := storage.ReplaceRemoteBranches(ctx, repo, branches); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pull := domain.RemotePull{Number: 1, Title: "First", State: domain.RemotePullOpen, HeadRef: "topic", HeadSHA: a, BaseRef: "main", UpdatedAt: remoteGitStoreTime(10)}
+	first := remoteGitStoreCommit("a", 10)
+	put(first)
+	moved("a commit was added", "commits")
+	put(first)
+	moved("a stored commit was put again")
+	put(first, remoteGitStoreCommit("b", 20))
+	moved("one of two commits was new", "commits")
+	replace(domain.RemoteBranch{Name: "main", SHA: a}, domain.RemoteBranch{Name: "topic", SHA: a})
+	moved("branches were added", "branches")
+	replace(domain.RemoteBranch{Name: "topic", SHA: a}, domain.RemoteBranch{Name: "main", SHA: a})
+	moved("the same branches were put again")
+	replace(domain.RemoteBranch{Name: "main", SHA: b}, domain.RemoteBranch{Name: "topic", SHA: a})
+	moved("a branch was pushed", "branches")
+	replace(domain.RemoteBranch{Name: "main", SHA: b})
+	moved("a branch was deleted", "branches")
+	if err := storage.PutRemotePull(ctx, repo, pull); err != nil {
+		t.Fatal(err)
+	}
+	moved("a pull request was added", "pulls")
+	pull.Title = "Renamed"
+	if err := storage.PutRemotePull(ctx, repo, pull); err != nil {
+		t.Fatal(err)
+	}
+	moved("a pull request was renamed", "pulls")
+
+	// The state that ends a pass is from before its writes, and what asks
+	// for the next one or begins it changes no list.
+	if err := storage.RequestRemoteGitSync(ctx, repo, remoteGitStoreTime(5)); err != nil {
+		t.Fatal(err)
+	}
+	moved("a read was asked for")
+	if err := storage.FinishRemoteGitSync(ctx, state.Ended(remoteGitStoreTime(0), false, false)); err != nil {
+		t.Fatal(err)
+	}
+	moved("the pass ended")
+	if err := storage.RequestRemoteGitSync(ctx, repo, remoteGitStoreTime(60)); err != nil {
+		t.Fatal(err)
+	}
+	state = claim(remoteGitStoreOrigin, 120)
+	moved("the next pass began")
+	if err := storage.FinishRemoteGitSync(ctx, state.Ended(remoteGitStoreTime(120), true, false)); err != nil {
+		t.Fatal(err)
+	}
+	moved("a pass failed")
+	claim(remoteGitStoreOrigin+"-moved", 121)
+	moved("another origin was read", "pulls", "branches", "commits")
+
+	// The commits are listed as a search lists them, and finding a query in
+	// them finds what the search of the store does.
+	for index, subject := range []string{"Add the PARSER", "\u00dcberarbeite den Parser", "\u041f\u0410\u0420\u0421\u0415\u0420 again", "\ud30c\uc11c \ucd94\uac00", "nothing", ""} {
+		commit := remoteGitStoreCommit(string("abcdef"[index]), 10*(index/2))
+		commit.Subject = subject
+		put(commit)
+	}
+	titles, all, err := storage.ListRemoteCommitTitles(ctx, repo, 6)
+	if err != nil || !all || len(titles) != 6 {
+		t.Fatalf("the commits: %+v %v %v", titles, all, err)
+	}
+	for _, query := range []string{"parser", "\u00fcber", "\u043f\u0430\u0440\u0441\u0435\u0440", "\ud30c\uc11c", "nothing", "aaaa", "a", "in", "x"} {
+		found, err := storage.SearchRemoteCommits(ctx, repo, query, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, got := []domain.RemoteCommitTitle{}, []domain.RemoteCommitTitle{}
+		for _, commit := range found {
+			want = append(want, domain.RemoteCommitTitle{SHA: commit.SHA, Subject: commit.Subject, CommittedAt: commit.CommittedAt})
+		}
+		for _, title := range titles {
+			if strings.Contains(title.Lower, query) || strings.HasPrefix(title.SHA, query) {
+				title.Lower = ""
+				got = append(got, title)
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("the commits that match %q:\n got %+v\nwant %+v", query, got, want)
+		}
+	}
+	if titles, all, err := storage.ListRemoteCommitTitles(ctx, repo, 5); err != nil || all || len(titles) != 0 {
+		t.Fatalf("more commits than asked for: %+v %v %v", titles, all, err)
+	}
+	if _, _, err := storage.ListRemoteCommitTitles(ctx, repo, 0); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("a list of no commits: %v", err)
+	}
+}
+
+func TestFSRemoteGitLists(t *testing.T) {
+	checkRemoteGitLists(t, context.Background(), NewFSStore(t.TempDir()), domain.HashContent([]byte(t.Name())))
 }
 
 // checkRemoteGitRequestsAreHeard is what both stores promise a reader that

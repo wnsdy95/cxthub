@@ -101,6 +101,20 @@ type RemotePullTitles interface {
 	ListRemotePullTitles(ctx context.Context, repo domain.ContentHash) ([]domain.RemotePull, error)
 }
 
+// RemoteGitLists is what a store adds so that a search keeps the lists of a
+// repository in memory and reads one again only when it changed.
+type RemoteGitLists interface {
+	// GetMarkedRemoteGitState returns the reading state as GetRemoteGitState
+	// does, and the marks of the lists. Every change of a list gives it
+	// another mark in the transaction that makes the change, so a reader in
+	// any process who finds the mark it knows holds the current list.
+	GetMarkedRemoteGitState(ctx context.Context, repo domain.ContentHash) (domain.RemoteGitState, domain.RemoteGitMarks, error)
+	// ListRemoteCommitTitles lists the commits in the order in which
+	// SearchRemoteCommits lists those it finds. all is false, and the list
+	// empty, when the repository has more than most of them.
+	ListRemoteCommitTitles(ctx context.Context, repo domain.ContentHash, most int) (titles []domain.RemoteCommitTitle, all bool, err error)
+}
+
 // RemotePushStore keeps when the server saw each branch of the remote pushed.
 // It belongs to the same origin as the rest of what was read from the
 // provider and is removed with it. What it keeps tells where a push came from
