@@ -1554,7 +1554,9 @@ commands, and with them the link to the commits.
 Codex names the messages of such a converted thread by their line in its old
 file (`rollout-2/item-1`), so two converted threads can hold the same names. cxt
 takes two of them as copies of one message only when they also have the same
-time, which a copy keeps.
+time. Threads that Codex forked from one such old file before they were converted
+have the time of their fork, so each of them is uploaded with the whole
+conversation.
 
 Reading a long conversation takes one request for every 64 KiB of it.
 

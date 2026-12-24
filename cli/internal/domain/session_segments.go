@@ -142,7 +142,10 @@ type RecordedItem struct {
 // turns, as cxt 0.5.0 wrote for a fork and old versions of Codex for every
 // thread: such turns are named by the line they began at, and their items are
 // counted ("rollout-2/item-1"), so that any two such threads have the same
-// identifiers. A copy keeps its time, so the time tells them apart.
+// identifiers. The time tells them apart: Codex copies nothing into a fork of
+// a converted thread, and cxt's forks have turns of their own. Only forks that
+// Codex made of an old file before they were converted have the time of the
+// fork, and are then sessions of their own.
 func (i RecordedItem) copyKey(provider ProviderKind) string {
 	line, converted := strings.CutPrefix(i.Turn, "rollout-")
 	if provider != ProviderCodex || !converted || i.ID == "" {
