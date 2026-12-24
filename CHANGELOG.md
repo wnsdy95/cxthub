@@ -14,6 +14,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   at most 16 MB of all repositories together, and reads a list again only when
   it changed. On a small database this was most of what a search still took.
   There is no migration. See `docs/ARCHITECTURE.md`.
+- A search for a phrase of frequent words, such as `safe-merge`, reads few
+  messages: the search index also lists where one word ends and the next begins.
+  It took seconds on a small database when many messages have the words apart.
+  There is no migration. The server makes its index again by itself in the first
+  minutes after the update, and searches with the old one until then. The index
+  takes about three times the disk, 45 MB for each 100,000 messages. See
+  `docs/ARCHITECTURE.md`.
 
 ### Fixed
 

@@ -241,7 +241,9 @@ func (t *searchPackingTurnOf) list(ctx context.Context) error {
 }
 
 // choose says which of the documents, given the newest first, are to be in
-// packs, and answers those that are in none. Of a repository with more than
+// packs, and answers those that are in none with their joints: a pack made
+// before there were joints is searched until its documents are in newer ones,
+// where they take their place. Of a repository with more than
 // packBytes the oldest conversations are left out, to be searched as they are,
 // and tidy takes them out of the packs again as newer ones come. How large a
 // document is in a pack is told by its events, and before it is in one by what
@@ -270,7 +272,7 @@ func (t *searchPackingTurnOf) choose(parts []domain.AnchoredContentPart) (missin
 			break
 		}
 		t.wanted[part.Doc] = struct{}{}
-		if isHeld {
+		if isHeld && held.doc.Jointed {
 			t.size += takes
 		} else {
 			missing = append(missing, part)
@@ -298,13 +300,17 @@ func (t *searchPackingTurnOf) add(ctx context.Context, missing []domain.Anchored
 		packer, text = domain.ConversationPacker{}, 0
 		return t.rest(ctx, time.Since(began))
 	}
-	for _, part := range missing {
+	for number, part := range missing {
 		if t.over() {
 			t.after(0)
 			break
 		}
 		if size > t.packBytes {
-			// The ones after it are older (choose).
+			// The ones after it are older (choose), and are not to stay in
+			// packs without joints either.
+			for _, older := range missing[number:] {
+				delete(t.wanted, older.Doc)
+			}
 			break
 		}
 		texts, marks, err := t.read(ctx, part)
@@ -312,6 +318,8 @@ func (t *searchPackingTurnOf) add(ctx context.Context, missing []domain.Anchored
 			return err
 		}
 		if marks == nil {
+			// Nor is it searched in an older pack.
+			delete(t.wanted, part.Doc)
 			continue
 		}
 		packer.Add(part.Doc, texts, marks)

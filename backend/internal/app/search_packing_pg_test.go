@@ -657,13 +657,13 @@ func TestPGSearchPacksKeepTheNewestConversations(t *testing.T) {
 	if count != 8 {
 		t.Fatalf("%d of 8 sessions are in the packs", count)
 	}
-	worker.packBytes = size
-	most := size * searchPackBytes / searchPackedBytes
+	worker.packBytes = size + size/2
+	most := worker.packBytes * searchPackBytes / searchPackedBytes
 	for range 12 {
 		put()
 		fixture.pack(t, worker)
 		when := fmt.Sprintf("with %d sessions", len(parts))
-		if count, size = packed(when); count < 3 || count > 9 || size > most {
+		if count, size = packed(when); count < 4 || count > 10 || size > most {
 			t.Fatalf("%s: %d are in packs of %d bytes, of at most %d", when, count, size, most)
 		}
 		for _, query := range []string{"lexer", "of session-1", fmt.Sprintf("event 1 of session-%d talks", len(parts)-1), "event 1 of session-0 talks"} {
@@ -692,6 +692,114 @@ func TestPGSearchPacksKeepTheNewestConversations(t *testing.T) {
 	if count, size = packed("from nothing"); count < 3 || size > most {
 		t.Fatalf("from nothing: %d are in packs of %d bytes, of at most %d", count, size, most)
 	}
+}
+
+// Packs from before there were joints are searched as they are until their
+// documents are in new ones, although nothing in the repository changed. A
+// document that cannot be read for that any more does not have the repository
+// looked at for ever, nor do those there is no room for.
+func TestPGSearchPacksFromBeforeTheJoints(t *testing.T) {
+	fixture := newPGSearchFixture(t)
+	storage, repo, ctx := fixture.storage, fixture.repo, systemTestContext()
+	alice := anchoredActor(fixture.users["member-a"])
+	var docs []domain.ContentHash
+	for number := range 6 {
+		name := fmt.Sprintf("session-%d", number)
+		body := fixture.report(t, name, 30)
+		if _, err := fixture.service.PutAnchoredSession(alice, repo, domain.ProviderClaude, name, body); err != nil {
+			t.Fatal(err)
+		}
+		for _, part := range body.Content.Parts {
+			docs = append(docs, part.Doc)
+		}
+	}
+	worker := fixture.packing(t)
+	due := func() bool {
+		t.Helper()
+		next, err := storage.NextSearchRepository(ctx, domain.ContentHash(string(repo)[:len(repo)-1]), storedSearchReportsFormat())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return next == repo
+	}
+	// jointed is how many documents the packs hold, and how many of them with
+	// their joints.
+	jointed := func() (held, with int) {
+		t.Helper()
+		set, err := NewService(storage, storage, storage).searchPacks(ctx, repo, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if set != nil {
+			for _, doc := range set.docs {
+				if held++; doc.doc.Jointed {
+					with++
+				}
+			}
+		}
+		return held, with
+	}
+	plain := NewService(storage, storage, storage)
+	plain.searchUnkept.Store(true)
+	same := func(when string) {
+		t.Helper()
+		for _, query := range []string{"lexer", "of session-1", "event 1 of session-5 talks", "1 of session-0 ta", "of session-7"} {
+			got, err := NewService(storage, storage, storage).SearchAnchored(alice, repo, query)
+			if err != nil {
+				t.Fatal(when, err)
+			}
+			want, err := plain.SearchAnchored(alice, repo, query)
+			if err != nil {
+				t.Fatal(when, err)
+			}
+			said, _ := json.Marshal(got.Hits)
+			if meant, _ := json.Marshal(want.Hits); string(said) != string(meant) {
+				t.Fatalf("%s: %q is answered with\n%s\nwant\n%s", when, query, said, meant)
+			}
+		}
+	}
+	// The packs lose the word that says which documents have joints.
+	age := func() {
+		t.Helper()
+		fixture.exec(t, `UPDATE search_packs SET words=overlay(words PLACING '\x02' FROM 2 FOR 1) WHERE repo_id=$1`, string(repo))
+	}
+
+	fixture.pack(t, worker)
+	if held, with := jointed(); held != len(docs) || with != held || due() {
+		t.Fatal("new packs", held, with, len(docs), due())
+	}
+	same("with joints")
+	age()
+	if held, with := jointed(); held != len(docs) || with != 0 || !due() {
+		t.Fatal("older packs", held, with, len(docs), due())
+	}
+	same("without joints")
+	worker.turn = time.Nanosecond
+	if more, err := worker.repository(ctx, repo); err != nil || !more {
+		t.Fatal("a turn that ended before the packs were made again", more, err)
+	}
+	same("after a turn that ended")
+	worker.turn = searchPackingTurn
+	fixture.pack(t, worker)
+	if held, with := jointed(); held != len(docs) || with != held || due() {
+		t.Fatal("packs made again", held, with, len(docs), due())
+	}
+	same("with joints again")
+
+	age()
+	fixture.exec(t, `DELETE FROM doc_read_indexes_v3 WHERE hash=$1`, string(docs[0]))
+	fixture.pack(t, worker)
+	if held, with := jointed(); held != len(docs)-1 || with != held || due() {
+		t.Fatal("packs made again without a document that is not indexed", held, with, len(docs), due())
+	}
+	same("without a document that is not indexed")
+	age()
+	worker.packBytes = 1
+	fixture.pack(t, worker)
+	if held, with := jointed(); held != with || due() {
+		t.Fatal("packs made again that have no room", held, with, due())
+	}
+	same("without room")
 }
 
 // packRows says how many packs and stored states the fixture's repository has.

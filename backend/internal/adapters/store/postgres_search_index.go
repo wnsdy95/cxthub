@@ -73,13 +73,14 @@ func (s *PostgresStore) ReadSearchPacks(ctx context.Context, repo domain.Content
 	if len(packs) == 0 {
 		return nil, nil
 	}
-	rows, err := s.db(ctx).Query(ctx, `SELECT pack, docs, words, starts FROM search_packs WHERE repo_id=$1 AND pack=ANY($2::bigint[]) ORDER BY pack`, repo, packs)
+	rows, err := s.db(ctx).Query(ctx, `SELECT pack, docs, words, starts, (SELECT body FROM search_pack_groups g WHERE g.pack=p.pack AND kind=$3 AND place=0)
+ FROM search_packs p WHERE repo_id=$1 AND pack=ANY($2::bigint[]) ORDER BY pack`, repo, packs, searchPackKind(false))
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.StoredSearchPack, error) {
 		var pack domain.StoredSearchPack
-		err := row.Scan(&pack.ID, &pack.Docs, &pack.Words, &pack.Starts)
+		err := row.Scan(&pack.ID, &pack.Docs, &pack.Words, &pack.Starts, &pack.First)
 		return pack, err
 	})
 }
@@ -190,16 +191,21 @@ func (s *PostgresStore) HoldingConversationEvents(ctx context.Context, repo doma
 	return holds, rows.Err()
 }
 
+// searchPackJointed is how the words of a pack begin that has joints
+// (domain.ConversationPack).
+var searchPackJointed = domain.ConversationJointedWords()
+
 // NextSearchRepository goes through the repositories by their identifier.
 func (s *PostgresStore) NextSearchRepository(ctx context.Context, after domain.ContentHash, format []byte) (domain.ContentHash, error) {
 	var repo domain.ContentHash
 	err := s.db(ctx).QueryRow(ctx, `SELECT repos.id FROM repos LEFT JOIN repository_revisions r ON r.repo_id=repos.id
  LEFT JOIN search_repositories s ON s.repo_id=repos.id
  WHERE repos.id>$1 AND (s.repo_id IS NULL OR s.again_at<=now() OR (s.graph,s.pending,s.evidence)<>(coalesce(r.graph,0),coalesce(r.pending,0),coalesce(r.evidence,0))
-     OR substring(s.reports FROM 1 FOR length($2::bytea))<>$2 OR s.reports_of<>(SELECT system_identifier FROM pg_control_system()))
+     OR substring(s.reports FROM 1 FOR length($2::bytea))<>$2 OR s.reports_of<>(SELECT system_identifier FROM pg_control_system())
+     OR EXISTS (SELECT 1 FROM search_packs p WHERE p.repo_id=repos.id AND substring(p.words FROM 1 FOR length($3::bytea))<>$3))
    AND NOT EXISTS (SELECT 1 FROM repositories w WHERE w.id=repos.repository_id AND w.deleted_at IS NOT NULL)
    AND (s.repo_id IS NOT NULL OR EXISTS (SELECT 1 FROM anchored_sessions a WHERE a.repo_id=repos.id) OR EXISTS (SELECT 1 FROM search_packs p WHERE p.repo_id=repos.id))
- ORDER BY repos.id LIMIT 1`, string(after), format).Scan(&repo)
+ ORDER BY repos.id LIMIT 1`, string(after), format, searchPackJointed).Scan(&repo)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}

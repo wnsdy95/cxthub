@@ -7,10 +7,11 @@ type SearchPack struct {
 	Size int
 }
 
-// StoredSearchPack is a pack as it is read, but for its groups.
+// StoredSearchPack is a pack as it is read, but for its groups. First is the
+// first group of its lists, or nil when it has none.
 type StoredSearchPack struct {
-	ID                  int64
-	Docs, Words, Starts []byte
+	ID                         int64
+	Docs, Words, Starts, First []byte
 }
 
 // SearchPackGroup names a group of the lists of a pack, or of its marks.
