@@ -957,8 +957,10 @@ servers read too little and refuse, never too much.
 1. **Vercel.** With `CXT_WEB_PROXY_SECRET` set, the build writes Vercel's `routes`
    in place of `rewrites`, `redirects` and `headers`, with the same rules and the
    secret's header. Try that on a preview deployment first: make a secret with
-   `openssl rand -hex 32`, set it for the Preview environment only, deploy a
-   preview and compare it with production:
+   `openssl rand -hex 32 | tr -d '\n'` (the build refuses a line break at its
+   end), set it for the Preview environment only, deploy a preview and compare it
+   with production. A preview asks for a Vercel sign-in, so read its answers with
+   `fetch` in the console of a signed-in browser where `curl` gets a redirect:
    - `/` and a deep link such as a repository page load, also after a reload;
    - `curl -sI` of `/` shows the same `Content-Security-Policy`,
      `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and
@@ -967,7 +969,13 @@ servers read too little and refuse, never too much.
      `Cache-Control: public, max-age=31536000, immutable`, and a made-up name
      there answers 404, not the page;
    - `/install` and `/install.ps1` answer 307 to the files in `distrib/`;
-   - `/api/v1/health` and `/.well-known/oauth-protected-resource/mcp` answer JSON.
+   - `/api/v1/health` and `/.well-known/oauth-protected-resource/mcp` answer JSON;
+   - letter case does not matter: `/API/v1/health`, `/MCP` and `/Install` answer
+     like their lower-case names, and `/Assets/` with a made-up name answers 404.
+
+   The preview's `connect-src` lacks the origins whose variables are set for
+   Production only, and Vercel adds `X-Robots-Tag` to it: neither comes from this
+   form.
 
    Then remove the preview's value, set a new one for the Production environment
    only, redeploy, and check the same and sign-in there. If anything differs,

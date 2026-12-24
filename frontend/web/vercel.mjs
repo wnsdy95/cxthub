@@ -107,14 +107,15 @@ export function hasWebProxySecret(raw) {
   const value = raw?.trim();
   if (!value) return false;
   if (value !== raw || !/^[A-Za-z0-9_-]{32,256}$/.test(value)) {
-    throw new Error('CXT_WEB_PROXY_SECRET must be one secret of 32 to 256 letters, digits, hyphens or underscores');
+    throw new Error('CXT_WEB_PROXY_SECRET must be one secret of 32 to 256 letters, digits, hyphens or underscores, without a line break at its end');
   }
   return true;
 }
 
 // Vercel adds a request header to a rewrite only in the lower-level `routes` form, which replaces redirects, rewrites and
 // headers together. withWebProxySecret writes the same configuration in that form, as Vercel itself compiles it (redirects,
-// response headers, files, then rewrites; paths match with case), and sets the header on each rewrite to another service.
+// response headers, files, then rewrites), and sets the header on each rewrite to another service. A path matches in any
+// letter case, as in the other form: /MCP and /Install answer like /mcp and /install. A route with `caseSensitive` would not.
 // `set` replaces a value the browser sent. The secret is named, not written: Vercel fills it in for each request from the
 // deployment's environment, so it is in neither the configuration nor the build output.
 //
@@ -138,24 +139,21 @@ export function withWebProxySecret({ redirects, rewrites, headers }) {
     routes: [
       ...redirects.map(({ source, destination }) => ({
         src: `^${escapePath(source)}$`,
-        caseSensitive: true,
         headers: { Location: destination },
         status: 307,
       })),
       ...headers.map((entry) => ({
         src: `^${entry.source}$`,
-        caseSensitive: true,
         headers: Object.fromEntries(entry.headers.map(({ key, value }) => [key, value])),
         continue: true,
       })),
       { handle: 'filesystem' },
-      { src: '^/assets/(.*)$', caseSensitive: true, status: 404, headers: { 'Cache-Control': 'no-store' } },
+      { src: '^/assets/(.*)$', status: 404, headers: { 'Cache-Control': 'no-store' } },
       ...rewrites.map(({ source, destination }) => {
-        if (!destination.startsWith('https://')) return { src: `^${source}$`, caseSensitive: true, dest: destination, check: true };
+        if (!destination.startsWith('https://')) return { src: `^${source}$`, dest: destination, check: true };
         const prefix = source.endsWith(PATH_PARAMETER);
         return {
           src: prefix ? `^${escapePath(source.slice(0, -PATH_PARAMETER.length))}${PATH_PARAMETER_PATTERN}$` : `^${escapePath(source)}$`,
-          caseSensitive: true,
           dest: prefix ? destination.replace(PATH_PARAMETER, '/$1') : destination,
           check: true,
           transforms: [header],
