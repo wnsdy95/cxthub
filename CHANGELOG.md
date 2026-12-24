@@ -7,6 +7,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- With `CXT_WEB_PROXY_SECRET` set on Vercel, the web matches addresses in any
+  letter case, as it does without it: `/MCP` and `/API/...` would have answered
+  with the app's page.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added
