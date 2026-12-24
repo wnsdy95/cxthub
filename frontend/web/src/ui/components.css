@@ -382,6 +382,7 @@ details[open] > summary:not(.ds-btn)::before { rotate: 90deg; }
 .ds-md { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
 .ds-md :is(h4, h5, h6) { font-weight: var(--font-weight-bold); margin-top: var(--space-2); }
 .ds-md h4 { font-size: var(--font-size-16); line-height: var(--line-height-16); }
+.ds-md .ds-lbl { font-size: var(--font-size-11); line-height: var(--line-height-label); }
 .ds-md h5 { font-size: var(--font-size-14); }
 .ds-md h6 { font-size: var(--font-size-13); }
 .ds-md :is(ul, ol) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); padding-left: var(--space-5); }

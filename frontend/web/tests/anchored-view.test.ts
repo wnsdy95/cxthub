@@ -543,12 +543,12 @@ assert.match(translate('ko', 'anchored.compareSet'), /\uBE44\uAD50 \uAE30\uC900/
 
 // A commit can be forked from: the page shows the command that makes a Git branch there, and, for each session a
 // segment of which ends at the commit, the command that continues that conversation up to it.
-assert.match(commit, /<details class="anchor-fork" data-fork="b{40}"><summary class="ds-btn ds-btn-1">⑂ Fork from this commit<\/summary>/);
-assert.match(commit, /<div class="anchor-fork-command"><span class="ds-cmd copy-command"><code>cxt segments fork --at b{40} --branch &lt;name&gt;<\/code><button[^>]*aria-label="Copy: cxt segments fork --at b{40} --branch &lt;name&gt;"/);
-assert.match(commit, /<div class="anchor-fork-command"><span class="ds-cmd copy-command"><code>cxt segments fork claude parent-session --at b{40}<\/code><button[^>]*aria-label="Copy: cxt segments fork claude parent-session --at b{40}"/);
+assert.match(commit, /<button type="button" class="ds-btn ds-btn-1" aria-expanded="false" aria-controls="([^"]+)">⑂ Fork from this commit<\/button><a class="ds-btn"[^>]*>[^<]*Set as compare base<\/a><div id="\1" class="anchor-fork" data-fork="b{40}" hidden="">/);
+assert.match(commit, /<div class="anchor-fork-command"><span class="ds-cmd copy-command"><code>cxt fork --at b{40} --branch &lt;name&gt;<\/code><button[^>]*aria-label="Copy: cxt fork --at b{40} --branch &lt;name&gt;"/);
+assert.match(commit, /<div class="anchor-fork-command"><span class="ds-cmd copy-command"><code>cxt fork claude parent-session --at b{40}<\/code><button[^>]*aria-label="Copy: cxt fork claude parent-session --at b{40}"/);
 assert.equal(count(commit, /class="anchor-fork-command"/g), 1 + count(commit, /data-segment="/g), 'one command for the branch and one for each session at the commit');
 const bare = render({ kind: 'commit', sha: sha('e') }, true);
-assert.match(bare, /cxt segments fork --at e{40} --branch &lt;name&gt;/, 'a commit no session made can still be branched from');
+assert.match(bare, /cxt fork --at e{40} --branch &lt;name&gt;/, 'a commit no session made can still be branched from');
 assert.equal(count(bare, /class="anchor-fork-command"/g), 1);
 assert.match(translate('ko', 'anchored.forkBranch'), /Git \uBE0C\uB79C\uCE58/);
 

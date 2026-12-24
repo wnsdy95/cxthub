@@ -13,6 +13,7 @@ import type { CommitOrigin } from '../pushOrigins';
 import { when } from '../timeFormat';
 import { track } from '../telemetry/events';
 import { useMediaQuery } from '../mediaQuery';
+import { summaryParts } from '../summaryDigest';
 import { useT } from '../i18n';
 import { AppLink } from './AppLink';
 import { CopyCommand } from './CopyCommand';
@@ -79,10 +80,11 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
           {commit && <CopyRelations commit={commit} href={href} detail />}
         </p>
         <div className="anchor-actions">
-          <ForkBox sha={sha} sessions={links.map(link => ({ provider: link.provider, id: link.session_id, at: link.copyOf ?? sha }))} />
-          {base
-            ? <AppLink className="ds-btn" href={href({ kind: 'commit', sha })}>{t('anchored.compareClear')}</AppLink>
-            : <AppLink className="ds-btn" href={href({ kind: 'commit', sha, base: sha })}>{t('anchored.compareSet')}</AppLink>}
+          <ForkBox sha={sha} sessions={links.map(link => ({ provider: link.provider, id: link.session_id, at: link.copyOf ?? sha }))}>
+            {base
+              ? <AppLink className="ds-btn" href={href({ kind: 'commit', sha })}>{t('anchored.compareClear')}</AppLink>
+              : <AppLink className="ds-btn" href={href({ kind: 'commit', sha, base: sha })}>{t('anchored.compareSet')}</AppLink>}
+          </ForkBox>
         </div>
       </header>
       {base && <Compare index={index} base={base} sha={sha} href={href} />}
@@ -356,10 +358,13 @@ function ForkCommand({ text, kind }: { text: string; kind: 'branch' | 'conversat
  * Starting new work from a commit. A browser cannot make a branch or write a session file on the reader's computer, so
  * this shows the two commands that do: a Git branch at the commit, and, for each session a segment of which ends
  * here, a new session of the tool that continues that conversation up to the commit. A session is named with the commit
- * its own report names, which for a copy on the remote is the commit it was copied from.
+ * its own report names, which for a copy on the remote is the commit it was copied from. The other actions of the commit
+ * stand beside the button, and the box opens under all of them, so that none moves.
  */
-function ForkBox({ sha, sessions }: { sha: string; sessions: { provider: string; id: string; at: string }[] }) {
+function ForkBox({ sha, sessions, children }: { sha: string; sessions: { provider: string; id: string; at: string }[]; children: ReactNode }) {
   const t = useT();
+  const box = useId();
+  const [open, setOpen] = useState(false);
   const seen = new Set<string>();
   const continued = sessions.filter(session => {
     const key = `${session.provider}:${session.id}`;
@@ -368,19 +373,20 @@ function ForkBox({ sha, sessions }: { sha: string; sessions: { provider: string;
     return true;
   });
   return (
-    <details className="anchor-fork" data-fork={sha}
-      onToggle={(event) => { if (event.currentTarget.open) track('fork_started', { has_conversations: continued.length > 0 }); }}>
-      <summary className="ds-btn ds-btn-1">{t('anchored.fork')}</summary>
-      <div className="anchor-fork-in">
+    <>
+      <button type="button" className="ds-btn ds-btn-1" aria-expanded={open} aria-controls={box}
+        onClick={() => { if (!open) track('fork_started', { has_conversations: continued.length > 0 }); setOpen(!open); }}>{t('anchored.fork')}</button>
+      {children}
+      <div id={box} className="anchor-fork" data-fork={sha} hidden={!open}>
       <p className="ds-small">{t('anchored.forkLead')}</p>
       <p className="ds-small">{t('anchored.forkBranch')}</p>
-      <ForkCommand text={`cxt segments fork --at ${sha} --branch <name>`} kind="branch" />
+      <ForkCommand text={`cxt fork --at ${sha} --branch <name>`} kind="branch" />
       {continued.length > 0 && <p className="ds-small">{t('anchored.forkConversation')}</p>}
       {continued.map(session => (
-        <ForkCommand key={`${session.provider}:${session.id}`} text={`cxt segments fork ${session.provider} ${session.id} --at ${session.at}`} kind="conversation" />
+        <ForkCommand key={`${session.provider}:${session.id}`} text={`cxt fork ${session.provider} ${session.id} --at ${session.at}`} kind="conversation" />
       ))}
       </div>
-    </details>
+    </>
   );
 }
 
@@ -389,10 +395,15 @@ function SummaryBox({ summary }: { summary?: AnchoredSummary }) {
   const t = useT();
   if (!summary) return null;
   const { summary: text, key_facts: facts, open_tasks: tasks } = summary.body;
+  const parts = summaryParts(text);
   return (
     <details className="anchor-fold anchor-summary" data-summary={`${summary.provider}:${summary.session_id}`}>
       <summary>{t('anchored.summary')}</summary>
-      {text.trim() && <section className="ds-md"><Markdown text={text} /></section>}
+      {parts.length > 0 && (
+        <section className="ds-md">
+          {parts.map((part, at) => 'text' in part ? <Markdown key={at} text={part.text} /> : <h4 key={at} className="ds-lbl">{t(`anchored.summary_${part.heading}`)}</h4>)}
+        </section>
+      )}
       {facts.length > 0 && (
         <section className="ds-md">
           <h4 className="ds-lbl">{t('anchored.summaryFacts')}</h4>
