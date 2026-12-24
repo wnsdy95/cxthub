@@ -146,9 +146,18 @@ jobs:
       - name: vet
         working-directory: backend
         run: go vet ./... && go vet -tags postgres ./internal/adapters/store/
+      # The services run in UTC, but the computer that releases cxt need not, and
+      # it runs these tests too (docs/RELEASING.md). A test that depends on the
+      # local zone has to fail here, so they run in another one. The PostgreSQL
+      # lanes run in UTC, and the domain, which is in none of them, runs in both.
       - name: test (FS) + openapi drift guard
         working-directory: backend
+        env:
+          TZ: Asia/Seoul
         run: go test ./...
+      - name: test the domain in UTC
+        working-directory: backend
+        run: go test -count=1 ./internal/domain
       # The race-detector variant of this check runs in CI heavy.
       - name: test admission progress on one CPU
         working-directory: backend
@@ -267,8 +276,12 @@ jobs:
       # repository, which is exactly the source tree that distribution publishes.
       - name: Export committed CLI source into an isolated root
         run: python3 scripts/distribute-repositories.py export --ref HEAD --component cli --output "$RUNNER_TEMP/component"
+      # In a local zone other than UTC, as on most computers cxt runs on; the
+      # domain tests above run in UTC.
       - name: build · vet · test (standalone CLI)
         working-directory: ${{ runner.temp }}/component
+        env:
+          TZ: Asia/Seoul
         run: |
           go build ./...
           go vet ./...
