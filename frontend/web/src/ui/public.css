@@ -184,6 +184,18 @@
 /* A flag or a short command goes to the next line whole; only one wider than the text wraps inside. */
 .doc :is(p, li) > code, .doc :is(p, li) > strong > code { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .doc-command { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.doc-shot, .doc-screen { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); margin: var(--space-2) 0; }
+/* As wide as the picture was taken, or the column: the height is known before the picture is there. */
+.doc-shot img { display: block; width: 100%; max-width: var(--wide); height: auto; border: var(--border-width-hairline) solid var(--color-ink); }
+.doc .doc-shot ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding: 0; list-style: none; }
+.doc .doc-shot li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); font-size: var(--font-size-13); line-height: var(--line-height-13); }
+.doc-point { align-self: start; min-width: var(--space-5); text-align: center; color: var(--color-on-mark); background: var(--color-mark); }
+.doc-screen { gap: 0; border: var(--border-width-hairline) solid var(--color-ink); }
+.doc-screen figcaption { padding: var(--space-2) var(--space-3); font-size: var(--font-size-13); line-height: var(--line-height-13); font-weight: var(--font-weight-bold); border-bottom: var(--border-width-hairline) solid var(--color-ink); }
+.doc-screen pre { padding: var(--space-3); font-family: var(--font-mono); font-size: var(--font-size-12); line-height: var(--line-height-12-read); white-space: pre-wrap; overflow-wrap: anywhere; }
+.doc-screen pre span { display: block; padding-left: var(--in); text-indent: var(--first); }
+.doc-typed { font-weight: var(--font-weight-bold); }
+.doc-cut { color: var(--color-ink-soft); }
 .doc .ds-tbl { min-width: 0; }
 .doc .ds-tbl th code { white-space: nowrap; }
 .doc .consent-link { text-decoration: underline; }
@@ -243,6 +255,9 @@
   .pub-plan > [data-part="first"]:empty { display: none; }
   .pub-mark { width: var(--size-media); height: var(--size-media); }
   .pub-list li { padding-left: var(--space-5); }
+}
+@media (max-width: 600px) {
+  .doc-shot img { max-width: var(--phone); }
 }
 @media print {
   .doc-page > .app-bar, .doc-toc, .pub-foot { display: none; }

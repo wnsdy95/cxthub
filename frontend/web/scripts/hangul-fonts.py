@@ -35,7 +35,7 @@ FAMILIES = ('Arimo', 'Roboto Mono')
 FIRST, LAST = 0xAC00, 0xD7A3
 # What stands beside Hangul in Korean text: its own marks, the single letters, and the wide forms.
 BESIDE = [*range(0x3000, 0x3040), *range(0x3131, 0x3164), *range(0xFF01, 0xFF5F), 0xFFE6]
-SIGNS = {'math': '\u2190\u2192\u2197\u21b3\u21c6', 'symbols': '\u2318\u2442\u25b8\u25be\u25c8\u2713'}
+SIGNS = {'math': '\u2190\u2192\u2197\u21b3\u21c6\u22ef\u25cf', 'symbols': '\u2318\u2442\u25b8\u25be\u25c8\u2713\u276f'}
 COMMON_FILES, RARE_FILES = 8, 8
 
 

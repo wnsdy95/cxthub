@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node", "@playwright/test", "vite/client"]
   },
-  "include": ["playwright.config.ts", "e2e/**/*.ts"]
+  "include": ["playwright.config.ts", "e2e/**/*.ts", "playwright.guide.config.ts", "guide-shots/**/*.ts"]
 }
