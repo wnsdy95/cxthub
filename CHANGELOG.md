@@ -20,6 +20,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - With `CXT_WEB_PROXY_SECRET` set on Vercel, the web matches addresses in any
   letter case, as it does without it: `/MCP` and `/API/...` would have answered
   with the app's page.
+- Codex threads converted with `codex migrate-rollouts` no longer lose the
+  beginning of their conversation in the upload. Codex can give the messages of
+  two converted threads the same names, and cxt took those of the second thread
+  for copies of the first one's. The next upload adds what was left out.
 
 ## [0.6.0] - 2026-12-24
 

@@ -680,18 +680,11 @@ func (r *uploadRun) removalOf(ctx context.Context, key string) (domain.AnchoredS
 	return removal, gone, nil
 }
 
-func (r *uploadRun) ownerOf(provider domain.ProviderKind, id string) (int, bool) {
+func (r *uploadRun) ownerOf(provider domain.ProviderKind, record domain.SessionRecordRead) (int, bool) {
 	if r.owners == nil {
-		r.owners = map[recordOwnerKey]int{}
-		for owner, held := range r.records {
-			for _, ids := range held.Ranges {
-				for _, record := range ids {
-					r.owners[recordOwnerKey{held.Provider, record}] = owner
-				}
-			}
-		}
+		r.owners = recordOwners(r.records)
 	}
-	owner, ok := r.owners[recordOwnerKey{provider, id}]
+	owner, ok := r.owners[recordOwnerKey{provider, record.CopyKey()}]
 	return owner, ok
 }
 
@@ -787,11 +780,11 @@ func (r *uploadRun) guarded(ctx context.Context, index int, ask bool) (recordGua
 		if copyOwner == nil {
 			copyOwner = map[int]int{}
 		}
-		owner, ok := r.ownerOf(held.Provider, record.ID)
+		owner, ok := r.ownerOf(held.Provider, record)
 		if !ok {
 			// A record a removed session held belongs to no session.
 			copyOwner[position] = -1
-			if session, isWithheld := r.removedHeld.withheld[held.Provider][record.ID]; isWithheld {
+			if session, isWithheld := r.removedHeld.withheld[held.Provider][record.CopyKey()]; isWithheld {
 				removedOwner(string(held.Provider) + " " + session)
 			}
 			continue
