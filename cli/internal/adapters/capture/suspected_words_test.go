@@ -217,3 +217,45 @@ func TestSuspectedPathGoesByTheKind(t *testing.T) {
 		t.Error("the value is shown in a question")
 	}
 }
+
+// A digest with the name of its algorithm is not asked about, and nothing
+// that only begins like one, or stands behind a secret name, is taken for one.
+func TestSuspectedLeavesDigestsThatNameTheirAlgorithm(t *testing.T) {
+	t.Parallel()
+	random := rand.New(rand.NewSource(142))
+	encoded := func(n int) string {
+		raw := make([]byte, n)
+		random.Read(raw)
+		return base64.StdEncoding.EncodeToString(raw)
+	}
+	for name, size := range map[string]int{"sha256": 32, "sha384": 48, "sha512": 64} {
+		for range 500 {
+			digest := name + "-" + encoded(size)
+			found := map[string]SuspectedKind{}
+			FindSuspected(`"integrity": "`+digest+`"`, found)
+			for value, kind := range found {
+				if !SuspectedNamed(kind, value) {
+					t.Fatalf("a %s digest is asked about as %s", name, kind)
+				}
+			}
+			for _, kind := range []SuspectedKind{SuspectedEnv, SuspectedAssignment} {
+				if SuspectedNamed(kind, digest) {
+					t.Fatalf("the value of an assignment is left out (%s)", kind)
+				}
+			}
+			for what, other := range map[string]string{
+				"a digest without its name":     encoded(size),
+				"too few bytes":                 name + "-" + encoded(size-3),
+				"too many bytes":                name + "-" + encoded(size+3),
+				"another name":                  "live-" + encoded(size),
+				"the name in capitals":          strings.ToUpper(name) + "-" + encoded(size),
+				"a digest with something after": digest + "-" + encoded(24),
+				"a digest with a name before":   "key_" + digest,
+			} {
+				if suspectedDigest(other) {
+					t.Fatalf("%s is taken for a digest", what)
+				}
+			}
+		}
+	}
+}

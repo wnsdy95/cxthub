@@ -68,6 +68,11 @@ A candidate is not asked about when it:
   call such as `getenv(…)`);
 - is a random-looking name made of words (see
   [Names made of words](#names-made-of-words));
+- is a random-looking string that is, as a whole, `sha256-`, `sha384-` or
+  `sha512-` and the base64 of exactly as many bytes as that algorithm gives: a
+  digest as lock files and `integrity` attributes write it. A dependency that was
+  just added is in no tracked file yet. Of such strings with random bytes, 63 to
+  86 of 100 were asked about before; the others hold two slashes;
 - is in a file the repository tracks at `HEAD` (one batched `git grep -F`):
   the team holds it already, and this removes most test data, hashes and
   lock-file integrity values;

@@ -373,7 +373,7 @@ func (r *SuspectedReading) decide(ctx context.Context, parts []*SuspectedPart) s
 		}
 	}
 	for value, first := range d.fresh {
-		if SuspectedPath(first.kind, value) || first.kind == SuspectedEntropy && SuspectedWordy(value) {
+		if SuspectedPath(first.kind, value) || SuspectedNamed(first.kind, value) {
 			delete(d.fresh, value)
 		}
 	}

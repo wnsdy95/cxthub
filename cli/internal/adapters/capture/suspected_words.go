@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"encoding/base64"
 	"regexp"
 	"strings"
 )
@@ -16,6 +17,31 @@ const (
 	// words.
 	suspectedPartInWords, suspectedAllInWords = 80, 65
 )
+
+// SuspectedNamed reports whether a string of a kind says by itself what
+// harmless thing it is: a name made of words, or a digest with the name of its
+// algorithm. The value of a secret-named assignment is asked about whatever
+// it looks like.
+func SuspectedNamed(kind SuspectedKind, value string) bool {
+	return kind == SuspectedEntropy && (SuspectedWordy(value) || suspectedDigest(value))
+}
+
+// suspectedDigests are the digests of a lock file or an integrity attribute,
+// with how many bytes each has.
+var suspectedDigests = map[string]int{"sha256": 32, "sha384": 48, "sha512": 64}
+
+// suspectedDigest reports whether all of a string is a digest as lock files
+// and integrity attributes write it: sha256-, sha384- or sha512- and the
+// base64 of exactly as many bytes as that algorithm gives.
+func suspectedDigest(value string) bool {
+	name, encoded, _ := strings.Cut(value, "-")
+	size, known := suspectedDigests[name]
+	if !known || len(encoded) != base64.StdEncoding.EncodedLen(size) {
+		return false
+	}
+	raw, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	return err == nil && len(raw) == size
+}
 
 // SuspectedWordy reports whether a random-looking string is a name made of
 // words with separators, such as a test's name, and no key:
