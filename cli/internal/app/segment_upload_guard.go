@@ -40,8 +40,8 @@ const (
 // removedRecords is what a run withholds of the sessions removed from the
 // server, and what other sessions take back of it.
 type removedRecords struct {
-	// withheld names, by tool and record identifier, the removed session a
-	// withheld record is withheld for (SegmentInputs.Withheld).
+	// withheld names, by tool and SessionRecordRead.CopyKey, the removed
+	// session a withheld record is withheld for (SegmentInputs.Withheld).
 	withheld map[domain.ProviderKind]map[string]string
 	// fromServer names, by CollectorSessionKey of a session, the withheld
 	// records it took back from the report the server holds of it, as this
@@ -52,10 +52,25 @@ type removedRecords struct {
 	fromServer map[string]map[string]bool
 }
 
-// recordOwnerKey names a record among the sessions of one run.
+// recordOwnerKey names a record among the sessions of one run, by its
+// SessionRecordRead.CopyKey.
 type recordOwnerKey struct {
 	provider domain.ProviderKind
 	id       string
+}
+
+// recordOwners gives the session each record belongs to, by its place in
+// records.
+func recordOwners(records []domain.SessionRecordRanges) map[recordOwnerKey]int {
+	owners := map[recordOwnerKey]int{}
+	for owner, held := range records {
+		for _, record := range held.Read {
+			if !record.Copy {
+				owners[recordOwnerKey{held.Provider, record.CopyKey()}] = owner
+			}
+		}
+	}
+	return owners
 }
 
 // recordGuard is what a run compares of one session with the report the
@@ -264,14 +279,7 @@ func (s *SegmentUploadService) withoutRemovedOwners(ctx context.Context, cwd str
 		return isGone
 	}
 	// The owner of each record, as if no session were removed.
-	owners := map[recordOwnerKey]int{}
-	for owner, held := range records {
-		for _, ids := range held.Ranges {
-			for _, record := range ids {
-				owners[recordOwnerKey{held.Provider, record}] = owner
-			}
-		}
-	}
+	owners := recordOwners(records)
 	withheld := map[domain.ProviderKind]map[string]string{}
 	// counted names the records of a session that a report of it is built
 	// from: its own, the copies of records whose owner was removed, and the
@@ -283,10 +291,10 @@ func (s *SegmentUploadService) withoutRemovedOwners(ctx context.Context, cwd str
 			if !record.Copy {
 				return true
 			}
-			if _, isWithheld := withheld[session.Provider][record.ID]; isWithheld {
+			if _, isWithheld := withheld[session.Provider][record.CopyKey()]; isWithheld {
 				return true
 			}
-			owner, ok := owners[recordOwnerKey{session.Provider, record.ID}]
+			owner, ok := owners[recordOwnerKey{session.Provider, record.CopyKey()}]
 			return ok && gone(records[owner])
 		}
 	}
@@ -336,7 +344,7 @@ func (s *SegmentUploadService) withoutRemovedOwners(ctx context.Context, cwd str
 		}
 		for position, record := range session.Read {
 			if within == nil || !record.Copy || within[position] {
-				withhold(session.Provider, record.ID, session.ID)
+				withhold(session.Provider, record.CopyKey(), session.ID)
 			}
 		}
 	}
@@ -385,13 +393,20 @@ func (s *SegmentUploadService) withoutRemovedOwners(ctx context.Context, cwd str
 			if session.Provider != removal.Provider || gone(session) {
 				continue
 			}
+			keys := make(map[string]string, len(session.Read))
+			for _, record := range session.Read {
+				keys[record.ID] = record.CopyKey()
+			}
 			at := func(position int) (int64, bool) {
+				if record := session.Read[position]; record.Key != "" {
+					return record.AtMs, true
+				}
 				ms, ok := times[recordOwnerKey{session.Provider, session.Read[position].ID}]
 				return ms, ok
 			}
 			still := func(id string) bool { return files[key][id] }
 			for id := range domain.StoredRecordsNamed(*kept.Report, session.Read, counted(session), at, still, copied) {
-				withhold(session.Provider, id, removal.SessionID)
+				withhold(session.Provider, keys[id], removal.SessionID)
 			}
 		}
 	}
@@ -408,7 +423,7 @@ func (s *SegmentUploadService) withoutRemovedOwners(ctx context.Context, cwd str
 		}
 		key := domain.CollectorSessionKey(session.Provider, session.ID)
 		for _, record := range session.Read {
-			if _, isWithheld := withheld[session.Provider][record.ID]; !isWithheld {
+			if _, isWithheld := withheld[session.Provider][record.CopyKey()]; !isWithheld {
 				continue
 			}
 			holds = true

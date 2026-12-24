@@ -1551,6 +1551,13 @@ does not know their kind. Nothing has to be done for them. Do not run
 `codex migrate-rollouts` on one before it is uploaded: it leaves out the
 commands, and with them the link to the commits.
 
+Codex names the messages of such a converted thread by their line in its old
+file (`rollout-2/item-1`), so two converted threads can hold the same names. cxt
+takes two of them as copies of one message only when they also have the same
+time. Threads that Codex forked from one such old file before they were converted
+have the time of their fork, so each of them is uploaded with the whole
+conversation.
+
 Reading a long conversation takes one request for every 64 KiB of it.
 
 In the Sessions tab every commit has "Fork from this commit", which shows these

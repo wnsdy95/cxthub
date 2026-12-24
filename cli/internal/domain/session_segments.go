@@ -3,6 +3,7 @@ package domain
 import (
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -133,6 +134,27 @@ type RecordedItem struct {
 	// NotebookEdit. A call that failed is named too. Shell commands are not
 	// read for files. Unexported for the same reason as origin.
 	wrote []string
+}
+
+// copyKey names the item among the sessions of a tool: items of two sessions
+// with the same key are copies of one another. It is the identifier, but for
+// a Codex thread that "codex migrate-rollouts" converted from a file without
+// turns, as cxt 0.5.0 wrote for a fork and old versions of Codex for every
+// thread: such turns are named by the line they began at, and their items are
+// counted ("rollout-2/item-1"), so that any two such threads have the same
+// identifiers. The time tells them apart: Codex copies nothing into a fork of
+// a converted thread, and cxt's forks have turns of their own. Only forks that
+// Codex made of an old file before they were converted have the time of the
+// fork, and are then sessions of their own.
+func (i RecordedItem) copyKey(provider ProviderKind) string {
+	line, converted := strings.CutPrefix(i.Turn, "rollout-")
+	if provider != ProviderCodex || !converted || i.ID == "" {
+		return i.ID
+	}
+	if _, err := strconv.Atoi(line); err != nil {
+		return i.ID
+	}
+	return i.ID + "@" + strconv.FormatInt(i.AtMs, 10)
 }
 
 // Origin is where the tool says the item was written (SetOrigin).
@@ -320,8 +342,8 @@ type SegmentInputs struct {
 	Sessions []RecordedSession
 	Calls    []RecordedAgentCall
 	Unread   []UnreadSessionRecord
-	// Withheld names, by tool and record identifier, the records of sessions
-	// removed from the server: those a removed session owns, and those the
+	// Withheld names, by tool and SessionRecordRead.CopyKey, the records of
+	// sessions removed from the server: those a removed session owns, and those the
 	// last report this computer sent of one holds. The value is
 	// the identifier of the removed session. Such a record belongs to the
 	// first session, in the order they started, that names it in Reclaimed;
@@ -710,8 +732,13 @@ func BuildSegmentReportWithRecords(in SegmentInputs) (SegmentReport, []SessionRe
 			if item.ID != "" {
 				seen[item.ID] = struct{}{}
 			}
-			_, withheld := in.Withheld[state.record.Provider][item.ID]
-			ranges.Read = append(ranges.Read, SessionRecordRead{ID: item.ID, Copy: !own[position], Withheld: withheld && !own[position]})
+			read := SessionRecordRead{ID: item.ID, Copy: !own[position]}
+			if key := item.copyKey(state.record.Provider); key != item.ID {
+				read.Key, read.AtMs = key, item.AtMs
+			}
+			_, withheld := in.Withheld[state.record.Provider][read.CopyKey()]
+			read.Withheld = withheld && read.Copy
+			ranges.Read = append(ranges.Read, read)
 		}
 		// bounds are the first own position of every range, in order.
 		var bounds []int
@@ -781,7 +808,7 @@ func assignRecordOwners(states []*segmentSessionState, withheld map[ProviderKind
 				continue
 			}
 			seen[item.ID] = struct{}{}
-			key := recordHolderKey{state.record.Provider, item.ID}
+			key := recordHolderKey{state.record.Provider, item.copyKey(state.record.Provider)}
 			holders[key] = append(holders[key], index)
 		}
 	}
@@ -793,7 +820,7 @@ func assignRecordOwners(states []*segmentSessionState, withheld map[ProviderKind
 				last = item.AtMs
 			}
 			hasItems = true
-			alone := item.ID == "" || len(holders[recordHolderKey{state.record.Provider, item.ID}]) == 1
+			alone := item.ID == "" || len(holders[recordHolderKey{state.record.Provider, item.copyKey(state.record.Provider)}]) == 1
 			if alone && (!hasUnique || item.AtMs < unique) {
 				unique, hasUnique = item.AtMs, true
 			}
@@ -818,9 +845,10 @@ func assignRecordOwners(states []*segmentSessionState, withheld map[ProviderKind
 				continue
 			}
 			seen[item.ID] = struct{}{}
-			by, held := withheld[state.record.Provider][item.ID]
+			key := item.copyKey(state.record.Provider)
+			by, held := withheld[state.record.Provider][key]
 			owner, taker := index, -1
-			for _, other := range holders[recordHolderKey{state.record.Provider, item.ID}] {
+			for _, other := range holders[recordHolderKey{state.record.Provider, key}] {
 				if earlier(other, owner) {
 					owner = other
 				}

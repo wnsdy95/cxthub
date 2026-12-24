@@ -73,6 +73,19 @@ type SessionRecordRead struct {
 	// server held (SegmentInputs.Withheld). Not kept, it is lacking from a
 	// range it lies in, whatever else between the range's ends is kept.
 	Withheld bool
+	// Key names the record among the sessions of its tool where ID does not,
+	// and AtMs is then its time (RecordedItem.copyKey).
+	Key  string
+	AtMs int64
+}
+
+// CopyKey names the record among the sessions of its tool: records of two
+// sessions with the same key are copies of one another.
+func (r SessionRecordRead) CopyKey() string {
+	if r.Key != "" {
+		return r.Key
+	}
+	return r.ID
 }
 
 // StoredRecordsLacking compares the report a server holds of a session with
@@ -299,7 +312,14 @@ func StoredRecordsWithin(stored AnchoredSessionBody, read []SessionRecordRead, c
 // takes them all. still says which records the removed session's own files
 // hold now; a range whose two ends they hold is known by them, and names
 // only its ends here.
+//
+// The identifier of a record with a Key can be another thread's too, so with
+// at such a record is named only when its time lies within a range's and
+// copied says that it is a copy.
 func StoredRecordsNamed(stored AnchoredSessionBody, read []SessionRecordRead, counted func(position int) bool, at func(position int) (int64, bool), still func(id string) bool, copied func(ms int64) bool) map[string]bool {
+	if at != nil {
+		read = withoutOthersIDs(stored, read, copied)
+	}
 	named := StoredRecordsWithin(stored, read, counted)
 	held := make(map[string]bool, len(read))
 	for _, record := range read {
@@ -334,6 +354,27 @@ func StoredRecordsNamed(stored AnchoredSessionBody, read []SessionRecordRead, co
 		}
 	}
 	return named
+}
+
+// withoutOthersIDs is read without the identifiers of the records with a Key
+// that are no copies of the records of the report stored, by their time.
+func withoutOthersIDs(stored AnchoredSessionBody, read []SessionRecordRead, copied func(ms int64) bool) []SessionRecordRead {
+	out := append([]SessionRecordRead(nil), read...)
+	for position, record := range out {
+		if record.Key == "" {
+			continue
+		}
+		within := false
+		for _, r := range reportRanges(stored) {
+			from, fromErr := time.Parse(time.RFC3339Nano, r.StartedAt)
+			to, toErr := time.Parse(time.RFC3339Nano, r.EndedAt)
+			within = within || fromErr == nil && toErr == nil && record.AtMs >= from.UnixMilli() && record.AtMs <= to.UnixMilli()
+		}
+		if !within || copied != nil && !copied(record.AtMs) {
+			out[position].ID = ""
+		}
+	}
+	return out
 }
 
 // StoredRangePositions marks the positions of read from the first to the
