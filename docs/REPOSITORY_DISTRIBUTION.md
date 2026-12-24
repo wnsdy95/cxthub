@@ -89,12 +89,19 @@ Do not substitute a broad recursive copy or an ad hoc push script.
 
 | Mirror | Checks | Limitation |
 |---|---|---|
-| CLI | Build, vet, ordinary package tests, bounded delivery/CLI test batches | No sibling backend; cross-module parity and integration stay in the monorepo |
+| CLI (public) | Build, vet, ordinary package tests, bounded delivery/CLI test batches | No sibling backend; cross-module parity and integration stay in the monorepo |
 | Backend | Default and `postgres` builds/vet, `cxtd` build, root Docker build | Full backend/cross-module/PostgreSQL test execution stays in the monorepo |
 | Frontend | `test:unit`, architecture, locale, Vercel checks, typecheck/build | Full-stack Playwright remains mandatory in monorepo CI |
 | MCP | Default and `postgres` builds/vet, `cxt-mcp` build, root Docker build | Full backend/cross-module/OAuth/PostgreSQL test execution stays in the monorepo |
 
-Mirror CI validates distribution packaging; it does not replace source CI.
+These checks validate distribution packaging; they do not replace source CI.
+Source CI runs them for every component, on the exported source and before
+anything is published: `cli` and `web` for the CLI and the frontend,
+`backend-checks` for the builds and vets of the servers, and `docker` for their
+images, built from the exported roots. A failure there stops the distribution.
+The CLI mirror runs its own again for each push. The three private mirrors run
+theirs only for a pull request or when started by hand, since the Actions
+minutes of a private repository are limited.
 Backend and MCP keep test files but do not pretend their complete test suites
 can run without monorepo-only peers. Their READMEs explicitly explain this.
 
@@ -258,11 +265,12 @@ three successful pushes is not a completed release set.
    exporter's release-set verification, not commit messages alone. Confirm the
    repository identity, public/private visibility, expected files, and absence
    of source history or extra payloads.
-4. Wait for all four component CI results on those exact exported commits and
-   retain the source CI evidence and complete release-set verification record.
-   No result is not a success. Verification requires the push-triggered CI for
-   every target; a manually dispatched run does not substitute for it. Restore
-   the correct push trigger or resolve the failed run without editing a mirror.
+4. Wait for the CI of the CLI mirror on that exact exported commit, and retain
+   the source CI evidence and complete release-set verification record. No
+   result is not a success. Verification requires the push-triggered CI of the
+   source commit, which checked all four exports, and that of the CLI mirror; a
+   manually dispatched run does not substitute for either. Restore the correct
+   push trigger or resolve the failed run without editing a mirror.
 5. Only then hand the verified source SHA, four destination SHAs, check results,
    and rollback reference to the person responsible for manual Render deployment.
    Re-check remote heads immediately before handoff; use the recorded exact
@@ -333,8 +341,8 @@ See [Render's manual deployment documentation](https://render.com/docs/deploys#m
 The existing Vercel project is connected to `wnsdy95/cxthub-frontend`, with
 production branch `main` and automatic Git deployment approved by the owner.
 The mirror's CI and repository publisher have no Vercel deployment step or token.
-Vercel reacts to the generated Git push independently; it does not wait for all
-four mirrors' CI. Keep frontend changes compatible with the deployed API/MCP.
+Vercel reacts to the generated Git push independently; it does not wait for the
+other mirrors. Keep frontend changes compatible with the deployed API/MCP.
 The source PR and successful source-main CI remain publication gates.
 
 For a manual retry, use the recorded new `cxthub-frontend` commit, not a failed

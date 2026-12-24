@@ -27,8 +27,9 @@ go build -C backend -tags postgres -o ../bin/cxt-mcp ./cmd/cxt-mcp
 docker build -f Dockerfile -t cxthub-mcp:local .
 ```
 
-CI builds and vets default and `postgres` variants and builds the MCP binary and
-container without publishing. **The full backend tests are not run here:** some
+The monorepo's CI does this with the exported source before it is published
+here. The CI of this repository does it for a pull request or when started by
+hand, not again for each publication. **The full backend tests are not run here:** some
 depend on the sibling CLI or other monorepo-only inputs. Full cross-module,
 PostgreSQL, OAuth, and full-stack tests must pass in the monorepo before export.
 A green packaging workflow does not prove full integration correctness and is
@@ -44,8 +45,8 @@ database writes even though MCP tools are read-only. Startup only verifies the
 current migration bundle; it never applies migrations. Run the backend mirror's
 operator migration image before starting either service.
 
-Verify all four generated repositories against the same source commit and wait
-for their CI before manually deploying the exact exported MCP commit. Preserve
+Verify all four generated repositories against the same source commit before
+manually deploying the exact exported MCP commit. Preserve
 the existing database and public issuer to avoid changing client identity.
 PostgreSQL is shared infrastructure, not a fifth source repository. Follow the
 source [distribution handoff](https://github.com/wnsdy95/cxthub/blob/main/docs/REPOSITORY_DISTRIBUTION.md)

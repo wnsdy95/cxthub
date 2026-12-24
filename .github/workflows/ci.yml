@@ -161,7 +161,9 @@ jobs:
           go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 ./...
           go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 -tags postgres ./...
       # The backend and mcp distributions export the same backend/ and schemas/
-      # trees, so the standalone server source is built and vetted once.
+      # trees, so the standalone server source is built and vetted once, in both
+      # variants. Their private repositories do not repeat this on a push; the
+      # docker job builds their images.
       - name: Export standalone server sources
         run: |
           for component in backend mcp; do
@@ -171,7 +173,9 @@ jobs:
           diff -r "$RUNNER_TEMP/backend/schemas" "$RUNNER_TEMP/mcp/schemas"
       - name: Build standalone server source
         working-directory: ${{ runner.temp }}/backend/backend
-        run: go build -tags postgres ./... && go vet -tags postgres ./...
+        run: |
+          go build ./... && go vet ./...
+          go build -tags postgres ./... && go vet -tags postgres ./...
 
   # Required PR tier: every PostgreSQL contract that is not listed in
   # scripts/ci-heavy-tests.txt runs once, without the race detector. Store and app are
@@ -934,6 +938,15 @@ jobs:
           docker build -f deploy/Dockerfile.mcp -t cxt-mcp:preflight .
           docker build -f deploy/Dockerfile.migrate -t cxt-migrate:preflight .
           bash scripts/deploy-preflight.sh images
+      # Render builds the services from the exported repositories, whose root is
+      # another build context. What is alike comes from the builds above.
+      - name: Build the images from the exported server repositories
+        run: |
+          for component in backend mcp; do
+            python3 scripts/distribute-repositories.py export --ref HEAD --component "$component" --output "$RUNNER_TEMP/$component"
+            docker build -t "exported-$component:preflight" "$RUNNER_TEMP/$component"
+          done
+          docker build -f "$RUNNER_TEMP/backend/Dockerfile.migrate" -t exported-migrate:preflight "$RUNNER_TEMP/backend"
 
   deployment-config:
     runs-on: ubuntu-latest

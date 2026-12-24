@@ -1,8 +1,9 @@
 name: Backend Packaging CI
 
+# The monorepo's CI runs these checks on the exported source, and only what
+# passed there is pushed here. They are not run again for that push: the Actions
+# minutes of a private repository are limited, those of the monorepo are not.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
