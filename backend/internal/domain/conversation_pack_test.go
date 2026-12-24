@@ -71,6 +71,16 @@ func packTestMark(random *rand.Rand) ConversationMark {
 	return mark
 }
 
+// samePackTestMark compares a mark read back with the one written. A time is
+// kept as text, with the offset and not the name of its zone: read where the
+// local zone has the same offset, it gets that zone's name.
+func samePackTestMark(read, written ConversationMark) bool {
+	if read.At != nil && written.At != nil && read.At.Format(time.RFC3339Nano) == written.At.Format(time.RFC3339Nano) {
+		read.At = written.At
+	}
+	return reflect.DeepEqual(read, written)
+}
+
 // packTestSource opens a pack from its stored parts.
 func packTestSource(t *testing.T, parts ConversationPackParts) ConversationPackSource {
 	t.Helper()
@@ -189,7 +199,7 @@ func TestConversationPacksFindWhatTheTextsHold(t *testing.T) {
 				for event, want := range marks[doc.Doc] {
 					at := doc.First + event
 					group, err := ReadConversationMarks(source.Marks[at/ConversationMarkGroup])
-					if err != nil || !reflect.DeepEqual(group[at%ConversationMarkGroup], want) {
+					if err != nil || !samePackTestMark(group[at%ConversationMarkGroup], want) {
 						t.Fatalf("the mark of an event: %+v %v, want %+v", group[at%ConversationMarkGroup], err, want)
 					}
 				}
