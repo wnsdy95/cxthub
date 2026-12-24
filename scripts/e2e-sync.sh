@@ -154,8 +154,10 @@ REMOTE="$ORIGIN/$OWN/$SLUG"
 git init -q --bare "$TMP/bare.git"
 
 project_dir() { echo "$HOME/.claude/projects/$(python3 -c "import re,sys;print(re.sub(r'[^A-Za-z0-9]','-',sys.argv[1]))" "$1")"; }
-# at <minutes> [seconds] — a moment that many minutes and seconds from now.
-at() { python3 -c 'import datetime,sys;print((datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)+datetime.timedelta(minutes=int(sys.argv[1]),seconds=int(sys.argv[2]))).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1" "${2:-0}"; }
+# at <minutes> — a moment that many minutes after an hour from now. The hour keeps the synthetic sessions away
+# from the commits the suite makes at the clock's own time, however slowly it runs: a commit made while a
+# session's command ran in the same folder is that session's.
+at() { python3 -c 'import datetime,sys;print((datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)+datetime.timedelta(hours=1,minutes=int(sys.argv[1]))).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1"; }
 # commit_at <moment> <message> — a commit made at that moment, through the real hooks.
 commit_at() { GIT_AUTHOR_DATE="$1" GIT_COMMITTER_DATE="$1" git commit -q --allow-empty -m "$2"; }
 # claude_session <cwd> <session> <branch> <commit> <moment of the commit> — a
