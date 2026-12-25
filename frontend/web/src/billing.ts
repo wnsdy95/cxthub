@@ -190,8 +190,7 @@ export const ENTERPRISE_FEATURES: { key: EnterpriseFeature; ready: boolean }[] =
   { key: 'requiredSso', ready: true },
   { key: 'scim', ready: true },
   { key: 'mfa', ready: true },
-  // Until the operator's proxy settings are in place (deploy/RENDER.md) no list can be turned on at cxthub.io.
-  { key: 'ipAllowlist', ready: false },
+  { key: 'ipAllowlist', ready: true },
   { key: 'retention', ready: true },
   { key: 'auditExport', ready: true },
 ];

@@ -278,9 +278,9 @@ test('pricing shows Free, Basic and Pro per seat and Enterprise bundles, with th
   await expect(page.locator('.pub-plan[data-tier="pro"] [data-part="unit"]')).toHaveText('A personal space or an organization, 10 GiB per seat, shared by all its repositories');
   await expect(page.locator('.pub-plan[data-tier="enterprise"] [data-part="unit"]')).toHaveText('Several teams, no storage limit, $190/mo per 10 people');
   await expect(page.locator('.pub-plan[data-tier="enterprise"] [data-part="includes"]')).toContainText('$19/mo per person');
-  await expect(page.locator('.pub-plan[data-tier="enterprise"] [data-part="features"] .ds-b')).toHaveCount(1);
-  await expect(page.locator('.pub-plan[data-tier="enterprise"] [data-part="features"] li', { hasText: 'SCIM provisioning' }).locator('.ds-b')).toHaveCount(0);
-  await expect(page.locator('.pub-plan[data-tier="enterprise"] [data-part="features"] li', { hasText: 'OIDC and SAML sign-in' }).locator('.ds-b')).toHaveCount(0);
+  // Every feature is there, and none is marked as coming.
+  await expect(page.locator('.pub-plan[data-tier="enterprise"] [data-part="features"] li')).toHaveCount(11);
+  await expect(page.locator('.pub-plan[data-tier="enterprise"] [data-part="features"] .ds-b')).toHaveCount(0);
   await expect(page.locator('.pub-plan[data-tier="enterprise"] [data-part="contact"]')).toContainText('custom contract');
   await expect(page.getByRole('region', { name: en.pricing.rulesTitle })).toContainText('10 GiB for each seat, shared by all the space\'s repositories: 3 seats give 30 GiB');
   await expect(page.locator('[data-part="launch-offer"]')).toContainText('once for each person who pays');

@@ -13,6 +13,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   nearest to the server have a private address. When the hosting platform adds or
   removes one, IP allowlists refuse instead of reading a wrong address. Unset, it
   checks nothing. See `docs/ENTERPRISE_IDENTITY.md`.
+- IP allowlists can be used on cxthub.io: an Enterprise owner turns one on in
+  Settings → IP allowlist. The pricing page no longer marks them as coming.
 
 ### Changed
 
