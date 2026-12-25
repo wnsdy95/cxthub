@@ -41,8 +41,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- On a phone, the pictures in the guide are shown at the size they were taken, so
-  that their small words can be read. They were shrunk by up to a sixth.
+- On a phone, the pictures in the guide are shown at the size they were taken, or
+  a few percent smaller on a narrow one, so that their small words can be read.
+  On a phone 375 px wide they were shrunk by up to a fifth.
+- Removing the link between a GitHub team and a CXTHub team asks first, and says
+  who leaves the CXTHub team with it. It took them out at the first press.
+- Linking a GitHub team, or removing its link, no longer takes the people of the
+  other linked teams out until the next synchronization.
 - When people lose access because a GitHub team could not be read for seven days,
   the e-mail to the Enterprise's owners and admins says so, how the access comes
   back, and leads to the GitHub connections. It said only that a change ended it.

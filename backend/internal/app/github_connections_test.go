@@ -242,6 +242,76 @@ func TestGitHubSyncPreservesManualAccess(t *testing.T) {
 	g, _, f, remote := githubFixture(t)
 	runGitHubSyncContract(t, g, f, remote)
 }
+
+// Linking or unlinking one team is no reason for the people of another team to
+// lose what GitHub gave them until the next synchronization.
+func runGitHubTeamEditContract(t *testing.T, g *GitHubConnections, f teamFixture, remote *githubFake) {
+	t.Helper()
+	ctx := context.Background()
+	ns := f.organization.NamespaceID
+	other, err := f.identity.CreateTeam(ctx, f.owner.ID, f.organization.ID, "Other", "other", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := g.Start(ctx, f.owner.ID, ns, remote.proof.Installation.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(start.URL)
+	if _, err = g.Complete(ctx, f.owner.ID, u.Query().Get("state"), "code"); err != nil {
+		t.Fatal(err)
+	}
+	person := domain.GitHubIdentity{UserID: f.member.ID, ExternalID: remote.proof.Identity.ExternalID + 1, Login: "member"}
+	if err = g.id.withIdentity(ctx, func(tx context.Context) error { return g.store.PutGitHubIdentity(tx, person) }); err != nil {
+		t.Fatal(err)
+	}
+	remote.members = []int64{person.ExternalID}
+	sync := func() {
+		t.Helper()
+		if err := githubWorkerOf(g).reconcile(ctx, ns); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := func(action, team string) {
+		t.Helper()
+		c, err := g.store.GetGitHubConnection(ctx, ns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = g.Edit(ctx, f.owner.ID, ns, c.Generation, action, domain.GitHubBinding{}, domain.GitHubTeamMapping{TeamID: team, ExternalID: 99, SyncMembers: true}); err != nil {
+			t.Fatal(action, err)
+		}
+	}
+	given := func(when string, inBackend, inOther int) {
+		t.Helper()
+		for team, want := range map[string]int{f.team.ID: inBackend, other.ID: inOther} {
+			members, err := f.identity.ListTeamMembers(ctx, f.owner.ID, f.organization.ID, team)
+			if err != nil || len(members) != want {
+				t.Fatalf("%s: team %s has %+v, want %d (%v)", when, team, members, want, err)
+			}
+		}
+	}
+	sync()
+	edit("map-team", f.team.ID)
+	sync()
+	given("one team is linked", 1, 0)
+	edit("map-team", other.ID)
+	given("a second team is linked, before the next synchronization", 1, 0)
+	sync()
+	given("both teams are linked", 1, 1)
+	edit("map-team", other.ID)
+	given("the second team is linked anew, before the next synchronization", 1, 0)
+	sync()
+	edit("unmap-team", f.team.ID)
+	given("the first team is unlinked", 0, 1)
+	sync()
+	given("the first team is unlinked, after the next synchronization", 0, 1)
+}
+func TestGitHubTeamEditsLeaveOtherTeamsAlone(t *testing.T) {
+	g, _, f, remote := githubFixture(t)
+	runGitHubTeamEditContract(t, g, f, remote)
+}
+
 func TestGitHubSyncDoesNotPublishAfterDisconnect(t *testing.T) {
 	g, st, f, remote := githubFixture(t)
 	ctx := context.Background()

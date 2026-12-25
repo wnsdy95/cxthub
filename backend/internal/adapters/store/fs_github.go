@@ -185,6 +185,14 @@ func (s *FSStore) removeGitHubOrganizationMember(ctx context.Context, orgID, use
 }
 
 func (s *FSStore) dropGitHubTeamMember(ctx context.Context, namespaceID, userID string) error {
+	return s.dropGitHubTeamGrants(ctx, namespaceID, func(grant domain.GitHubTeamMember) bool { return grant.UserID == userID })
+}
+
+func (s *FSStore) DropGitHubTeamMembers(ctx context.Context, namespaceID, teamID string) error {
+	return s.dropGitHubTeamGrants(ctx, namespaceID, func(grant domain.GitHubTeamMember) bool { return grant.TeamID == teamID })
+}
+
+func (s *FSStore) dropGitHubTeamGrants(ctx context.Context, namespaceID string, drop func(domain.GitHubTeamMember) bool) error {
 	var grants []domain.GitHubTeamMember
 	if err := readJSON(s.githubPath("members", namespaceID), &grants); errors.Is(err, domain.ErrNotFound) {
 		return nil
@@ -193,7 +201,7 @@ func (s *FSStore) dropGitHubTeamMember(ctx context.Context, namespaceID, userID 
 	}
 	next := []domain.GitHubTeamMember{}
 	for _, grant := range grants {
-		if grant.UserID != userID {
+		if !drop(grant) {
 			next = append(next, grant)
 		}
 	}

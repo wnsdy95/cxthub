@@ -467,7 +467,7 @@ test('an undo that fails part way says so and goes on when asked', async ({ page
 test('an enterprise page asks before it takes something away, and before typed networks are dropped', async ({ page }) => {
   const writes: string[] = [];
   await open(page);
-  page.on('request', (request) => { if (request.method() !== 'GET' && request.url().includes('/enterprises/')) writes.push(request.url()); });
+  page.on('request', (request) => { if (request.method() !== 'GET' && request.url().includes('/api/v1/')) writes.push(request.url()); });
   const asks = async (button: string | RegExp, question: RegExp, keep: string) => {
     await page.getByRole('main').getByRole('button', { name: button }).first().click();
     const sheet = page.getByRole('dialog', { name: question });
@@ -498,7 +498,7 @@ test('an enterprise page asks before it takes something away, and before typed n
     await expect(box).toHaveCount(0);
   };
   await inPlace(organization('people'), /^Remove Mina/, 'Keep the member');
-  await inPlace(enterprise('settings'), /^Remove @sam/, 'Keep the member');
+  await inPlace(enterprise('settings'), /^Remove @sam/, 'Decide later');
   await inPlace('/settings/account', /^Disconnect application Coding assistant$/, 'Keep it connected');
   expect(writes).toEqual([]);
 });

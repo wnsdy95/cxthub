@@ -89,15 +89,15 @@ Check code in browser and approve: T2G-2HK
 ✓ Logged in to cxthub.io as alex (~/.cxt/auth.json, 0600)
 ⋯ 줄이 더 나옵니다: 훅, CXTHub 도구, 자동 업로드
 Install cxt updates automatically? cxt checks once a day and installs signed releases. [Y/n] Y
-⋯ 2줄 더
+⋯ 줄이 더 나옵니다: 자동 업데이트, GitHub, 팀 설정
 cxt: not complete: this repository is not connected to GitHub — open https://cxthub.io/connect/github, pair the repository there, then run cxt setup again; everything on this computer is set up` }] },
           { do: '그 페이지, 곧 **GitHub 연결**을 엽니다. **GitHub App 연결**을 누르고 앱이 읽을 코드 저장소를 고릅니다. 앱은 읽기만 하고 쓰지 않습니다. CXTHub로 돌아와 내 저장소 옆의 **짝짓기**를 누릅니다.', see: '저장소가 짝지어진 것으로 나옵니다. 이제 서버는 어떤 커밋이 푸시되었는지 압니다.',
-            look: [{ shot: 'github', alt: 'GitHub 연결 화면. “짝지을 수 있음” 아래에 GitHub 저장소 acme-labs/shop이 있고 옆에 짝짓기 버튼이 있습니다.', points: ['GitHub의 코드 저장소와 그것이 이어질 CXTHub 레포지토리.', '**짝짓기**를 누릅니다.'] }] },
+            look: [{ shot: 'github', alt: 'GitHub 연결 화면. “짝지을 수 있음” 아래에 GitHub 저장소 acme-labs/shop이 있고 그 아래에 짝짓기 버튼이 있습니다.', points: ['GitHub의 코드 저장소와 그것이 이어질 CXTHub 레포지토리.', '**짝짓기**를 누릅니다.'] }] },
           { do: '같은 설정 명령을 한 번 더 실행합니다.', see: '마지막 줄이 `Complete`로 시작합니다.',
             look: [{ screen: '터미널', text: `$ cxt setup https://cxthub.io/acme-labs/shop
 ⋯ 이미 설정된 것이 한 줄씩 나옵니다
   ✓ GitHub connected (the server reads what is pushed through the GitHub App)
-⋯ 1줄 더
+⋯ 1줄 더 나옵니다: 팀 설정
 Complete — use Claude Code/Codex as usual; your sessions are read from their own records and shown with your commits once you push them. Check with: cxt doctor` }] },
         ] },
         { title: '사람마다 한 번' },
@@ -107,7 +107,7 @@ Complete — use Claude Code/Codex as usual; your sessions are read from their o
             look: [{ screen: '터미널', text: `$ cxt doctor
 Uploads as: signed in (cxt login, or CXT_TOKEN)
 Session upload check: 0 problems, 1 things to know
-⋯ 2줄 더
+⋯ 2줄 더 나옵니다: 살펴본 것, 훅이 마지막으로 실행된 때
 To know
   [codex-hooks-not-run] Codex has not run cxt's hooks in a set-up repository since cxt setup added them on 2027-03-03
       why: Codex runs new hooks only once they are approved; until then its sessions are uploaded only when a Git hook runs

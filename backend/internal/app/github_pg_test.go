@@ -44,3 +44,10 @@ func TestPGGitHubSyncContract(t *testing.T) {
 		t.Fatalf("rollback leaked: %+v %v", c, err)
 	}
 }
+
+func TestPGGitHubTeamEditsLeaveOtherTeamsAlone(t *testing.T) {
+	core, st, _ := collaborationPG(t)
+	f := makeTeamFixture(t, st)
+	remote := &githubFake{proof: outbound.GitHubAuthorization{Identity: domain.GitHubIdentity{ExternalID: time.Now().UnixMicro(), Login: "operator"}, Installation: domain.GitHubInstallation{ID: time.Now().UnixMicro(), AccountID: 456, Kind: "Organization", Login: "acme"}}}
+	runGitHubTeamEditContract(t, NewGitHubConnections(f.identity, core, st, remote), f, remote)
+}
