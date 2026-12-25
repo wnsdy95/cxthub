@@ -158,9 +158,11 @@
   .app-bar { padding: 0 var(--space-4); }
   .app-bar-row { flex-wrap: wrap; gap: var(--space-2) var(--space-3); padding: var(--space-2) 0; }
   .app-bar-menu { width: var(--size-control); padding: 0; justify-content: center; }
-  .app-bar-menu > span, .app-bar-logo > span, .app-menu-name, .app-bar.has-crumb .app-crumb > :is(.app-crumb-owner, .app-crumb-sep) { position: absolute; width: var(--border-width-hairline); height: var(--border-width-hairline); min-height: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .app-bar-menu > span, .app-bar-logo > span, .app-menu-name, .app-crumb > :is(.app-crumb-owner:not(:only-child, :focus), .app-crumb-sep) { position: absolute; width: var(--border-width-hairline); height: var(--border-width-hairline); min-height: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .app-bar.has-word:not(.has-crumb) .app-bar-logo > span { position: static; width: auto; height: auto; clip-path: none; }
   .app-crumb { flex: 1 1 0; }
+  /* The owner is a link: while it has the focus it stands in the place of the name, so it is seen and nothing moves. */
+  .app-crumb-owner:focus:not(:only-child) { position: absolute; inset: 0; align-content: center; background: var(--color-slab); }
   .app-bar.has-crumb .app-bar-gap { display: none; }
   .app-bar-actions { gap: var(--space-2); margin-left: auto; }
   .app-bar.has-search :is(.app-bar-search, .ds-theme) { order: 1; }

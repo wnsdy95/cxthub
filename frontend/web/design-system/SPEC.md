@@ -1,4 +1,4 @@
-# CXTHub component spec, v2.17
+# CXTHub component spec, v2.18
 
 This is the contract for every component the reference screens use. cxthub
 copies this file and `tokens/tokens.css` at a pinned commit of this
@@ -388,12 +388,13 @@ Reference: `app.html`, `billing.html` (`.top-bar`, `.repo-tabs`).
 **Anatomy.** A slab bar, `--layout-top-bar-height` tall, inside
 `--layout-max-width`:
 
-1. menu button (three lines and the word Browse) that opens the side menu;
+1. menu button (three lines and the word Browse) that opens the side menu, where there is one: on
+   Sessions;
 2. logo and the wordmark CXTHub;
 3. breadcrumb: owner / repository, which opens the repository switcher, and a
    visibility badge (sections 5, 14, 32);
-4. search field (section 8), between `--layout-width-1` and `--layout-width-3`
-   wide;
+4. search field (section 8), on every tab of a repository, between `--layout-width-1` and
+   `--layout-width-3` wide;
 5. theme toggle (section 10); on a phone, for someone who is signed in, it is in the
    account menu instead (Breakpoints, below);
 6. create menu: a + icon button (section 9);
@@ -404,6 +405,15 @@ and 7, right after the theme toggle. It is a link in the menu button's look,
 `--button-padding-x` at its sides, and stands last, where the account menu is for
 everyone else. The search field may use the room. The badge says "Public".
 Reference: `app.html`, "Not signed in" under Show this page.
+
+*The search field* belongs to the repository and not to its Sessions. It has the same place on
+every tab, on Code repositories, Members and Settings too (`repository.html`). Enter opens Sessions
+with the results; where the page has changes that are not saved, it asks first (section 40). Enter
+in the empty field leaves the results, and on another tab it does nothing. A repository with nothing
+uploaded has no field, because there is nothing to find, and neither has a page outside a
+repository. As long as the page does not know yet whether something is uploaded, the field is
+there: on a small screen it has a row of its own, and a row that comes later moves the page
+(section 28).
 
 Under it, on the same slab over a `--color-slab-rule` line, the repository
 tabs (section 11).
@@ -429,7 +439,9 @@ to `--layout-width-1`; only then are the owner and the repository name cut with 
 ellipsis. At 1199px and below the menu button opens a drawer (section 4). Sign in keeps
 its words at every width. At 960px and below the words Browse, CXTHub and
 the owner are visually hidden (still read) and the account menu shrinks to its square in
-a `--button-height` box. The word CXTHub is hidden on every page of the app, with or
+a `--button-height` box. The owner is a link, so it shows while it has the focus: in the place
+of the name, on `--color-slab`, and nothing moves. No link or button may take the focus and stay
+hidden. The word CXTHub is hidden on every page of the app, with or
 without a name in the bar, so the bar is the same everywhere; public pages and entry
 cards keep it. At 600px and below the visibility badge is visually hidden (still read),
 so the name fits.
@@ -443,8 +455,8 @@ screen. In every other case it is in the bar, and a name in the bar decides wher
 
 | The bar holds | First row | Second row |
 |---|---|---|
-| a name and a search field (Sessions) | menu button, logo, name, the two menus (or Sign in) | the search field, then the theme at its right end |
-| a name, no search field (repository settings) | logo, name, the two menus (or Sign in) | at 600px and below the theme alone, at the right; above that it is in the first row |
+| a name and a search field (every tab of a repository) | menu button on Sessions, logo, name, the two menus (or Sign in) | the search field, then the theme at its right end |
+| a name, no search field (a profile, an account page, a repository with nothing uploaded) | logo, name, the two menus (or Sign in) | at 600px and below the theme alone, at the right; above that it is in the first row |
 | no name | logo, the theme, the two menus | none |
 | a public page or an entry card | logo and the word CXTHub, the theme | none |
 
@@ -666,7 +678,7 @@ error are tied to the field with `aria-describedby`. Notes say "Known secret
 formats are masked before the note is stored." before saving.
 
 **Breakpoints.** Fields take the width of their column, up to
-`--layout-width-4` for a form. At 600px and below the top bar's search takes its own row.
+`--layout-width-4` for a form. At 960px and below the top bar's search is in the second row (section 3).
 
 ---
 
@@ -1622,16 +1634,17 @@ none was given.
 | Remove a group mapping | Keep the mapping |
 | Remove the retention period | Keep the retention period |
 | Release a legal hold | Keep the legal hold |
-| Unlink or disconnect GitHub | Keep it connected |
+| Unlink or disconnect GitHub; disconnect an MCP application | Keep it connected |
 | Decline or cancel an invitation | Keep the invitation |
 | Revoke a token; revoke an invite link | Keep the token; Keep the link |
-| Delete for good | Keep it |
+| Delete, also when it can be restored; delete for good | Keep it |
 | Leave a page with unsaved changes | Stay here |
 
 An action that gives or adds something keeps "Cancel", because nothing is lost that could be named:
 accept a repository and move it, join, map a group, turn a policy on, verify a domain, restore.
 Archiving a session keeps "Cancel" too, and Archive is the filled button: the session is only
-hidden, and Restore brings it back.
+hidden, and Restore brings it back. So do renaming, transferring, and every form that creates or
+saves something.
 
 Leaving a page with unsaved changes loses something too, so it asks the same way
 (section 40).
@@ -1653,8 +1666,10 @@ end, and nothing behind it can change meanwhile. The checkout, in this order:
 
 **States.** Opens over `--duration-slow` with `--easing-out` (at once under
 reduced motion). Scrolls inside itself when taller than the viewport. The page behind it
-does not scroll while it is open, and keeps the room of its scrollbar, so nothing moves
-sideways. In the checkout the
+does not scroll while it is open. Where its scroll bar took room, the room stays, so nothing moves
+sideways: `scrollbar-gutter: stable` on the page, set when the sheet opens and taken back when it
+closes. On a page that fits its window there was no bar, and the same rule would make room for
+one, so there it is not set. In the checkout the
 amounts change with the interval and the seats, in an `aria-live="polite"` region; while
 the payment page opens, the first button is loading (section 6); a refusal is a note above
 the buttons and what was chosen stays.
@@ -2719,8 +2734,8 @@ the button stays disabled.
   The sheet says what is kept, until when, and who can delete it for good after that: whoever
   could delete it. It says what becomes of a paid plan: its payments stop at once, without a
   refund, and it goes on when it is restored within the period already paid for. It lists what goes
-  with it, five names at most ("and 3 more"). Its buttons are "I agree" and Cancel; Cancel is
-  the primary one and has the focus. No name is typed, because this can be undone. Afterwards the
+  with it, five names at most ("and 3 more"). Its buttons are "I agree" and "Keep it"; "Keep it"
+  is the primary one and has the focus. No name is typed, because this can be undone. Afterwards the
   app opens Deleted, below, with a note over its list: "acme-labs is deleted. You can restore it
   here."
 - *A change that could lock you out* needs its own checkbox that says so.
@@ -3095,7 +3110,10 @@ command block, and under it a line in `--color-ink-soft` says what the agent doe
 
 *Numbers* (`.doc-point`) tie a picture to its words. A number is bold on `--color-mark`, in
 `--color-on-mark`. In the picture it has a hairline edge in `--color-on-mark` and stands after the
-words or before the part it belongs to, never over them. Under the picture, `--space-3` below, an
+words, before the part or under the button it belongs to. It may lie on the edge of that part, but
+it covers no letter, no other words and no other control. Where its usual place would, as on a
+phone, where buttons and words stand closer, it goes beside the button, or one line down, after the
+next words of the same part. So every size and every language is looked at. Under the picture, `--space-3` below, an
 ordered list says what each number means, one sentence each, in the reading order of the picture.
 Four are enough; a picture that needs more is two pictures. No number is without its sentence, and
 a picture that its text explains already has none.

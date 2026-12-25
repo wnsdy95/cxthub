@@ -86,7 +86,8 @@ export function PublicBrowse({
   // Until the server has answered, the names in the address are what is known.
   const address = repositoryMetadata ?? { id: '', owner_username: username, slug, name: slug };
 
-  const shell = (Boolean(activeRepo) || reposQ.isPending) && (tab === 'sessions' || tab === undefined);
+  const searchable = Boolean(activeRepo) || reposQ.isPending;
+  const shell = searchable && (tab === 'sessions' || tab === undefined);
   const href = (selection?: AnchoredSelection) => anchoredPath(address, selection);
   const open = repositoryMetadata?.visibility === 'public';
   // A visitor who is not signed in is told what this page is; a reader let in for an emergency, what that means.
@@ -99,7 +100,7 @@ export function PublicBrowse({
         tabs={[{ href: anchoredPath(address), label: t('dashboard.sessions'), current: tab === 'sessions' || tab === undefined }]}
         crumb={<Breadcrumb key={address.id} owner={address.owner_username} name={address.name} isPrivate={repositoryMetadata ? !open : undefined} badge={open && me ? t('common.publicView') : undefined}
           repositories={me && repositoryMetadata ? repositories : undefined} currentId={address.id} onSelect={(entry) => navigate(repositoryPath(entry))} />}
-        search={shell && <SessionSearch selection={route.anchored} href={href} />}>
+        search={searchable && <SessionSearch selection={route.anchored} href={href} />}>
         {me && <HeaderActions user={me} />}
         {onLogin && <button type="button" className="app-bar-btn" onClick={() => { navigate('/'); onLogin(); }}>{t('common.signIn')}</button>}
       </AppBar>
