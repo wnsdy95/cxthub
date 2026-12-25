@@ -133,6 +133,11 @@ func (s *PostgresStore) ListGitHubGivenTeams(ctx context.Context, userID string)
 		return g, err
 	})
 }
+func (s *PostgresStore) DropGitHubTeamMembers(ctx context.Context, ns, teamID string) error {
+	_, err := s.db(ctx).Exec(ctx, "DELETE FROM github_team_members WHERE namespace_id=$1 AND team_id=$2", ns, teamID)
+	return err
+}
+
 func (s *PostgresStore) ReplaceGitHubTeamMembers(ctx context.Context, ns string, v []domain.GitHubTeamMember) error {
 	if domain.ValidateNamespaceID(ns) != nil {
 		return domain.ErrValidation

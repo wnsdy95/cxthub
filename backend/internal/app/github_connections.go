@@ -526,7 +526,7 @@ func (g *GitHubConnections) Edit(ctx context.Context, actor, ns string, generati
 				}
 			}
 			c.Mappings = append(next, mapping)
-			if err = g.store.ReplaceGitHubTeamMembers(tx, ns, nil); err != nil {
+			if err = g.store.DropGitHubTeamMembers(tx, ns, mapping.TeamID); err != nil {
 				return err
 			}
 		case "unmap-team":
@@ -537,7 +537,7 @@ func (g *GitHubConnections) Edit(ctx context.Context, actor, ns string, generati
 				}
 			}
 			c.Mappings = next
-			if err = g.store.ReplaceGitHubTeamMembers(tx, ns, nil); err != nil {
+			if err = g.store.DropGitHubTeamMembers(tx, ns, mapping.TeamID); err != nil {
 				return err
 			}
 		default:

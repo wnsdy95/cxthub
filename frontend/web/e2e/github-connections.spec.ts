@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { capturePageErrors, installApiFixture } from './api-fixture';
+import { en } from '../src/i18n/locales/en';
+import { ko } from '../src/i18n/locales/ko';
 
 test('GitHub repository and optional team mapping keep separate choices and generation', async ({ page }, testInfo) => {
  const errors = capturePageErrors(page), mutations: unknown[] = [];
@@ -40,6 +42,35 @@ test('GitHub repository and optional team mapping keep separate choices and gene
  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
  expect(unexpected).toEqual([]); expect(errors).toEqual([]);
 });
+for (const [locale, sync] of [['en', true], ['en', false], ['ko', true]] as const) {
+ test.describe(`${locale}, member sync ${sync ? 'on' : 'off'}`, () => {
+  test.use({ locale });
+  test('a GitHub team\'s link is removed only after the question', async ({ page }, testInfo) => {
+   const words = locale === 'ko' ? ko : en, writes: unknown[] = [];
+   const connection = { namespace_id: 'ns_org', generation: 4, enabled: true, status: 'connected', checked_at: '2026-09-25T00:00:00Z', next_sync: '2099-01-01T00:00:00Z', installation: { id: 17, account_id: 21, login: 'acme', kind: 'Organization', suspended: false }, repositories: [], bindings: [], teams: [{ id: 8, slug: 'backend', name: 'Backend' }], mappings: [{ team_id: 'team-backend', external_id: 8, sync_members: sync }], unresolved_members: 0 };
+   await installApiFixture(page, ({ method, pathname }) => {
+    if (pathname === '/api/v1/me') return { body: { id: 'owner', email: 'owner@example.test', name: 'Owner', username: 'owner', locale } };
+    if (pathname === '/api/v1/github/connections') return { body: { enabled: true, identity: { external_id: 99, login: 'operator' }, owners: [{ namespace: { id: 'ns_org', slug: 'acme', kind: 'organization' }, connection, repositories: [], context_repos: [], teams: [{ id: 'team-backend', name: 'Platform' }] }] } };
+    if (method === 'POST' && pathname === '/api/v1/github/connections/ns_org') return { body: { saved: true } };
+   });
+   page.on('request', (request) => { if (request.method() === 'POST' && request.url().endsWith('/github/connections/ns_org')) writes.push(request.postDataJSON()); });
+   await page.goto('/connect/github');
+   const remove = page.getByRole('main').getByRole('button', { name: new RegExp(`^${words.github.unlink}`) });
+   // The first sentence is the question, and what follows it says who leaves the team.
+   const asked = sync ? words.github.unmapSyncedConfirm : words.github.unmapConfirm, end = asked.indexOf('?') + 1;
+   const question = page.getByRole('dialog', { name: asked.slice(0, end), exact: true });
+   await remove.click();
+   await expect(question.getByText(asked.slice(end + 1), { exact: true })).toBeVisible();
+   await page.screenshot({ path: testInfo.outputPath('question.png') });
+   await question.getByRole('button', { name: words.github.keepConnected, exact: true }).click();
+   await expect(question).toHaveCount(0);
+   expect(writes).toEqual([]);
+   await remove.click();
+   await question.getByRole('button', { name: words.github.unlink, exact: true }).click();
+   await expect.poll(() => writes).toEqual([{ generation: 4, action: 'unmap-team', mapping: connection.mappings[0] }]);
+  });
+ });
+}
 test('unconfigured GitHub App reports configuration status instead of a dead install button', async ({ page }) => {
  await installApiFixture(page, ({ pathname }) => {
   if (pathname === '/api/v1/me') return { body: { id: 'owner', username: 'owner', locale: 'en' } };

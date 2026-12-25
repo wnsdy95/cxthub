@@ -30,6 +30,9 @@ type GitHubStore interface {
 	PutGitHubDelivery(context.Context, domain.GitHubDelivery) error
 	ListGitHubDeliveries(context.Context) ([]domain.GitHubDelivery, error)
 	ReplaceGitHubTeamMembers(context.Context, string, []domain.GitHubTeamMember) error
+	// DropGitHubTeamMembers forgets who one team was given through GitHub.
+	// The other teams of the namespace keep theirs.
+	DropGitHubTeamMembers(ctx context.Context, namespaceID, teamID string) error
 }
 
 type GitHubAuthorization struct {

@@ -89,15 +89,15 @@ Check code in browser and approve: T2G-2HK
 ✓ Logged in to cxthub.io as alex (~/.cxt/auth.json, 0600)
 ⋯ more lines: the hooks, the CXTHub tools, automatic upload
 Install cxt updates automatically? cxt checks once a day and installs signed releases. [Y/n] Y
-⋯ 2 more lines
+⋯ more lines: automatic updates, GitHub, the team’s settings
 cxt: not complete: this repository is not connected to GitHub — open https://cxthub.io/connect/github, pair the repository there, then run cxt setup again; everything on this computer is set up` }] },
           { do: 'Open that page, **GitHub connections**. Choose **Connect GitHub App** and pick the repositories the App may read; it never writes to them. Back on CXTHub, choose **Pair** beside your repository.', see: 'the repository listed as paired. From now on the server knows which commits are pushed.',
-            look: [{ shot: 'github', alt: 'GitHub connections: under “Ready to pair”, the GitHub repository acme-labs/shop with the button Pair beside it.', points: ['The code repository on GitHub, and the CXTHub repository it belongs to.', 'Press **Pair**.'] }] },
+            look: [{ shot: 'github', alt: 'GitHub connections: under “Ready to pair”, the GitHub repository acme-labs/shop with the button Pair below it.', points: ['The code repository on GitHub, and the CXTHub repository it belongs to.', 'Press **Pair**.'] }] },
           { do: 'Run the same setup command once more.', see: 'a last line that begins with `Complete`.',
             look: [{ screen: 'Terminal', text: `$ cxt setup https://cxthub.io/acme-labs/shop
 ⋯ one line for each thing that is set up already
   ✓ GitHub connected (the server reads what is pushed through the GitHub App)
-⋯ 1 more line
+⋯ 1 more line: the team’s settings
 Complete — use Claude Code/Codex as usual; your sessions are read from their own records and shown with your commits once you push them. Check with: cxt doctor` }] },
         ] },
         { title: 'Once for each person' },
@@ -107,7 +107,7 @@ Complete — use Claude Code/Codex as usual; your sessions are read from their o
             look: [{ screen: 'Terminal', text: `$ cxt doctor
 Uploads as: signed in (cxt login, or CXT_TOKEN)
 Session upload check: 0 problems, 1 things to know
-⋯ 2 more lines
+⋯ 2 more lines: what it looked at, and when the hooks last ran
 To know
   [codex-hooks-not-run] Codex has not run cxt's hooks in a set-up repository since cxt setup added them on 2027-03-03
       why: Codex runs new hooks only once they are approved; until then its sessions are uploaded only when a Git hook runs
