@@ -140,7 +140,7 @@ func readSearchPacks(ctx context.Context, store outbound.SearchPackStore, repo d
 		return nil, err
 	}
 	for _, stored := range read {
-		pack, err := domain.OpenConversationPack(stored.Docs, stored.Words, stored.Starts)
+		pack, err := domain.OpenConversationPack(stored.Docs, stored.Words, stored.Starts, stored.First)
 		if err != nil {
 			log.Printf("session search: pack %d of repository %s is left out: %v", stored.ID, repo, err)
 		}
@@ -308,9 +308,15 @@ func (c *packedSearch) holds(ctx context.Context, session int, doc domain.Conten
 		return holds, known, nil
 	}
 	// As many conversations as may fill the page, more of them each time,
-	// and of each as many events as have given its hits so far.
+	// and of each as many events as have given its hits so far. Before any
+	// did, half of the events with the words are taken to hold the query, and
+	// all where the packs know which words are next to each other.
+	guess := 2
+	if c.words.Joined() {
+		guess = 1
+	}
 	sessions := (domain.AnchoredSearchKindLimit - len(c.page.hits) + domain.AnchoredSearchSessionHits - 1) / domain.AnchoredSearchSessionHits << min(c.asked, 8)
-	each := min((domain.AnchoredSearchSessionHits+1)*(len(c.texts)+2)/(c.confirmed+1), searchPackTextsOfSession)
+	each := min((domain.AnchoredSearchSessionHits+1)*(len(c.texts)+guess)/(c.confirmed+1), searchPackTextsOfSession)
 	places := []domain.ConversationEventPlace{place}
 	c.texts[place] = false
 	for number := session; number < len(c.page.found.sessions) && sessions > 0 && len(places) < searchPackTextsMost; number++ {

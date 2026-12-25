@@ -81,10 +81,17 @@ func samePackTestMark(read, written ConversationMark) bool {
 	return reflect.DeepEqual(read, written)
 }
 
+func packTestFirst(parts ConversationPackParts) []byte {
+	if len(parts.Lists) == 0 {
+		return nil
+	}
+	return parts.Lists[0]
+}
+
 // packTestSource opens a pack from its stored parts.
 func packTestSource(t *testing.T, parts ConversationPackParts) ConversationPackSource {
 	t.Helper()
-	pack, err := OpenConversationPack(parts.Docs, parts.Words, parts.Starts)
+	pack, err := OpenConversationPack(parts.Docs, parts.Words, parts.Starts, packTestFirst(parts))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,6 +99,32 @@ func packTestSource(t *testing.T, parts ConversationPackParts) ConversationPackS
 		t.Fatalf("a pack of %d events and %d groups is read as %d and %d", parts.Events, len(parts.Lists), pack.Events(), pack.WordGroups())
 	}
 	return ConversationPackSource{Pack: pack, Lists: parts.Lists, Marks: parts.Marks}
+}
+
+// packTestOlder is a pack as it was made before there were joints.
+func packTestOlder(t *testing.T, source ConversationPackSource) ConversationPackSource {
+	t.Helper()
+	docs := slices.Clone(source.Pack.Docs)
+	reader := conversationListReader{left: strings.TrimPrefix(source.Pack.words, "\n"), groups: source.Lists}
+	var made conversationPackWriter
+	for {
+		if err := reader.advance(); err != nil {
+			t.Fatal(err)
+		}
+		if !reader.ok {
+			break
+		}
+		if !strings.HasPrefix(reader.word, conversationJointed) {
+			made.word(reader.word, reader.list)
+		}
+	}
+	older := packTestSource(t, made.parts(docs, source.Marks))
+	for _, doc := range older.Pack.Docs {
+		if doc.Jointed || older.Pack.jointed || older.Pack.plain != 0 {
+			t.Fatal("a pack without joints says it has some")
+		}
+	}
+	return older
 }
 
 // packTestFind answers which events of each document hold the query, with the
@@ -175,7 +208,11 @@ func TestConversationPacksFindWhatTheTextsHold(t *testing.T) {
 			if packer.Events() == 0 {
 				continue
 			}
-			sources = append(sources, packTestSource(t, packer.Parts()))
+			source := packTestSource(t, packer.Parts())
+			if random.IntN(4) == 0 {
+				source = packTestOlder(t, source)
+			}
+			sources = append(sources, source)
 		}
 		if len(sources) == 0 || len(all) == 0 {
 			continue
@@ -192,6 +229,15 @@ func TestConversationPacksFindWhatTheTextsHold(t *testing.T) {
 				t.Fatal("a pack put together holds a document that was left out, or one twice")
 			}
 			seen[doc.Doc] = true
+			for _, source := range sources {
+				// The first pack that holds it gave it.
+				if index := slices.IndexFunc(source.Pack.Docs, func(held PackedConversation) bool { return held.Doc == doc.Doc }); index >= 0 {
+					if doc.Events > 0 && doc.Jointed != source.Pack.Docs[index].Jointed {
+						t.Fatal("a pack put together does not know which documents have joints")
+					}
+					break
+				}
+			}
 		}
 		sources = append(sources, whole)
 		for _, source := range sources {
@@ -221,6 +267,13 @@ func TestConversationPacksFindWhatTheTextsHold(t *testing.T) {
 				if len(want) > 0 {
 					some++
 				}
+				// A server that does not know the lists of joints finds the
+				// same, and takes none of their words for one of a text.
+				unaware := *source.Pack
+				unaware.plain, unaware.jointed = 0, false
+				if got, _ := packTestFind(t, ConversationPackSource{Pack: &unaware, Lists: source.Lists, Marks: source.Marks}, texts, query); !reflect.DeepEqual(got, want) {
+					t.Fatalf("round %d, pack %d of %d, %q: a server without joints found %v, want %v", round, number, len(sources), query, got, want)
+				}
 			}
 		}
 	}
@@ -239,6 +292,58 @@ func TestConversationWordQuery(t *testing.T) {
 	} {
 		if words, can := NewConversationWordQuery(query); can != want[0] || words.Whole != want[1] {
 			t.Errorf("%q: %v %v, want %v", query, can, words.Whole, want)
+		}
+	}
+}
+
+// Two frequent words next to each other are found among many events that have
+// both apart, wherever the query begins and ends in them, and few others are
+// looked at. A pack from before there were joints names all of them.
+func TestConversationPacksTellNeighbouringWords(t *testing.T) {
+	const events = 4000
+	random := rand.New(rand.NewPCG(145, 1))
+	words := []string{"safe", "merge", "unsafe", "merged", "the", "of", "a", "\ud55c\uae00", "\uac80\uc0c9", "\u6f22\u5b57", "main", "branch"}
+	gaps := []string{" ", " ", " ", ", ", ".\n", " - "}
+	texts := make([]string, events)
+	block := make([]ConversationBlockEvent, events)
+	for index := range texts {
+		var text strings.Builder
+		for range 60 {
+			text.WriteString(words[random.IntN(len(words))] + gaps[random.IntN(len(gaps))])
+		}
+		if index%500 == 7 {
+			text.WriteString("run safe-merge.sh a/b of-the \uac80\uc0c9(\ud55c\uae00) now")
+		}
+		texts[index], block[index] = text.String(), ConversationBlockEvent{Ordinal: index, Text: text.String()}
+	}
+	doc := packTestDoc("neighbours")
+	var packer ConversationPacker
+	packer.Add(doc, block, make([]ConversationMark, events))
+	source := packTestSource(t, packer.Parts())
+	older := packTestOlder(t, source)
+	for _, query := range []string{"safe-merge", "afe-mer", "safe-merge.sh a/b", "un safe-merge", "\uac80\uc0c9(\ud55c\uae00", "\uac80\uc0c9(\ud55c", "of-the", "a/b", "sh a/b of"} {
+		want := packTestWant(map[ContentHash][]string{doc: texts}, source.Pack.Docs, query)
+		for place, source := range []ConversationPackSource{source, older} {
+			if got, _ := packTestFind(t, source, map[ContentHash][]string{doc: texts}, query); !reflect.DeepEqual(got, want) {
+				t.Fatalf("%q: found %v, want %v", query, got, want)
+			}
+			query, _ := NewConversationWordQuery(query)
+			needles, some := query.Words(source.Pack)
+			if !some {
+				continue
+			}
+			proposed, err := source.Pack.Match(needles, func(group int) ([]byte, error) { return source.Lists[group], nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if looked := len(proposed.Of(source.Pack.Docs[0])); place == 0 && len(query.joints) > 1 && looked > len(want[doc])+2 {
+				t.Errorf("%v: %d events are looked at for %d", query, looked, len(want[doc]))
+			}
+		}
+	}
+	for query, want := range map[string]int{"parser": 0, "safe-merge": 2, "a-merge": 0, "ab-merge": 1, "a b c": 0, "a bc d": 0, "- bc de": 1, "- bc def": 2, "one two three four": 3, "-- x": 0, "abc\u6f22\u5b57\u6f22": 2} {
+		if words, _ := NewConversationWordQuery(query); len(words.joints) != want {
+			t.Errorf("%q has %d joints, want %d", query, len(words.joints), want)
 		}
 	}
 }
@@ -289,12 +394,12 @@ func TestMalformedConversationPacksAreRefused(t *testing.T) {
 				t.Fatal("a malformed pack:", err)
 			}
 		}
-		pack, err := OpenConversationPack(broken.Docs, broken.Words, broken.Starts)
+		pack, err := OpenConversationPack(broken.Docs, broken.Words, broken.Starts, packTestFirst(broken))
 		check(err)
 		if err != nil {
 			continue
 		}
-		for _, query := range []string{"a", "parser", "ab a"} {
+		for _, query := range []string{"a", "parser", "ab a", "ab parser"} {
 			words, _ := NewConversationWordQuery(query)
 			if needles, some := words.Words(pack); some {
 				_, err := pack.Match(needles, func(group int) ([]byte, error) {

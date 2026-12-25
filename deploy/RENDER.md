@@ -452,7 +452,7 @@ the rights step nothing fails: the search works as before, and the log says
 once which script is missing. Nothing new is configured. The `search-packs`
 worker runs where the other maintenance workers run (`cxthub-api` without
 external workers, else `cxt-worker`) and fills the tables in the first minutes
-after the start; watch for `search packs: repository ...`. Plan for about 15 MB
+after the start; watch for `search packs: repository ...`. Plan for about 45 MB
 of database disk for each 100,000 messages. See
 [Upgrading to 0210](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0210).
 

@@ -92,7 +92,7 @@ func TestPGSearchPacks(t *testing.T) {
 	}
 	pack := listed[0].ID
 	read, err := storage.ReadSearchPacks(ctx, repo, []int64{pack, pack + 1000})
-	if err != nil || !reflect.DeepEqual(read, []domain.StoredSearchPack{{ID: pack, Docs: parts.Docs, Words: parts.Words, Starts: parts.Starts}}) {
+	if err != nil || !reflect.DeepEqual(read, []domain.StoredSearchPack{{ID: pack, Docs: parts.Docs, Words: parts.Words, Starts: parts.Starts, First: parts.Lists[0]}}) {
 		t.Fatal("the pack as it is read", err)
 	}
 	if hidden, err := storage.ReadSearchPacks(ctx, other, []int64{pack}); err != nil || len(hidden) != 0 {

@@ -1247,8 +1247,8 @@ sessions, on a tenth of a CPU for the database, it took under two minutes and
 it as before. The log has a line for each repository it indexed
 (`search packs: repository ...: ... documents of ... events in ... packs`).
 
-Expect about 15 MB of disk for each 100,000 messages of current conversations,
-and about 2 KB for each session. To see how far it is:
+Expect about 45 MB of disk for each 100,000 messages of current conversations
+(15 MB in 0.6.0 and before), and about 2 KB for each session. To see how far it is:
 
 ```sql
 SELECT count(*) AS packs, sum(events) AS messages,

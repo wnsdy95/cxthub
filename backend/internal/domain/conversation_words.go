@@ -21,6 +21,14 @@ import (
 // last, are whole runs of any text that holds it; the first ends a run of the
 // text, and the last begins one. When the query is one run, it is anywhere in
 // a run of the text.
+//
+// That an event has two words does not say that they are next to each other,
+// and most events that have two frequent words hold them apart. So a pack
+// also lists the joints of a text: where a word ends and the next one begins,
+// the last characters of the one, all that is between them and the first
+// characters of the other. There are too many of them to list each by itself.
+// They share a fixed number of lists, and two kinds of a joint, which are in
+// different lists, tell events apart that one of them does not.
 
 const (
 	wordClassSpace = iota
@@ -44,6 +52,20 @@ const (
 	// ConversationMarkGroup is how many events the marks are kept together
 	// for.
 	ConversationMarkGroup = 256
+	// conversationJointShort and conversationJointLong are how many
+	// characters of the words on both sides the two kinds of a joint have.
+	conversationJointShort = 2
+	conversationJointLong  = 3
+	// conversationJointLists is how many lists the joints share.
+	conversationJointLists = 1 << 16
+	// conversationJointsUsed is how many of the joints of a query are looked
+	// for. More tell nothing more.
+	conversationJointsUsed = 3
+	// conversationJointed is the word of a pack that lists the first event of
+	// each document whose joints it has, and the first character of the words
+	// that name the lists of joints. No word of a text has it, and all of them
+	// come after it.
+	conversationJointed = "\x01"
 )
 
 func wordClass(r rune) int {
@@ -118,6 +140,50 @@ func conversationWords(text string, visit func(word string)) {
 	})
 }
 
+// conversationJoints calls visit for each list of joints a text is in; a list
+// may come more than once.
+func conversationJoints(text string, visit func(list int)) {
+	before, end := "", 0
+	wordRuns(text, func(from, to, _, class int) {
+		if class == wordClassSymbol {
+			return
+		}
+		run := text[from:to]
+		if before != "" {
+			visit(conversationJoint(before, text[end:from], run, conversationJointLong))
+			visit(conversationJoint(before, text[end:from], run, conversationJointShort))
+		}
+		before, end = run, to
+	})
+}
+
+// conversationJoint is the list a joint of the kind is in that has this many
+// characters of both words.
+func conversationJoint(before, between, after string, runes int) int {
+	begins := len(before)
+	for range runes {
+		_, size := utf8.DecodeLastRuneInString(before[:begins])
+		begins -= size
+	}
+	hash := (uint64(14695981039346656037) ^ uint64(runes)) * 1099511628211
+	for _, part := range [...]string{before[begins:], between, after[:runeEnd(after, 0, runes)]} {
+		for index := range len(part) {
+			hash = (hash ^ uint64(part[index])) * 1099511628211
+		}
+	}
+	return int((hash ^ hash>>32) % conversationJointLists)
+}
+
+// conversationJointWord is the word of a pack that names a list of joints.
+// The words come in the order of the lists. Their bytes after the first are
+// ones that no character begins with, so that nothing that is looked for in the
+// words of a pack is found in one of these, by a server that does not know them
+// either.
+func conversationJointWord(list int) string {
+	const later = 1 << 6
+	return conversationJointed + string([]byte{0x80 + byte(list/later/later), 0x80 + byte(list/later%later), 0x80 + byte(list%later)})
+}
+
 // runeEnd is where count characters of the text after from end.
 func runeEnd(text string, from, count int) int {
 	for ; count > 0 && from < len(text); count-- {
@@ -133,22 +199,29 @@ type ConversationWordQuery struct {
 	// is before and after each word. An event that holds the query has a word
 	// for every one of them.
 	needles []string
+	// joints are the lists of joints that an event that holds the query is in,
+	// the ones that tell most first.
+	joints []int
 	// Whole says that the opposite holds as well: every event that has a word
 	// for the one needle holds the query. Otherwise its text is read.
 	Whole bool
 }
+
+// Joined says that the query has two words next to each other, so that a pack
+// with joints tells of nearly every event whether it holds the query.
+func (q ConversationWordQuery) Joined() bool { return len(q.joints) > 0 }
 
 // NewConversationWordQuery cuts a normalized query. It answers false for one
 // that no word can tell anything about, a few symbols with space between
 // them.
 func NewConversationWordQuery(query string) (ConversationWordQuery, bool) {
 	type run struct {
-		text         string
-		runes, class int
+		text                     string
+		start, end, runes, class int
 	}
 	var runs []run
 	wordRuns(query, func(start, end, runes, class int) {
-		runs = append(runs, run{query[start:end], runes, class})
+		runs = append(runs, run{query[start:end], start, end, runes, class})
 	})
 	var made ConversationWordQuery
 	for index, part := range runs {
@@ -181,14 +254,35 @@ func NewConversationWordQuery(query string) (ConversationWordQuery, bool) {
 			made.Whole = len(runs) == 1
 		}
 	}
-	return made, len(made.needles) > 0
+	if len(made.needles) == 0 {
+		return ConversationWordQuery{}, false
+	}
+	// The word before a joint is whole in every text that holds the query,
+	// unless it begins the query, and the word after it, unless it ends it. Of
+	// a word that is not, as many characters are known as the query has.
+	for _, runes := range [...]int{conversationJointLong, conversationJointShort} {
+		before := -1
+		for index, part := range runs {
+			if part.class == wordClassSymbol {
+				continue
+			}
+			if before >= 0 && (before > 0 || runs[before].runes >= runes) && (index < len(runs)-1 || part.runes >= runes) {
+				made.joints = append(made.joints, conversationJoint(runs[before].text, query[runs[before].end:part.start], part.text, runes))
+			}
+			before = index
+		}
+	}
+	made.joints = made.joints[:min(len(made.joints), conversationJointsUsed)]
+	return made, true
 }
 
 // PackedConversation is one conversation document of a pack: the events of
 // the pack from First on, as many as Events, are its own, in their order.
+// Jointed says that the pack has the joints of its texts.
 type PackedConversation struct {
 	Doc           ContentHash
 	First, Events int
+	Jointed       bool
 }
 
 // ConversationPack is what a pack holds but for the lists and marks, which
@@ -196,9 +290,13 @@ type PackedConversation struct {
 type ConversationPack struct {
 	Docs []PackedConversation
 	// words is every word in byte order, with a line break before and after
-	// each, and starts where each group of words begins in it.
+	// each, and starts where each group of words begins in it. The words of
+	// the texts begin at plain: the ones before it name lists of joints.
 	words  string
 	starts []int
+	plain  int
+	// jointed says that every document is.
+	jointed bool
 }
 
 // Events is how many events the documents of the pack have together.
@@ -216,11 +314,22 @@ func (p *ConversationPack) WordGroups() int { return len(p.starts) }
 // Size is about how much memory the pack takes.
 func (p *ConversationPack) Size() int { return 128 + 128*len(p.Docs) + len(p.words) + 8*len(p.starts) }
 
+// joint is the number of the word that names a list of joints. It answers
+// false when no event is in that list.
+func (p *ConversationPack) joint(list int) (int, bool) {
+	at := strings.Index(p.words[:min(p.plain+1, len(p.words))], "\n"+conversationJointWord(list)+"\n")
+	if at < 0 {
+		return 0, false
+	}
+	group := sort.SearchInts(p.starts, at+1) - 1
+	return group*ConversationWordGroup + strings.Count(p.words[p.starts[group]:at], "\n"), true
+}
+
 // find lists the words that hold the needle, by their number, as long as they
 // are in at most a number of groups; it answers false when they are in more.
 func (p *ConversationPack) find(needle string, groups int) (words []int, fits bool) {
 	group, from, seen, last := 0, 0, 0, -1
-	for at := 0; at < len(p.words); {
+	for at := p.plain; at < len(p.words); {
 		next := strings.Index(p.words[at:], needle)
 		if next < 0 {
 			break

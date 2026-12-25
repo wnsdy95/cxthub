@@ -32,7 +32,8 @@ func ConversationEventMark(start []byte) ConversationMark {
 type ConversationPackParts struct {
 	Events int
 	// Docs names the documents with the number of their events, Words is the
-	// list of words and Starts where each group of them begins in it.
+	// list of words, those that name the lists of joints first, and Starts
+	// where each group of them begins in it.
 	Docs, Words, Starts []byte
 	// Lists holds the events of the words, a group of words each, and Marks
 	// the marks of the events, a group of events each.
@@ -44,6 +45,7 @@ type ConversationPacker struct {
 	docs   []PackedConversation
 	words  map[string]int32
 	lists  []conversationWordList
+	joints []conversationWordList
 	marks  conversationMarkWriter
 	events int
 }
@@ -70,9 +72,9 @@ func (p *ConversationPacker) Events() int { return p.events }
 // one, in lower case and in their order, and the mark of each event.
 func (p *ConversationPacker) Add(doc ContentHash, texts []ConversationBlockEvent, marks []ConversationMark) {
 	if p.words == nil {
-		p.words = map[string]int32{}
+		p.words, p.joints = map[string]int32{}, make([]conversationWordList, conversationJointLists)
 	}
-	p.docs = append(p.docs, PackedConversation{Doc: doc, First: p.events, Events: len(marks)})
+	p.docs = append(p.docs, PackedConversation{Doc: doc, First: p.events, Events: len(marks), Jointed: true})
 	for _, text := range texts {
 		event := int32(p.events + text.Ordinal)
 		conversationWords(text.Text, func(word string) {
@@ -85,6 +87,7 @@ func (p *ConversationPacker) Add(doc ContentHash, texts []ConversationBlockEvent
 			}
 			p.lists[number].add(event)
 		})
+		conversationJoints(text.Text, func(list int) { p.joints[list].add(event) })
 	}
 	for _, mark := range marks {
 		p.marks.add(mark)
@@ -100,6 +103,20 @@ func (p *ConversationPacker) Parts() ConversationPackParts {
 	}
 	slices.Sort(words)
 	var made conversationPackWriter
+	var jointed conversationWordList
+	for _, doc := range p.docs {
+		if doc.Events > 0 {
+			jointed.add(int32(doc.First))
+		}
+	}
+	if len(jointed.body) > 0 {
+		made.word(conversationJointed, jointed.body)
+	}
+	for list, events := range p.joints {
+		if len(events.body) > 0 {
+			made.word(conversationJointWord(list), events.body)
+		}
+	}
 	for _, word := range words {
 		made.word(word, p.lists[p.words[word]].body)
 	}
@@ -159,10 +176,17 @@ func errConversationPack(what string) error {
 	return fmt.Errorf("%w: a search pack's %s", ErrIntegrity, what)
 }
 
+// ConversationJointedWords is how the words of a pack begin that has the
+// joints of a document.
+func ConversationJointedWords() []byte { return []byte("\n" + conversationJointed + "\n") }
+
 // OpenConversationPack reads what a pack holds but for its lists and marks.
-func OpenConversationPack(docs, words, starts []byte) (*ConversationPack, error) {
+// first is the first group of its lists, or nil when it has none: it says
+// which documents the pack has the joints of. A pack made before there were
+// joints has those of none, and one put together may have those of some.
+func OpenConversationPack(docs, words, starts, first []byte) (*ConversationPack, error) {
 	pack := &ConversationPack{words: string(words)}
-	first := 0
+	event := 0
 	for len(docs) > 0 {
 		if len(docs) < 33 {
 			return nil, errConversationPack("documents")
@@ -171,8 +195,8 @@ func OpenConversationPack(docs, words, starts []byte) (*ConversationPack, error)
 		if size <= 0 || events > 1<<30 {
 			return nil, errConversationPack("documents")
 		}
-		pack.Docs = append(pack.Docs, PackedConversation{Doc: ContentHash("sha256:" + hex.EncodeToString(docs[:32])), First: first, Events: int(events)})
-		first, docs = first+int(events), docs[32+size:]
+		pack.Docs = append(pack.Docs, PackedConversation{Doc: ContentHash("sha256:" + hex.EncodeToString(docs[:32])), First: event, Events: int(events)})
+		event, docs = event+int(events), docs[32+size:]
 	}
 	at := 0
 	for len(starts) > 0 {
@@ -187,6 +211,25 @@ func OpenConversationPack(docs, words, starts []byte) (*ConversationPack, error)
 	}
 	if len(words) > 0 && (words[len(words)-1] != '\n' || len(pack.starts) == 0) {
 		return nil, errConversationPack("words")
+	}
+	if !strings.HasPrefix(pack.words, string(ConversationJointedWords())) {
+		return pack, nil
+	}
+	last := strings.LastIndex(pack.words, "\n"+conversationJointed) + 1
+	pack.plain = last + strings.IndexByte(pack.words[last:], '\n')
+	lists, err := conversationGroupLists(first)
+	if err != nil || len(lists) == 0 {
+		return nil, errConversationPack("lists")
+	}
+	jointed := make(ConversationEvents, (event+63)/64)
+	if err := jointed.addList(lists[0]); err != nil {
+		return nil, err
+	}
+	pack.jointed = true
+	for index := range pack.Docs {
+		doc := &pack.Docs[index]
+		doc.Jointed = doc.Events > 0 && jointed[doc.First>>6]&(1<<(doc.First&63)) != 0
+		pack.jointed = pack.jointed && (doc.Jointed || doc.Events == 0)
 	}
 	return pack, nil
 }
@@ -256,11 +299,28 @@ const conversationNeedleGroups = 256
 
 // Words finds the words of the pack the query needs: for each needle that is
 // used, their numbers. Any of the needles would do, since the text of what is
-// found is read when there are several, so the one that is in the fewest
-// groups is always used, and the others when they are not in too many. It
-// answers false when the pack holds nothing of the query.
+// found is read when there are several, so the one that has the fewest words
+// is always used, and the others when they are not in too many groups. Where
+// the pack has the joints of its documents, these are used instead: they are
+// in one short list each. One alone shares its list with too many others, and
+// is used with one needle. It answers false when the pack holds nothing of the
+// query.
 func (q ConversationWordQuery) Words(pack *ConversationPack) ([][]int, bool) {
 	var used [][]int
+	if pack.jointed && len(q.joints) > 0 {
+		for _, list := range q.joints {
+			word, some := pack.joint(list)
+			if !some {
+				return nil, false
+			}
+			used = append(used, []int{word})
+		}
+		if len(used) > 1 {
+			return used, true
+		}
+		words := q.fewest(pack)
+		return append(used, words), len(words) > 0
+	}
 	for _, needle := range q.needles {
 		words, fits := pack.find(needle, conversationNeedleGroups)
 		if fits && len(words) == 0 {
@@ -273,13 +333,19 @@ func (q ConversationWordQuery) Words(pack *ConversationPack) ([][]int, bool) {
 	if len(used) > 0 {
 		return used, true
 	}
+	words := q.fewest(pack)
+	return [][]int{words}, len(words) > 0
+}
+
+// fewest finds the words for the needle that has the fewest in the pack.
+func (q ConversationWordQuery) fewest(pack *ConversationPack) []int {
 	var fewest []int
-	for _, needle := range q.needles {
-		if words, _ := pack.find(needle, len(pack.starts)); fewest == nil || len(words) < len(fewest) {
+	for number, needle := range q.needles {
+		if words, _ := pack.find(needle, len(pack.starts)); number == 0 || len(words) < len(fewest) {
 			fewest = words
 		}
 	}
-	return [][]int{fewest}, len(fewest) > 0
+	return fewest
 }
 
 // WordGroups lists the groups the words are in, in their order.
