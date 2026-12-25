@@ -848,6 +848,7 @@ export const en: Messages = {
     "deleteMore": "and {count} more",
     "deleteConfirm": "Type \"{name}\" to confirm",
     "deleteAgree": "I agree",
+    "deleteKeep": "Keep it",
     "deleting": "Deleting…",
     "confirmRename": "Change the address from {slug} to {next}",
     "transfer": "Request a repository transfer",

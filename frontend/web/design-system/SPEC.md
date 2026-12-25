@@ -1,4 +1,4 @@
-# CXTHub component spec, v2.16
+# CXTHub component spec, v2.17
 
 This is the contract for every component the reference screens use. cxthub
 copies this file and `tokens/tokens.css` at a pinned commit of this
@@ -314,8 +314,9 @@ plain enough to follow without knowing the product, and all names are invented.
   set in `--font-size-16` and `--font-size-14`, and the column is never narrower than
   half the page: the text goes across, the two drawings stand side by side under it. At
   800px and below everything is one column.
-- There are no screenshots of the app. They show one theme and one language and go out
-  of date with every release; the drawing and the sample list follow both.
+- On these pages there are no screenshots of the app. They show one theme and one language and go
+  out of date with every release; the drawing and the sample list follow both. A guide has pictures
+  of the app, because it explains the screens themselves, and only on the terms of section 53.
 
 The *sample commit list* on the landing page (`.cxg-row`) shows the graph with invented
 commits. Its rows lead nowhere, so they are plain text: no link, no focus stop, no
@@ -1286,7 +1287,10 @@ the address or under the block.
 are given in an order: the number in bold mono in a column of its own, `--space-6` wide,
 and the step beside it, `--space-4` between two steps. A step may hold several parts, such
 as a sentence, a command, another sentence and another command. All of them stand beside
-the number, `--space-2` apart; nothing goes back under the number.
+the number, `--space-2` apart; nothing goes back under the number. Where a command differs by
+system, a short line with a colon stands over each block ("macOS and Linux:"). What the reader sees
+after the step comes last, in `--color-ink-soft`, and begins with "You then see:" in bold
+(`guide.html`).
 
 **States.**
 
@@ -1595,7 +1599,7 @@ such question. The section of a screen says when it asks; how it asks is said he
   what is still possible afterwards.
 - The first button does it, in the words of the button that led here. It is a line button.
 - The second button is the safe answer, filled, and it has the focus. It says what stays,
-  not only "Cancel": "Keep Pro", "Keep the invitation", "Keep the link", "Stay here".
+  not only "Cancel": "Keep Pro", "Keep the link", "Stay here". The table below has the words.
 - *Deleting for good* also wants the name typed. Then the focus begins in that field and not
   on the safe answer: the first button is off until the name matches, so nothing can happen by
   accident. What can be restored needs no typing (section 48).
@@ -1603,6 +1607,31 @@ such question. The section of a screen says when it asks; how it asks is said he
   it is.
 - A row of a list may ask in place, in a box inside the row (section 45): the same words,
   the same two buttons, the same focus.
+
+*The words of the safe answer.* Every question has its own; there is no word that stands in when
+none was given.
+
+| Question | Safe answer |
+|---|---|
+| Leave an organization; leave a repository | Stay in the organization; Stay in the repository |
+| Remove a person from a repository, an organization or an enterprise | Keep the member |
+| Remove from a team | Keep in the team |
+| Take an organization out of an enterprise | Keep the organization |
+| Disable an identity connection | Keep the connection |
+| Release a domain | Keep the domain |
+| Remove a group mapping | Keep the mapping |
+| Remove the retention period | Keep the retention period |
+| Release a legal hold | Keep the legal hold |
+| Unlink or disconnect GitHub | Keep it connected |
+| Decline or cancel an invitation | Keep the invitation |
+| Revoke a token; revoke an invite link | Keep the token; Keep the link |
+| Delete for good | Keep it |
+| Leave a page with unsaved changes | Stay here |
+
+An action that gives or adds something keeps "Cancel", because nothing is lost that could be named:
+accept a repository and move it, join, map a group, turn a policy on, verify a domain, restore.
+Archiving a session keeps "Cancel" too, and Archive is the filled button: the session is only
+hidden, and Restore brings it back.
 
 Leaving a page with unsaved changes loses something too, so it asks the same way
 (section 40).
@@ -1687,6 +1716,9 @@ new page needs no new drawing.
 
 All are `--color-hairline`; on the slab `--color-slab-rule`. On a
 chosen commit row they are a quiet part of `--color-ink-muted`.
+
+A skeleton inside another has no wait of its own (`.sk .sk`): it is seen and gone with the outer
+one. Otherwise it would begin to wait when it is drawn, and show later than what is around it.
 
 *What is known is written.* Headings, labels, hints, the column heads of a table, and the names
 that are in the address (the owner, the repository, the user name) are text from the start.
@@ -2394,6 +2426,7 @@ Reference: `session.html` (Markdown in an answer) (`.md`).
 |---|---|
 | paragraph, list item | reading text, `--space-3` between blocks |
 | headings | the text's first level becomes `h4`: `--font-size-16`, then `--font-size-14`, then `--font-size-13`, all bold |
+| small label (`.lbl`) | keeps its own `--font-size-11` and `--line-height-label`, also where it is a heading: "Recent requests" in a summary |
 | list | square marks, or numbers; a nested list is indented by `--space-5` |
 | inline code | mono, `--color-panel` ground |
 | code block | mono `--font-size-12`, hairline `--color-hairline` edge, scrolls sideways |
@@ -2407,8 +2440,8 @@ text. A link that is not http or https shows as text.
 
 **Tokens.** `--layout-measure`, `--font-size-16`, `--line-height-16`,
 `--font-size-14`, `--line-height-14-read`, `--font-size-13`, `--font-size-12`,
-`--line-height-12-read`, `--color-panel`, `--color-hairline`,
-`--color-ink-soft`, `--space-1`, `--space-3`, `--space-5`.
+`--line-height-12-read`, `--font-size-11`, `--line-height-label`, `--color-panel`,
+`--color-hairline`, `--color-ink-soft`, `--space-1`, `--space-3`, `--space-5`.
 
 **Keyboard and screen reader.** Headings start under the page's own, so the
 outline stays whole. A code block or table that scrolls can take focus.
@@ -2662,6 +2695,14 @@ something in them. Other people see the repositories they can open, then the act
 | Enterprise: Organizations | rows with people, repositories and storage; join requests; ask one by its address |
 | Enterprise: Identity | one form each: SAML, OpenID Connect, verified domains, SCIM, IP allowlist, Require SSO, recovery code, approvals of CLI and MCP |
 
+**Leaving an organization** asks first (section 27): "Leave Acme Labs?", then what ends at once and
+what stays, "Leave organization" and "Stay in the organization". The e-mail to a person whom a
+GitHub team added links to the same question; it opens over the list of the reader's organizations.
+*When a link has nothing to ask any more*, the page does not stay silent: an info note over the
+list (section 21, `role="status"`) says why. "You have already left Acme Labs." to somebody who
+left, and to anybody else that the account they are signed in with is not a member, and that the
+e-mail may have gone to another account of theirs.
+
 **The form of an identity or a policy** always has the same order: how it stands
 now (a badge and a line), what to copy out (read-only fields), what to fill in,
 one primary button, then the others. What is missing first is a note above the
@@ -2671,7 +2712,7 @@ the button stays disabled.
 **States.**
 
 - *Removing a person* opens in their row: what happens to their access as a
-  select that starts empty, a hint, Remove (disabled until chosen) and Cancel.
+  select that starts empty, a hint, Remove (disabled until chosen) and "Keep the member".
 - *The last owner*: the select and Remove are off, and a line says why.
 - *Deleting a space* or a repository: the row says "Once deleted, nobody can see it. It is
   kept for at least three months and can be restored.", and its button, Delete, opens a sheet.
@@ -2725,8 +2766,10 @@ reader could have deleted and that are still kept.
 4. the day it is deleted for good if nobody decides; not under a legal hold, and not when it
    cannot be restored now;
 5. with a paid plan, until when it comes back: "Its paid plan comes back if it is restored before
-   Jan 2, 2027, 4:43 PM.", with day and time. Several plans are counted, its own and those inside
-   it, and the day is the first on which one of them ends. Not where the access policy refuses;
+   Jan 2, 2027, 4:43 PM.", with day and time. One plan of something inside it is named: "The paid
+   plan of harbor-docs/site comes back if it is restored before Jan 9, 2027, 11:05 AM." Several
+   plans are counted, its own and those inside it, and the day is the first on which one of them
+   ends. Not where the access policy refuses;
 6. where it is so: that only its content comes back, and that an e-mail was refused;
 7. two folds (section 20), closed: what comes back with it, and who gets access back.
 
@@ -3005,7 +3048,7 @@ actions go under their text.
 
 ## 53. Legal and long documents
 
-Reference: `legal.html` (`.doc`, `.toc`).
+Reference: `legal.html` (`.doc`, `.toc`); for a guide, `guide.html` (`.doc-*`).
 
 **Anatomy.** At the left, on this page: the articles as links. At the right, at
 most `--layout-measure` wide: the title in the display size
@@ -3029,18 +3072,65 @@ has a Korean original begins with a note, and the note ends with a plain text li
 - The page's `lang` is that of the version shown; the link says where it leads with
   `hreflang`.
 
+*A guide* ("Working together with CXTHub") is a long document too, with the same list, title and
+width. It has no date and no note on a version, since both languages say the same. Its sections are
+made of text, sub-headings at `--font-size-14` in bold, lists, tables (section 41), info notes,
+numbered steps with commands (section 22) and the three parts below. A prompt for an agent is a
+command block, and under it a line in `--color-ink-soft` says what the agent does then.
+
+*A picture of the app* (`.doc-shot`) shows one screen that the text speaks about.
+
+- It is the app itself, with invented people and data, taken by a script and never by hand. When
+  the screen changes, the script takes it again. Nothing in it is drawn or corrected afterwards.
+- It is cut to the part that is explained: a head, a list of three rows, a form. Never a whole
+  window, and never the bar with its menus.
+- There is one for each language, for light and for dark, for a wide window and for a phone (600px
+  and below). It follows the theme that the reader chose, not only the system's.
+- Its edge is a hairline in `--color-ink`. It has no shadow, no frame of a browser or a phone. It is
+  as wide as it was taken, or as its column when that is narrower; it is never enlarged. A script
+  takes it at the width of the column it will stand in, so that its words keep their size.
+- Its width and height are known before it is there, so nothing moves when it comes. It is read
+  when the reader comes near.
+- Nothing in it can be pressed and it is no link. `alt` says in one sentence what it shows.
+
+*Numbers* (`.doc-point`) tie a picture to its words. A number is bold on `--color-mark`, in
+`--color-on-mark`. In the picture it has a hairline edge in `--color-on-mark` and stands after the
+words or before the part it belongs to, never over them. Under the picture, `--space-3` below, an
+ordered list says what each number means, one sentence each, in the reading order of the picture.
+Four are enough; a picture that needs more is two pictures. No number is without its sentence, and
+a picture that its text explains already has none.
+
+*What a terminal shows* (`.doc-screen`) is text, not a picture: it can be selected, it is read
+aloud and it wraps on a phone. A box with a hairline ink edge on the page's own ground, without the
+colored buttons of a window. At the top, over a line, the program in bold at `--font-size-13`:
+"Terminal", "Claude Code", "Codex". Then mono at `--font-size-12`.
+
+| Line | Look |
+|---|---|
+| typed by the reader, after `$` or the agent's own prompt sign | bold |
+| printed | as it is |
+| left out here, after three raised dots: "more lines: the hooks, the CXTHub tools" | `--color-ink-soft`; it says what is missing |
+| longer than the box | goes on two characters further in |
+
+What it shows is real output, only shorter. It has no Copy: what the reader is to type stands in a
+command block before it.
+
 **States.** The article a link leads to is not marked, only scrolled to. A
-document that is not set up on this server is the not-found page.
+document that is not set up on this server is the not-found page. Where a picture cannot be
+read, its `alt` and the list under it still say what it shows.
 
 **Tokens.** `--layout-measure`, `--layout-menu-width`, `--font-size-43`,
 `--line-height-43`, `--letter-spacing-display-small`, `--font-size-18`,
 `--font-size-16`, `--line-height-16`, `--font-size-14`, `--line-height-14-read`,
 `--space-2`, `--space-3`, `--space-7`, `--status-info-text`, `--status-info-bg`,
-`--status-info-edge`.
+`--status-info-edge`; in a guide also `--color-mark`, `--color-on-mark`, `--color-ink`,
+`--color-ink-soft`, `--border-width-hairline`, `--font-mono`, `--font-size-13`, `--line-height-13`,
+`--font-size-12`, `--line-height-12-read`, `--space-5`.
 
 **Keyboard and screen reader.** The list is a `<nav>` named "On this page"; every
 article is a `<section>` labelled by its heading, with an `id` that does not
-change.
+change. A picture and a terminal are each a `<figure>`; the list of numbers and the name of the
+program are its `<figcaption>`. Nothing in a figure takes the focus.
 
 **Breakpoints.** At 960px and below the list comes before the text. Printed, the
 bar, the list and the footer are left out.

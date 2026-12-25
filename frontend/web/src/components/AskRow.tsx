@@ -1,7 +1,6 @@
 // A row of a list whose action asks first, in place (SPEC.md section 45): what it is for, and the box that names it
 // and says what stops. When the row is gone, focus goes to the row after it.
 import { useEffect, useRef, type ReactNode } from 'react';
-import { useT } from '../i18n';
 import { useFold } from './fold';
 import { splitQuestion } from './Sheet';
 
@@ -12,13 +11,13 @@ export function AskRow({ children, action, name, question, keep, busy, onDo, bef
   name: string;
   /** What is asked: the question, and what follows from it. */
   question: string;
-  keep?: string;
+  /** The answer that changes nothing names what stays (SPEC.md section 27). */
+  keep: string;
   busy?: boolean;
   onDo: () => void;
   /** Other actions of the row, before this one. */
   before?: ReactNode;
 }) {
-  const t = useT();
   const row = useRef<HTMLLIElement>(null);
   const first = useRef<HTMLButtonElement>(null);
   const after = useRef<Element | null>(null);
@@ -41,7 +40,7 @@ export function AskRow({ children, action, name, question, keep, busy, onDo, bef
             after.current = row.current?.nextElementSibling ?? row.current?.previousElementSibling ?? null;
             onDo();
           }}>{action}</button>
-          <button ref={first} type="button" className="ds-btn ds-btn-1" onClick={fold.close}>{keep ?? t('common.cancel')}</button>
+          <button ref={first} type="button" className="ds-btn ds-btn-1" onClick={fold.close}>{keep}</button>
         </div>
       </div>}
     </li>

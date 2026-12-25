@@ -188,7 +188,7 @@
 /* As wide as the picture was taken, or the column: the height is known before the picture is there. */
 .doc-shot img { display: block; width: 100%; max-width: var(--wide); height: auto; border: var(--border-width-hairline) solid var(--color-ink); }
 .doc .doc-shot ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding: 0; list-style: none; }
-.doc .doc-shot li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); font-size: var(--font-size-13); line-height: var(--line-height-13); }
+.doc .doc-shot li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); }
 .doc-point { align-self: start; min-width: var(--space-5); text-align: center; color: var(--color-on-mark); background: var(--color-mark); }
 .doc-screen { gap: 0; border: var(--border-width-hairline) solid var(--color-ink); }
 .doc-screen figcaption { padding: var(--space-2) var(--space-3); font-size: var(--font-size-13); line-height: var(--line-height-13); font-weight: var(--font-weight-bold); border-bottom: var(--border-width-hairline) solid var(--color-ink); }

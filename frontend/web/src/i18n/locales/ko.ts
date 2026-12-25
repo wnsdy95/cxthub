@@ -851,6 +851,7 @@ export const ko = {
     "deleteMore": "외 {count}개",
     "deleteConfirm": "확인하려면 \"{name}\"을(를) 입력하세요",
     "deleteAgree": "동의합니다",
+    "deleteKeep": "그대로 두기",
     "deleting": "삭제 중…",
     "confirmRename": "주소를 {slug}에서 {next}(으)로 바꿉니다",
     "transfer": "레포지토리 이전 요청",

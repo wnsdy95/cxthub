@@ -92,7 +92,7 @@ test('a row asks in place, and the keyboard goes there and back', async ({ page 
 });
 
 for (const [kind, path, name] of [['organization', organization('settings'), 'acme-labs'], ['enterprise', enterprise('settings'), 'acme-group']] as const) {
-  test(`deleting an ${kind} on a small phone: the sheet opens at its title, with the focus on Cancel`, async ({ page }, testInfo) => {
+  test(`deleting an ${kind} on a small phone: the sheet opens at its title, with the focus on Keep it`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 375, height: 600 });
     // Seven of each, so that the list is as long as it gets.
     const names = Array.from({ length: 7 }, (_, index) => ({ id: `n${index}`, slug: `a-name-that-is-rather-long-${index}`, name: `n${index}` }));
@@ -106,7 +106,7 @@ for (const [kind, path, name] of [['organization', organization('settings'), 'ac
     await page.getByRole('listitem').filter({ hasText: `Delete this ${kind}` }).getByRole('button', { name: 'Delete', exact: true }).click();
     const sheet = page.getByRole('dialog', { name: `Delete ${name}?` });
     await expect(sheet.getByText('and 2 more')).toBeAttached();
-    await expect(sheet.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+    await expect(sheet.getByRole('button', { name: 'Keep it', exact: true })).toBeFocused();
     expect(await sheet.evaluate((el) => el.scrollHeight > el.clientHeight), 'taller than the screen').toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`delete-${kind}-600.png`) });
     await expect(sheet.getByRole('heading', { name: `Delete ${name}?` })).toBeInViewport({ ratio: 1 });
@@ -487,6 +487,19 @@ test('an enterprise page asks before it takes something away, and before typed n
   await expect(networks).toHaveValue('203.0.113.0/24 Office');
   await settled(page, organization('teams'));
   await asks(/^Remove /, /^Remove .* from this team\?$/, 'Keep in the team');
+  // A row that asks in place names what stays too.
+  const inPlace = async (path: string, button: RegExp, keep: string) => {
+    await settled(page, path);
+    const opener = page.getByRole('main').getByRole('button', { name: button }).first();
+    await opener.click();
+    const box = page.locator('.ds-box', { has: page.getByRole('button', { name: keep, exact: true }) });
+    await expect(box).toBeVisible();
+    await box.getByRole('button', { name: keep, exact: true }).click();
+    await expect(box).toHaveCount(0);
+  };
+  await inPlace(organization('people'), /^Remove Mina/, 'Keep the member');
+  await inPlace(enterprise('settings'), /^Remove @sam/, 'Keep the member');
+  await inPlace('/settings/account', /^Disconnect application Coding assistant$/, 'Keep it connected');
   expect(writes).toEqual([]);
 });
 

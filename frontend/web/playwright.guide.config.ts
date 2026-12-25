@@ -6,6 +6,7 @@ const port = 4176;
 export default defineConfig({
   testDir: './guide-shots',
   outputDir: './test-results/guide-shots',
+  fullyParallel: true,
   workers: 2,
   reporter: [['line']],
   use: { ...devices['Desktop Chrome'], baseURL: `http://127.0.0.1:${port}`, deviceScaleFactor: 2, timezoneId: 'UTC', trace: 'off' },

@@ -33,13 +33,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   takes about three times the disk, 45 MB for each 100,000 messages. See
   `docs/ARCHITECTURE.md`.
 - A question before something ends or is removed names what its safe button keeps:
-  "Stay in the organization", "Keep the domain", "Keep it connected".
+  "Stay in the organization", "Keep the domain", "Keep it connected". Deleting a
+  repository, an organization or an enterprise offers "Keep it".
 - With `secrets.suspected ask`, cxt no longer asks about the integrity values of
   a lock file (`sha512-…`) that the repository does not track yet, as after a
   dependency was added.
 
 ### Fixed
 
+- On a phone, the pictures in the guide are shown at the size they were taken, so
+  that their small words can be read. They were shrunk by up to a sixth.
 - When people lose access because a GitHub team could not be read for seven days,
   the e-mail to the Enterprise's owners and admins says so, how the access comes
   back, and leads to the GitHub connections. It said only that a change ended it.
