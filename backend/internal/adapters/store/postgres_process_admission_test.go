@@ -556,6 +556,41 @@ func TestPGProcessAdmissionUnknownSessionFailsClosed(test *testing.T) {
 	}
 }
 
+// PostgreSQL publishes a connecting session before its name: a poll among 1,600 connections that all
+// carried a name saw 8 without one, each with an empty name and no state. The moment cannot be held
+// open from outside, so the rows are given.
+func TestPGProcessAdmissionPassesOverASessionThatIsConnecting(test *testing.T) {
+	fixture := processAdmissionPG(test)
+	known := processAdmissionPrefix + "api/data"
+	text := func(value string) *string { return &value }
+	for _, session := range []struct {
+		name                        string
+		backend, state, application *string
+		unknown                     bool
+	}{
+		{"connecting, not named yet", text("client backend"), nil, text(""), false},
+		{"connecting, known", text("client backend"), nil, text(known), false},
+		{"connected, known", text("client backend"), text("idle"), text(known), false},
+		{"not a client", text("autovacuum worker"), text("active"), text(""), false},
+		{"connecting, another name", text("client backend"), nil, text("legacy-api"), true},
+		{"connected without a name", text("client backend"), text("idle"), text(""), true},
+		{"without a name, activity not tracked", text("client backend"), text("disabled"), text(""), true},
+		{"connected, another name", text("client backend"), text("idle"), text("legacy-api"), true},
+		{"name hidden", text("client backend"), nil, nil, true},
+		{"kind hidden", nil, nil, text(""), true},
+	} {
+		var unknown bool
+		if err := fixture.observer.QueryRow(fixture.ctx, `SELECT EXISTS (SELECT 1 FROM (VALUES ($1::text, $2::text, $4::text))
+ AS sessions(backend_type, state, application_name) WHERE `+processAdmissionUnknown+`)`,
+			session.backend, session.state, []string{known}, session.application).Scan(&unknown); err != nil {
+			test.Fatal(session.name, err)
+		}
+		if unknown != session.unknown {
+			test.Errorf("%s: unknown %v, want %v", session.name, unknown, session.unknown)
+		}
+	}
+}
+
 func TestPGProcessAdmissionBulkSessionLossFailsClosed(test *testing.T) {
 	fixture := processAdmissionPG(test)
 	api, _, _ := fixture.roster(test)
