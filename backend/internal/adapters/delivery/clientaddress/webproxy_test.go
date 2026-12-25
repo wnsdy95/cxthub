@@ -192,13 +192,13 @@ func TestProbeDescribesItsOwnRequest(t *testing.T) {
 	}
 	got, _ := probe(request("10.0.0.2:443", "192.0.2.1", "203.0.113.5, 100.64.0.1"))
 	want := probeAnswer{Path: pathDirect, TrustedPeer: true, Hops: 2, ClientAddress: "203.0.113.5",
-		ForwardedFor: []probeEntry{{1, "100.64.0.1"}, {2, "203.0.113.5"}, {3, "192.0.2.1"}}}
+		ForwardedFor: []probeEntry{{1, "100.64.0.1", true}, {2, "203.0.113.5", false}, {3, "192.0.2.1", false}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("direct: %+v", got)
 	}
 	got, body := probe(with(request("10.0.0.2:443", "<script>, 203.0.113.5, 198.51.100.20, 100.64.0.1"), WebProxyHeader, webSecret, "X-Vercel-Id", "x"))
 	want = probeAnswer{Path: pathWeb, VercelHeaders: true, TrustedPeer: true,
-		ForwardedFor: []probeEntry{{1, "100.64.0.1"}, {2, "198.51.100.20"}, {3, "203.0.113.5"}, {4, ""}}}
+		ForwardedFor: []probeEntry{{1, "100.64.0.1", true}, {2, "198.51.100.20", false}, {3, "203.0.113.5", false}, {4, "", false}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("web, not counted yet: %+v", got)
 	}

@@ -29,6 +29,10 @@
 // CXT_TRUSTED_PROXY_HOPS, the smaller count, so that a client which writes
 // its own X-Forwarded-For never has it read. A wrong secret, or the headers
 // of Vercel without a secret, leaves the address undetermined.
+//
+// A count is right only while the proxies are the ones it was measured with.
+// CXT_PRIVATE_PROXY_HOPS adds a check of that: how many of the proxies,
+// nearest to the server, have a private address (see privateProxies).
 package clientaddress
 
 import (
@@ -68,6 +72,8 @@ type Resolver struct {
 	// server knows one path only; webHops is the count behind it.
 	webSecrets [][sha256.Size]byte
 	webHops    int
+	// private is the shape the proxies must have, unchecked when it is nil.
+	private *privateProxies
 	// probe is the hash of the operator's probe token, none when it is off.
 	probe [][sha256.Size]byte
 }
@@ -85,9 +91,9 @@ func New(hops int, trusted []netip.Prefix) (Resolver, error) {
 }
 
 // FromEnv reads CXT_TRUSTED_PROXY_HOPS, CXT_TRUSTED_PROXY_CIDRS,
-// CXT_WEB_PROXY_SECRET, CXT_WEB_PROXY_HOPS and CXT_PROXY_PROBE_TOKEN. An
-// invalid value is an error: the server must not start with a rule it does
-// not apply.
+// CXT_WEB_PROXY_SECRET, CXT_WEB_PROXY_HOPS, CXT_PRIVATE_PROXY_HOPS and
+// CXT_PROXY_PROBE_TOKEN. An invalid value is an error: the server must not
+// start with a rule it does not apply.
 func FromEnv(getenv func(string) string) (Resolver, error) {
 	hops := 0
 	if raw := strings.TrimSpace(getenv("CXT_TRUSTED_PROXY_HOPS")); raw != "" {
@@ -114,6 +120,9 @@ func FromEnv(getenv func(string) string) (Resolver, error) {
 		return Resolver{}, err
 	}
 	if resolver, err = resolver.webProxyFromEnv(getenv); err != nil {
+		return Resolver{}, err
+	}
+	if resolver, err = resolver.privateProxiesFromEnv(getenv); err != nil {
 		return Resolver{}, err
 	}
 	return resolver.probeFromEnv(getenv)
@@ -154,7 +163,7 @@ func (r Resolver) resolve(request *http.Request) netip.Addr {
 		return peer
 	}
 	chain := forwardedFor(request)
-	if len(chain) < hops {
+	if len(chain) < hops || !r.private.stand(chain[len(chain)-hops+1:]) {
 		return netip.Addr{}
 	}
 	return parseAddress(chain[len(chain)-hops])

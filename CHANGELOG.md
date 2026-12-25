@@ -7,6 +7,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `CXT_PRIVATE_PROXY_HOPS` on the API and the MCP server: how many of the proxies
+  nearest to the server have a private address. When the hosting platform adds or
+  removes one, IP allowlists refuse instead of reading a wrong address. Unset, it
+  checks nothing. See `docs/ENTERPRISE_IDENTITY.md`.
+
 ### Changed
 
 - A search in a repository's sessions keeps the pull requests, branches and
