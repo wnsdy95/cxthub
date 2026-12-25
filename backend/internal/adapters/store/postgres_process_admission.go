@@ -22,6 +22,14 @@ const processAdmissionNamespace int32 = 1129862210
 const processAdmissionIOTimeout = time.Second
 const processAdmissionPrefix = "cxthub/bounded-documents-v1/"
 
+// processAdmissionUnknown picks, among the sessions of the login that the servers share, those that are
+// not of this release: $3 holds the names that are. PostgreSQL shows a session for a moment before it
+// has taken over its name, with an empty name and no state. Such a session is only connecting, so it is
+// judged by the next look, when it has a name. One that stays without a name has a state by then.
+const processAdmissionUnknown = `(backend_type IS NULL OR (backend_type='client backend'
+   AND NOT (state IS NULL AND application_name IS NOT DISTINCT FROM '')
+   AND (application_name IS NULL OR NOT (application_name=ANY($3::text[])))))`
+
 type postgresProcessAdmission struct {
 	pool        *pgxpool.Pool
 	control     *pgxpool.Conn
@@ -260,8 +268,7 @@ func (controller *postgresProcessAdmission) inspect(ctx context.Context, connect
    AND sessions.usename=session_user AND sessions.application_name=CASE locks.objid
     WHEN 10 THEN $7::text WHEN 11 THEN $8::text WHEN 12 THEN $9::text END),
  NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND usename=session_user
-  AND (backend_type IS NULL OR (backend_type='client backend'
-   AND (application_name IS NULL OR NOT (application_name=ANY($3::text[])))))),
+  AND `+processAdmissionUnknown+`),
  ($5::bigint=0 OR EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory'
   AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND classid=$1::oid
   AND objid=$6::oid AND objsubid=2 AND mode='ExclusiveLock' AND granted AND pid=$5::bigint))`,
