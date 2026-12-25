@@ -1022,13 +1022,18 @@ servers read too little and refuse, never too much.
    `CXT_WEB_PROXY_HOPS` (web, always the greater) and `CXT_PRIVATE_PROXY_HOPS`
    (the private proxies, also when it is 0), and deploy. A service with an
    invalid setting does not start. With the last one, lists refuse when Render
-   adds or removes an inner proxy, instead of reading a wrong entry.
-5. **Verify** by sending the requests of step 3 again. On every path
+   adds or removes an inner proxy, instead of reading a wrong entry. Compare the
+   line `client addresses: ...` in each start log with what you set: a misspelled
+   name is ignored, and there its setting reads `unset`, or 0 for the direct
+   count. A missing `CXT_PRIVATE_PROXY_HOPS` does not show in step 5.
+5. **Verify** by sending the requests of step 3 again, a minute after the deploy
+   is live: until then the old instance may still answer. On every path
    `client_address` must be your own address, and never `192.0.2.1`, which
    would mean that a count is too high. Send them once more from another
    network, such as a phone's, and see its address instead.
 6. **Finish.** Remove `CXT_PROXY_PROBE_TOKEN` from both services, deploy, and
-   delete the file (`rm "$probe"`). Enterprises may now turn a list on; **Settings
+   delete the file (`rm "$probe"`). The start log no longer says that the probe is
+   on. Enterprises may now turn a list on; **Settings
    → IP allowlist** shows each owner the address the server sees.
 
 Before a proxy is added or removed, for example a CDN in front of either name,

@@ -36,7 +36,7 @@ func Handler(r *serverruntime.Runtime, resourceOrigin string) (http.Handler, err
 	if err != nil {
 		return nil, err
 	}
-	clientAddresses.NoteProbe(os.Stderr, "cxt-mcp")
+	clientAddresses.NoteStart(os.Stderr, "cxt-mcp")
 	s.SetClientAddressResolver(clientAddresses)
 	return r.HealthHandler(s.Handler()), nil
 }
