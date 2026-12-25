@@ -81,9 +81,9 @@ function SpaceDirectory({ section, spaces, loading, error, retry }: {
 function OrganizationDirectory() {
   const query = useOrganizations();
   const { leave, parts } = useLeaveOrganization();
-  useLeaveFromAddress(query.data, leave);
+  const nothingToLeave = useLeaveFromAddress(query.data, leave);
   return <div className="ds-stack ds-stack-l ds-wide">
-    {parts}
+    {nothingToLeave}{parts}
     <SpaceDirectory section="organizations" spaces={query.data ?? []} loading={query.isPending} error={query.error} retry={() => void query.refetch()} />
     <LeftOrganizations />
   </div>;

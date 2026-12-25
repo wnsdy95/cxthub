@@ -49,7 +49,7 @@ export function OrganizationTeams({ organizationId, canCreate }: { organizationI
  };
  const [ask, sheet] = useAsk();
  const roleOptions = <><option value="member">{t('teams.member')}</option><option value="maintainer">{t('teams.maintainer')}</option></>;
- const remove = (what: string, run: () => void) => <button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => ask({ text: t('teams.removeConfirm', { name: what }), action: t('common.remove'), run })}>{t('common.remove')}<span className="ds-vh"> {what}</span></button>;
+ const remove = (what: string, run: () => void) => <button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => ask({ text: t('teams.removeConfirm', { name: what }), action: t('common.remove'), keep: t('teams.removeKeep'), run })}>{t('common.remove')}<span className="ds-vh"> {what}</span></button>;
  return <div className="ds-stack ds-stack-l ds-wide">
   <div className="ds-stack ds-wide"><h2>{t('teams.title')}</h2>
   <p className="ds-meta ds-read">{t('teams.note')}</p>

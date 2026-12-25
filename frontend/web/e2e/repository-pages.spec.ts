@@ -325,7 +325,7 @@ test('removing a member and revoking an invite link each ask first', async ({ pa
   });
   await page.locator('.members').getByRole('button', { name: /^Remove/ }).first().click();
   const remove = page.getByRole('dialog', { name: /^Remove .*\?$/ });
-  await remove.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await remove.getByRole('button', { name: 'Keep the member', exact: true }).click();
   await page.locator('.invites').getByRole('button', { name: /^Revoke/ }).first().click();
   const revoke = page.getByRole('dialog', { name: 'Revoke this link?', exact: true });
   await expect(revoke).toContainText('It stops working for everybody who has it.');

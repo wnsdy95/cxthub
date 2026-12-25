@@ -69,7 +69,7 @@ export function EnterpriseGroups({ id, owner, organizations, reading }: { id: st
         t('enterpriseGroups.removeLosing', { count: String(preview.losing) }),
         preview.losing_team > 0 && t('enterpriseGroups.removeLosingTeam', { count: String(preview.losing_team) }),
         preview.teams_by_hand > 0 && t('enterpriseGroups.removeByHand', { count: String(preview.teams_by_hand) })].filter(Boolean).join(' '),
-      action: t('enterpriseGroups.unmap'), run: () => removal.mutate(mapping),
+      action: t('enterpriseGroups.unmap'), keep: t('enterpriseGroups.unmapKeep'), run: () => removal.mutate(mapping),
     }),
   });
   const settle = useMutation({ mutationFn: (of: { stay: GroupStay; action: 'keep' | 'remove' }) => api.settleEnterpriseGroupStay(id, of.stay, of.action), onSettled: refresh });
@@ -164,7 +164,7 @@ function MapGroup({ id, open, groups, organizations, ask, onDone }: { id: string
           t('enterpriseGroups.mapJoining', { count: String(people.joining), members: String(people.members) }),
           people.waiting > 0 && t('enterpriseGroups.mapWaiting', { count: String(people.waiting) }),
           t('enterpriseGroups.mapManages')].filter(Boolean).join(' '),
-        action: t('enterpriseGroups.map'), run: () => create.mutate(),
+        action: t('enterpriseGroups.map'), keep: t('common.cancel'), run: () => create.mutate(),
       });
     },
   });

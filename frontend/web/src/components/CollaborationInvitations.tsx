@@ -128,7 +128,7 @@ export function InvitationPage({id}:{id:string}) {
   {invite && <><InvitationDescription invite={invite} audience="recipient"/>
    {open && <p>{t(`invitations.pendingIntro_${invite.kind}`,{space:invite.space_name})}</p>}
    {open && me && invitedSomeoneElse(invite, me) && <Note level="warn" word={t('common.noteWord')}><p>{t('invitations.otherAccount',{me:me.email || `@${me.username}`,email:invite.email})}</p></Note>}
-   {open && <div className="ds-two"><button type="button" className="ds-btn ds-btn-1" disabled={action.isPending} onClick={()=>action.mutate({id,action:'accept',scope:invite.kind})}>{t('invitations.accept')}</button><button type="button" className="ds-btn" disabled={action.isPending} onClick={() => ask({ text: t('invitations.declineConfirm',{space:invite.space_name}), action: t('invitations.decline'), run: () => action.mutate({id,action:'decline',scope:invite.kind}) })}>{t('invitations.decline')}</button></div>}
+   {open && <div className="ds-two"><button type="button" className="ds-btn ds-btn-1" disabled={action.isPending} onClick={()=>action.mutate({id,action:'accept',scope:invite.kind})}>{t('invitations.accept')}</button><button type="button" className="ds-btn" disabled={action.isPending} onClick={() => ask({ text: t('invitations.declineConfirm',{space:invite.space_name}), action: t('invitations.decline'), keep: t('invitations.revokeKeep'), run: () => action.mutate({id,action:'decline',scope:invite.kind}) })}>{t('invitations.decline')}</button></div>}
    {invite.status==='accepted' && <><p role="status">{t('invitations.joined')}</p><AppLink className="ds-btn ds-btn-1" href={invite.space_path}>{t('invitations.open')}</AppLink></>}
   </>}
   {sheet}

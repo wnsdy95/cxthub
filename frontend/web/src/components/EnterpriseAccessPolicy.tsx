@@ -78,7 +78,7 @@ function AccessPolicyEditor({ id, view }: { id: string; view: EnterpriseAccessPo
  });
  const [ask, sheet] = useAsk();
  const submit = () => {
-  if (sso && !policy.require_sso) ask({ text: t('enterpriseAccess.confirmOn'), action: t('enterpriseAccess.save'), run: () => save.mutate(input(sso)) });
+  if (sso && !policy.require_sso) ask({ text: t('enterpriseAccess.confirmOn'), action: t('enterpriseAccess.save'), keep: t('common.cancel'), run: () => save.mutate(input(sso)) });
   else save.mutate(input(sso));
  };
  const leaving = useLeaveGuard(sso !== policy.require_sso || mfa !== policy.require_mfa || amr !== policy.accepted_amr.join('\n') || acr !== policy.accepted_acr.join('\n'));

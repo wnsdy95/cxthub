@@ -34,7 +34,7 @@ export function EnterpriseDomains({ id, owner }: { id: string; owner: boolean })
  // What cannot be told counts as in use.
  const endsAccess = (row: EnterpriseDomain) => atStake && row.state === 'verified' && [oidc, saml].some(({ data, isError }) => isError || !data || data.connection?.domain === row.domain);
  const renews = (action: 'request' | 'verify', row: EnterpriseDomain) => (endsAccess(row)
-  ? ask({ text: t(`enterpriseDomains.${action}ConfirmSso`, { domain: row.domain }), action: t(action === 'verify' ? 'enterpriseDomains.verify' : 'enterpriseDomains.renew'), run: () => run(action, row) })
+  ? ask({ text: t(`enterpriseDomains.${action}ConfirmSso`, { domain: row.domain }), action: t(action === 'verify' ? 'enterpriseDomains.verify' : 'enterpriseDomains.renew'), keep: t('common.cancel'), run: () => run(action, row) })
   : run(action, row));
  const error = mutation.error || list.error;
  return <Section anchor="domains" title={t('enterpriseDomains.title')} lead={t('enterpriseDomains.note')} className="enterprise-domains"><div className="ds-stack ds-wide">
@@ -59,7 +59,7 @@ export function EnterpriseDomains({ id, owner }: { id: string; owner: boolean })
    {owner && <div className="ds-row">
     <button type="button" className="ds-btn ds-btn-1" disabled={mutation.isPending} onClick={() => renews('verify', row)}>{t('enterpriseDomains.verify')}</button>
     <button type="button" className="ds-btn" disabled={mutation.isPending} onClick={() => renews('request', row)}>{t('enterpriseDomains.renew')}</button>
-    <button type="button" className="ds-btn" disabled={mutation.isPending} onClick={() => ask({ text: t(endsAccess(row) ? 'enterpriseDomains.releaseConfirmSso' : 'enterpriseDomains.releaseConfirm', { domain: row.domain }), action: t('enterpriseDomains.release'), run: () => run('release', row) })}>{t('enterpriseDomains.release')}</button>
+    <button type="button" className="ds-btn" disabled={mutation.isPending} onClick={() => ask({ text: t(endsAccess(row) ? 'enterpriseDomains.releaseConfirmSso' : 'enterpriseDomains.releaseConfirm', { domain: row.domain }), action: t('enterpriseDomains.release'), keep: t('enterpriseDomains.releaseKeep'), run: () => run('release', row) })}>{t('enterpriseDomains.release')}</button>
    </div>}
   </article>; }
 }

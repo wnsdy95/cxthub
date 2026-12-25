@@ -83,6 +83,16 @@ func githubComebackText(provisioned bool) string {
 	return "It comes back when we can read the teams again, and an enterprise owner can undo the change within 30 days."
 }
 
+// provisioned says whether the enterprise has an active SCIM token.
+func (s *IdentityService) provisioned(ctx context.Context, enterpriseID string) (bool, error) {
+	scim, err := s.scimStore()
+	if err != nil {
+		return false, err
+	}
+	tokens, err := scim.ListSCIMTokens(ctx, enterpriseID)
+	return slices.ContainsFunc(tokens, func(t domain.SCIMToken) bool { return t.RevokedAt == nil }), err
+}
+
 func (s *IdentityService) githubTeamsLostMessage(e domain.Enterprise, o domain.Organization, src domain.GitHubGroupSource, provisioned bool, to string) (domain.EmailMessage, error) {
 	return s.emailMessage("github-teams-unreadable", to, map[string]string{
 		"organization": o.Name, "enterprise": e.Name, "slug": e.Slug, "reason": githubLossText[src.LostReason],
@@ -108,15 +118,10 @@ func (s *IdentityService) tellGitHubTeamsLost(ctx context.Context, src domain.Gi
 	if err != nil {
 		return err
 	}
-	scim, err := s.scimStore()
+	provisioned, err := s.provisioned(ctx, src.EnterpriseID)
 	if err != nil {
 		return err
 	}
-	tokens, err := scim.ListSCIMTokens(ctx, src.EnterpriseID)
-	if err != nil {
-		return err
-	}
-	provisioned := slices.ContainsFunc(tokens, func(t domain.SCIMToken) bool { return t.RevokedAt == nil })
 	recipients, err := s.auditSinkRecipients(ctx, src.EnterpriseID)
 	if err != nil {
 		return err

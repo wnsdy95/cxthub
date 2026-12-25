@@ -133,7 +133,7 @@ func TestPlanEmailWords(t *testing.T) {
 // identity provider chooses, is text.
 func TestGroupLossMessage(t *testing.T) {
 	c := domain.IdentityGroupChange{ID: "idgchg_1", GroupName: "R&D <all>", Ended: 24, CreatedAt: time.Date(2026, time.December, 22, 16, 43, 0, 0, time.UTC)}
-	m, err := emailService(t).groupLossMessage(domain.Enterprise{Name: "Acme Group", Slug: "acme-group"}, c, "owner@example.test")
+	m, err := emailService(t).groupLossMessage(domain.Enterprise{Name: "Acme Group", Slug: "acme-group"}, c, false, "owner@example.test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,6 +226,12 @@ func TestGitHubTeamEmailWords(t *testing.T) {
 	unreadable := func(reason string) (domain.EmailMessage, error) {
 		return s.githubTeamsLostMessage(enterprise, organization, domain.GitHubGroupSource{LostAt: &lost, LostReason: reason}, false, "owner@example.test")
 	}
+	ended := func(cause domain.IdentityGroupCause, provisioned bool) func() (domain.EmailMessage, error) {
+		return func() (domain.EmailMessage, error) {
+			c := domain.IdentityGroupChange{ID: "idgchg_1", Source: domain.IdentityGroupGitHub, Cause: cause, GroupName: "Platform", Ended: 24, CreatedAt: lost}
+			return s.groupLossMessage(enterprise, c, provisioned, "owner@example.test")
+		}
+	}
 	for _, c := range []struct {
 		name    string
 		write   func() (domain.EmailMessage, error)
@@ -240,9 +246,11 @@ func TestGitHubTeamEmailWords(t *testing.T) {
 		{"removed, with an identity provider", func() (domain.EmailMessage, error) {
 			return s.githubTeamsLostMessage(enterprise, organization, domain.GitHubGroupSource{LostAt: &lost, LostReason: "removed"}, true, "owner@example.test")
 		}, "GitHub teams cannot be read", []string{"give ends. When we can read the teams again, it comes back by itself only for the people your identity provider has named. An enterprise owner can undo the change within 30 days, which brings back the others too.\n"}},
-		{"lost", func() (domain.EmailMessage, error) {
-			return s.groupLossMessage(enterprise, domain.IdentityGroupChange{ID: "idgchg_1", Source: domain.IdentityGroupGitHub, GroupName: "Platform", Ended: 24, CreatedAt: lost}, "owner@example.test")
-		}, "People lost access in your enterprise", []string{"in Acme Group through the GitHub team Platform, and a change ended it.", "GitHub team: Platform\nPeople: at least 24\n"}},
+		{"lost", ended(domain.IdentityGroupMembersChanged, false), "People lost access in your enterprise",
+			[]string{"in Acme Group through the GitHub team Platform, and a change ended it.", "GitHub team: Platform\nPeople: at least 24\n"}},
+		{"lost, the team could not be read", ended(domain.IdentityGroupSourceLost, false), "People lost access in your enterprise",
+			[]string{"in Acme Group through the GitHub team Platform. We could not read that team for seven days, so the access it gave ended.\n", "\n" + githubComebackText(false) + "\n", "GitHub team: Platform\nPeople: at least 24\n", "Open GitHub connections:\nhttp://localhost:5173/connect/github\n", "Review the change:\nhttp://localhost:5173/enterprises/acme-group?tab=settings#group-changes\n"}},
+		{"lost, the team could not be read, with an identity provider", ended(domain.IdentityGroupSourceLost, true), "People lost access in your enterprise", []string{"\n" + githubComebackText(true) + "\n"}},
 	} {
 		m, err := c.write()
 		if err != nil {

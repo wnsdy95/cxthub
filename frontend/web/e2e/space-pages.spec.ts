@@ -468,25 +468,25 @@ test('an enterprise page asks before it takes something away, and before typed n
   const writes: string[] = [];
   await open(page);
   page.on('request', (request) => { if (request.method() !== 'GET' && request.url().includes('/enterprises/')) writes.push(request.url()); });
-  const asks = async (button: string | RegExp, question: RegExp) => {
+  const asks = async (button: string | RegExp, question: RegExp, keep: string) => {
     await page.getByRole('main').getByRole('button', { name: button }).first().click();
     const sheet = page.getByRole('dialog', { name: question });
-    await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await sheet.getByRole('button', { name: keep, exact: true }).click();
     await expect(sheet).toHaveCount(0);
   };
   await settled(page, enterprise('members'));
-  await asks(/^Remove Mina/, /^Remove .* from this enterprise\?$/);
+  await asks(/^Remove Mina/, /^Remove .* from this enterprise\?$/, 'Keep the member');
   await settled(page, enterprise('identity'));
-  await asks('Disable identity connection', /^Disable this identity connection\?$/);
+  await asks('Disable identity connection', /^Disable this identity connection\?$/, 'Keep the connection');
   await settled(page, enterprise('settings'));
-  await asks('Release domain claim', /^Release acme\.example\?$/);
+  await asks('Release domain claim', /^Release acme\.example\?$/, 'Keep the domain');
   const networks = page.getByRole('region', { name: en.enterpriseIPAllowlist.title, exact: true }).getByRole('textbox');
   await networks.fill('203.0.113.0/24 Office');
   await page.getByRole('link', { name: 'Shared policies', exact: true }).click();
   await page.getByRole('dialog', { name: 'Leave without saving?', exact: true }).getByRole('button', { name: 'Stay here', exact: true }).click();
   await expect(networks).toHaveValue('203.0.113.0/24 Office');
   await settled(page, organization('teams'));
-  await asks(/^Remove /, /^Remove .* from this team\?$/);
+  await asks(/^Remove /, /^Remove .* from this team\?$/, 'Keep in the team');
   expect(writes).toEqual([]);
 });
 
@@ -514,7 +514,7 @@ for (const sso of ['on', 'off', 'unknown'] as const) {
       else if (sso === 'off') await expect(sheet).not.toContainText(loses);
       else await expect(sheet).toContainText(loses);
       // "Cancel" beside "Cancel preparation" could be misread; and what cannot be undone names what stays.
-      const keeps: Record<string, string> = { 'Make everybody verify again?': 'Change nothing', 'Retire the previous key?': 'Keep the previous key', 'Revoke the recovery code?': 'Keep the code' };
+      const keeps: Record<string, string> = { 'Make everybody verify again?': 'Change nothing', 'Retire the previous key?': 'Keep the previous key', 'Revoke the recovery code?': 'Keep the code', 'Disable this identity connection?': 'Keep the connection', 'Release acme.example?': 'Keep the domain' };
       await sheet.getByRole('button', { name: keeps[question] ?? 'Cancel', exact: true }).click();
       await expect(sheet).toHaveCount(0);
     };
@@ -745,8 +745,32 @@ test('the link of the e-mail to somebody a GitHub team added opens the question 
   const dialog = page.getByRole('dialog', { name: 'Leave Acme Labs?' });
   await expect(dialog).toBeVisible();
   await expect(page).toHaveURL(/\/settings\/organizations$/);
-  await page.keyboard.press('Escape');
+  await dialog.getByRole('button', { name: en.organization.leaveKeep, exact: true }).click();
   await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('main').getByRole('status')).toHaveCount(0);
+});
+
+test('that link says why there is nothing to leave: left before, or another account', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+  await page.clock.setFixedTime(new Date(NOW));
+  let member = false;
+  await installApiFixture(page, (request) => {
+    const answer = spacePagesAnswer(request, { role: 'member' });
+    if (request.method === 'POST' && request.pathname.endsWith('/org-acme/return')) { member = true; return { body: { status: 'done' } }; }
+    if (request.pathname === '/api/v1/organizations') return { body: (answer!.body as { id: string }[]).filter((each) => member || each.id !== 'org-acme') };
+    if (request.pathname === '/api/v1/organizations/left') return { body: member ? [] : [{ id: 'org-acme', name: 'Acme Labs', slug: 'acme-labs', left_at: NOW }] };
+    return answer;
+  });
+  const said = page.getByRole('main').getByRole('status');
+  await settled(page, '/settings/organizations?leave=org-acme');
+  await expect(page).toHaveURL(/\/settings\/organizations$/);
+  await expect(said).toContainText('You have already left Acme Labs.');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expectNoAxeViolations(page, 'a link about an organization the person left');
+  await page.getByRole('button', { name: `${en.organization.comeBack} Acme Labs` }).click();
+  await expect(said).toHaveCount(0);
+  await settled(page, '/settings/organizations?leave=org-other');
+  await expect(said).toContainText(/an organization that @\S+, the account you are signed in with, is not a member of/);
 });
 
 test('an owner leaves from the danger zone, and the last one is told what to do first', async ({ page }) => {

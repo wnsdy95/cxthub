@@ -73,7 +73,7 @@ export function EnterpriseRetention({ id, owner }: { id: string; owner: boolean 
       <div className="ds-row">
         <button className="ds-btn ds-btn-1" disabled={busy || days === null || (data?.configured && days === data.days && !pending)}>{t('enterpriseRetention.save')}</button>
         <button type="button" className="ds-btn" disabled={busy || days === null} onClick={() => { if (days !== null) count.mutate(days); }}>{t('enterpriseRetention.preview')}</button>
-        {data?.configured && <button type="button" className="ds-btn" disabled={busy} onClick={() => ask({ text: t('enterpriseRetention.removeConfirm'), action: t('enterpriseRetention.remove'), run: () => remove.mutate() })}>{t('enterpriseRetention.remove')}</button>}
+        {data?.configured && <button type="button" className="ds-btn" disabled={busy} onClick={() => ask({ text: t('enterpriseRetention.removeConfirm'), action: t('enterpriseRetention.remove'), keep: t('enterpriseRetention.removeKeep'), run: () => remove.mutate() })}>{t('enterpriseRetention.remove')}</button>}
       </div>
     </form>;
   return <Section anchor="retention" title={t('enterpriseRetention.title')} lead={t('enterpriseRetention.note')} className="enterprise-retention"><div className="ds-stack ds-wide">
@@ -106,7 +106,7 @@ export function EnterpriseRetention({ id, owner }: { id: string; owner: boolean 
           <p className="ds-meta">{repository.hold ? t('enterpriseRetention.held', { date: date(repository.hold.held_at) }) : t('enterpriseRetention.notHeld')}</p></div>
           {owner && <div className="ds-acts"><button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => {
             const change = () => hold.mutate({ repository: repository.id, held: !repository.hold });
-            if (repository.hold) ask({ text: t('enterpriseRetention.releaseConfirm', { name }), action: t('enterpriseRetention.release'), run: change });
+            if (repository.hold) ask({ text: t('enterpriseRetention.releaseConfirm', { name }), action: t('enterpriseRetention.release'), keep: t('deletions.releaseKeep'), run: change });
             else change();
           }}>{repository.hold ? t('enterpriseRetention.release') : t('enterpriseRetention.hold')}<span className="ds-vh"> {name}</span></button></div>}
         </li>; })}

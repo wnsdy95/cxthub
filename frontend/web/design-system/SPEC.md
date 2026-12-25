@@ -1,4 +1,4 @@
-# CXTHub component spec, v2.12
+# CXTHub component spec, v2.16
 
 This is the contract for every component the reference screens use. cxthub
 copies this file and `tokens/tokens.css` at a pinned commit of this
@@ -248,9 +248,10 @@ Nothing removes an outline without drawing a ring in its place, except on what o
 can focus (`tabindex="-1"`):
 
 - a container, such as the opened drawer: focus moves on at once to something inside it;
-- a heading the reader is moved to when the page changes in place. It cannot be pressed and
+- a heading or a note the reader is moved to when the page changes in place or because something
+  was done ("{name} is deleted. You can restore it here."). It cannot be pressed and
   Tab does not stop there, so a frame around it looks like a fault. The focus is there all
-  the same: a screen reader reads the heading, and the next Tab goes on from it.
+  the same: a screen reader reads it, and the next Tab goes on from it.
 
 ### Targets and hover
 
@@ -700,7 +701,7 @@ an `aria-label` that names the row ("Change mina's organization role").
 ### Menu button
 
 Reference: `app.html` and `billing.html` (`details.dd`): the create menu (+)
-and the account menu.
+and the account menu. `account.html` and `deletions.html` have the account menu.
 
 **Anatomy.** A button (the `<summary>`) and a list of links under it:
 `--color-paper` ground, hairline ink edge, at least `--menu-min-width` wide,
@@ -715,11 +716,18 @@ after a rule, Sign out. The list beside the account pages has the same pages in 
 `--color-hairline` rule, `--space-3` by `--space-4` around it (section 10). Both
 are drawn open on `repository.html`.
 
-**States.** Item hover and focus: ink fill, paper text. Button open: as hover
+**States.** Item hover: ink fill, paper text. Item focus: the ring, inside. Button open: as hover
 (section 3).
 
+*The page that is open* is bold in the account menu and has `aria-current="page"`. On hover it
+turns over like the others. A page that lies under one of them marks its parent:
+"/settings/organizations/new" marks My organizations. A repository lies under a person's name but
+is no page of this list, so it does not mark My profile. Where no page of the list is open,
+nothing is marked.
+
 **Tokens.** `--color-paper`, `--color-ink`, `--color-focus`, `--z-menu`,
-`--border-width-hairline`, `--font-size-13`, `--line-height-13`.
+`--border-width-hairline`, `--font-size-13`, `--line-height-13`, `--font-weight-bold`,
+`--focus-offset-inset`.
 
 **Keyboard and screen reader.** A disclosure, not an ARIA menu: Enter or
 Space on the button opens and closes it; Tab moves through the links; Escape
@@ -737,8 +745,8 @@ below only.
 
 ## 10. Theme toggle
 
-Reference: every page (`fieldset.theme`); in a menu, `app.html` and `billing.html` at
-600px and below.
+Reference: every page (`fieldset.theme`); in a menu, `app.html`, `billing.html`,
+`account.html` and `deletions.html` at 600px and below.
 
 **Anatomy.** A fieldset with the legend "Theme" (visually hidden) and three radios drawn
 as one control, an icon each: a half-filled circle for Auto, a sun for Light, a moon for
@@ -1243,12 +1251,13 @@ on a laptop, Close included.
 
 **A change of the terms** is one sentence with its date, then the links to the documents, then
 Close: "The terms of service change on March 1, 2027." What changes is said on the page the
-link opens, at its top. The notice about January 1, 2027 says everything itself and stays as
-it is until that day: it announces a change that is already on its way, and such a text does
-not change halfway. The rule holds from the next one on.
+link opens, at its top. The notice about January 1, 2027 says everything itself. A text that is
+already out only changes with a new edition of the notice, which people who closed the one before
+see once more, so that everybody has read the same. The rule of one sentence holds from the next
+one on.
 
 **States.** There or closed. Closing counts for this one fact: another change of the terms is
-another fact, and so is a maintenance that starts at another time.
+another fact, and so are a new edition of its notice and a maintenance that starts at another time.
 
 **Tokens.** `--color-panel`, `--color-ink`, `--border-width-hairline`, `--space-2`,
 `--space-3`, `--space-4`, `--space-6`, `--button-height-small`.
@@ -2666,7 +2675,9 @@ the button stays disabled.
 - *The last owner*: the select and Remove are off, and a line says why.
 - *Deleting a space* or a repository: the row says "Once deleted, nobody can see it. It is
   kept for at least three months and can be restored.", and its button, Delete, opens a sheet.
-  The sheet says what is kept, until when, and what becomes of a paid plan, and lists what goes
+  The sheet says what is kept, until when, and who can delete it for good after that: whoever
+  could delete it. It says what becomes of a paid plan: its payments stop at once, without a
+  refund, and it goes on when it is restored within the period already paid for. It lists what goes
   with it, five names at most ("and 3 more"). Its buttons are "I agree" and Cancel; Cancel is
   the primary one and has the focus. No name is typed, because this can be undone. Afterwards the
   app opens Deleted, below, with a note over its list: "acme-labs is deleted. You can restore it
@@ -2697,8 +2708,7 @@ screen of a phone:
   role as a badge, `--space-3` apart. A long name wraps. The tabs follow `--space-2` below it.
 - *A list of pages* beside the content, as in the account area, is there only beside it: at
   960px and below there is no list and nothing in its place. The account menu (section 9) leads
-  to the same pages in the same order, and the bar and the page's title name the one that is
-  open.
+  to the same pages in the same order and marks the one that is open.
 
 ### Deleted: what can still be restored
 
@@ -2714,8 +2724,11 @@ reader could have deleted and that are still kept.
 3. *one* reason why something cannot be done now, the one that lasts longest;
 4. the day it is deleted for good if nobody decides; not under a legal hold, and not when it
    cannot be restored now;
-5. where it is so: that only its content comes back, and that an e-mail was refused;
-6. two folds (section 20), closed: what comes back with it, and who gets access back.
+5. with a paid plan, until when it comes back: "Its paid plan comes back if it is restored before
+   Jan 2, 2027, 4:43 PM.", with day and time. Several plans are counted, its own and those inside
+   it, and the day is the first on which one of them ends. Not where the access policy refuses;
+6. where it is so: that only its content comes back, and that an e-mail was refused;
+7. two folds (section 20), closed: what comes back with it, and who gets access back.
 
 At the right **Restore** (primary) and **Delete for good** (secondary), and under a legal hold,
 for those who may, **Release the legal hold**. The buttons stand at the top of the row, so they
@@ -2725,7 +2738,7 @@ do not move when a fold opens.
 |---|---|---|---|
 | less than three months ago | Can be deleted for good from, with day and time | on | off |
 | more than three months ago | none | on | on |
-| the reader is not an owner | Only an owner can delete it for good. | on | off |
+| the reader may restore it, but not delete it for good | You cannot delete it for good, but you can restore it. | on | off |
 | a legal hold | Kept by a legal hold, and that it can still be restored | on | off |
 | what it belongs to is deleted too | Restore that first. | off | off |
 | the enterprise's access policy refuses | says so, and that it is this sign-in or this network | off | off |
@@ -2736,13 +2749,31 @@ do not move when a fold opens.
 - *Restore* brings something back, so its button is the primary one and Cancel the secondary.
   Everybody who had access is ticked; who should not get it back is unticked (`.choices`,
   section 37). An organization or enterprise needs an owner: without one the button is off and a
-  line says "At least one owner has to come back." A name that somebody took meanwhile has a field for a new one, first in the
-  sheet. Last, small, what does not come back: a paid plan, invitations, join requests.
+  line says "At least one owner has to come back." A name that somebody took meanwhile has a field
+  for a new one, first in the sheet. Then what becomes of its paid plans, below. Last, small, what
+  does not come back: invitations, join requests, SCIM tokens.
 - *Delete for good* takes something away: the name is typed, the first button is a line button,
   and the primary one says "Keep it".
 - *Release the legal hold* asks the same way, without typing: "Keep the legal hold".
 - While one runs, everything in it is off, the button says so ("Restoring&hellip;"), and the sheet
   does not close.
+
+*Paid plans in the restore sheet.* One line for each plan that comes back, with the day its period
+ends. It begins "Its plan goes on: Basic until Jan 2, 2027", or, for a plan of something inside it,
+"The plan of harbor-web/shop goes on: ...". What follows says whether anybody is charged:
+
+| It is so | What follows |
+|---|---|
+| the payments go on | , then it renews automatically by PayPal. |
+| they were cancelled before, or another plan covers it | . It is not renewed automatically. |
+| who pays is unticked in this sheet | . It is not renewed, because mina pays for it and does not get access back. |
+| who pays has no access any more | . It is not renewed, because the person who pays no longer has access. |
+| a plan without an end | only "Its plan goes on: Enterprise." |
+
+Under the person who pays, as a second line of the hint: "Pays for the plan. Without this person it
+is not renewed." Where only something inside it has a plan, a small line follows: "Everything else
+comes back without a paid plan." Where nothing has one: "It comes back without a paid plan, and
+nothing is charged. Above the Free limits it stays readable but takes no new uploads."
 
 **States.** Loading: rows in this shape, eight (section 28). Nothing there: "Nothing is
 deleted." Could not load: a note with "Try again". Done: a note over the list, ok, or warn when
@@ -2757,9 +2788,11 @@ a fold.
 
 **Keyboard and screen reader.** The buttons of a row name the thing ("Restore harbor-tools"). A
 button that is off points to its reason with `aria-describedby`. When a deletion opens the page,
-the focus goes to the note over the list. After Restore the row is gone
-with its button, so the focus goes to the note over the list (`tabindex="-1"`); after Delete
-for good, which leaves the row without buttons, too. After the hold is released its button is
+the focus goes to the note over the list (`tabindex="-1"`), and no frame is drawn there (section
+1). After Restore the row is gone with its button, so the focus goes to that note, too; so it does
+after Delete for good, which leaves the row without buttons. The lines about paid plans are a live
+region (`aria-live="polite"`), because they change with the people who are unticked.
+After the hold is released its button is
 gone, and the focus goes to Restore in the same row. After Cancel it goes back to the button.
 
 **Breakpoints.** At 600px and below the buttons go under the row's text, and wrap.

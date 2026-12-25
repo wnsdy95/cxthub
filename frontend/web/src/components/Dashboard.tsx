@@ -299,7 +299,8 @@ function MembersTab({ repository, members, role }: { repository: Repository; /**
                 {!isPrimary && (isOwner || isSelf) && (
                   <button type="button" className="ds-btn ds-btn-s" disabled={removeMember.isPending} onClick={() => ask({
                     text: isSelf ? t('dashboard.leaveConfirm', { repository: repository.name }) : t('dashboard.removeConfirm', { name, repository: repository.name }),
-                    action: isSelf ? t('dashboard.leave') : t('common.remove'), run: () => removeMember.mutate({ repositoryId: repository.id, userId: member.user_id }) })}>
+                    action: isSelf ? t('dashboard.leave') : t('common.remove'), keep: t(isSelf ? 'dashboard.leaveKeep' : 'dashboard.removeKeep'),
+                    run: () => removeMember.mutate({ repositoryId: repository.id, userId: member.user_id }) })}>
                     {isSelf ? t('dashboard.leave') : t('common.remove')}{!isSelf && <span className="ds-vh">, {name}</span>}
                   </button>
                 )}

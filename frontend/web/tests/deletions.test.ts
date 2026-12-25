@@ -77,6 +77,10 @@ test('the list says until when the paid plans come back', () => {
   assert.equal(plansUntil({ ...deletion, plans: [grant] }), undefined);
   assert.equal(plansUntil({ ...deletion, plans: [grant, plan, { ...plan, kind: 'repository', until: '2099-02-01T12:00:00Z' }] }), '2099-02-01T12:00:00Z');
   assert.match(render({ ...deletion, plans: [plan] }), /Its paid plan comes back if it is restored before Mar 3, 2099/);
+  // The plan of something inside is not the plan of what is on the row.
+  const inside = render({ ...deletion, plans: [{ ...plan, kind: 'repository', name: 'acme/api' }] });
+  assert.match(inside, /The paid plan of acme\/api comes back if it is restored before Mar 3, 2099/);
+  assert.doesNotMatch(inside, /Its paid plan/);
   assert.doesNotMatch(render(deletion), /paid plan/);
 });
 

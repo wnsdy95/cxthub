@@ -4,7 +4,7 @@ main.ds-wrap { width: 100%; }
 .ds-rows .ds-full.ds-box { gap: var(--space-4); padding: var(--space-4); }
 .ds-page-title { margin-bottom: var(--space-6); }
 .ds-after { margin-top: var(--space-7); }
-/* A heading a script moves the reader to: nothing can be done with it, so it has no frame. */
+/* A heading or words a script moves the reader to: nothing can be done with them, so they have no frame. */
 .ds-focus-quiet:focus { outline: none; }
 .ds-one-column { max-width: var(--layout-width-4); }
 .ds-one-column > * { justify-self: stretch; }
@@ -207,8 +207,6 @@ html { scroll-padding-bottom: var(--consent-height, 0px); }
   .consent-text { margin: 0 calc(var(--space-6) * -1); padding: 0 var(--space-6); border-bottom: var(--border-width-hairline) solid var(--color-ink); }
 }
 @media (max-width: 600px) { .consent-text { margin: 0 calc(var(--space-4) * -1); padding: 0 var(--space-4); } }
-.consent-words h2:focus { outline: none; }
-.consent-words h2:focus-visible { outline: var(--focus-width) solid var(--color-focus); outline-offset: var(--focus-offset-inset); }
 /* Equal columns: the answers are as wide as each other. */
 .consent-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: var(--space-3); }
 

@@ -245,7 +245,7 @@ test('a person agrees to what GitHub teams may give, and unlinks after being tol
  await expect(section.getByText('Saved. You agreed.')).toBeFocused();
  await expect(section.getByRole('button', { name: 'Agree' })).toHaveCount(0);
 
- // What is lost is said before anything is sent, and "Cancel" sends nothing.
+ // What is lost is said before anything is sent, and "Keep it connected" sends nothing.
  await section.getByRole('button', { name: 'Unlink @jane-gh' }).click();
  const sheet = page.getByRole('dialog', { name: 'Unlink @jane-gh?' });
  await expect(sheet).toContainText('you leave the teams you are in only through GitHub, and lose the repositories they gave you: Platform (Acme).');
@@ -255,7 +255,7 @@ test('a person agrees to what GitHub teams may give, and unlinks after being tol
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
   await page.screenshot({ path: testInfo.outputPath(`unlink-${name}.png`) });
  }
- await sheet.getByRole('button', { name: 'Cancel' }).click();
+ await sheet.getByRole('button', { name: 'Keep it connected' }).click();
  expect(calls.map(c => c.method)).toEqual(['POST']);
  await section.getByRole('button', { name: 'Unlink @jane-gh' }).click();
  await sheet.getByRole('button', { name: 'Unlink' }).click();
