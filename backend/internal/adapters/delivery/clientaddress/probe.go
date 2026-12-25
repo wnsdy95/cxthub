@@ -39,6 +39,8 @@ type probeEntry struct {
 	Hops int `json:"hops"`
 	// Address is empty for an entry that is not an IP address.
 	Address string `json:"address"`
+	// Private marks an address that no client of the public service has.
+	Private bool `json:"private"`
 }
 
 // WithProbe answers the rule that also answers requests carrying token.
@@ -85,7 +87,8 @@ func (r Resolver) answerProbe(w http.ResponseWriter, request *http.Request, clie
 	}
 	chain := forwardedFor(request)
 	for n := 1; n <= len(chain) && n <= maxProbeEntries; n++ {
-		out.ForwardedFor = append(out.ForwardedFor, probeEntry{Hops: n, Address: text(parseAddress(chain[len(chain)-n]))})
+		address := parseAddress(chain[len(chain)-n])
+		out.ForwardedFor = append(out.ForwardedFor, probeEntry{Hops: n, Address: text(address), Private: address.IsValid() && !Public(address)})
 	}
 	out.ClientAddress = text(client)
 	w.Header().Set("Content-Type", "application/json")

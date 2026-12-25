@@ -750,6 +750,15 @@ server, under a trusted-proxy rule set by the operator:
   that really stand on its path: with a higher one the server reads an entry
   the client wrote. The operator checks this with a made-up entry before an
   enterprise turns a list on.
+- **When the platform changes its proxies.** `CXT_PRIVATE_PROXY_HOPS` is how many
+  of the proxies, nearest to the server, have a private address (0 is a number
+  too; unset checks nothing). The entries after the client's must then be public
+  addresses followed by exactly that many private ones, on both paths. If the
+  platform takes one of its inner proxies away or adds one, addresses become
+  undetermined and lists refuse, instead of reading what the client wrote or a
+  proxy's address. A public proxy that goes, such as a CDN, is not noticed: the
+  client's own address stands in its place. The number must be less than both
+  counts, and changes nothing while a count is unset.
 
 The anonymous request allowance keeps its own rule and still never reads
 forwarding headers.

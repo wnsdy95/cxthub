@@ -1012,12 +1012,17 @@ servers read too little and refuse, never too much.
      `192.0.2.1`. Its `hops` is the direct count. If `192.0.2.1` is missing,
      take the entry that is your public address.
    - On the web path find that same address; its `hops` is the web count.
+   - Entries whose address no client of the public service has are marked
+     `private`. Counted from `hops` 1 up to the first one that is not, they are
+     the service's private proxies: the same number on both paths, often 0.
    - Repeat a few times. If a count varies between requests, between the two
      direct names of a service or between the services in a way that one value
      per service cannot express, stop: leave the counts unset and no list on.
-4. **Set the counts** on each service: `CXT_TRUSTED_PROXY_HOPS` (direct) and
-   `CXT_WEB_PROXY_HOPS` (web, always the greater), and deploy. A service with an
-   invalid setting does not start.
+4. **Set the counts** on each service: `CXT_TRUSTED_PROXY_HOPS` (direct),
+   `CXT_WEB_PROXY_HOPS` (web, always the greater) and `CXT_PRIVATE_PROXY_HOPS`
+   (the private proxies, also when it is 0), and deploy. A service with an
+   invalid setting does not start. With the last one, lists refuse when Render
+   adds or removes an inner proxy, instead of reading a wrong entry.
 5. **Verify** by sending the requests of step 3 again. On every path
    `client_address` must be your own address, and never `192.0.2.1`, which
    would mean that a count is too high. Send them once more from another
@@ -1028,7 +1033,9 @@ servers read too little and refuse, never too much.
 
 Before a proxy is added or removed, for example a CDN in front of either name,
 unset both counts, so that lists refuse instead of reading a wrong entry. Then
-measure again (steps 2 to 6).
+measure again (steps 2 to 6). Do the same when lists suddenly refuse everyone,
+with an address that is `unknown` in the audit log: Render has changed its
+proxies.
 
 **Rotating the secret** leaves no gap in this order: set both services to
 `<old>,<new>` and deploy; set Vercel to `<new>` and redeploy; then set both
