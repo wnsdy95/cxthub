@@ -38,7 +38,7 @@ export function EnterpriseSAML({ id, owner }: { id: string; owner: boolean }) {
    {(view.configured || view.connection) && <div className="ds-row">
     {view.configured && <button type="button" className="ds-btn ds-btn-1" disabled={verify.isPending} onClick={() => verify.mutate()}>{t('enterpriseSAML.verify')}</button>}
     {view.configured && <a className="ds-btn" href={view.entity_id} target="_blank" rel="noreferrer">{t('enterpriseSAML.download')}</a>}
-    {owner && view.connection && <button type="button" className="ds-btn" disabled={disable.isPending} onClick={() => ask({ text: t(atStake ? 'enterpriseIdentity.disableConfirmSso' : 'enterpriseIdentity.disableConfirm'), action: t('enterpriseIdentity.disable'), run: () => disable.mutate(view.connection!.revision) })}>{t('enterpriseIdentity.disable')}</button>}
+    {owner && view.connection && <button type="button" className="ds-btn" disabled={disable.isPending} onClick={() => ask({ text: t(atStake ? 'enterpriseIdentity.disableConfirmSso' : 'enterpriseIdentity.disableConfirm'), action: t('enterpriseIdentity.disable'), keep: t('enterpriseIdentity.disableKeep'), run: () => disable.mutate(view.connection!.revision) })}>{t('enterpriseIdentity.disable')}</button>}
    </div>}
    {owner && <>
     {view.connection && <SAMLSigning key={`signing:${view.connection.revision}`} id={id} view={view} onSaved={refresh} />}

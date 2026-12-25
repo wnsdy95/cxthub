@@ -789,11 +789,18 @@ func (s *IdentityService) notifyGroupLoss(ctx context.Context, c domain.Identity
 		log.Printf("identity groups: enterprise %s: the e-mail about change %s was not sent: %v", c.EnterpriseID, c.ID, err)
 		return
 	}
+	provisioned := false
+	if groupUnread(c) {
+		if provisioned, err = s.provisioned(ctx, c.EnterpriseID); err != nil {
+			log.Printf("identity groups: enterprise %s: the e-mail about change %s was not sent: %v", c.EnterpriseID, c.ID, err)
+			return
+		}
+	}
 	for _, to := range recipients {
 		if !s.auditSinkMail.allow(to.ID, time.Now()) {
 			continue
 		}
-		message, err := s.groupLossMessage(e, c, to.Email)
+		message, err := s.groupLossMessage(e, c, provisioned, to.Email)
 		if err == nil {
 			err = s.queueNotice(ctx, "identity-group-loss/"+c.ID+"/"+domain.HashToken(to.ID), message)
 		}
@@ -803,16 +810,29 @@ func (s *IdentityService) notifyGroupLoss(ctx context.Context, c domain.Identity
 	}
 }
 
+// groupUnread says whether the access ended because a GitHub team could not be
+// read for GitHubGroupGrace, and not because somebody changed something.
+func groupUnread(c domain.IdentityGroupChange) bool {
+	return c.Source == domain.IdentityGroupGitHub && c.Cause == domain.IdentityGroupSourceLost
+}
+
 // groupLossMessage leads to the changes in the enterprise's settings, where one
 // button undoes this one (CHANGES_ID in EnterpriseGroups.tsx). What
-// ends after it is another change, so the e-mail says "at least".
-func (s *IdentityService) groupLossMessage(e domain.Enterprise, c domain.IdentityGroupChange, to string) (domain.EmailMessage, error) {
+// ends after it is another change, so the e-mail says "at least". The one about
+// a team that could not be read says that, and how the access comes back
+// (provisioned as for githubComebackText).
+func (s *IdentityService) groupLossMessage(e domain.Enterprise, c domain.IdentityGroupChange, provisioned bool, to string) (domain.EmailMessage, error) {
 	template, group := "access-lost", "group"
+	values := map[string]string{
+		"count": strconv.Itoa(c.Ended), "enterprise": e.Name,
+		"started": emailTime(c.CreatedAt), "change": c.ID, "slug": e.Slug,
+	}
 	if c.Source == domain.IdentityGroupGitHub {
 		template, group = "access-lost-github", "team"
 	}
-	return s.emailMessage(template, to, map[string]string{
-		"count": strconv.Itoa(c.Ended), "enterprise": e.Name, group: c.GroupName,
-		"started": emailTime(c.CreatedAt), "change": c.ID, "slug": e.Slug,
-	})
+	if groupUnread(c) {
+		template, values["comeback"] = "access-lost-github-unreadable", githubComebackText(provisioned)
+	}
+	values[group] = c.GroupName
+	return s.emailMessage(template, to, values)
 }

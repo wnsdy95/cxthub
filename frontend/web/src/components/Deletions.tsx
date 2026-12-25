@@ -6,7 +6,7 @@ import { api } from '../api';
 import { useT, type MsgKey } from '../i18n';
 import { spaceRoleLabel } from '../accountText';
 import {
-  chosenNames, deletionErrorKey, finalBlock, leftOutUnasked, namesReady, ownerStays, planPayment, plansUntil, refusedNames, restoreBlock,
+  chosenNames, deletionErrorKey, finalBlock, leftOutUnasked, namesReady, ownerStays, ownPlan, planPayment, plansUntil, refusedNames, restoreBlock,
   type DeletedKind, type Deletion, type DeletionPlan, type FinalBlock,
 } from '../deletions';
 import { serverTime } from '../serverStatus';
@@ -75,6 +75,7 @@ function DeletionRow({ deletion, onRestore, onFinal }: { deletion: Deletion; onR
   const blocked = restoreBlock(deletion);
   const final = finalBlock(deletion, serverTime());
   const planUntil = plansUntil(deletion);
+  const [plan] = deletion.plans;
   const inside = deletion.names.filter((name) => name.id !== deletion.subject_id);
   const whose = <span className="ds-vh"> {deletion.name}</span>;
   const reasons: Record<FinalBlock, string> = {
@@ -88,7 +89,7 @@ function DeletionRow({ deletion, onRestore, onFinal }: { deletion: Deletion; onR
         {deletion.kind === 'repository' && !blocked && ` ${t(deletion.storage_counted ? 'deletions.storageCounted' : 'deletions.storageNotCounted')}`}</p>
       {final && <p id={reasonId} className="ds-small ds-read">{reasons[final]}</p>}
       {!blocked && deletion.holds.length === 0 && <p className="ds-small ds-read">{t('deletions.finalBy', { date: date(deletion.final_by) })}</p>}
-      {planUntil && !deletion.access_refused && <p className="ds-small ds-read">{t('deletions.planBy', { count: deletion.plans.length, date: dateTime(planUntil) })}</p>}
+      {planUntil && !deletion.access_refused && <p className="ds-small ds-read">{deletion.plans.length === 1 && !ownPlan(deletion, plan) ? t('deletions.planByInside', { name: plan.name, date: dateTime(planUntil) }) : t('deletions.planBy', { count: deletion.plans.length, date: dateTime(planUntil) })}</p>}
       {deletion.bare && <p className="ds-small ds-read">{t('deletions.bare')}</p>}
       {deletion.email_refused && <p className="ds-small ds-read">{t('deletions.emailRefused')}</p>}
       {inside.length > 0 && <details className="ds-small acct-more"><summary>{t('deletions.inside', { count: inside.length })}</summary>
@@ -112,7 +113,7 @@ const PAYMENTS = { renews: 'deletions.planRenews', ends: 'deletions.planEnds', p
 /** What becomes of the plans; it changes with the people left out, so it is read out again. */
 function RestoredPlans({ deletion, without }: { deletion: Deletion; without: ReadonlySet<string> }) {
   const t = useT(); const { date } = useDateFormat();
-  const own = (plan: DeletionPlan) => plan.kind === deletion.kind;
+  const own = (plan: DeletionPlan) => ownPlan(deletion, plan);
   function text(plan: DeletionPlan): string {
     const what = own(plan) ? t('deletions.planOwn') : t('deletions.planOf', { name: plan.name });
     const tier = t(`pricing.name_${plan.tier}`);

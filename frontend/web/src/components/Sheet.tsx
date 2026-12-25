@@ -2,7 +2,6 @@
 // it, makes the page behind it inert and stands over everything, wherever in the page it was opened from.
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { useT } from '../i18n';
 import { focusOpener, openerNow } from '../opener';
 
 const FIELD = 'input:not([type="hidden"]):not(:disabled), textarea:not(:disabled), select:not(:disabled)';
@@ -45,8 +44,8 @@ export interface Question {
   text: string;
   /** The words of the button that does it. */
   action: string;
-  /** The words of the way out; "Cancel" when not given. */
-  keep?: string;
+  /** The words of the way out: what stays ("Keep the link"), or "Cancel" where the action gives or adds something. */
+  keep: string;
   run: () => void;
 }
 
@@ -58,7 +57,6 @@ export function splitQuestion(text: string): { title: string; body: string } {
 
 /** Asks before something is done, in a sheet. Returns the function that asks and the sheet to draw. */
 export function useAsk(): [(question: Question) => void, ReactNode] {
-  const t = useT();
   const [question, setQuestion] = useState<Question | null>(null);
   const ask = useCallback((next: Question) => setQuestion(next), []);
   const close = () => setQuestion(null);
@@ -68,7 +66,7 @@ export function useAsk(): [(question: Question) => void, ReactNode] {
     {body && <p className="ds-read">{body}</p>}
     <div className="ds-row">
       <button type="button" className="ds-btn ds-btn-l" onClick={() => { close(); question.run(); }}>{question.action}</button>
-      <button type="button" className="ds-btn ds-btn-1 ds-btn-l" data-first onClick={close}>{question.keep ?? t('common.cancel')}</button>
+      <button type="button" className="ds-btn ds-btn-1 ds-btn-l" data-first onClick={close}>{question.keep}</button>
     </div>
   </Sheet>];
 }

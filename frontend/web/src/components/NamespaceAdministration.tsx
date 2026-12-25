@@ -162,7 +162,7 @@ export function RepositoryTransferInbox() {
  if(!query.error&&incoming.length===0&&outgoing.length===0)return null;
  const waiting=answer.waiting;
  const waitingOn=(item:RepositoryTransfer)=>waiting?.id===item.id?waiting.action:undefined;
- const confirmAccept=(item:RepositoryTransfer)=>{if(answerInFlight(qc))return;ask({text:t('namespace.acceptConfirm',{path:`${item.source_slug}/${item.repository_slug}`,next:`${item.destination_slug}/${item.repository_slug}`}),action:t('namespace.accept'),run:()=>answer.send({id:item.id,action:'accept'})});};
+ const confirmAccept=(item:RepositoryTransfer)=>{if(answerInFlight(qc))return;ask({text:t('namespace.acceptConfirm',{path:`${item.source_slug}/${item.repository_slug}`,next:`${item.destination_slug}/${item.repository_slug}`}),action:t('namespace.accept'),keep:t('common.cancel'),run:()=>answer.send({id:item.id,action:'accept'})});};
  return <section className="ds-stack ds-wide" aria-labelledby="transfer-inbox-title"><div className="ds-row ds-row-end"><h2 id="transfer-inbox-title">{t('namespace.inbox')}</h2><button type="button" className="ds-btn ds-btn-s" disabled={query.isFetching} onClick={()=>void query.refetch()}>{t('namespace.refresh')}</button></div>
   <div className="ds-stack ds-wide" aria-live="polite"><ErrorText error={query.error??answer.error} />
   {incoming.length>0 && <ul className="ds-rows">{incoming.map(item=>{const action=waitingOn(item);return <li key={item.id} aria-busy={action?true:undefined}><TransferLine transfer={item} audience="incoming"/>

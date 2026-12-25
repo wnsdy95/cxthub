@@ -30,12 +30,24 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   minutes after the update, and searches with the old one until then. The index
   takes about three times the disk, 45 MB for each 100,000 messages. See
   `docs/ARCHITECTURE.md`.
+- A question before something ends or is removed names what its safe button keeps:
+  "Stay in the organization", "Keep the domain", "Keep it connected".
 - With `secrets.suspected ask`, cxt no longer asks about the integrity values of
   a lock file (`sha512-…`) that the repository does not track yet, as after a
   dependency was added.
 
 ### Fixed
 
+- When people lose access because a GitHub team could not be read for seven days,
+  the e-mail to the Enterprise's owners and admins says so, how the access comes
+  back, and leads to the GitHub connections. It said only that a change ended it.
+- The link to leave an organization, in the e-mail to somebody a GitHub team
+  added, says why there is nothing to leave: you left before, or the account you
+  are signed in with is another one. The page said nothing.
+- Under Deleted, the paid plan of a repository inside a deleted organization is no
+  longer called the plan of the organization.
+- The analytics question, the page for an unexpected error and the name after a
+  person you remove from an organization no longer show a focus frame around text.
 - With `CXT_WEB_PROXY_SECRET` set on Vercel, the web matches addresses in any
   letter case, as it does without it: `/MCP` and `/API/...` would have answered
   with the app's page.

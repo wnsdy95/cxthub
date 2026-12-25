@@ -84,6 +84,9 @@ export function planPayment(plan: DeletionPlan, without: ReadonlySet<string>): P
 export const plansUntil = (deletion: Deletion): string | undefined =>
   deletion.plans.flatMap((plan) => plan.until ?? []).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
 
+/** Whether a plan is of what was deleted itself, not of something inside it. */
+export const ownPlan = (deletion: Pick<Deletion, 'kind'>, plan: Pick<DeletionPlan, 'kind'>): boolean => plan.kind === deletion.kind;
+
 /** Every name that another took needs a new one. */
 export const namesReady = (deletion: Deletion, names: Readonly<Record<string, string>>): boolean =>
   deletion.names.every((name) => !name.taken || Boolean(names[name.id]?.trim()));

@@ -87,7 +87,7 @@ export function ConsentBanner() {
   return (
     <section ref={band} className="ds ds-consent consent-banner" aria-labelledby="consent-title" lang={locale}>
       <div className="consent-words">
-        <h2 id="consent-title" className="ds-h3" ref={heading} tabIndex={-1}>{t('analyticsConsent.title')}</h2>
+        <h2 id="consent-title" className="ds-h3 ds-focus-quiet" ref={heading} tabIndex={-1}>{t('analyticsConsent.title')}</h2>
         <div ref={text} className="consent-text ds-small" tabIndex={scrolls ? 0 : undefined} role={scrolls ? 'group' : undefined} aria-labelledby={scrolls ? 'consent-title' : undefined}>
           <p>
             {t(signal ? 'analyticsConsent.signal' : 'analyticsConsent.body')}

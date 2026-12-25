@@ -48,7 +48,7 @@ export function MapGitHubTeam({ id, github, open, ask, onDone }: { id: string; g
           t('enterpriseGroups.mapJoining', { count: String(people.joining), members: String(people.members) }),
           people.waiting > 0 && t('enterpriseGroups.githubWaiting', { count: String(people.waiting) }),
           t('enterpriseGroups.githubManages')].filter(Boolean).join(' '),
-        action: t('enterpriseGroups.githubMap'), run: () => create.mutate(),
+        action: t('enterpriseGroups.githubMap'), keep: t('common.cancel'), run: () => create.mutate(),
       });
     },
   });

@@ -417,6 +417,10 @@ func TestPGGitHubTeamsOutOfReach(t *testing.T) {
 		if c.Ended != 2 || lost().EndedAt == nil {
 			t.Fatalf("%s: the change %+v", reason, c)
 		}
+		f.s.notifyGroupLoss(ctx, c)
+		if told := f.notices(t, "identity-group-loss/"+c.ID+"/"); len(told) != 1 || !strings.Contains(told[0], "We could not read that team for seven days") || !strings.Contains(told[0], githubComebackText(false)) {
+			t.Fatalf("%s: the e-mail about who lost access: %q", reason, told)
+		}
 		f.read(t, domain.GitHubGroupRead)
 		if again := f.lastChange(t, domain.IdentityGroupSourceLost); again.ID != c.ID {
 			t.Fatalf("%s: ended twice", reason)
@@ -446,6 +450,13 @@ func TestPGGitHubTeamsOutOfReach(t *testing.T) {
 		t.Fatalf("another organization: %+v", s)
 	} else if told := f.notices(t, "github-teams-lost/"+f.team.organization.ID+"/"+strconv.FormatInt(s.LostAt.Unix(), 10)); len(told) != 1 || !strings.Contains(told[0], githubComebackText(true)) {
 		t.Fatalf("how it comes back with an identity provider: %q", told)
+	}
+	c := f.lastChange(t, domain.IdentityGroupSourceLost)
+	c.ID = domain.NewID("idgchg_")
+	f.s.auditSinkMail = auditSinkMailLimiter{} // The hour of the e-mails above is over.
+	f.s.notifyGroupLoss(ctx, c)
+	if told := f.notices(t, "identity-group-loss/"+c.ID+"/"); len(told) != 1 || !strings.Contains(told[0], githubComebackText(true)) {
+		t.Fatalf("how it comes back with an identity provider, after the access ended: %q", told)
 	}
 	if _, err := f.github.MapGitHubTeam(ctx, f.team.owner.ID, f.enterprise.ID, f.team.organization.ID, secondTeam, ""); !errors.Is(err, domain.ErrConflict) {
 		t.Fatal("teams of two GitHub organizations", err)

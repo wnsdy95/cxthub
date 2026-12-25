@@ -237,7 +237,7 @@ function OrganizationPeople({
               <div className="ds-row">
                 <AvatarSquare size="m" user={member.user ?? { username: member.user_id }} />
                 <div className="ds-row-text">
-                  <p className="ds-name" tabIndex={-1} ref={(element) => { if (element) rows.current.set(member.user_id, element); else rows.current.delete(member.user_id); }}>{display}</p>
+                  <p className="ds-name ds-focus-quiet" tabIndex={-1} ref={(element) => { if (element) rows.current.set(member.user_id, element); else rows.current.delete(member.user_id); }}>{display}</p>
                   <p className="ds-mono ds-soft ds-any">{member.user?.username ? `@${member.user.username}` : member.user_id}</p>
                   {canAssignOwner && isLastOwner && <p className="ds-meta" id={`${formId}-last`}>{t('organization.lastOwnerRequired')}</p>}
                 </div>
