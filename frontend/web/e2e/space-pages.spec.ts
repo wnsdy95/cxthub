@@ -64,6 +64,15 @@ for (const [group, paths] of Object.entries(PAGES)) {
   }
 }
 
+test('on a phone the bar of a profile names whose it is', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await open(page);
+  await page.goto('/alex');
+  const name = page.locator('.app-bar').getByRole('link', { name: 'alex', exact: true });
+  await expect(name).toBeVisible();
+  expect((await name.boundingBox())!.width).toBeGreaterThan(20);
+});
+
 test('the empty account, profile and lists say what to do next', async ({ page }) => {
   const errors = capturePageErrors(page);
   await open(page, { empty: true });

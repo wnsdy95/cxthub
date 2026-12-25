@@ -44,6 +44,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On a phone, the pictures in the guide are shown at the size they were taken, or
   a few percent smaller on a narrow one, so that their small words can be read.
   On a phone 375 px wide they were shrunk by up to a fifth.
+- On a narrow screen, opening the settings, the members or the code repositories
+  of a repository directly no longer moves the page down when the search field
+  arrives: the field is there from the first moment.
+- On a narrow screen, the owner's name in the bar is seen while the Tab key stands
+  on it; it was a stop on something hidden. The bar of a profile says whose it is.
 - Removing the link between a GitHub team and a CXTHub team asks first, and says
   who leaves the CXTHub team with it. It took them out at the first press.
 - Linking a GitHub team, or removing its link, no longer takes the people of the

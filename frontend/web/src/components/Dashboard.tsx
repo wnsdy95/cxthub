@@ -148,7 +148,10 @@ export function Dashboard() {
   // What `cxt setup` connects a clone of the code repository with.
   const setupAddress = address ? `${location.origin}/${address.owner_username}/${address.slug}` : '';
   useEarlyReads(tab === 'sessions' ? findByRoute(route, repositories)?.context_repo_id : undefined);
-  const shell = Boolean(address && (activeRepo || reposQ.isPending) && tab === 'sessions');
+  // There is something to find as soon as something is uploaded. Until that is known the search is in the bar: on a
+  // small screen it has a row of its own, and a row that came later would move the page.
+  const searchable = Boolean(address && (activeRepo || reposQ.isPending));
+  const shell = searchable && tab === 'sessions';
   const menu = useSideMenu();
   const href = (selection?: AnchoredSelection) => anchoredPath(address!, selection);
   const known: AppBarTab[] = selected ? [
@@ -178,7 +181,7 @@ export function Dashboard() {
       <AppBar home={user ? `/${encodeURIComponent(user.username)}` : '/'} menu={shell ? menu : undefined} tabs={address ? tabs : undefined} tabsLabel={t('dashboard.tabsAria')}
         crumb={selected && <Breadcrumb key={selected.id} owner={selected.owner_username} name={selected.name} isPrivate={selected.visibility !== 'public'}
           repositories={repositories} currentId={selected.id} onSelect={goRepository} /> || address && <Breadcrumb owner={address.owner_username} name={address.slug} />}
-        search={(activeRepo || shell) && <SessionSearch selection={anchoredSelection} href={href} />}>
+        search={searchable && <SessionSearch selection={anchoredSelection} href={href} />}>
         {user && <HeaderActions user={user} />}
       </AppBar>
       {accessNotice && <Toast message={accessNotice} onClose={() => setAccessNotice(null)} />}

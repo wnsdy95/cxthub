@@ -463,3 +463,59 @@ test('an address with a section opens the settings there', async ({ page }) => {
   await expect(page.getByRole('region', { name: 'Danger zone', exact: true })).toBeInViewport();
   done();
 });
+
+for (const width of [375, 960, 1280]) {
+  test(`the search is in the bar from the first moment at ${width}px, so that nothing moves when it is known what there is`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await installApiFixture(page, (request) => repositoryPagesApi(request));
+    const gate = () => { let open = () => {}; return { passed: new Promise<void>((resolve) => { open = resolve; }), open: () => open() }; };
+    const list = gate(), clones = gate();
+    await page.route(/\/api\/v1\/repositories$/, async (route) => { await list.passed; await route.fallback(); });
+    await page.route(/\/api\/v1\/repos\?/, async (route) => { await clones.passed; await route.fallback(); });
+    await page.goto(PAGES.settings);
+    const search = page.getByRole('search').getByRole('searchbox');
+    const height = () => page.locator('.app-bar').evaluate((bar) => bar.getBoundingClientRect().height);
+    await expect(search).toBeVisible();
+    await search.fill('ledger');
+    const before = await height();
+    list.open();
+    await expect(page.getByRole('heading', { name: 'Repository settings', exact: true })).toBeVisible();
+    expect(await height()).toBe(before);
+    clones.open();
+    await expect(page.getByRole('navigation', { name: 'Repository tabs', exact: true }).getByRole('link', { name: 'Code repositories 1', exact: true })).toBeVisible();
+    expect(await height()).toBe(before);
+    await expect(search).toHaveValue('ledger');
+  });
+}
+
+for (const width of [375, 960]) {
+  test(`Tab stops on nothing that cannot be seen at ${width}px, and the owner stands in the place of the name`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const done = await open(page, PAGES.settings);
+    const bar = page.locator('.app-bar'), owner = bar.getByRole('link', { name: 'acme-labs', exact: true }), name = bar.getByRole('button', { name: /^checkout-service/ });
+    const rest = (await bar.boundingBox())!.height, place = (await name.boundingBox())!;
+    expect((await owner.boundingBox())!.width).toBeLessThan(2);
+    await page.getByRole('link', { name: 'CXTHub, Home', exact: true }).focus();
+    await page.keyboard.press('Tab');
+    await expect(owner).toBeFocused();
+    const shown = (await owner.boundingBox())!;
+    expect(shown.x).toBeLessThanOrEqual(place.x);
+    expect(shown.x + shown.width).toBeGreaterThanOrEqual(place.x + place.width);
+    expect(shown.height).toBeGreaterThanOrEqual(24);
+    expect((await bar.boundingBox())!.height).toBe(rest);
+    // The owner covers the name: what is seen in the middle of that place is the link.
+    expect(await owner.evaluate((link, at) => document.elementFromPoint(at.x, at.y) === link, { x: place.x + place.width / 2, y: place.y + place.height / 2 })).toBe(true);
+    await page.keyboard.press('Tab');
+    await expect(name).toBeFocused();
+    expect((await owner.boundingBox())!.width).toBeLessThan(2);
+    for (let step = 0; step < 30; step += 1) {
+      const seen = await page.evaluate(() => {
+        const at = document.activeElement!, box = at.getBoundingClientRect();
+        return at.matches('a, button') && (box.width < 8 || box.height < 8) ? at.outerHTML.slice(0, 200) : null;
+      });
+      expect(seen).toBeNull();
+      await page.keyboard.press('Tab');
+    }
+    done();
+  });
+}
