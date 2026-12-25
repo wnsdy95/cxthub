@@ -1075,8 +1075,8 @@ is implemented and what remains, by slice:
    enforced under Require SSO, from the provider's signed claims. One browser's
    verification does not authorize other long-lived tokens, and a recoverable
    owner is required before the policy is turned on. The IP allowlist is
-   enforced too; the hosted service offers it once the operator has [measured
-   the proxies on both paths](#which-address-counts).
+   enforced too; the hosted service offers it, with [the proxies on both paths
+   measured](#which-address-counts).
 4. SCIM Users are implemented ([SCIM provisioning](#scim-provisioning)): atomic
    PATCH with ETags, deprovisioning that never removes the last owner and
    advertises only supported operations. [SCIM Groups](#scim-groups) are kept;

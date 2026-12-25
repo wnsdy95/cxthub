@@ -279,7 +279,7 @@ test('the landing page links to the price list, and so do its header and footer'
   expect(unexpected).toEqual([]);
 });
 
-test('the plans side by side: prices follow the interval, and only Enterprise has its features, with what is not built marked coming', async ({ page }) => {
+test('the plans side by side: prices follow the interval, and only Enterprise has its features', async ({ page }) => {
   const pageErrors = capturePageErrors(page);
   const unexpected = await installApiFixture(page, signedOutApi({ body: basicWaiting }));
   await page.goto('/pricing');
@@ -293,14 +293,14 @@ test('the plans side by side: prices follow the interval, and only Enterprise ha
   await expect(row('Teammates')).toHaveText(['Unlimited', 'Unlimited', 'Unlimited', 'Unlimited']);
   await page.getByRole('radio', { name: /^Annual/ }).check();
   await expect(row('Price')).toHaveText(['$0', '$60/seat/yr', '$80/seat/yr', '$1,900/10 people/yr']);
-  // The ten features the card says exist, and the one it says is coming.
+  // The eleven features of the card; none is marked as coming.
   await expect(row('Domain verification').nth(3)).toHaveText('Included');
   await expect(row('Owner recovery').nth(0)).toHaveText('Not included');
   await expect(row('Owner recovery').nth(2)).toHaveText('Not included');
-  await expect(table.getByRole('cell', { name: 'Included', exact: true })).toHaveCount(10);
-  await expect(table.getByRole('cell', { name: 'Coming', exact: true })).toHaveCount(1);
+  await expect(table.getByRole('cell', { name: 'Included', exact: true })).toHaveCount(11);
+  await expect(table.getByRole('cell', { name: 'Coming', exact: true })).toHaveCount(0);
   await expect(row('MFA enforcement').nth(3)).toHaveText('Included');
-  await expect(row('IP allowlist').nth(3)).toHaveText('Coming');
+  await expect(row('IP allowlist').nth(3)).toHaveText('Included');
   await expect(row('Retention policies').nth(3)).toHaveText('Included');
   await expect(row('Audit log export and SIEM delivery').nth(3)).toHaveText('Included');
   await expect(row('Required SSO').nth(3)).toHaveText('Included');
@@ -396,7 +396,7 @@ test.describe('the browser is in Korean', () => {
     await expect(table.locator('thead th[scope="col"]')).toHaveText([ko.pricing.compareFeature, 'Free', 'Basic', 'Pro', 'Enterprise']);
     await expect(table.locator('tbody tr', { has: page.getByRole('rowheader', { name: ko.pricing.table_price, exact: true }) }).locator('td'))
       .toHaveText(['$0', `$6${ko.pricing.perSeatMonth}`, `$8${ko.pricing.perSeatMonth}`, `$190${ko.pricing.perBundleMonth}`]);
-    await expect(table.getByRole('cell', { name: ko.pricing.tableYes, exact: true })).toHaveCount(10);
+    await expect(table.getByRole('cell', { name: ko.pricing.tableYes, exact: true })).toHaveCount(11);
     await expect(page.getByRole('heading', { name: ko.pricing.faqTitle })).toBeVisible();
     await expect(page.getByRole('heading', { name: ko.pricing.faq_public_q })).toBeVisible();
     await expect(page.getByText(ko.pricing.faq_refund_a.split('. ')[0]!)).toBeVisible();

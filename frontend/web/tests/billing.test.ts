@@ -158,7 +158,7 @@ function render(element: ReactElement, data: [unknown[], unknown][] = []): strin
   return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client }, element)));
 }
 
-test('the pricing page shows four plans, Basic and Pro per writer, and what Enterprise has and does not have yet', () => {
+test('the pricing page shows four plans, Basic and Pro per writer, and marks what Enterprise does not have yet', () => {
   const html = render(createElement(Pricing, {}));
   assert.equal((html.match(/<article class="pub-plan"/g) ?? []).length, 4);
   const order = ['free', 'basic', 'pro', 'enterprise'].map((tier) => html.indexOf(`data-tier="${tier}"`));
@@ -170,7 +170,7 @@ test('the pricing page shows four plans, Basic and Pro per writer, and what Ente
   // The cards say what is coming; the comparison table repeats it, so only the cards are counted here.
   const cards = (html.match(/<article[\s\S]*?<\/article>/g) ?? []).join('');
   assert.equal((cards.match(/<li>[^<]+ <span class="ds-b">/g) ?? []).length, ENTERPRISE_FEATURES.filter((f) => !f.ready).length);
-  assert.ok(ENTERPRISE_FEATURES.filter((f) => !f.ready).length > 0 && ENTERPRISE_FEATURES.some((f) => f.ready));
+  assert.ok(ENTERPRISE_FEATURES.some((f) => f.ready));
   const unit = (locale: 'en' | 'ko', tier: 'free' | 'basic' | 'pro' | 'enterprise', size: string) => translate(locale, `pricing.unit_${tier}`, { size, bundle: '$190', period: translate(locale, 'pricing.perMonth') });
   for (const [tier, size] of [['free', '1 GiB'], ['basic', '10 GiB'], ['pro', '10 GiB'], ['enterprise', '0 GiB']] as const) {
     assert.ok(html.includes(unit('en', tier, size)) || html.includes(unit('ko', tier, size)), `${tier} names its unit`);
