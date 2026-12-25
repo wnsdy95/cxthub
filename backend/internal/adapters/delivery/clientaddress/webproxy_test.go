@@ -166,15 +166,26 @@ func TestMiddlewareTakesTheHeadersOff(t *testing.T) {
 	}
 }
 
-func TestTheProbeIsNotedAtStart(t *testing.T) {
-	var log strings.Builder
-	fromEnv(t, map[string]string{"CXT_WEB_PROXY_SECRET": webSecret}).NoteProbe(&log, "cxtd")
-	if log.Len() != 0 {
-		t.Errorf("noted while it is off: %q", log.String())
-	}
-	fromEnv(t, map[string]string{"CXT_PROXY_PROBE_TOKEN": probeToken}).NoteProbe(&log, "cxtd")
-	if got := log.String(); strings.Count(got, "\n") != 1 || !strings.HasPrefix(got, "cxtd: the proxy probe is on") || strings.Contains(got, probeToken) {
-		t.Errorf("the note: %q", got)
+func TestTheRuleIsNotedAtStart(t *testing.T) {
+	const probeLine = "cxtd: the proxy probe is on; it is meant to be temporary: unset CXT_PROXY_PROBE_TOKEN once the proxies are measured\n"
+	for name, c := range map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"nothing is set": {nil,
+			"cxtd: client addresses: CXT_TRUSTED_PROXY_HOPS=0 CXT_WEB_PROXY_SECRET=unset CXT_WEB_PROXY_HOPS=unset CXT_PRIVATE_PROXY_HOPS=unset\n"},
+		"everything is set": {map[string]string{"CXT_TRUSTED_PROXY_HOPS": "2", "CXT_WEB_PROXY_SECRET": webSecret, "CXT_WEB_PROXY_HOPS": "3", "CXT_PRIVATE_PROXY_HOPS": "0"},
+			"cxtd: client addresses: CXT_TRUSTED_PROXY_HOPS=2 CXT_WEB_PROXY_SECRET=set CXT_WEB_PROXY_HOPS=3 CXT_PRIVATE_PROXY_HOPS=0\n"},
+		"a misspelled name": {map[string]string{"CXT_TRUSTED_PROXY_HOPS": "2", "CXT_PRIVATE_PROXY_HOP": "1"},
+			"cxtd: client addresses: CXT_TRUSTED_PROXY_HOPS=2 CXT_WEB_PROXY_SECRET=unset CXT_WEB_PROXY_HOPS=unset CXT_PRIVATE_PROXY_HOPS=unset\n"},
+		"the probe is on": {map[string]string{"CXT_WEB_PROXY_SECRET": webSecret, "CXT_PROXY_PROBE_TOKEN": probeToken},
+			"cxtd: client addresses: CXT_TRUSTED_PROXY_HOPS=0 CXT_WEB_PROXY_SECRET=set CXT_WEB_PROXY_HOPS=unset CXT_PRIVATE_PROXY_HOPS=unset\n" + probeLine},
+	} {
+		var log strings.Builder
+		fromEnv(t, c.env).NoteStart(&log, "cxtd")
+		if log.String() != c.want {
+			t.Errorf("%s: %q", name, log.String())
+		}
 	}
 }
 
