@@ -2,6 +2,8 @@ package sessionrecords
 
 import (
 	"context"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -448,5 +450,45 @@ func TestSuspectedStateIsSharedByRunsAtTheSameTime(t *testing.T) {
 	}
 	if state := f.state(); state.Open() != 13 {
 		t.Fatalf("%d strings are asked about, want 13", state.Open())
+	}
+}
+
+// A digest of a dependency that is in no tracked file yet goes up as written
+// and is not asked about. One an earlier cxt asked about stays masked until a
+// person answers.
+func TestASuspectedStepLeavesDigestsWithTheirAlgorithm(t *testing.T) {
+	digest := func(seed string) string {
+		for {
+			sum := sha512.Sum512([]byte("synthetic " + seed))
+			// Two slashes would make it a path, which is not asked about.
+			if value := "sha512-" + base64.StdEncoding.EncodeToString(sum[:]); strings.Count(value, "/") < 2 {
+				return value
+			}
+			seed += "."
+		}
+	}
+	fresh, asked, key := digest("one"), digest("two"), suspectedValue("run", 48)
+	for _, value := range []string{fresh, asked} {
+		found := map[string]capture.SuspectedKind{}
+		capture.FindSuspected(value, found)
+		if found[value] != capture.SuspectedEntropy || capture.SuspectedPath(capture.SuspectedEntropy, value) {
+			t.Fatal("the digest would not reach the filter")
+		}
+	}
+	f := newSuspectedFixture(t)
+	if err := f.files.Update(f.repo, func(state *domain.SuspectedState) error {
+		state.Questions = []domain.SuspectedQuestion{{Code: "S-AAAA", Session: "claude/s", Record: "s-r1", Strings: []domain.SuspectedString{{Number: 1, HMAC: state.Of(asked), Kind: string(capture.SuspectedEntropy), Length: len(asked),
+			Places: []domain.SuspectedPlace{{Provider: domain.ProviderClaude, SessionID: "s", Record: "s-r1"}}}}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	records, ids := f.session("s", `"integrity": "`+fresh+`"`, `"integrity": "`+asked+`"`, "blob "+key)
+	out := suspectedJSON(t, f.read(NewClaudeContent(), records, ids, domain.SessionPartResume{}).Parts)
+	if !strings.Contains(out, fresh) || strings.Contains(out, asked) || strings.Contains(out, key) || strings.Count(out, suspectedMark) != 2 {
+		t.Error("the new digest is masked, or the one asked about or the key is not")
+	}
+	if open := f.state().Open(); open != 2 {
+		t.Errorf("%d strings are asked about, want the earlier digest and the key", open)
 	}
 }

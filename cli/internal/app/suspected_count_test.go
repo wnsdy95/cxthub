@@ -86,7 +86,7 @@ func TestSuspectedCountCountsEveryToolsSessions(t *testing.T) {
 		Shapes:      []string{"plain", "dashed"},
 		PathLike:    func(_, value string) bool { return strings.Count(value, "/") >= 2 },
 		Placeholder: func(value string) bool { return value == "stand-in" },
-		Wordy:       func(kind, value string) bool { return kind == "run" && value == "wordy" },
+		Named:       func(kind, value string) bool { return kind == "run" && value == "wordy" },
 		Tracked: func(_ context.Context, root string, values []string) (map[string]bool, error) {
 			trackedAsked = values
 			return map[string]bool{"tracked": true}, nil

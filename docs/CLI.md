@@ -2026,7 +2026,8 @@ settings-style assignment such as `password: …`, and a random-looking string o
 40 characters or more. It is masked wherever it stands in this clone's
 sessions. Paths (after a secret name only what reads as one, since base64 can
 hold slashes too), stand-ins such as `<your-key>`, random-looking names made of
-words such as a test's name, and strings a file the repository tracks at HEAD
+words such as a test's name, digests with the name of their algorithm
+(`sha512-…`, as in a lock file), and strings a file the repository tracks at HEAD
 holds are left as they are. Nothing waits for an answer: Git, the agent and the
 upload go on.
 
@@ -2141,7 +2142,8 @@ nothing. For each kind of string (a secret-named `NAME=value`, a settings-style
 assignment, a random-looking string) it prints how many distinct strings were
 found, how many sessions hold them, and how many each filter leaves out in
 turn: path-like strings, stand-ins such as `<your-key>`, random-looking names made of
-words, strings a file the repository tracks at HEAD already holds, and
+words and digests with the name of their algorithm, strings a file the
+repository tracks at HEAD already holds, and
 `.cxtsecrets` entries; then what
 is left and how many sessions it is left in. What is left is broken down by
 the first place in a conversation each string was seen in (a person's message,

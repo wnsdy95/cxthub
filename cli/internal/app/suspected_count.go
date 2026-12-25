@@ -41,8 +41,9 @@ type SuspectedFilters struct {
 	Shapes      []string
 	PathLike    func(kind, value string) bool
 	Placeholder func(value string) bool
-	// Wordy says a string of a kind is a name made of words.
-	Wordy func(kind, value string) bool
+	// Named says a string of a kind is a name made of words, or a digest
+	// with the name of its algorithm.
+	Named func(kind, value string) bool
 	// Tracked answers which values occur in a file the repository tracks.
 	Tracked func(ctx context.Context, root string, values []string) (map[string]bool, error)
 	// Registered answers which values .cxtsecrets lists.
@@ -280,7 +281,7 @@ func (s *SuspectedCountService) dropped(kind, value string) string {
 		return suspectedPathLike
 	case s.filters.Placeholder != nil && s.filters.Placeholder(value):
 		return suspectedStandIn
-	case s.filters.Wordy != nil && s.filters.Wordy(kind, value):
+	case s.filters.Named != nil && s.filters.Named(kind, value):
 		return suspectedWords
 	}
 	return ""

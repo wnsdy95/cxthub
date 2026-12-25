@@ -105,8 +105,8 @@ func newSuspectedCounter(timed func(step string, took time.Duration, count int))
 			return capture.SuspectedPath(capture.SuspectedKind(kind), value)
 		},
 		Placeholder: capture.SuspectedPlaceholder,
-		Wordy: func(kind, value string) bool {
-			return kind == string(capture.SuspectedEntropy) && capture.SuspectedWordy(value)
+		Named: func(kind, value string) bool {
+			return capture.SuspectedNamed(capture.SuspectedKind(kind), value)
 		},
 		Tracked:    gitctx.TrackedStrings,
 		Registered: capture.SuspectedRegistered,

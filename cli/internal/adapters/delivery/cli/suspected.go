@@ -95,7 +95,8 @@ func writeSuspectedCount(w io.Writer, count domain.SuspectedCount) {
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "found: distinct strings, and the sessions that hold them. paths, stand-ins (such as <your-key>")
-	fmt.Fprintln(w, "or xxxx), names (random-looking, but made of words, as a test's name) and tracked (in a file the")
+	fmt.Fprintln(w, "or xxxx), names (random-looking, but made of words, as a test's name, or a digest such as")
+	fmt.Fprintln(w, "sha512-… with its algorithm's name) and tracked (in a file the")
 	fmt.Fprintln(w, "repository tracks at HEAD): how many each filter leaves out, in that order; listed: values")
 	fmt.Fprintln(w, ".cxtsecrets lists. left: what `cxt config secrets.suspected ask` would ask about, and left in:")
 	fmt.Fprintln(w, "the sessions that hold it.")

@@ -21,6 +21,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   minutes after the update, and searches with the old one until then. The index
   takes about three times the disk, 45 MB for each 100,000 messages. See
   `docs/ARCHITECTURE.md`.
+- With `secrets.suspected ask`, cxt no longer asks about the integrity values of
+  a lock file (`sha512-…`) that the repository does not track yet, as after a
+  dependency was added.
 
 ### Fixed
 
