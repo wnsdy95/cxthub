@@ -126,7 +126,7 @@ export function EnterpriseGroups({ id, owner, organizations, reading }: { id: st
         const about = <div><p className="ds-name ds-any">{name}</p>
           <p className="ds-meta ds-any">{t('enterpriseGroups.stayRole', { role: stay.role === 'maintainer' ? t('enterpriseGroups.maintainer') : spaceRoleLabel(t, stay.role as 'owner' | 'admin' | 'member'), target: target(stay) })}{' · '}{stay.group_name ? t('enterpriseGroups.stayLeft', { group: stay.group_name }) : t('enterpriseGroups.stayLeftAny')} <time dateTime={stay.left_at}>{dateTime(stay.left_at)}</time></p>{whoCan(stay.organization_id)}</div>;
         return owns(stay.organization_id)
-          ? <AskRow key={rowKey} action={t('common.remove')} name={name} question={t('enterpriseGroups.stayConfirm', { name, target: target(stay) })} busy={busy} onDo={() => settle.mutate({ stay, action: 'remove' })}
+          ? <AskRow key={rowKey} action={t('common.remove')} name={name} question={t('enterpriseGroups.stayConfirm', { name, target: target(stay) })} keep={t('dashboard.removeKeep')} busy={busy} onDo={() => settle.mutate({ stay, action: 'remove' })}
             before={<button type="button" className="ds-btn ds-btn-s" disabled={busy} onClick={() => settle.mutate({ stay, action: 'keep' })}>{t('enterpriseGroups.keep')}<span className="ds-vh"> {name}</span></button>}>{about}</AskRow>
           : <li key={rowKey}>{about}</li>;
       })}</ul>

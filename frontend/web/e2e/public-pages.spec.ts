@@ -146,7 +146,7 @@ for (const locale of ['en', 'ko'] as const) {
   });
 }
 
-for (const [width, size] of [[320, 'phone'], [390, 'phone'], [1440, 'wide']] as const) test(`at ${width} px the guide loads a picture only near the screen, in the colours of the page, and nothing moves for it`, async ({ page }) => {
+for (const [width, size] of [[320, 'phone'], [375, 'phone'], [1440, 'wide']] as const) test(`at ${width} px the guide loads a picture only near the screen, in the colours of the page, and nothing moves for it`, async ({ page }) => {
   await installApiFixture(page, signedOut);
   await page.setViewportSize({ width, height: 800 });
   await page.emulateMedia({ colorScheme: 'light' });
@@ -163,6 +163,8 @@ for (const [width, size] of [[320, 'phone'], [390, 'phone'], [1440, 'wide']] as 
   for (let at = 0; at < count; at++) {
     await pictures.nth(at).scrollIntoViewIfNeeded();
     await expect.poll(() => pictures.nth(at).evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+    // Shown as large as it was taken, at two pixels each: smaller, its small words are hard to read. 320 px has less room.
+    if (width === 375) expect(await pictures.nth(at).evaluate((image: HTMLImageElement) => image.currentSrc && image.getBoundingClientRect().width * 2 / image.naturalWidth)).toBeCloseTo(1, 2);
   }
   expect(await height()).toBe(before);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);

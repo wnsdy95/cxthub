@@ -11,7 +11,12 @@ import { ko } from '../src/i18n/locales/ko';
 import { answers, COMMITS, NOW, SESSIONS, type Moment, type Person } from './story';
 
 const LANGUAGES = { en: { words: en, story: english }, ko: { words: ko, story: korean } };
-const SIZES = { phone: { width: 390, height: 2400 }, wide: { width: 1280, height: 1800 } };
+/**
+ * A phone picture is taken in a window as wide as its place on a 375 px phone, so that its words keep their size there:
+ * beside the number of a step, or the whole column.
+ */
+const SIZES = { phone: { width: 319, height: 2400 }, wide: { width: 1280, height: 1800 } };
+const PHONE_COLUMN = 343;
 /** The widest picture that is shown at its own size: the reading column of the guide. */
 const COLUMN = 540;
 
@@ -25,6 +30,8 @@ interface Scene {
   who: Person; at: Moment; empty?: boolean; path: string;
   /** How wide the window is for the wide picture, when what it shows would not fit the column otherwise. */
   width?: number;
+  /** Whether the picture stands in the column itself and not in a numbered step. */
+  column?: boolean;
   /**
    * Brings the page to what the picture shows, and gives the parts it is cut to and those that get a number. `frame` is
    * a pane the picture is as wide as, without a strip of what stands beside it.
@@ -61,7 +68,7 @@ const SCENES: Record<ShotName, Scene> = {
     // Up to the commit, without the lines that close the list and the section.
     return { parts: [held.locator('h2').first(), held.locator('p').first(), held.locator('.anchor-held-items a').last()], air: { below: 6 }, points: [{ at: held.locator('.anchor-held-items h3'), side: 'after' }] };
   } },
-  commit: { who: 'sam', at: 'pushed', path: sessions(`&commit=${COMMITS.limit}`), take: async (page, { words }) => {
+  commit: { who: 'sam', at: 'pushed', column: true, path: sessions(`&commit=${COMMITS.limit}`), take: async (page, { words }) => {
     const pane = commitPane(page);
     await pane.getByText(words.anchored.summary, { exact: true }).click();
     await expect(pane.locator('.msg.user').first()).toBeVisible();
@@ -84,12 +91,13 @@ const SCENES: Record<ShotName, Scene> = {
     await box.blur();
     return { parts: [hits.locator('..')], points: [{ at: hits.locator('.anchor-hit-time').first(), side: 'after' }] };
   } },
-  fork: { who: 'sam', at: 'pushed', path: sessions(`&commit=${COMMITS.limit}`), take: async (page, { words }) => {
+  fork: { who: 'sam', at: 'pushed', path: sessions(`&commit=${COMMITS.limit}`), take: async (page, { words }, phone) => {
     const pane = commitPane(page), box = pane.locator('.anchor-fork'), button = pane.getByRole('button', { name: words.anchored.fork });
     await button.click();
-    return { parts: [pane.locator('header').first()], frame: pane, points: [{ at: button, side: 'under' }, box.locator('.copy-command').first(), box.locator('.copy-command').last()] };
+    // On a phone the next button stands under this one, so the number goes beside it.
+    return { parts: [pane.locator('header').first()], frame: pane, points: [phone ? button : { at: button, side: 'under' }, box.locator('.copy-command').first(), box.locator('.copy-command').last()] };
   } },
-  graph: { who: 'sam', at: 'squashed', path: sessions(), take: async (page) => {
+  graph: { who: 'sam', at: 'squashed', column: true, path: sessions(), take: async (page) => {
     // Beside the list one commit is open. Which one depends on the answer that comes first, so the script chooses it.
     if (page.viewportSize()!.width > 960) await row(page, COMMITS.squashed).locator('.anchor-commit-subject').click();
     return {
@@ -101,7 +109,7 @@ const SCENES: Record<ShotName, Scene> = {
     const detail = page.locator('.anchor-detail');
     return { parts: [detail.locator('h2'), detail.locator('.anchor-use').first()], frame: detail, points: [{ at: detail.getByRole('link', { name: words.anchored.openOnGitHub.replace(/\s*\u2197.*$/, '') }), side: 'after' }, { at: detail.locator('.anchor-use h3').first(), side: 'after' }] };
   } },
-  archive: { who: 'alex', at: 'pushed', path: sessions(`&session=claude%3A${SESSIONS.limit}`), width: NARROW, take: async (page, { words }) => {
+  archive: { who: 'alex', at: 'pushed', column: true, path: sessions(`&session=claude%3A${SESSIONS.limit}`), width: NARROW, take: async (page, { words }) => {
     await page.getByRole('button', { name: words.anchored.archiveSession }).click();
     const ask = page.locator('.anchor-archive-confirm');
     return { parts: [page.locator('header', { has: ask })], points: [ask.locator('.copy-command'), ask.getByRole('button', { name: words.anchored.archiveSession })] };
@@ -115,15 +123,19 @@ const SCENES: Record<ShotName, Scene> = {
     await expect(said).toBeVisible();
     return { parts: [said, page.locator('.msg').nth(1)], points: [said], frame: page.locator('.anchor-page') };
   } },
-  week: { who: 'mina', at: 'week', path: sessions(), take: async (page) => ({
-    parts: [row(page, COMMITS.office), row(page, COMMITS.limit)], points: [row(page, COMMITS.limit), row(page, COMMITS.wait), row(page, COMMITS.merge), row(page, COMMITS.office)].map((at) => ({ at: at.locator('.anchor-commit-subject'), side: 'after' as const })), frame: row(page, COMMITS.office),
+  // On a phone the title of the second one ends at the number of its commit, so its mark goes one line down.
+  week: { who: 'mina', at: 'week', path: sessions(), take: async (page, _, phone) => ({
+    parts: [row(page, COMMITS.office), row(page, COMMITS.limit)], points: [COMMITS.limit, COMMITS.wait, COMMITS.merge, COMMITS.office].map((commit) => ({
+      at: phone && commit === COMMITS.wait ? row(page, commit).locator('.anchor-commit-meta > span').first() : row(page, commit).locator('.anchor-commit-subject'), side: 'after' as const,
+    })), frame: row(page, COMMITS.office),
   }) },
 };
 
 for (const [language, words] of Object.entries(LANGUAGES)) for (const [size, viewport] of Object.entries(SIZES)) for (const theme of ['light', 'dark'] as const) {
   for (const [name, scene] of Object.entries(SCENES)) {
     test(`${name} ${language} ${theme} ${size}`, async ({ browser, baseURL }) => {
-      const context = await browser.newContext({ viewport: size === 'wide' && scene.width ? { ...viewport, width: scene.width } : viewport, locale: language === 'ko' ? 'ko-KR' : 'en-US', colorScheme: theme, reducedMotion: 'reduce', hasTouch: size === 'phone' });
+      const width = size === 'wide' ? scene.width : scene.column && PHONE_COLUMN;
+      const context = await browser.newContext({ viewport: { ...viewport, ...(width && { width }) }, locale: language === 'ko' ? 'ko-KR' : 'en-US', colorScheme: theme, reducedMotion: 'reduce', hasTouch: size === 'phone' });
       const page = await context.newPage();
       // The page has the address people know, and what it asks for comes from the build here: nothing reaches the site.
       await context.route('**/*', async (route) => {

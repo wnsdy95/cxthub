@@ -285,7 +285,7 @@ function OrganizationPeople({
                <Field label={t('organization.removalAccess')} hint={t('organization.removalHint')}>{control => <Select {...control} autoFocus required value={removalAccess} onChange={event=>setRemovalAccess(event.target.value as 'revoke' | 'retain')}>
                 <option value="">{t('organization.chooseRemovalAccess')}</option><option value="revoke">{t('organization.revokeDirectAccess')}</option><option value="retain">{t('organization.retainDirectAccess')}</option>
                </Select>}</Field>
-               <div className="ds-row"><button className="ds-btn" disabled={!removalAccess || remove.isPending} aria-busy={remove.isPending || undefined}>{t('common.remove')}</button><button type="button" className="ds-btn ds-btn-1" onClick={cancelRemoval}>{t('common.cancel')}</button></div>
+               <div className="ds-row"><button className="ds-btn" disabled={!removalAccess || remove.isPending} aria-busy={remove.isPending || undefined}>{t('common.remove')}</button><button type="button" className="ds-btn ds-btn-1" onClick={cancelRemoval}>{t('dashboard.removeKeep')}</button></div>
               </form>}
             </li>
           );

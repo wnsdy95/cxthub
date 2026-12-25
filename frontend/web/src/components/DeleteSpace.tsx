@@ -61,7 +61,7 @@ export function DeleteBox({ kind, name, remove, children, close, onBusy }: Delet
     <ErrorText error={mutation.error} />
     <div className="ds-row">
       <button type="button" className="ds-btn ds-btn-l" disabled={mutation.isPending} aria-busy={mutation.isPending || undefined} onClick={() => mutation.mutate()}>{t(mutation.isPending ? 'namespace.deleting' : 'namespace.deleteAgree')}</button>
-      <button type="button" className="ds-btn ds-btn-1 ds-btn-l" data-first disabled={mutation.isPending} onClick={close}>{t('common.cancel')}</button>
+      <button type="button" className="ds-btn ds-btn-1 ds-btn-l" data-first disabled={mutation.isPending} onClick={close}>{t('namespace.deleteKeep')}</button>
     </div>
   </div>;
 }

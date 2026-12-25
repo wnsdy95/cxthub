@@ -114,10 +114,10 @@ for (const [width, locale, words] of [[1440, 'en-US', en], [375, 'ko-KR', ko]] a
       const button = page.getByRole('listitem').filter({ hasText: words.namespace.deleteTitle_repository }).getByRole('button', { name: words.common.delete, exact: true });
       await button.click();
       const sheet = page.getByRole('dialog', { name: words.namespace.deleteAsk.replace('{name}', name) });
-      const cancel = sheet.getByRole('button', { name: words.common.cancel, exact: true });
+      const keep = sheet.getByRole('button', { name: words.namespace.deleteKeep, exact: true });
       await expect(sheet.getByRole('textbox')).toHaveCount(0);
       const agree = sheet.getByRole('button', { name: words.namespace.deleteAgree, exact: true });
-      await expect(cancel).toBeFocused();
+      await expect(keep).toBeFocused();
       await expect(sheet.getByText(words.deletions.wait)).toBeInViewport({ ratio: 1 });
       for (const colorScheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme });
