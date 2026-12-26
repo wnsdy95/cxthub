@@ -129,16 +129,19 @@ func TestSmokeDeadlineOfTheCallerIsTemporary(t *testing.T) {
 func TestSmokeFirstCommandOnWindowsMayTakeLongButNotForever(t *testing.T) {
 	oldGOOS, oldFirst, oldTimeout := smokeGOOS, smokeFirstTimeout, smokeTimeout
 	t.Cleanup(func() { smokeGOOS, smokeFirstTimeout, smokeTimeout = oldGOOS, oldFirst, oldTimeout })
-	smokeGOOS, smokeFirstTimeout, smokeTimeout = "windows", 2*time.Second, 300*time.Millisecond
+	// What must finish gets plenty of time, as a busy computer can take long to
+	// start a stub; only what must run out of time gets little.
+	const plenty, little = 30 * time.Second, 300 * time.Millisecond
+	smokeGOOS, smokeFirstTimeout, smokeTimeout = "windows", plenty, plenty
 	slowFirst := stub(t, `case "$1" in version) sleep 1; echo "cxt 9.9.9" ;; esac`)
 	if err := runSmoke(context.Background(), slowFirst, "9.9.9", t.TempDir(), false); err != nil {
 		t.Fatalf("a slow first start: %v", err)
 	}
-	smokeFirstTimeout = 300 * time.Millisecond
+	smokeFirstTimeout = little
 	if err := runSmoke(context.Background(), slowFirst, "9.9.9", t.TempDir(), false); outcomeOf(err) != domain.OutcomeTemporary {
 		t.Fatalf("a first start that ran out of time: %v", err)
 	}
-	smokeFirstTimeout = 2 * time.Second
+	smokeFirstTimeout, smokeTimeout = plenty, little
 	hangingHook := stub(t, `case "$1" in version) echo "cxt 9.9.9" ;; hook) sleep 1 ;; esac`)
 	if err := runSmoke(context.Background(), hangingHook, "9.9.9", t.TempDir(), false); outcomeOf(err) != domain.OutcomeDoesNotStart {
 		t.Fatalf("a hanging hook: %v", err)
