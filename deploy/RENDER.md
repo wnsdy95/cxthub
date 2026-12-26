@@ -1,11 +1,15 @@
-# Vercel + Render deployment
+# Render deployment
+
+The web in front of the services runs on [Cloudflare Workers](CLOUDFLARE.md) in
+production. Where this guide says Vercel, the other host the web can run on, the
+same holds for the Worker unless [its guide](CLOUDFLARE.md) says otherwise.
 
 ## Services and ownership
 
 ```text
 Browser / CLI / MCP client
            |
-     Vercel public origin
+  Web host, public origin
            |
            +-- /api/* ---------------------------> Render API: cxtd :8907
            |                                         |
@@ -19,9 +23,9 @@ Browser / CLI / MCP client
 ```
 
 The consent-specific API rule precedes `/api/*`. `/connect/mcp` is a frontend
-route. Browsers use the public Vercel origin throughout login and consent.
+route. Browsers use the public origin of the web throughout login and consent.
 MCP clients connect directly to `https://mcp.cxthub.io/mcp` when the independent
-MCP public origin is configured; discovery leads them back to Vercel for OAuth.
+MCP public origin is configured; discovery leads them back to the web for OAuth.
 The API still validates that browser Origin behind the proxy: the Blueprint
 sets `CXT_CORS_ORIGINS` from API's own `CXT_PUBLIC_URL` and fixes
 `CXT_COOKIE_SECURE=1`. Keep SameSite=Lax and leave the cookie domain unset.

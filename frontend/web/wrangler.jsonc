@@ -18,7 +18,7 @@
   },
   // The one secret, CXT_WEB_PROXY_SECRET, is entered in Cloudflare. A value entered there stays through a deployment.
   "keep_vars": true,
-  "workers_dev": true,
+  "workers_dev": false,
   "preview_urls": false,
   // Cloudflare keeps no log of the requests: each would hold a visitor's address.
   "observability": { "enabled": false },
