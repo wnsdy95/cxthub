@@ -354,79 +354,32 @@ there, and the scrubber reads the same list. Change this table with it.
 ### Activation funnel (our own database)
 
 The steps after the web funnel, from connecting GitHub to a first `cxt`
-upload and coming back, are not PostHog events. Nothing about them leaves the
-server; they are counted in our own database with the read-only queries
-below. They return only daily or weekly counts, percentages and medians,
-never an account, repository, session or installation ID, a name or an
+upload, coming back and a paid plan, are not PostHog events. Nothing about
+them leaves the server; they are counted in our own database by the read-only
+statements of
+[`activation_funnel.sql`](../schemas/db/maintenance/activation_funnel.sql).
+They print only daily or weekly counts, percentages and medians, never an
+account, repository, session, subscription or installation ID, a name or an
 e-mail. Their numbers cannot be joined to a PostHog funnel, which has no
 account or repository identifiers.
 
-An upload is a row in `anchored_sessions`: `uploader` is the account
-(`users.id`) that sent it and `created_at` is when the server first took it
-(a later revision keeps it). Run the queries from a read-only connection;
-they open a `READ ONLY` transaction and change nothing.
+| Statement | What it counts |
+|-----------|----------------|
+| F0 | When it ran, and how many accounts were left out. |
+| F1 | Accounts whose first upload happened each day, and how long after sign-up it came. |
+| F2 | Of the accounts created each week, how many uploaded within seven days. |
+| F3 | Repositories whose first upload happened each day, and how long after the repository was created it came. One whose first upload came from an account left out is left out too. |
+| F4 | The sign-up funnel: of the accounts created each week, how many reached each step below within seven days. |
+| F5 | From sign-up to a payment: of the accounts created each week, how many have opened a checkout, started a plan and reached its first payment by now, however long it took. |
+| F6 | Checkouts opened each week, by plan and billing interval: how many started, had a free first month, reached the first payment, were cancelled since, run now, or are on hold (suspended after a failed payment, paused with a deleted space, or ended by a plan above it that covers it). |
 
-```sql
-BEGIN TRANSACTION READ ONLY;
+F1 to F3 cover the last 90 days, F4 to F6 the last 12 weeks. An upload is a
+row in `anchored_sessions`: `uploader` is the account (`users.id`) that sent
+it and `created_at` is when the server first took it (a later revision keeps
+it).
 
--- 1. Accounts whose first cxt upload happened each day (Seoul time), and how
---    long after the account was created it came.
-WITH first_upload AS (
-  SELECT uploader, min(created_at) AS at
-  FROM anchored_sessions
-  GROUP BY uploader
-)
-SELECT (f.at AT TIME ZONE 'Asia/Seoul')::date AS day,
-       count(*) AS accounts,
-       count(*) FILTER (WHERE f.at < u.created_at + interval '1 day') AS within_1_day,
-       count(*) FILTER (WHERE f.at < u.created_at + interval '7 days') AS within_7_days,
-       round((percentile_cont(0.5) WITHIN GROUP (
-         ORDER BY extract(epoch FROM f.at - u.created_at)) / 3600)::numeric, 1) AS median_hours_after_sign_up
-FROM first_upload f
-JOIN users u ON u.id = f.uploader
-WHERE f.at >= now() - interval '90 days'
-GROUP BY day
-ORDER BY day;
-
--- 2. Of the accounts created each week, how many made a first upload within
---    seven days of signing up.
-SELECT date_trunc('week', u.created_at AT TIME ZONE 'Asia/Seoul')::date AS sign_up_week,
-       count(*) AS accounts,
-       count(*) FILTER (WHERE EXISTS (
-         SELECT 1 FROM anchored_sessions s
-         WHERE s.uploader = u.id AND s.created_at < u.created_at + interval '7 days'
-       )) AS uploaded_within_7_days
-FROM users u
-WHERE u.created_at >= now() - interval '90 days'
-GROUP BY sign_up_week
-ORDER BY sign_up_week;
-
--- 3. Repositories whose first upload happened each day, and how long after
---    the repository was created it came.
-WITH first_upload AS (
-  SELECT repo_id, min(created_at) AS at
-  FROM anchored_sessions
-  GROUP BY repo_id
-)
-SELECT (f.at AT TIME ZONE 'Asia/Seoul')::date AS day,
-       count(*) AS repositories,
-       count(*) FILTER (WHERE f.at < r.created_at + interval '1 day') AS within_1_day,
-       round((percentile_cont(0.5) WITHIN GROUP (
-         ORDER BY extract(epoch FROM f.at - r.created_at)) / 3600)::numeric, 1) AS median_hours_after_creation
-FROM first_upload f
-JOIN repos r ON r.id = f.repo_id
-WHERE f.at >= now() - interval '90 days'
-GROUP BY day
-ORDER BY day;
-
-COMMIT;
-```
-
-The fourth query is the sign-up funnel. For the accounts created each week
-(the last 12 weeks), it counts how many reached each step within seven days
-of signing up, the share of the week's sign-ups, and the median hours from
-sign-up to the step. Steps are counted whatever their order: someone invited
-into a repository joins it before connecting GitHub, and both still count.
+In F4, steps are counted whatever their order: someone invited into a
+repository joins it before connecting GitHub, and both still count.
 
 | Step | Table and column | When it counts |
 |------|------------------|----------------|
@@ -436,74 +389,41 @@ into a repository joins it before connecting GitHub, and both still count.
 | `set_up_cxt` | `sessions.created_at` where `kind = 'cli'`; `upload_tokens.created_at` | The first `cxt login` approved on `/login/device`, or the first upload token, whichever came first. |
 | `first_upload` | `anchored_sessions.created_at`, `uploader` | The account's first upload. |
 | `came_back` | `anchored_sessions.created_at`, `uploader` | An upload of another session on a later day (Seoul time) than the first upload. |
+| `started_plan` | `billing_subscriptions.activated_at`, `created_by` | The first plan the account bought became active at PayPal, for its own space, an organization, a repository or an enterprise. |
 
-Internal test accounts are counted unless their IDs are listed in
-`excluded_accounts` at the top of the query, which is empty by default.
+A plan that started is not yet a payment: a monthly plan of the launch
+promotion has its first month free. F5 and F6 therefore also count
+`reached_first_payment`: at the start of the plan, or, after a free month, a
+month later, once that month is over and PayPal gives a billing date past the
+second month's start.
+Only plans made in PayPal's live environment are counted, never one from its
+sandbox or one the operator granted.
 
-```sql
-BEGIN TRANSACTION READ ONLY;
+#### Running it
 
--- 4. The sign-up funnel: of the accounts created each week (last 12 weeks,
---    Seoul time), how many reached each step within seven days of signing up,
---    in any order, and the median hours from sign-up to the step.
-WITH excluded_accounts AS (
-  -- Internal test accounts to leave out. Empty by default, so every account
-  -- is counted; to use it, list account IDs (users.id): '{id-1,id-2}'.
-  SELECT unnest('{}'::text[]) AS id
-),
-cohort AS (
-  SELECT u.id, u.created_at AS signed_up,
-         date_trunc('week', u.created_at AT TIME ZONE 'Asia/Seoul')::date AS week
-  FROM users u
-  WHERE u.created_at >= (date_trunc('week', now() AT TIME ZONE 'Asia/Seoul')
-                         - interval '11 weeks') AT TIME ZONE 'Asia/Seoul'
-    AND u.id NOT IN (SELECT id FROM excluded_accounts)
-),
-first_upload AS (
-  SELECT uploader AS id, min(created_at) AS at
-  FROM anchored_sessions
-  GROUP BY uploader
-),
-steps AS (
-  SELECT c.id, c.week, c.signed_up, s.step, s.name, s.at
-  FROM cohort c
-  CROSS JOIN LATERAL (VALUES
-    (1, 'signed_up', c.signed_up),
-    (2, 'connected_github', (
-      SELECT min((r.body->>'ExpiresAt')::timestamptz - interval '10 minutes')
-      FROM github_requests r
-      WHERE r.body->>'ActorID' = c.id AND (r.body->>'Consumed')::boolean)),
-    (3, 'joined_repository', (
-      SELECT min(m.created_at) FROM memberships m WHERE m.user_id = c.id)),
-    (4, 'set_up_cxt', LEAST(
-      (SELECT min(s.created_at) FROM sessions s WHERE s.user_id = c.id AND s.kind = 'cli'),
-      (SELECT min(t.created_at) FROM upload_tokens t WHERE t.user_id = c.id))),
-    (5, 'first_upload', (SELECT f.at FROM first_upload f WHERE f.id = c.id)),
-    (6, 'came_back', (
-      SELECT min(a.created_at)
-      FROM anchored_sessions a JOIN first_upload f ON f.id = a.uploader
-      WHERE a.uploader = c.id
-        AND (a.created_at AT TIME ZONE 'Asia/Seoul')::date
-          > (f.at AT TIME ZONE 'Asia/Seoul')::date))
-  ) AS s(step, name, at)
-),
-reached AS (
-  SELECT week, step, name,
-         at IS NOT NULL AND at < signed_up + interval '7 days' AS reached,
-         extract(epoch FROM at - signed_up) / 3600 AS hours
-  FROM steps
-)
-SELECT week AS sign_up_week, step, name,
-       count(*) FILTER (WHERE reached) AS accounts,
-       round(100.0 * count(*) FILTER (WHERE reached) / count(*), 1) AS percent_of_sign_ups,
-       round((percentile_cont(0.5) WITHIN GROUP (ORDER BY hours)
-              FILTER (WHERE reached))::numeric, 1) AS median_hours
-FROM reached
-GROUP BY week, step, name
-ORDER BY week, step;
+[`render-activation-funnel.yaml`](../deploy/render-activation-funnel.yaml)
+runs the statements from inside the database's private network, as the account
+`cxthub-api` uses, with the IP allow list closed. Create a Blueprint from the
+file, run its one cron job, read the counts in the job's logs, remove the
+job's `CXT_POSTGRES_DSN`, then delete the job. Never open the database to the
+internet to count.
 
-COMMIT;
+`MEASURE_EXCLUDED_ACCOUNTS`, asked for when the Blueprint is created, takes
+the usernames or account IDs to leave out, separated by spaces: the operator's
+own account and test accounts. F0 says how many of them it found; the names
+are not printed.
+
+On another server, run the file on any connection to its database; it changes
+nothing:
+
+```bash
+psql "$CXT_POSTGRES_DSN" -X -P pager=off \
+  -c "SET cxthub.excluded_accounts = '{alex,sam-test}'" \
+  -f schemas/db/maintenance/activation_funnel.sql
 ```
+
+While few people use the service, a count of one or two can point to a
+person. Keep the output to those who operate it.
 
 What they cannot see:
 
@@ -511,10 +431,14 @@ What they cannot see:
   tombstone without the upload time (`anchored_session_removals`). An account
   or repository whose first session was removed shows its earliest remaining
   upload instead, and one with no session left does not appear.
-- **Deleted repositories and accounts.** Their sessions go with them.
-- **The latest weeks.** In the second and fourth queries, accounts created
-  less than seven days ago have not had their seven days yet, so the latest
-  week reads low.
+- **Deleted repositories.** Their sessions go with them.
+- **Deleted accounts.** A deleted account still counts as a sign-up and with
+  the plans it bought. Its GitHub connection, memberships and `cxt` sign-ins
+  are gone, so those steps no longer show for it, and it can be left out only
+  by its account ID.
+- **The latest weeks.** In F2 and F4, accounts created less than seven days ago
+  have not had their seven days yet, so the latest week reads low. In F5 every
+  recent week does: a payment after a free month comes a month later.
 - **Revoked `cxt login` tokens.** Revoking one deletes its row, so an account
   whose only CLI token was revoked shows `set_up_cxt` only through an upload
   token.
@@ -526,6 +450,13 @@ What they cannot see:
   membership (`memberships`) counts as `joined_repository`.
 - **A re-upload is not a return.** A later revision of the same session keeps
   its first time, so `came_back` needs another session.
+- **What PayPal took.** The server keeps no list of payments.
+  `reached_first_payment` says that the first payment fell due while the plan
+  was running, not that it succeeded or was never refunded. A plan whose space
+  was deleted and restored in its free month can count although PayPal moved
+  its first payment to a later date. Revenue is in PayPal's own reports.
+- **Custom contracts.** An enterprise that pays by invoice has a plan the
+  operator recorded, which is not counted here.
 
 Times are grouped by the day in Seoul, the same day the terms use.
 

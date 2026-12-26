@@ -588,7 +588,7 @@ func (b *BillingService) Checkout(ctx context.Context, account string, checkout 
 		return domain.BillingRedirect{}, fmt.Errorf("%w: paypal answered another subscription", domain.ErrBillingProvider)
 	}
 	sub := domain.BillingSubscription{Provider: domain.BillingProviderPayPal, SubscriptionID: created.ID, Subject: checkout.Subject, CreatedBy: account, PlanID: created.PlanID,
-		Tier: key.Tier, Interval: key.Interval, Quantity: quantity, Status: created.Status, Promo: key.Promo, CreatedAt: now, UpdatedAt: now}
+		Tier: key.Tier, Interval: key.Interval, Quantity: quantity, Status: created.Status, Promo: key.Promo, Environment: b.config.Environment, CreatedAt: now, UpdatedAt: now}
 	if _, err := b.store.SaveBillingSubscription(ctx, sub); err != nil {
 		return domain.BillingRedirect{}, err
 	}

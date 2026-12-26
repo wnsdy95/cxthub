@@ -259,6 +259,31 @@ func recordEnvironment(t *testing.T, f *billingPG, id, env string) {
 	}
 }
 
+// A checkout records its PayPal environment at once, so that one nobody ever
+// approves is known as live or sandbox too.
+func TestPGCheckoutRecordsItsEnvironment(t *testing.T) {
+	f := newBillingPG(t, time.Time{})
+	alice, _ := f.login("checkout-env")
+	for _, env := range []string{"sandbox", "live"} {
+		_, subject := f.organization(alice, "Checkout "+env)
+		billing := billingIn(t, f, env)
+		if mismatched, err := billing.VerifyPlans(f.ctx); err != nil || len(mismatched) != 0 {
+			t.Fatalf("plans: %v %v", mismatched, err)
+		}
+		out, err := billing.Checkout(f.ctx, alice.ID, domain.BillingCheckout{Subject: subject, Tier: domain.BillingTierPro, Interval: domain.BillingMonthly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, status string
+		if err := f.db.QueryRow(f.ctx, `SELECT COALESCE(paypal_env, ''), status FROM billing_subscriptions WHERE subscription_id=$1`, out.SubscriptionID).Scan(&got, &status); err != nil {
+			t.Fatal(err)
+		}
+		if got != env || status != string(domain.BillingApprovalPending) {
+			t.Errorf("a checkout in %s: environment %q, status %s", env, got, status)
+		}
+	}
+}
+
 // A coverage refund whose cancellation PayPal answers 404, read again and
 // still unknown, is settled with nothing to refund only by billing that
 // runs in live, for a subscription recorded as made in the sandbox. Anything
