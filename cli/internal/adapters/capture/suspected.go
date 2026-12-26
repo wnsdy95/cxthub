@@ -97,8 +97,11 @@ func (f *suspectedFinder) look(s string) {
 			f.add(value, SuspectedAssignment)
 		}
 	}
+	from := 0
 	for _, run := range suspectedEntropyRuns(s) {
-		if isLikelySecretRun(run) {
+		at := from + strings.Index(s[from:], run)
+		from = at + len(run)
+		if isLikelySecretRun(run) && !suspectedGoSum(s[:at], run) {
 			f.runs = append(f.runs, run)
 		}
 	}

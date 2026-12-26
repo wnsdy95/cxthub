@@ -73,6 +73,9 @@ A candidate is not asked about when it:
   digest as lock files and `integrity` attributes write it. A dependency that was
   just added is in no tracked file yet. Of such strings with random bytes, 63 to
   86 of 100 were asked about before; the others hold two slashes;
+- is a random-looking string with `h1:` before it that is, as a whole, the base64
+  of 32 bytes: the checksum of a Go module, as `go.sum` and `go version -m` write
+  it;
 - is in a file the repository tracks at `HEAD` (one batched `git grep -F`):
   the team holds it already, and this removes most test data, hashes and
   lock-file integrity values;

@@ -218,6 +218,65 @@ func TestSuspectedPathGoesByTheKind(t *testing.T) {
 	}
 }
 
+// A checksum of a Go module is not asked about where its name stands before
+// it, and nothing else that stands there, or looks like one, is taken for one.
+func TestSuspectedLeavesGoModuleChecksums(t *testing.T) {
+	t.Parallel()
+	random := rand.New(rand.NewSource(195))
+	encoded := func(n int) string {
+		raw := make([]byte, n)
+		random.Read(raw)
+		return base64.StdEncoding.EncodeToString(raw)
+	}
+	asked := func(text, value string) bool {
+		found := map[string]SuspectedKind{}
+		FindSuspected(text, found)
+		_, is := found[value]
+		return is
+	}
+	likely := 0
+	for range 500 {
+		sum := encoded(32)
+		if !asked(sum, sum) {
+			continue // Not random enough to be asked about at all.
+		}
+		likely++
+		for what, text := range map[string]string{
+			"go.sum":           "example.com/a v1.2.3 h1:" + sum + "\nexample.com/a v1.2.3/go.mod h1:" + sum + "\n",
+			"go version -m":    "\tdep\texample.com/a\tv1.2.3\th1:" + sum,
+			"the same in JSON": `{"output":"\tdep\texample.com/a\tv1.2.3\th1:` + sum + `\n"}`,
+			"alone":            "h1:" + sum,
+		} {
+			if asked(text, sum) {
+				t.Fatalf("a checksum is asked about: %s", what)
+			}
+		}
+		for what, text := range map[string]string{
+			"another name":               "h2:" + sum,
+			"a name that ends in h1":     "auth1:" + sum,
+			"also without the name":      "h1:" + sum + "\n" + sum,
+			"without the name before it": sum + "\nh1:" + sum,
+			"the name of another string": "h1: " + sum,
+		} {
+			if !asked(text, sum) {
+				t.Fatalf("a key is not asked about: %s", what)
+			}
+		}
+		if key := encoded(33); isLikelySecretRun(key) && !asked("h1:"+key, key) {
+			t.Fatal("a key of another length is not asked about")
+		}
+		if found := map[string]SuspectedKind{}; true {
+			FindSuspected("TO"+"KEN=h1:"+sum, found)
+			if len(found) == 0 {
+				t.Fatal("the value of a secret name is left out")
+			}
+		}
+	}
+	if likely < 250 {
+		t.Fatalf("only %d of 500 were asked about without the name", likely)
+	}
+}
+
 // A digest with the name of its algorithm is not asked about, and nothing
 // that only begins like one, or stands behind a secret name, is taken for one.
 func TestSuspectedLeavesDigestsThatNameTheirAlgorithm(t *testing.T) {

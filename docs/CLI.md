@@ -2079,7 +2079,7 @@ settings-style assignment such as `password: …`, and a random-looking string o
 sessions. Paths (after a secret name only what reads as one, since base64 can
 hold slashes too), stand-ins such as `<your-key>`, random-looking names made of
 words such as a test's name, digests with the name of their algorithm
-(`sha512-…`, as in a lock file), and strings a file the repository tracks at HEAD
+(`sha512-…`, as in a lock file, or `h1:…` of a Go module), and strings a file the repository tracks at HEAD
 holds are left as they are. Nothing waits for an answer: Git, the agent and the
 upload go on.
 
