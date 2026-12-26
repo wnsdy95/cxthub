@@ -46,7 +46,7 @@ The tool server reads sessions from shared storage without an API round trip,
 so API downtime does not stop those authorized reads; new web logins still
 require the API.
 
-Vercel routes `/mcp`, `/oauth/*`, `/.well-known/*`, and
+The web host routes `/mcp`, `/oauth/*`, `/.well-known/*`, and
 `/api/v1/oauth/requests/*` to MCP. Other `/api/*` traffic goes to `cxtd`.
 `/connect/mcp` remains the frontend consent page. Both servers use the same
 `CXT_PUBLIC_URL` and Firebase project, preserving the public issuer, resource

@@ -115,7 +115,7 @@ that is not open is not found by either.
 
 ## Server deployment boundary
 
-Production uses Vercel for the frontend, independent Render `cxtd` API and
+Production uses Cloudflare Workers for the frontend, independent Render `cxtd` API and
 `cxt-mcp` services, and shared PostgreSQL. `internal/serverruntime` initializes
 common store, authentication and lifecycle dependencies. `internal/mcpserver`
 composes only the remote MCP and OAuth routes and the read side of sessions; it
