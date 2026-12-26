@@ -342,7 +342,7 @@ may have entered an agent session or Git history, revoke it immediately. See
 |---|---|
 | `cli/` | Go `cxt` CLI: readers of the agent tools' session records and of Git, the session report, masking, codecs, and the upload |
 | `backend/` | Go servers: `cxtd` (REST API and background jobs), `cxt-mcp` (remote MCP server), `cxt-admin` (migrations and operator tasks) and an optional `cxt-worker`; shared PostgreSQL in production |
-| `frontend/web/` | The web application (React, TypeScript, Vite), its tests, and its Vercel configuration |
+| `frontend/web/` | The web application (React, TypeScript, Vite), its tests, and its Vercel and Cloudflare configuration |
 | `schemas/` | OpenAPI, JSON Schema, and ordered PostgreSQL migrations |
 | `integrations/` | Claude Code and Codex integration assets |
 | `deploy/` | Container images, deployment guides, Render Blueprints for one-off jobs, and older Terraform files for Google Cloud Run; the Render Blueprint of the services is `render.yaml` at the repository root |

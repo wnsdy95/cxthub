@@ -3,7 +3,7 @@
 export function normalizeApiOrigin(raw, name = 'CXT_API_ORIGIN') {
   const value = raw?.trim();
   if (!value) {
-    throw new Error(`${name} is required for a Vercel deployment`);
+    throw new Error(`${name} is required for a deployment of the web`);
   }
 
   const parsed = new URL(value);

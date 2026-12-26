@@ -114,6 +114,17 @@ test('an error of the web host is no answer of ours, also when it has the form o
   assert.equal(isHealthy(answer(200), undefined), false, 'a page of somebody else');
 });
 
+test('Cloudflare\'s own answers are none of ours: too many requests in a day, and a question for the visitor', () => {
+  const answer = (status: number, headers: Record<string, string> = {}) => ({ status, headers: new Headers(headers) });
+  for (const body of [undefined, { title: 'Error 1027', status: 429, cloudflare_error: true }]) {
+    assert.equal(isServerAnswer(answer(429), body), false);
+    assert.equal(isHealthy(answer(429), body), false);
+  }
+  assert.ok(isServerAnswer(answer(429), { error: { code: 'rate_limited', message: 'try again later' } }), 'our server refuses in its own form');
+  assert.equal(isServerAnswer(answer(403, { 'cf-mitigated': 'challenge' }), undefined), false);
+  assert.ok(isServerAnswer(answer(403), undefined));
+});
+
 test('readers ask at different times, less often in a hidden tab, and once soon after the planned end', () => {
   const ask = (text: string, over: Partial<Parameters<typeof nextCheck>[0]> = {}) => {
     const now = at(text);

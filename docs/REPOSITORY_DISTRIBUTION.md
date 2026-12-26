@@ -336,6 +336,13 @@ for the combined-API-to-MCP split, follow the specific ordering in
 [deploy/RENDER.md](../deploy/RENDER.md#migrating-from-combined-cxtd).
 See [Render's manual deployment documentation](https://render.com/docs/deploys#manual-deploys).
 
+### Cloudflare frontend
+
+A Worker connected to `wnsdy95/cxthub-frontend` builds each generated push to
+`main` by itself, as Vercel does; the publisher has no Cloudflare token either.
+See [the web on Cloudflare Workers](../deploy/CLOUDFLARE.md). `cloudflare/site.json`
+is written by that build and is not in the mirror.
+
 ### Vercel frontend
 
 The existing Vercel project is connected to `wnsdy95/cxthub-frontend`, with

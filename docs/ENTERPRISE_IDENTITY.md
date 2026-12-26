@@ -772,7 +772,8 @@ server, under a trusted-proxy rule set by the operator:
   `CXT_WEB_PROXY_SECRET` set, a request that carries that secret in the
   `X-CXT-Web-Proxy` header is read under `CXT_WEB_PROXY_HOPS`, and every other
   request is direct and read under `CXT_TRUSTED_PROXY_HOPS`, the smaller
-  count. Vercel sets the header on its rewrites, replacing any copy a
+  count. Vercel sets the header on its rewrites, and the
+  [Cloudflare Worker](../deploy/CLOUDFLARE.md) on what it forwards, replacing any copy a
   browser sent. A direct client does not know the secret, so an entry it
   writes itself is never read, and the servers' own names need not be closed.
 - A header with another value, or more than one, leaves the address

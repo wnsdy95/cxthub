@@ -2,7 +2,8 @@
 
 The production topology is **Vercel frontend + Render API (`cxtd`) + Render
 MCP (`cxt-mcp`) + shared PostgreSQL**. Start with [Render deployment](RENDER.md)
-and the repository-root `render.yaml`. These templates do not create resources
+and the repository-root `render.yaml`. The web can run on [Cloudflare
+Workers](CLOUDFLARE.md) instead, from the same source. These templates do not create resources
 until an operator imports/applies them.
 
 The Terraform configuration below is retained for existing Cloud Run API

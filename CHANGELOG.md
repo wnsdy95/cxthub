@@ -15,6 +15,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `schemas/db/maintenance/activation_funnel.sql`, which
   `deploy/render-activation-funnel.yaml` runs inside the database's private network;
   it prints counts only and can leave named accounts out.
+- The web can be deployed to Cloudflare Workers as well as to Vercel, from the same
+  rules (`npm run build:cloudflare`, `deploy/CLOUDFLARE.md`).
 
 ### Fixed
 

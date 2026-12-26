@@ -52,6 +52,10 @@ frontend/web/dist/
 frontend/web/build/
 vite.config.ts.timestamp-*
 .vercel/
+# Written by the build for Cloudflare (npm run build:cloudflare), and Wrangler's local state.
+frontend/web/cloudflare/site.json
+.wrangler/
+.dev.vars*
 
 # pnpm
 .pnpm-store/

@@ -76,12 +76,18 @@ export function isServerError(body: unknown): boolean {
 
 interface Answer { status: number; headers: { has(name: string): boolean } }
 
-/** Whether an answer is the web host's own error. It can come as JSON in the same form as ours. */
-export const isHostError = (response: Answer): boolean => response.headers.has('X-Vercel-Error');
+/**
+ * Whether an answer is the web host's own error: Vercel's, which can come as JSON in the same form as ours, or Cloudflare's
+ * question whether the visitor is a person, which a request of the page cannot answer.
+ */
+export const isHostError = (response: Answer): boolean => response.headers.has('X-Vercel-Error') || response.headers.has('Cf-Mitigated');
 
-/** Whether a failed request was answered by our server. A 5xx is, only in our server's own form. */
+/**
+ * Whether a failed request was answered by our server. A 5xx is, only in our server's own form, and so is a 429: Cloudflare
+ * answers with one of its own once a day's free requests are used up.
+ */
 export function isServerAnswer(response: Answer, body: unknown): boolean {
-  return !isHostError(response) && (response.status < 500 || isServerError(body));
+  return !isHostError(response) && ((response.status < 500 && response.status !== 429) || isServerError(body));
 }
 
 /** Whether an answer of the health endpoint says that our server is there. Any JSON of ours does, a refusal too. */
