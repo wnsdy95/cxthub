@@ -890,7 +890,13 @@ The server decides this from its own read of the Git hosting provider, never
 from what a CLI says. What was opened stays open: a forced push that removes
 the commit, or cutting the session another way, takes nothing back, nor does a
 later run that finds a sub-session spawned elsewhere in its parent, or cannot
-read the parent.
+read the parent. When a later run finds records before or between those it
+reported, or no longer has some of them, what was opened stays open for the
+same records at their new places. Where the server cannot tell from the report
+which records those are, the part closes, and opens again at once if the report
+names a commit for it that is on the remote. A sub-session whose place in its
+parent the server cannot tell is closed until cxt sends it once more, which it
+does in the same run or in the next automatic one.
 
 Anyone but the uploader reads only the open parts, and is given the uploader's
 public handle with them. Worktree names, the computer's host

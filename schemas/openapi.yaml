@@ -1204,6 +1204,13 @@ components:
         revision: { type: integer, minimum: 1 }
         body_hash: { $ref: '#/components/schemas/ContentHash' }
         changed: { type: boolean, description: False when the stored report already had the same content. }
+        send_again:
+          type: array
+          description: >-
+            With a changed report, the sessions spawned in this one, of the same account and tool, whose spawn point
+            the server does not know, as when it cannot tell where the record is now. Nothing is open by it until their
+            reports are sent once more, unchanged or not. They are named each time until then.
+          items: { type: string }
     AnchoredUsageSlot:
       type: object
       additionalProperties: false
@@ -3125,7 +3132,9 @@ paths:
         reported. The uncommitted part does not open
         when a branch it passed through is pushed; what earlier servers opened that way is kept and counts for
         nobody but the uploader, nor does a spawned session whose spawn point only that opened. What was opened
-        stays open.
+        stays open for the records it was opened for, wherever a later report puts them; a part whose records a
+        later report does not place closes, and opens again at once if that report names a commit for it that is
+        on the remote.
       tags: [anchored-sessions]
       responses:
         '200':

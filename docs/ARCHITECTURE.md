@@ -19,7 +19,7 @@ records and Git.
 | Session report | One per (repository, tool, session identifier). It holds the session's segments, the commits each segment ends at with the rule that linked them, and the uncommitted part with the worktrees and branches it passed through. Uploading again replaces the report as a whole. It belongs to the account that first reported the session. |
 | Conversation document | One document per session, holding the session's own records after masking. It is stored through the chunked document path and read through the read index stored with it. |
 | Summary | What a CLI wrote of a session at one commit a segment of that session ends at. |
-| Open ranges | Which parts of a session are readable by others. What was opened stays open. |
+| Open ranges | Which parts of a session are readable by others. What was opened stays open, for the records it was opened for. |
 | Branch lifetimes | One record per lifetime of a branch name on the remote, with the branch IDs joined to it, so that two uses of one name are told apart. |
 | Remote Git cache | What the server read from the Git hosting provider: commits, branch heads and pull requests. Nothing in it comes from a client. |
 | Notes and worktree lists | Manual notes about a commit, a branch or a worktree, and each member's list of worktrees by name. |
@@ -75,12 +75,36 @@ ranges, and the open flags of the token usage of the session and of what it
 spawned are computed again at once, since what counts of them changed while
 the rule added nothing. A loop of parents opens nothing in it, a report naming
 its own session as its parent is refused, and a range stored already is not
-stored again. A parent that is removed opens no spawn point either. Nothing is
-removed from storage, so counting such ranges again is a change of that one
-function. `cxt-admin publications --by branch-push` lists
+stored again. A parent that is removed opens no spawn point either. Ranges and
+spawn points name records by their position in the session, and a report can
+put records elsewhere: cxt finds some before the ones it reported, or no longer
+has some. The stored ranges, and the points of this session its sub-sessions
+name, then move with the records (`AnchoredMove`). The server knows only the
+first and the last record of each range of a report, and when the turns after its
+last commit began, so it goes by the places both reports name: between two of
+them that are as many records apart as before, the records are taken to be the
+same. What follows the last of them stays as far from it as it was, as long as
+the times of the reports allow it and neither the number of records nor that of
+copied ones says that some are gone. A stored range is cut where records now lie
+between those it held. What cannot be placed closes, and the rule opens it again
+in the same write when the report names a commit for it that is on the remote.
+A sub-session's report gives the position of the record that spawned it, and
+counts by one report of the parent. When that is the report replaced, the server
+moves the point with the record. When it can be another, as a sub-session may be
+sent before its parent, the point is kept only where it is the same in both.
+Otherwise it is taken out of the sub-session's report, and nothing is open by it.
+The answer to each changed report of the parent names its sub-sessions without a
+point (`send_again`): cxt then sends their reports once more, in the same run. An
+answer can be lost, and a run can end before it did: an automatic run that finds
+a report on the server that it did not know was sent sends its sub-sessions once
+more too. A cxt before 0.6.1 does neither, and sends one when its report changed.
+The token usage stored of a session whose records moved counts for nobody else
+until its cxt sends it again, right after the report. These are the only ways a
+stored range changes or goes: counting the ranges a branch push opened again is
+a change of that one function. `cxt-admin publications --by branch-push` lists
 them per repository, as a summary of bounded size unless `--detail` is given
-(read only; `--reopen` runs the rule once, `--refresh-usage` computes the
-usage open flags again).
+(read only; `--reopen` runs the rule once, `--refresh-usage` computes the usage
+open flags again).
 
 The read routes of sessions ask for the viewer role, which a public repository
 gives to a visitor who is not signed in. Storing a report, writing a note,
