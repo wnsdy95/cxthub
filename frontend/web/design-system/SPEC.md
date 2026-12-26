@@ -1,4 +1,4 @@
-# CXTHub component spec, v2.18
+# CXTHub component spec, v2.19
 
 This is the contract for every component the reference screens use. cxthub
 copies this file and `tokens/tokens.css` at a pinned commit of this
@@ -413,7 +413,8 @@ in the empty field leaves the results, and on another tab it does nothing. A rep
 uploaded has no field, because there is nothing to find, and neither has a page outside a
 repository. As long as the page does not know yet whether something is uploaded, the field is
 there: on a small screen it has a row of its own, and a row that comes later moves the page
-(section 28).
+(section 28). Where it then turns out that nothing is uploaded, the field goes away again. That is
+accepted, because it ends with the first upload.
 
 Under it, on the same slab over a `--color-slab-rule` line, the repository
 tabs (section 11).
@@ -438,8 +439,9 @@ the order it is drawn: with nobody signed in, the theme, then Sign in.
 to `--layout-width-1`; only then are the owner and the repository name cut with an
 ellipsis. At 1199px and below the menu button opens a drawer (section 4). Sign in keeps
 its words at every width. At 960px and below the words Browse, CXTHub and
-the owner are visually hidden (still read) and the account menu shrinks to its square in
-a `--button-height` box. The owner is a link, so it shows while it has the focus: in the place
+the owner before a repository's name are visually hidden (still read) and the account menu
+shrinks to its square in a `--button-height` box. On a profile the owner is the name itself and
+stays. The hidden owner is a link, so it shows while it has the focus: in the place
 of the name, on `--color-slab`, and nothing moves. No link or button may take the focus and stay
 hidden. The word CXTHub is hidden on every page of the app, with or
 without a name in the bar, so the bar is the same everywhere; public pages and entry
@@ -1627,6 +1629,7 @@ none was given.
 |---|---|
 | Leave an organization; leave a repository | Stay in the organization; Stay in the repository |
 | Remove a person from a repository, an organization or an enterprise | Keep the member |
+| Remove a person who stayed behind, in a row that has its own button Keep (section 48) | Decide later |
 | Remove from a team | Keep in the team |
 | Take an organization out of an enterprise | Keep the organization |
 | Disable an identity connection | Keep the connection |
@@ -1634,11 +1637,16 @@ none was given.
 | Remove a group mapping | Keep the mapping |
 | Remove the retention period | Keep the retention period |
 | Release a legal hold | Keep the legal hold |
-| Unlink or disconnect GitHub; disconnect an MCP application | Keep it connected |
+| Unlink or disconnect GitHub; remove the link of a GitHub repository or team; disconnect an MCP application | Keep it connected |
 | Decline or cancel an invitation | Keep the invitation |
 | Revoke a token; revoke an invite link | Keep the token; Keep the link |
 | Delete, also when it can be restored; delete for good | Keep it |
 | Leave a page with unsaved changes | Stay here |
+
+*A safe answer never has the word of another button in the same row that does something.* It changes
+nothing, and the other button does. Where a row has its own button Keep, which settles that the
+person stays, the question before Remove cannot answer "Keep the member": it would promise the same
+and settle nothing. It says "Decide later".
 
 An action that gives or adds something keeps "Cancel", because nothing is lost that could be named:
 accept a repository and move it, join, map a group, turn a policy on, verify a domain, restore.
@@ -2664,9 +2672,17 @@ which goes to GitHub.
 and Team access needs attention (warn), GitHub access unavailable (bad), Not
 connected and Disconnected (plain). While it checks, a line says the lists come
 back; the page looks again on its own. Nothing to pair: say what to do. Not set up
-on this server: one neutral note, no buttons. Disconnect and Remove link ask
-first. The other tab, after GitHub saved: an entry card that says it can be
-closed.
+on this server: one neutral note, no buttons. The other tab, after GitHub saved: an
+entry card that says it can be closed.
+
+*Disconnect and Remove link ask first*, in a sheet whose safe answer is "Keep it connected"
+(section 27). Remove link asks "Remove this link?", and its body says what ends:
+
+| The link of | The body |
+|---|---|
+| a repository | "Sessions stop appearing under new commits until you connect the repository again." |
+| a team whose members are synchronized | "People who are in the CXTHub team only through GitHub leave it at once, and lose the access it gives them." |
+| a team without that | "The people in the CXTHub team stay in it." |
 
 **Tokens.** The status sets, `--color-ink`, `--color-ink-soft`,
 `--color-hairline`, `--border-style-pending`, `--menu-min-width`, `--z-menu`,
@@ -2708,7 +2724,8 @@ something in them. Other people see the repositories they can open, then the act
 | Storage usage | a badge, four figures, a table (section 41) |
 | Settings | logo, name, description, address; at the end delete |
 | Enterprise: Organizations | rows with people, repositories and storage; join requests; ask one by its address |
-| Enterprise: Identity | one form each: SAML, OpenID Connect, verified domains, SCIM, IP allowlist, Require SSO, recovery code, approvals of CLI and MCP |
+| Enterprise: Identity | one form each: OpenID Connect, SAML, approvals of CLI and MCP, Require SSO, recovery code |
+| Enterprise: Settings | one form each: name and address, verified domains, audit log delivery, retention period and legal holds, IP allowlist, SCIM, access by groups; at the end delete |
 
 **Leaving an organization** asks first (section 27): "Leave Acme Labs?", then what ends at once and
 what stays, "Leave organization" and "Stay in the organization". The e-mail to a person whom a
@@ -2717,6 +2734,13 @@ GitHub team added links to the same question; it opens over the list of the read
 list (section 21, `role="status"`) says why. "You have already left Acme Labs." to somebody who
 left, and to anybody else that the account they are signed in with is not a member, and that the
 e-mail may have gone to another account of theirs.
+
+**Who stayed behind** (access by groups, `organization.html`). Somebody whose role was changed by
+hand keeps the access after leaving the group that brought it. Such people have a list of their own
+with their number in its heading. A row says who it is, which role in which organization or team, and
+which group was left and when. It has two buttons: Keep, which settles it for good, and Remove, which
+asks in the row, with "Decide later" as the safe answer (section 27). Who may not decide sees the row
+without buttons.
 
 **The form of an identity or a policy** always has the same order: how it stands
 now (a badge and a line), what to copy out (read-only fields), what to fill in,
@@ -3115,6 +3139,9 @@ it covers no letter, no other words and no other control. Where its usual place 
 phone, where buttons and words stand closer, it goes beside the button, or one line down, after the
 next words of the same part. So every size and every language is looked at. Under the picture, `--space-3` below, an
 ordered list says what each number means, one sentence each, in the reading order of the picture.
+In a list of commits, where the newest is at the top, the numbers may follow time instead: 1 is the
+lowest commit, and the list tells what happened from there up. The `alt` then says which commit is
+at the bottom and which at the top. A picture has one order, never both.
 Four are enough; a picture that needs more is two pictures. No number is without its sentence, and
 a picture that its text explains already has none.
 
@@ -3126,6 +3153,7 @@ colored buttons of a window. At the top, over a line, the program in bold at `--
 | Line | Look |
 |---|---|
 | typed by the reader, after `$` or the agent's own prompt sign | bold |
+| the chosen line of a menu, after the same sign ("&rsaquo; 1. Review hooks") | as it is: it is printed, not typed |
 | printed | as it is |
 | left out here, after three raised dots: "more lines: the hooks, the CXTHub tools" | `--color-ink-soft`; it says what is missing |
 | longer than the box | goes on two characters further in |
