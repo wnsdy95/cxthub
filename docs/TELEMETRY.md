@@ -40,7 +40,7 @@ treat a change that adds to a list as a change to this page's promises.
 - **Performance.** Page loads and navigations (with web vitals) and the
   requests the page makes, named by **route template** (`/:owner/:repo`,
   `/invite/:token`, `/api/v1/repos/*`), never by address.
-- **Where it ran.** The environment, the release (the commit Vercel built),
+- **Where it ran.** The environment, the release (the commit the web host built),
   the browser and operating system, and the page's route template.
 - **Breadcrumbs.** The method, status and route template of requests and
   navigations that came before an error. No console output and no clicks.
@@ -110,14 +110,14 @@ Set them on each service that should report: the API, the MCP service and, when
 it runs, the worker. The variables are read after the `.env` file, like the
 rest of the server's settings (`.env.example`).
 
-### Web (Vercel build)
+### Web (build on Vercel or Cloudflare)
 
 | Variable | Purpose |
 |---|---|
 | `VITE_SENTRY_DSN` | Where the page reports. Unset or empty: the Sentry code is not in the build, and the page loads nothing from Sentry. |
 | `VITE_SENTRY_ENVIRONMENT` | `production` on the hosted site. Default `development`. Traces are sampled at 0.1 in production, 1.0 elsewhere. |
 | `SENTRY_AUTH_TOKEN` | A build-time secret that lets the build upload source maps (organization `cxthub`, project `cxthub-frontend`). Without it no source map is made. The maps are deleted after the upload and never served. Never prefix it with `VITE_`. |
-| `VERCEL_GIT_COMMIT_SHA` | Set by Vercel; the release. Not set by hand. |
+| `VERCEL_GIT_COMMIT_SHA`, `WORKERS_CI_COMMIT_SHA` | Set by Vercel, or by Cloudflare; the release. Not set by hand. |
 | `VITE_POSTHOG_KEY`, `VITE_POSTHOG_HOST` | Product analytics. **Both** must be set: the project key, and the host as an HTTPS origin (`https://us.i.posthog.com` or `https://eu.i.posthog.com`, no path). Either unset: the PostHog code is not in the build and the page loads nothing from PostHog. |
 
 A DSN is not a secret: it only lets a client send events, and every page that

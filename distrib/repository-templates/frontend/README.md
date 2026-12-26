@@ -22,6 +22,7 @@ npm run test:unit
 npm run check:architecture
 npm run check:i18n
 npm run check:vercel
+npm run check:cloudflare
 npm run build
 ```
 
@@ -34,6 +35,12 @@ needs the real API and MCP binaries, a disposable PostgreSQL database, and the
 monorepo layout. Full-stack E2E stays in the monorepo and must pass before
 publishing. A green frontend build is not full-stack verification or deployment
 approval. For connected local development, use the monorepo setup.
+
+## Cloudflare Workers
+
+`wrangler.jsonc` and `npm run build:cloudflare` deploy the same web to Cloudflare
+Workers, with the rules of `vercel.mjs`. Settings and order are in the source
+[Cloudflare guide](https://github.com/wnsdy95/cxthub/blob/main/deploy/CLOUDFLARE.md).
 
 ## Manual Vercel handoff
 

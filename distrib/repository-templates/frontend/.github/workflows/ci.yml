@@ -25,11 +25,12 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install dependencies
         run: npm ci
-      - name: Unit, architecture, localization, and Vercel checks
+      - name: Unit, architecture, localization, and web host checks
         run: |
           npm run test:unit
           npm run check:architecture
           npm run check:i18n
           npm run check:vercel
+          npm run check:cloudflare
       - name: Typecheck and production build
         run: npm run build

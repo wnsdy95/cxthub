@@ -13,8 +13,9 @@ const proxyTarget = process.env.VITE_DEV_PROXY ?? 'http://127.0.0.1:8907';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
-  // The release is the commit Vercel builds. Without one (a local build) there is no release.
-  const release = env.VERCEL_GIT_COMMIT_SHA?.trim() ?? '';
+  // The release is the commit the web host builds: Vercel names it in the first, Cloudflare in the second. Without one (a local
+  // build) there is no release.
+  const release = env.VERCEL_GIT_COMMIT_SHA?.trim() || env.WORKERS_CI_COMMIT_SHA?.trim() || '';
   // Source maps are produced and uploaded only by a build that has the token to upload them. Without it, which is
   // every fork and every local build, no map is produced at all.
   const uploadSourceMaps = Boolean(env.SENTRY_AUTH_TOKEN?.trim());

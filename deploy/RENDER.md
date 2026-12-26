@@ -757,7 +757,8 @@ References: [Render free limits](https://render.com/docs/free),
    [GitHub connections](../docs/GITHUB_CONNECTIONS.md) and `.env.example`. Empty
    integration settings leave those optional features disabled. Server workers
    do not read a developer's `gh` credentials.
-5. Import `frontend/web` in Vercel as Vite. Set:
+5. Import `frontend/web` in Vercel as Vite, or build it for [Cloudflare
+   Workers](CLOUDFLARE.md), which takes the same variables. Set:
 
    | Variable | Value |
    |---|---|
@@ -935,6 +936,16 @@ References: [Render Blueprint specification](https://render.com/docs/blueprint-s
 
 ### Setting the client address for IP allowlists
 
+This section speaks of Vercel. On [Cloudflare Workers](CLOUDFLARE.md) the Worker
+does the same: it sends the secret and the visitor's address, and `X-CXT-Web-Proxy`
+as well as `X-Forwarded-For` of a visitor's own never arrive. The rules, the
+measurement and the order below hold for it, with two differences. There is no
+preview deployment: the Worker's `workers.dev` address takes its place in step 1,
+and in step 3 as one more web address. And **the Worker must always keep its
+secret**: without one it forwards nothing, and every request to the servers
+answers 503. So never take it away from the Worker, neither to undo step 1 nor to
+turn this off. Servers without a secret of their own ignore the header.
+
 Enterprise IP allowlists compare the address of the client, which the servers
 read from `X-Forwarded-For` by counting proxies from the right. The web reaches
 them through Vercel and Render, while `cxt`, MCP clients and webhooks reach them
@@ -1043,14 +1054,15 @@ with an address that is `unknown` in the audit log: Render has changed its
 proxies.
 
 **Rotating the secret** leaves no gap in this order: set both services to
-`<old>,<new>` and deploy; set Vercel to `<new>` and redeploy; then set both
-services to `<new>` and deploy. An older Vercel deployment that still sends the
-old secret, one you roll back to included, is refused by lists from then on.
-After a leak do the same at once: whoever knows the secret and calls a server
-directly can choose the address it reads until the old value is gone.
+`<old>,<new>` and deploy; set the web (Vercel or the Worker) to `<new>` and
+redeploy; then set both services to `<new>` and deploy. An older deployment of the
+web that still sends the old secret, one you roll back to included, is refused by
+lists from then on. After a leak do the same at once: whoever knows the secret and
+calls a server directly can choose the address it reads until the old value is gone.
 
 **Turning it off:** first have every list turned off, then remove the counts and
-the secret from the services, and last the secret from Vercel.
+the secret from the services, and last the secret from Vercel. On Cloudflare the
+secret stays in the Worker.
 
 ### Measuring MCP use
 

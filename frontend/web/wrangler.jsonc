@@ -1,0 +1,26 @@
+{
+  // The web on Cloudflare Workers. Build first (npm run build:cloudflare), then `npx wrangler deploy`. See deploy/CLOUDFLARE.md in
+  // the source repository.
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "cxthub-web",
+  "main": "cloudflare/worker.mjs",
+  "compatibility_date": "2026-12-25",
+  "assets": {
+    "directory": "dist",
+    "binding": "ASSETS",
+    // An address that is no file goes to the Worker, which answers a page of the app with index.html and a missing file of /assets/
+    // with 404. "single-page-application" would answer both with index.html.
+    "not_found_handling": "none",
+    // The servers' addresses: no file of the build can take their place. And the pages of an account named "index", which Cloudflare
+    // would take for index.html and send to the landing page. The files themselves are answered without the Worker, which costs
+    // nothing.
+    "run_worker_first": ["/api", "/api/*", "/mcp", "/oauth", "/oauth/*", "/.well-known", "/.well-known/*", "/index", "/index/*"]
+  },
+  // The one secret, CXT_WEB_PROXY_SECRET, is entered in Cloudflare. A value entered there stays through a deployment.
+  "keep_vars": true,
+  "workers_dev": true,
+  "preview_urls": false,
+  // Cloudflare keeps no log of the requests: each would hold a visitor's address.
+  "observability": { "enabled": false },
+  "send_metrics": false
+}
