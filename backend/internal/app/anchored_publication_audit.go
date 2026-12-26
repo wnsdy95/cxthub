@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -170,8 +171,9 @@ func (s *Service) auditBranchPushRepo(ctx context.Context, repo domain.Repo) (do
 			return answer{}, err
 		}
 		ranges := make(map[anchoredKey][]domain.AnchoredPublishedRange, len(stored))
-		for _, publication := range stored {
-			ranges[anchoredKey{publication.Provider, publication.SessionID}] = publication.Ranges
+		for index, publication := range stored {
+			held := slices.DeleteFunc(slices.Clone(publication.Ranges), domain.AnchoredPublishedRange.StandsForNone)
+			stored[index].Ranges, ranges[anchoredKey{publication.Provider, publication.SessionID}] = held, held
 		}
 		byKey := make(map[anchoredKey]domain.AnchoredSession, len(all))
 		for _, session := range all {

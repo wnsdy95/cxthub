@@ -465,11 +465,15 @@ type AnchoredCommitLink struct {
 }
 
 // AnchoredSessionReceipt answers an upload. Changed is false when the stored
-// report already had the same content.
+// report already had the same content. SendAgain, given with a changed one, names
+// the sessions spawned in this one, of the same account and tool, whose reports
+// name no spawn point, as when it is no longer known (AnchoredMove.Spawned):
+// sent once more, they say where it is.
 type AnchoredSessionReceipt struct {
-	Revision int64       `json:"revision"`
-	BodyHash ContentHash `json:"body_hash"`
-	Changed  bool        `json:"changed"`
+	Revision  int64       `json:"revision"`
+	BodyHash  ContentHash `json:"body_hash"`
+	Changed   bool        `json:"changed"`
+	SendAgain []string    `json:"send_again,omitempty"`
 }
 
 // ValidAnchoredSessionKey reports whether a tool and session identifier can

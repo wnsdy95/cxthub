@@ -24,7 +24,11 @@ import (
 // What was opened stays open. It is recorded as ranges of the session's own
 // records, never as segment numbers, and a spawned range with the point of the
 // parent it opened at, so cutting the session again, or a forced push that
-// removes the commit, takes nothing back.
+// removes the commit, takes nothing back. The ranges name records by their
+// position; when a report puts the records elsewhere, the ranges move with
+// them, and what cannot be placed closes (AnchoredMove). The point a spawned
+// range names is known by its record, and lies where the session's report last
+// said that record is, or where the parent's records moved it to since.
 
 const (
 	AnchoredPublishedByCommit = "commit"
@@ -218,7 +222,7 @@ func (b AnchoredSessionBody) SpawnPoint(published AnchoredPublishedRange) (int, 
 // changed; it reports whether it added anything.
 func KeepSpawnPoints(stored, counted []AnchoredPublishedRange, before, next AnchoredSessionBody) ([]AnchoredPublishedRange, bool) {
 	if before.Spawn == nil || before.Parent == "" ||
-		(next.Spawn != nil && next.Parent == before.Parent && next.Spawn.AtOrdinal == before.Spawn.AtOrdinal) {
+		(next.Spawn != nil && next.Parent == before.Parent && next.Spawn.AtRecord == before.Spawn.AtRecord) {
 		return stored, false
 	}
 	var counting []AnchoredPublishedRange

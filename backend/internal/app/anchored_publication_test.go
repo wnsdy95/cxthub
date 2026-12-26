@@ -812,7 +812,7 @@ func anchoredSpawnFamily(t *testing.T, fixture *remoteGitTestFixture, local stri
 		t.Helper()
 		body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: 2, Sub: true, Parent: parentID,
 			Spawn:       &domain.AnchoredSpawn{AtRecord: "x", AtOrdinal: at, Rule: domain.AnchoredSpawnToolCall},
-			Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "s1", Last: "s2", FirstOrdinal: 0, LastOrdinal: 1}, Unplaced: true, Places: []domain.AnchoredPlace{}}}
+			Uncommitted: anchoredSpawnedRecords(2)}
 		if _, err := fixture.service.PutAnchoredSession(alice, fixture.repo, domain.ProviderClaude, id, body); err != nil {
 			t.Fatal(err)
 		}
@@ -1016,6 +1016,15 @@ func TestTheToolServerReadsHideWhatABranchPushOpened(t *testing.T) {
 	}
 }
 
+// anchoredSpawnedRecords is what a sub-session reports of so many records of
+// one turn, one a minute.
+func anchoredSpawnedRecords(records int) *domain.AnchoredUncommitted {
+	started := usageTestNow
+	ended := started.Add(time.Duration(records-1) * time.Minute)
+	return &domain.AnchoredUncommitted{Unplaced: true, Places: []domain.AnchoredPlace{}, Turns: []domain.AnchoredTurnMark{{StartedAt: &started}},
+		AnchoredRange: domain.AnchoredRange{First: "s1", Last: fmt.Sprintf("s%d", records), LastOrdinal: records - 1, StartedAt: &started, EndedAt: &ended}}
+}
+
 // anchoredRecutFamily is a parent whose segment (records 0-1) ends at a
 // pushed commit and whose part after it (records 2-3) only a branch push
 // opened, as a server before this one stored it, a child spawned in the
@@ -1049,7 +1058,7 @@ func anchoredRecutFamily(t *testing.T, fixture *remoteGitTestFixture) (func(pare
 		domain.AnchoredPublishedRange{FirstOrdinal: 2, LastOrdinal: 3, At: at, By: domain.AnchoredPublicationReason{Kind: domain.AnchoredPublishedByBranchPush, Branch: "topic"}})
 	spawned := func(parentID string, at, records int) domain.AnchoredSessionBody {
 		body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: records, Sub: true, Parent: parentID,
-			Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "s1", Last: "sz", FirstOrdinal: 0, LastOrdinal: records - 1}, Unplaced: true, Places: []domain.AnchoredPlace{}}}
+			Uncommitted: anchoredSpawnedRecords(records)}
 		if at >= 0 {
 			body.Spawn = &domain.AnchoredSpawn{AtRecord: fmt.Sprintf("p%d", at+1), AtOrdinal: at, Rule: domain.AnchoredSpawnStartTime}
 		}
@@ -1189,7 +1198,7 @@ func TestASpawnedRangeOfAnEarlierServerKeepsTheSpawnPointItCountedAt(t *testing.
 	report := func(id string, spawn *domain.AnchoredSpawn, records int) {
 		t.Helper()
 		body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: records, Sub: true, Parent: "parent", Spawn: spawn,
-			Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "s1", Last: "sz", FirstOrdinal: 0, LastOrdinal: records - 1}, Unplaced: true, Places: []domain.AnchoredPlace{}}}
+			Uncommitted: anchoredSpawnedRecords(records)}
 		if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, id, body); err != nil {
 			t.Fatal(err)
 		}

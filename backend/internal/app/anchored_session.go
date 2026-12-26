@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -170,38 +171,76 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 				return domain.AnchoredSessionReceipt{}, err
 			}
 		}
+		// What is open is stored by position: where the records of the
+		// session lie elsewhere in this report, it moves with them, and so
+		// do the points of this session that others were spawned at.
+		var moved anchoredMoved
+		if replaces {
+			if moved, err = moveAnchoredRanges(bound, s.meta, existing, next); err != nil {
+				return domain.AnchoredSessionReceipt{}, err
+			}
+		}
 		// A spawned range stored before the server recorded the point it
 		// opened at counts at the point the report names: when this report
 		// names another, it is kept at the one it counted at until now.
-		moved := replaces && anchoredSpawnMoved(existing.Body, body)
-		if moved {
+		if replaces && anchoredSpawnMoved(existing.Body, body) {
+			moved.counts = true
 			if err := keepAnchoredSpawnPoints(bound, s.meta, repo, existing, body); err != nil {
+				return domain.AnchoredSessionReceipt{}, err
+			}
+		}
+		left := moved.sessions
+		if left == nil {
+			if left, err = store.ListRepositoryAnchoredSessions(bound, repo); err != nil {
 				return domain.AnchoredSessionReceipt{}, err
 			}
 		}
 		// What the report explains may already be on the remote.
 		key := anchoredKey{provider, sessionID}
-		if err := openAnchoredSessions(bound, s.meta, repo, &key, now); err != nil {
+		if err := openAnchoredSessionsOf(bound, s.meta, repo, left, &key, now); err != nil {
 			return domain.AnchoredSessionReceipt{}, err
 		}
 		// What counts of a spawned range rests on the parent and the spawn
 		// point the report names, and what counts of the sessions it spawned
-		// rests on it in turn. A report that names another parent or point
-		// can change what counts of them while the rule adds nothing, and
-		// their usage is sent again only when it changes: the open flags of
-		// their token usage are computed again here.
-		if moved {
-			left, err := store.ListRepositoryAnchoredSessions(bound, repo)
-			if err != nil {
-				return domain.AnchoredSessionReceipt{}, err
+		// rests on it in turn. A report that names another parent or point,
+		// or puts records elsewhere, can change what counts of them while the
+		// rule adds nothing, and their usage is sent again only when it
+		// changes: the open flags of their token usage are computed again
+		// here.
+		if moved.counts || moved.records {
+			keys := anchoredDescendants(left, []domain.AnchoredSession{next})
+			if !moved.records {
+				keys = append(keys, key)
+			} else if usage, ok := s.meta.(outbound.AnchoredUsageStore); ok {
+				// The usage stored of the session itself was counted by the
+				// positions of the report before, and says nothing of this
+				// one. Its cxt sends it again, counted by this one, as it is
+				// pinned to the report.
+				if _, err := usage.PutAnchoredSessionUsage(bound, repo, provider, sessionID, actor, nil, nil); err != nil {
+					return domain.AnchoredSessionReceipt{}, err
+				}
 			}
-			keys := append([]anchoredKey{key}, anchoredDescendants(left, []domain.AnchoredSession{next})...)
 			if err := refreshAnchoredUsageOf(bound, s.meta, repo, keys); err != nil {
 				return domain.AnchoredSessionReceipt{}, err
 			}
 		}
-		return domain.AnchoredSessionReceipt{Revision: next.Revision, BodyHash: hash, Changed: true}, nil
+		return domain.AnchoredSessionReceipt{Revision: next.Revision, BodyHash: hash, Changed: true, SendAgain: anchoredWithoutPoint(left, next)}, nil
 	})
+}
+
+// anchoredWithoutPoint names the sessions among all that name parent as the
+// one they were spawned in and no point of it, of the same account and tool.
+// They are named with every report of the parent the server takes, not only
+// with the one that took their point out: that answer may not have arrived, or
+// the run it was for ended before it sent them.
+func anchoredWithoutPoint(all []domain.AnchoredSession, parent domain.AnchoredSession) []string {
+	var out []string
+	for _, child := range all {
+		if child.Provider == parent.Provider && child.Body.Parent == parent.SessionID && child.Body.Spawn == nil && anchoredSameAccount(child, parent) {
+			out = append(out, child.SessionID)
+		}
+	}
+	return out
 }
 
 // requireDocs refuses documents the repository does not hold.
@@ -292,6 +331,86 @@ func anchoredSpawnMoved(before, next domain.AnchoredSessionBody) bool {
 		return true
 	}
 	return before.Spawn != nil && before.Spawn.AtOrdinal != next.Spawn.AtOrdinal
+}
+
+// anchoredMoved is what a report changed of the positions stored before it:
+// what may count otherwise now, and whether records of the session are at
+// other positions than in the report before. sessions are the repository's, as
+// they are stored now, when they were read for it.
+type anchoredMoved struct {
+	counts, records bool
+	sessions        []domain.AnchoredSession
+}
+
+// moveAnchoredRanges keeps what is open on the records it was opened for
+// when a report puts them at other positions than the one it replaces
+// (domain.AnchoredMove). The ranges of the sessions spawned in this one name
+// the point they opened at by its position here, and move too.
+//
+// So do the points their reports name. One that is not known any more is taken
+// out of the report (domain.AnchoredMove.Spawned) until its cxt sends it
+// again. Every cxt does so in the same run when the position changed, and one
+// that reads AnchoredSessionReceipt.SendAgain when it did not, too.
+func moveAnchoredRanges(ctx context.Context, meta outbound.MetadataStore, before, next domain.AnchoredSession) (anchoredMoved, error) {
+	publications, ok := meta.(outbound.AnchoredPublicationStore)
+	if !ok {
+		return anchoredMoved{}, nil
+	}
+	// put stores what is left of the ranges of a session, if that is not what
+	// is stored.
+	put := func(id string, left func([]domain.AnchoredPublishedRange) []domain.AnchoredPublishedRange) (bool, error) {
+		stored, err := publications.GetAnchoredPublication(ctx, next.RepoID, next.Provider, id)
+		if err != nil {
+			return false, err
+		}
+		ranges := domain.StoredRanges(left(stored), stored)
+		if slices.Equal(ranges, stored) {
+			return false, nil
+		}
+		return true, publications.PutAnchoredPublication(ctx, next.RepoID, domain.AnchoredPublication{Provider: next.Provider, SessionID: id, Ranges: ranges})
+	}
+	move := domain.AnchoredMoveBetween(before.Body, next.Body)
+	moved := anchoredMoved{records: !move.Stays()}
+	var err error
+	if moved.counts, err = put(next.SessionID, func(stored []domain.AnchoredPublishedRange) []domain.AnchoredPublishedRange {
+		return move.Ranges(stored, next.Body)
+	}); err != nil || !moved.records {
+		return moved, err
+	}
+	sessions, ok := meta.(outbound.AnchoredSessionStore)
+	if !ok {
+		return moved, nil
+	}
+	if moved.sessions, err = sessions.ListRepositoryAnchoredSessions(ctx, next.RepoID); err != nil {
+		return moved, err
+	}
+	for index, child := range moved.sessions {
+		if child.Provider != next.Provider || child.Body.Parent != next.SessionID {
+			continue
+		}
+		named, counted := child.Body.Spawn, child.UpdatedAt.Before(before.UpdatedAt)
+		spawned := func(stored []domain.AnchoredPublishedRange) (domain.AnchoredSessionBody, []domain.AnchoredPublishedRange) {
+			return move.Spawned(child.Body, stored, counted, anchoredSameAccount(child, next))
+		}
+		if _, err := put(child.SessionID, func(stored []domain.AnchoredPublishedRange) []domain.AnchoredPublishedRange {
+			_, left := spawned(stored)
+			return left
+		}); err != nil {
+			return moved, err
+		}
+		if child.Body, _ = spawned(nil); named == nil || child.Body.Spawn != nil && *child.Body.Spawn == *named {
+			continue
+		}
+		if child.BodyHash, err = child.Body.Hash(); err != nil {
+			return moved, err
+		}
+		child.Revision++
+		if err := sessions.PutAnchoredSession(ctx, child); err != nil {
+			return moved, err
+		}
+		moved.sessions[index] = child
+	}
+	return moved, nil
 }
 
 // keepAnchoredSpawnPoints stores again, with the spawn point the replaced

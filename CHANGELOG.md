@@ -65,6 +65,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - When people lose access because a GitHub team could not be read for seven days,
   the e-mail to the Enterprise's owners and admins says so, how the access comes
   back, and leads to the GitHub connections. It said only that a change ended it.
+- Server: when a later report of a session has records before or between those
+  of the one before it, or no longer has some, what is open to the team stays with
+  the records it was opened for. It stayed at the same positions, where other
+  records then were. A part the server cannot place closes, and opens again at
+  once if the report names a commit for it that is on the remote. A sub-session
+  whose place in its parent is not known any more closes too, and the answer to
+  the upload asks cxt to send it once more. The session's tokens count for others
+  again once cxt has sent its token use, right after the report. There is no
+  migration. See `docs/ARCHITECTURE.md`.
 - The link to leave an organization, in the e-mail to somebody a GitHub team
   added, says why there is nothing to leave: you left before, or the account you
   are signed in with is another one. The page said nothing.

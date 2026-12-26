@@ -384,13 +384,19 @@ func openAnchoredSessions(ctx context.Context, meta outbound.MetadataStore, repo
 	if !ok {
 		return nil
 	}
-	publications, ok := meta.(outbound.AnchoredPublicationStore)
-	if !ok {
-		return nil
-	}
 	all, err := sessions.ListRepositoryAnchoredSessions(ctx, repo)
-	if err != nil || len(all) == 0 {
+	if err != nil {
 		return err
+	}
+	return openAnchoredSessionsOf(ctx, meta, repo, all, only, at)
+}
+
+// openAnchoredSessionsOf is openAnchoredSessions once the reports of the
+// repository were read.
+func openAnchoredSessionsOf(ctx context.Context, meta outbound.MetadataStore, repo domain.ContentHash, all []domain.AnchoredSession, only *anchoredKey, at time.Time) error {
+	publications, ok := meta.(outbound.AnchoredPublicationStore)
+	if !ok || len(all) == 0 {
+		return nil
 	}
 	looked := all
 	if only != nil {
