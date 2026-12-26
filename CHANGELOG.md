@@ -7,6 +7,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-27
+
 ### Added
 
 - `CXT_PRIVATE_PROXY_HOPS` on the API and the MCP server: how many of the proxies
@@ -49,7 +51,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - On a phone, the pictures in the guide are shown at the size they were taken, or
-  a few percent smaller on a narrow one, so that their small words can be read.
+  as wide as the page on a narrower one, so that their small words can be read.
   On a phone 375 px wide they were shrunk by up to a fifth.
 - On a narrow screen, opening the settings, the members or the code repositories
   of a repository directly no longer moves the page down when the search field
@@ -112,6 +114,22 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - When you turn `secrets.suspected` off and on again with this version,
   `cxt secrets suspected --scan-uploaded` no longer says of a string that was
   masked all the time that it was uploaded as written.
+
+### Upgrade notes
+
+- Server: there is no migration. Update it before computers get cxt 0.6.1, which
+  adds the beginnings of converted Codex threads before messages the server has:
+  this server keeps what is open with the messages it was opened for.
+- Server: the search index is made again by itself in the first minutes, by the
+  API or, where it runs, by `cxt-worker`: update both. Plan disk for it, about
+  45 MB for each 100,000 messages. `CXT_PRIVATE_PROXY_HOPS` is optional.
+- macOS and Linux: nothing to do; computers with automatic updates install
+  cxt 0.6.1 by themselves.
+- Windows: run `cxt update`.
+- No conversation is uploaded again, except converted Codex threads whose
+  beginning was left out: the next upload completes them by itself.
+- With `secrets.suspected ask`, integrity values that cxt 0.6.0 already asked
+  about stay masked until you answer "Not a secret" once.
 
 ## [0.6.0] - 2026-12-24
 
@@ -3183,7 +3201,8 @@ the upgrade notes before deploying.
 - Workspace access control, pending-session review, shared settings, and
   end-to-end encrypted secret-mask distribution.
 
-[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/wnsdy95/cxthub/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/wnsdy95/cxthub/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/wnsdy95/cxthub/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/wnsdy95/cxthub/compare/v0.4.0...v0.4.1
