@@ -406,6 +406,12 @@ Deleted content cannot be recovered except from a backup taken before its
 purge (from 0208 on, before that it can be restored in the product); Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
 
+### Upgrading a 0214 database to 0215
+
+Migration 0215 blanks the display names and settings of what was deleted for good,
+also of what was before it. It has no rights script. See [Upgrading to
+0215](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0215).
+
 ### Upgrading a 0213 database to 0214
 
 Migration 0214 adds one function, with which `cxthub-api` erases the audit log
