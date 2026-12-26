@@ -18,6 +18,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The web can be deployed to Cloudflare Workers as well as to Vercel, from the same
   rules (`npm run build:cloudflare`, `deploy/CLOUDFLARE.md`).
 
+### Changed
+
+- The privacy policy names Cloudflare in place of Vercel: it serves the website and
+  forwards requests to the servers.
+
 ### Fixed
 
 - A checkout is recorded with its PayPal environment from the moment it is opened, not

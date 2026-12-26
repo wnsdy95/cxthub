@@ -1,7 +1,7 @@
 # The web on Cloudflare Workers
 
-The web can run on Vercel or on Cloudflare Workers. Both are built from the same
-source and the same rules: `frontend/web/vercel.mjs` is the only place where a
+The web runs on Cloudflare Workers, and can run on Vercel. Both are built from the
+same source and the same rules: `frontend/web/vercel.mjs` is the only place where a
 route or a security header is written, and `npm run build:cloudflare` writes the
 same rules in Cloudflare's forms. A rule it cannot write fails the build. The
 API and the MCP server stay on [Render](RENDER.md).
@@ -44,7 +44,9 @@ limits](https://developers.cloudflare.com/workers/platform/limits/).
    address](RENDER.md#setting-the-client-address-for-ip-allowlists) says. The
    Worker forwards nothing until it is there: pages load, and every request to
    the servers answers 503. It stays through later deployments.
-3. Open the `workers.dev` address. Pages, files and reading public repositories
+3. Open the Worker's `workers.dev` address. Each deployment turns it off, so that
+   the web answers under one name: turn it on for this check under **Settings >
+   Domains & Routes**. Pages, files and reading public repositories
    work there. Signing in does not: the servers take a change only from their
    `CXT_PUBLIC_URL`.
 4. If an enterprise has its IP allowlist on, measure before the domain moves:
