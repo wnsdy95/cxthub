@@ -1,0 +1,36 @@
+---
+# A one-off, read-only operator job for the Render deployment described in
+# RENDER.md: it counts the steps from sign-up to a first upload, coming back
+# and a paid plan (schemas/db/maintenance/activation_funnel.sql;
+# docs/TELEMETRY.md, "Activation funnel"). It runs from inside the private
+# network of cxthub-postgres, as the account cxthub-api uses, so the IP allow
+# list stays closed and no credential leaves Render. It writes nothing and
+# prints only counts, shares and medians.
+#
+# Create a Blueprint from this file (it defines only this cron job and changes
+# no other resource), run the job once, read its output in its logs, remove the
+# job's CXT_POSTGRES_DSN, then delete the job. Running it again only counts
+# again.
+services:
+  - type: cron
+    name: cxthub-activation-funnel
+    runtime: docker
+    dockerfilePath: ./deploy/content-measure.Dockerfile
+    dockerContext: .
+    plan: starter
+    region: oregon
+    # Once a year at most; it is meant to be run by hand and then deleted.
+    schedule: "0 0 1 1 *"
+    envVars:
+      - key: CXT_POSTGRES_DSN
+        fromService:
+          type: web
+          name: cxthub-api
+          envVarKey: CXT_POSTGRES_DSN
+      - key: MEASURE_FILES
+        value: activation_funnel.sql
+      # Usernames or account IDs to leave out, separated by spaces: the
+      # operator's own and test accounts. Entered in the dashboard; may be
+      # empty.
+      - key: MEASURE_EXCLUDED_ACCOUNTS
+        sync: false

@@ -1,4 +1,5 @@
-# The image of the one-off job in render-content-measure.yaml: psql runs the
+# The image of the one-off jobs in render-content-measure.yaml and
+# render-activation-funnel.yaml: psql runs the
 # read-only measurements of schemas/db/maintenance/*.sql as the account in
 # CXT_POSTGRES_DSN (content-measure.sh). The scripts are the ones in this
 # build's commit.

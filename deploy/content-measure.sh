@@ -1,6 +1,6 @@
 #!/bin/sh
-# The job of render-content-measure.yaml: psql runs the read-only measurements
-# of how much space conversation content takes, and what it belongs to, as the account in
+# The job of render-content-measure.yaml and render-activation-funnel.yaml:
+# psql runs the read-only measurements of schemas/db/maintenance as the account in
 # CXT_POSTGRES_DSN. Where PGPASSWORD is set, it is that account's password, and
 # the one in the address is left out.
 set -eu
@@ -31,6 +31,20 @@ case $dsn in
     dsn=$base${query:+?$query}
     ;;
 esac
+# MEASURE_EXCLUDED_ACCOUNTS (usernames or account IDs separated by spaces):
+# accounts activation_funnel.sql leaves out. They become a setting of each
+# session, so only the characters of a username or an ID are taken, and they
+# are never printed.
+excluded=
+for name in ${MEASURE_EXCLUDED_ACCOUNTS:-}; do
+  case $name in
+    *[!A-Za-z0-9_-]*)
+      echo "MEASURE_EXCLUDED_ACCOUNTS: give usernames or account IDs separated by spaces" >&2
+      exit 1
+      ;;
+  esac
+  excluded=$excluded${excluded:+,}$name
+done
 # Every measurement runs, one after another, each in its own session; with
 # MEASURE_FILES set (names separated by spaces), only those, in that order.
 files=/measure/*.sql
@@ -39,5 +53,5 @@ if [ -n "${MEASURE_FILES:-}" ]; then
 fi
 for file in $files; do
   echo "=== $(basename "$file")"
-  psql "$dsn" -X -P pager=off -f "$file" || echo "=== $(basename "$file") ended with status $?"
+  psql "$dsn" -X -P pager=off -c "SET cxthub.excluded_accounts = '{$excluded}'" -f "$file" || echo "=== $(basename "$file") ended with status $?"
 done
