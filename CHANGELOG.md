@@ -22,6 +22,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A checkout is recorded with its PayPal environment from the moment it is opened, not
   only once PayPal is read again, so an unfinished one is counted too.
+- With `secrets.suspected ask`, cxt no longer asks about the checksum of a Go
+  module (`h1:…`), as `go version -m` prints it.
 
 ## [0.6.1] - 2026-12-27
 

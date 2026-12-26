@@ -43,6 +43,18 @@ func suspectedDigest(value string) bool {
 	return err == nil && len(raw) == size
 }
 
+// suspectedGoSum reports whether a random-looking string is a checksum of a Go
+// module, as go.sum and go version -m write it: h1: and the base64 of 32 bytes.
+// The colon ends a random-looking string, so the name is in the text before it.
+// In text that was written as JSON, a tab before the name reads \t.
+func suspectedGoSum(before, value string) bool {
+	line, named := strings.CutSuffix(before, "h1:")
+	if !named || !suspectedDigest("sha256-"+value) {
+		return false
+	}
+	return line == "" || !suspectedWord(line[len(line)-1]) || strings.HasSuffix(line, `\t`) || strings.HasSuffix(line, `\n`)
+}
+
 // SuspectedWordy reports whether a random-looking string is a name made of
 // words with separators, such as a test's name, and no key:
 //
