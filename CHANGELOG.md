@@ -51,6 +51,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   on it; it was a stop on something hidden. The bar of a profile says whose it is.
 - Removing the link between a GitHub team and a CXTHub team asks first, and says
   who leaves the CXTHub team with it. It took them out at the first press.
+- The question before a link to a GitHub repository or team is removed names both
+  sides. It asked "Remove this link?", and did not show which one.
 - Linking a GitHub team, or removing its link, no longer takes the people of the
   other linked teams out until the next synchronization.
 - When people lose access because a GitHub team could not be read for seven days,

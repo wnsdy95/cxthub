@@ -56,8 +56,8 @@ for (const [locale, sync] of [['en', true], ['en', false], ['ko', true]] as cons
    page.on('request', (request) => { if (request.method() === 'POST' && request.url().endsWith('/github/connections/ns_org')) writes.push(request.postDataJSON()); });
    await page.goto('/connect/github');
    const remove = page.getByRole('main').getByRole('button', { name: new RegExp(`^${words.github.unlink}`) });
-   // The first sentence is the question, and what follows it says who leaves the team.
-   const asked = sync ? words.github.unmapSyncedConfirm : words.github.unmapConfirm, end = asked.indexOf('?') + 1;
+   // The first sentence is the question, with both names; what follows it says who leaves the team.
+   const asked = (sync ? words.github.unmapSyncedConfirm : words.github.unmapConfirm).replace('{github}', 'Backend').replace('{own}', 'Platform'), end = asked.indexOf('?') + 1;
    const question = page.getByRole('dialog', { name: asked.slice(0, end), exact: true });
    await remove.click();
    await expect(question.getByText(asked.slice(end + 1), { exact: true })).toBeVisible();
@@ -68,6 +68,34 @@ for (const [locale, sync] of [['en', true], ['en', false], ['ko', true]] as cons
    await remove.click();
    await question.getByRole('button', { name: words.github.unlink, exact: true }).click();
    await expect.poll(() => writes).toEqual([{ generation: 4, action: 'unmap-team', mapping: connection.mappings[0] }]);
+  });
+ });
+}
+for (const locale of ['en', 'ko'] as const) {
+ test.describe(`${locale}, long names on a phone`, () => {
+  test.use({ locale, viewport: { width: 375, height: 812 } });
+  test('the question before a repository\'s link ends names both sides', async ({ page }, testInfo) => {
+   const words = (locale === 'ko' ? ko : en).github, writes: unknown[] = [];
+   const pair = (n: number, name: string) => ({ remote: { id: n, account_id: 21, full_name: `acme/${name}`, private: true }, local: { id: `local-${n}`, slug: name }, binding: { repository_id: `local-${n}`, context_repo_id: `context-${n}`, external_id: n } });
+   const pairs = [pair(25, 'api'), pair(26, 'a-repository-with-a-very-long-name-and-no-place-to-break-it.js')];
+   const connection = { namespace_id: 'ns_org', generation: 4, enabled: true, status: 'connected', checked_at: '2026-09-25T00:00:00Z', next_sync: '2099-01-01T00:00:00Z', installation: { id: 17, account_id: 21, login: 'acme', kind: 'Organization', suspended: false }, repositories: pairs.map((p) => p.remote), bindings: pairs.map((p) => p.binding), teams: [], mappings: [], unresolved_members: 0 };
+   await installApiFixture(page, ({ method, pathname }) => {
+    if (pathname === '/api/v1/me') return { body: { id: 'owner', email: 'owner@example.test', name: 'Owner', username: 'owner', locale } };
+    if (pathname === '/api/v1/github/connections') return { body: { enabled: true, identity: { external_id: 99, login: 'operator' }, owners: [{ namespace: { id: 'ns_org', slug: 'acme', kind: 'organization' }, connection, repositories: pairs.map((p) => p.local), context_repos: pairs.map((p) => ({ id: p.binding.context_repo_id, repository_id: p.local.id, git_remote_url: `https://github.com/${p.remote.full_name}` })), teams: [] }] } };
+    if (method === 'POST' && pathname === '/api/v1/github/connections/ns_org') return { body: { saved: true } };
+   });
+   page.on('request', (request) => { if (request.method() === 'POST' && request.url().endsWith('/github/connections/ns_org')) writes.push(request.postDataJSON()); });
+   await page.goto('/connect/github');
+   for (const { remote, local, binding } of pairs) {
+    const asked = words.unbindConfirm.replace('{github}', remote.full_name).replace('{own}', local.slug), end = asked.indexOf('?') + 1;
+    await page.getByRole('main').getByRole('button', { name: `${words.unlink} ${remote.full_name}`, exact: true }).click();
+    const question = page.getByRole('dialog', { name: asked.slice(0, end), exact: true });
+    await expect(question.getByText(asked.slice(end + 1), { exact: true })).toBeVisible();
+    expect(await question.evaluate((sheet) => sheet.scrollWidth <= sheet.clientWidth)).toBeTruthy();
+    await page.screenshot({ path: testInfo.outputPath(`question-${binding.external_id}.png`) });
+    await question.getByRole('button', { name: words.unlink, exact: true }).click();
+    await expect.poll(() => writes.at(-1)).toEqual({ generation: 4, action: 'unbind', binding });
+   }
   });
  });
 }
