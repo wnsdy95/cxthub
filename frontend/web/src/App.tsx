@@ -43,6 +43,7 @@ const SettingChangeRequestPage = onDemand(workspace, (file) => file.SettingChang
 const UserProfile = onDemand(workspace, (file) => file.UserProfile, Booting);
 const EnterpriseProfile = onDemand(enterprise, (file) => file.EnterpriseProfile, EnterpriseWaiting);
 const EnterpriseJoinPage = onDemand(enterpriseJoin, (file) => file.EnterpriseJoinPage, EnterpriseJoinWaiting);
+const VerificationRefusedPage = onDemand(enterpriseJoin, (file) => file.VerificationRefusedPage, VerificationRefusedWaiting);
 
 /** The guide in the reader's language. */
 function Guide(props: { onSignIn?: OpenSignIn }) {
@@ -53,6 +54,11 @@ function Guide(props: { onSignIn?: OpenSignIn }) {
 function AccountEmailWaiting({ children }: { children?: ReactNode }) {
   const t = useT();
   return <EntryCard title={t('accountEmail.title')}>{children || <LoadingNote />}</EntryCard>;
+}
+
+function VerificationRefusedWaiting({ children }: { children?: ReactNode }) {
+  const t = useT();
+  return <EntryCard title={t('verificationRefused.title')}>{children || <LoadingNote />}</EntryCard>;
 }
 
 function EnterpriseJoinWaiting({ children }: { children?: ReactNode }) {
@@ -281,6 +287,7 @@ function Root() {
     if (r?.kind === 'guide') return <Guide />;
     if (r?.kind === 'legal') return <LegalPage key={r.doc} doc={r.doc} lang={r.lang} />;
     if (r?.kind === 'enterprise') return <EnterpriseFrame><EnterpriseProfile slug={r.slug} /></EnterpriseFrame>;
+    if (r?.kind === 'verificationRefused') return <VerificationRefusedPage reason={r.reason} enterprise={r.enterprise} />;
     if (r?.kind === 'enterpriseJoin') return <EnterpriseJoinPage key={r.slug} slug={r.slug} />;
     if (r?.kind === 'repository') return <AuthenticatedRepository route={r} />;
     // Home (/) shows landing even in login state — clicking logo does not redirect to repository. (Dashboard mounts only in repository paths, so automatic redirects do not occur)

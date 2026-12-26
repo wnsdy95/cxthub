@@ -2,9 +2,19 @@ package outbound
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
+)
+
+// A provider's answer that verifies in every other respect is refused with one
+// of these when it does not prove a sign-in made for the request.
+var (
+	// ErrStaleAuthentication: the sign-in it reports is older than the request.
+	ErrStaleAuthentication = errors.New("the identity provider reported a sign-in older than the request")
+	// ErrNoAuthenticationTime: it does not say when the person signed in.
+	ErrNoAuthenticationTime = errors.New("the identity provider did not report when the person signed in")
 )
 
 // OIDCSettings is private transport configuration, never an HTTP response.

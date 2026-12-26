@@ -7234,8 +7234,7 @@ paths:
                 SAMLResponse: {type: string, description: Base64 signed plaintext assertion response}
                 RelayState: {type: string, minLength: 64, maxLength: 64}
       responses:
-        '303': {description: Same-origin completion redirect (no-store and no-referrer)}
-        '401': {description: Verification failed; restart from Enterprise page}
+        '303': {description: "Same-origin redirect (no-store and no-referrer): to the completion, or, when the verification is refused, to /settings/enterprises with refused (old_company_sign_in, old_login or failed) and the enterprise's ID"}
         '429': {description: Rate limited}
         '503': {description: Identity service unavailable}
   /auth/enterprise/saml/finish:
@@ -7245,8 +7244,7 @@ paths:
       parameters:
         - {name: ticket, in: query, required: true, schema: {type: string, minLength: 64, maxLength: 64}}
       responses:
-        '303': {description: Enterprise identity page}
-        '401': {description: Expired, replayed or wrong-browser completion; no authority change}
+        '303': {description: "Enterprise identity page, or, for an expired, replayed or wrong-browser completion, /settings/enterprises with refused (old_company_sign_in, old_login or failed) and the enterprise's ID when it is known; no authority change then"}
         '429': {description: Rate limited}
         '503': {description: Identity service unavailable}
 
@@ -7334,8 +7332,7 @@ paths:
         - {name: state, in: query, required: true, schema: {type: string}}
         - {name: code, in: query, required: true, schema: {type: string}}
       responses:
-        '303': {description: Redirect to the recorded Enterprise page}
-        '401': {description: Verification not applied; restart with a current login}
+        '303': {description: "Redirect to the recorded Enterprise page, or, when the verification is not applied, to /settings/enterprises with refused (old_company_sign_in, old_login or failed) and the enterprise's ID when it is known"}
         '429': {description: Rate limited}
         '503': {description: Identity connection unavailable}
 

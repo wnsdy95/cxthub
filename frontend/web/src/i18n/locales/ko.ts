@@ -428,7 +428,7 @@ export const ko = {
   entity: '서비스 제공자 식별자', acs: '인증 응답 수신 주소', metadata: 'ID 공급자 메타데이터 XML',
   setup: '먼저 설정에서 회사 도메인을 검증하세요. 그다음 ID 공급자에 아래 주소를 등록하고, ID 공급자의 메타데이터를 여기에 붙여 넣으세요. 저장하면 이 연결로 한 이전 인증은 모두 무효화됩니다.',
   details: 'ID 공급자가 보내고 신뢰해야 하는 것',
-  detailsProvider: '메타데이터에는 유효한 서명 인증서가 있어야 합니다. 영구 식별자(persistent NameID)와 서명된 평문 응답을 사용해야 합니다. 응답에 유효 시간이 더 길게 적혀 있어도 발급 후 최대 10분까지만 받습니다. ID 공급자에서 먼저 시작하는 로그인, 암호화 응답, 통합 로그아웃은 아직 지원하지 않습니다.',
+  detailsProvider: '메타데이터에는 유효한 서명 인증서가 있어야 합니다. 서명된 평문 응답과 영구 식별자(persistent NameID)를 사용해야 합니다. 식별자는 이메일 주소가 아니라 사번처럼 사람마다 바뀌지 않는 값으로 정하세요. 응답에 유효 시간이 더 길게 적혀 있어도 발급 후 최대 10분까지만 받습니다. ID 공급자에서 먼저 시작하는 로그인, 암호화 응답, 통합 로그아웃은 아직 지원하지 않습니다.',
   detailsTrust: '저장 후 서비스 제공자 메타데이터를 ID 공급자에 등록해 요청 서명을 신뢰하도록 설정하세요.',
  },
  enterpriseIdentity: {
@@ -442,7 +442,7 @@ export const ko = {
   "verify": "기업 계정으로 인증",
   "empty": "연결된 ID 공급자가 없습니다.",
   "configure": "OpenID Connect 설정",
-  "setupNote": "먼저 설정에서 회사 도메인을 검증하세요. ID 공급자에 아래 콜백 주소를 등록하고 발급자 주소와 클라이언트 정보를 입력하세요. 저장하면 이전 세션의 인증은 무효화됩니다.",
+  "setupNote": "먼저 설정에서 회사 도메인을 검증하세요. ID 공급자에 아래 콜백 주소를 등록하고 발급자 주소와 클라이언트 정보를 입력하세요. ID 공급자는 로그인한 시각(ID 토큰의 auth_time)을 보내야 합니다. Google은 현재 OpenID Connect로 지원하지 않습니다. 저장하면 이전 세션의 인증은 무효화됩니다.",
   "callback": "콜백 주소",
   "domain": "검증된 회사 도메인",
   "issuer": "발급자 주소",
@@ -605,6 +605,14 @@ export const ko = {
   unprovisioned: 'GitHub로만 권한이 있는 사람 ({count})', unprovisionedNote: 'ID 공급자가 보내지 않은 사람들입니다. GitHub 팀이 준 권한은 그대로 유지됩니다. ID 공급자에서 프로비저닝하거나, 권한을 끝내려면 GitHub 팀에서 빼세요.', unprovisionedMore: '{total}명 중 {shown}명을 표시합니다.',
   leavers: '스스로 나간 사람 ({count})', leaversNote: '초대를 수락하거나 돌아오기를 선택할 때까지 GitHub 팀이 이 사람들을 다시 추가하지 않습니다.', leaver: '{organization} 조직에서 나감',
   cause_source_lost: '7일 동안 GitHub 팀을 읽지 못함', cause_account_unlinked: '한 사람이 GitHub 계정 연결을 끊음',
+ },
+ verificationRefused: {
+  title: '인증되지 않았습니다',
+  old_company_sign_in: '회사의 ID 공급자가 여기서 인증을 시작하기 전의 로그인을 알려 왔습니다. CXTHub에는 새 로그인이 필요합니다. ID 공급자에서 로그아웃한 뒤 엔터프라이즈 페이지에서 다시 시작하세요.',
+  old_login: 'CXTHub에 로그인한 지 10분이 넘었습니다. 처음 인증할 때는 더 최근의 로그인이 필요합니다. CXTHub에서 로그아웃하고 다시 로그인한 뒤 엔터프라이즈 페이지에서 다시 시작하세요.',
+  failed: '엔터프라이즈 페이지에서 다시 시작하세요. 그래도 되지 않으면 엔터프라이즈 소유자에게 ID 연결을 확인해 달라고 요청하세요.',
+  link: '아직 엔터프라이즈 멤버가 아니라면 회사에서 받은 링크를 다시 여세요.',
+  back: '{name} 페이지로 돌아가기', enterprises: '내 엔터프라이즈',
  },
  enterpriseJoin: {
   title: '{name}에 가입', titleGeneric: '엔터프라이즈 가입',

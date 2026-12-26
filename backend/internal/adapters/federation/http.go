@@ -17,6 +17,13 @@ import (
 
 const maxProviderResponse = 1 << 20
 
+// staleAuthentication says whether a sign-in is older than the request it
+// answers, by more than a minute of clock skew. Whether the person really signed
+// in again is the provider's word: this checks the time it states.
+func staleAuthentication(authenticated, started time.Time) bool {
+	return authenticated.Before(started.Add(-time.Minute))
+}
+
 var errProvider = errors.New("identity provider request failed")
 
 func providerURL(raw string) bool {

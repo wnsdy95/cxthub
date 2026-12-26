@@ -35,6 +35,8 @@ const SEGMENT_REF = /^(claude|codex):([A-Za-z0-9._-]{1,128}):([1-9][0-9]{0,6})$/
 const SESSION_ID = /^[A-Za-z0-9._-]{1,128}$/;
 const COMMIT_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const PLACE_NAME = /^[^\u0000-\u001f\u007f]{1,256}$/;
+/** Why a verification was refused. A code this web does not know reads as `failed`. */
+export type VerificationRefusal = 'old_company_sign_in' | 'old_login' | 'failed';
 export type Route =
  | { kind: 'repositoryCreate' }
  | { kind: 'account'; section: AccountSection; create?: true }
@@ -45,6 +47,8 @@ export type Route =
  | { kind: 'enterprise'; slug: string }
  /** Where a person the enterprise's identity provider provisioned verifies and joins. */
  | { kind: 'enterpriseJoin'; slug: string }
+ /** Where the server sends a browser whose identity verification it refused, with a fixed code and the enterprise's ID. */
+ | { kind: 'verificationRefused'; reason: VerificationRefusal; enterprise?: string }
  | { kind: 'invite'; token: string }
  | { kind: 'settingRequest'; id: string }
  | { kind: 'device'; code: string }
@@ -152,6 +156,11 @@ export function parseRoute(pathname: string = location.pathname, search: string 
   const section = segments[1];
   if (segments.length === 3 && section === 'repositories' && segments[2] === 'new') return { kind: 'repositoryCreate' };
   if (segments.length === 3 && section === 'requests') return { kind: 'settingRequest', id: segments[2] };
+  const refused = query.get('refused');
+  if (segments.length === 2 && section === 'enterprises' && refused !== null) {
+   const enterprise = query.get('enterprise');
+   return { kind: 'verificationRefused', reason: refused === 'old_company_sign_in' || refused === 'old_login' ? refused : 'failed', ...(enterprise ? { enterprise } : {}) };
+  }
   if (segments.length === 2 && (section === 'account' || section === 'organizations' || section === 'enterprises' || section === 'billing' || section === 'deletions')) return { kind: 'account', section };
   if (segments.length === 3 && segments[2] === 'new' && (section === 'organizations' || section === 'enterprises')) return { kind: 'account', section, create: true };
   return { kind: 'notFound' };

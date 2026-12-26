@@ -338,7 +338,9 @@ func (s *IdentityService) BeginOIDC(ctx context.Context, actor, id, token string
 	}
 	return out, nil
 }
-func (s *IdentityService) CompleteOIDC(ctx context.Context, token, state, code string) (string, error) {
+func (s *IdentityService) CompleteOIDC(ctx context.Context, token, state, code string) (slug string, err error) {
+	at := verificationStep{reason: VerificationMalformed}
+	defer func() { err = at.refused(err) }()
 	st, err := s.federationStore()
 	if err != nil {
 		return "", err
@@ -346,6 +348,7 @@ func (s *IdentityService) CompleteOIDC(ctx context.Context, token, state, code s
 	if len(state) != 64 || code == "" || len(code) > 4096 {
 		return "", domain.ErrValidation
 	}
+	at.reason = VerificationUnknownAttempt
 	var a domain.OIDCAttempt
 	var c domain.OIDCConnection
 	err = s.withIdentity(ctx, func(ctx context.Context) error {
@@ -356,6 +359,7 @@ func (s *IdentityService) CompleteOIDC(ctx context.Context, token, state, code s
 		if a.Consumed || a.SessionHash != domain.HashToken(token) {
 			return domain.ErrUnauthorized
 		}
+		at.enterprise = a.EnterpriseID
 		c, _, err = s.checkFederationAttempt(ctx, st, a)
 		if err != nil {
 			return err
@@ -374,8 +378,9 @@ func (s *IdentityService) CompleteOIDC(ctx context.Context, token, state, code s
 		return "", domain.ErrFederationUnavailable
 	}
 	proof, err := s.federation.provider.Exchange(ctx, settings, code, a.Nonce, verifier, a.CreatedAt)
+	at.reason = VerificationInvalidProof
 	if err != nil {
-		return "", domain.ErrUnauthorized
+		return "", unverified(err)
 	}
 	return identityResult(ctx, s, func(ctx context.Context) (string, error) {
 		current, sess, err := s.checkFederationAttempt(ctx, st, a)

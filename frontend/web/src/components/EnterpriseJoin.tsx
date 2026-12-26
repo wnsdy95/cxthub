@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ApiError, api } from '../api';
 import { useT } from '../i18n';
-import { enterprisePath } from '../route';
+import { accountPath, enterprisePath, type VerificationRefusal } from '../route';
 import { AppLink } from './AppLink';
 import { EntryCard } from './EntryCard';
 import { Failure } from './Failure';
@@ -32,5 +32,25 @@ export function EnterpriseJoinPage({ slug }: { slug: string }) {
    {join.saml && <button type="button" className={`ds-btn ds-btn-l${join.oidc ? '' : ' ds-btn-1'}`} disabled={verify.isPending} onClick={() => verify.mutate('saml')}>{t('enterpriseJoin.saml')}</button>}
    <ErrorText error={verify.error} />
   </>}
+ </EntryCard>;
+}
+
+/**
+ * Where a refused verification ends, whichever page it began on. The address names a reason and the enterprise's ID; the
+ * way back needs its name in addresses, which only the list of the person's own enterprises has. Somebody who is not a
+ * member yet started from a link of their company, so they get the list and the words.
+ */
+export function VerificationRefusedPage({ reason, enterprise }: { reason: VerificationRefusal; enterprise?: string }) {
+ const t = useT();
+ const query = useQuery({ queryKey: ['enterprises'], queryFn: api.listEnterprises, retry: false });
+ const from = query.data?.find((each) => each.id === enterprise);
+ return <EntryCard title={t('verificationRefused.title')}>
+  <p>{t(`verificationRefused.${reason}`)}</p>
+  {query.isPending ? <LoadingNote /> : from
+   ? <AppLink className="ds-btn ds-btn-1 ds-btn-l" href={`${enterprisePath(from.slug)}?tab=identity`}>{t('verificationRefused.back', { name: from.name })}</AppLink>
+   : <>
+    <p className="ds-small">{t('verificationRefused.link')}</p>
+    <AppLink className="ds-btn ds-btn-l" href={accountPath('enterprises')}>{t('verificationRefused.enterprises')}</AppLink>
+   </>}
  </EntryCard>;
 }

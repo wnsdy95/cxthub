@@ -7,7 +7,7 @@ import { heldByWeb } from './route';
 
 /** Repositories, profiles, settings, organizations and the cards that answer a request: one file, since each leads to the others. */
 export const workspace = part(
-  (route) => !heldByWeb(route) && route?.kind !== 'notFound' && route?.kind !== 'enterprise' && route?.kind !== 'enterpriseJoin',
+  (route) => !heldByWeb(route) && route?.kind !== 'notFound' && route?.kind !== 'enterprise' && route?.kind !== 'enterpriseJoin' && route?.kind !== 'verificationRefused',
   () => import('./workspace'),
 );
 /** The guide in one language: the page, its texts and the addresses of its pictures are read together. */
@@ -24,4 +24,4 @@ export const guide = {
 };
 export const accountEmail = part((route) => route?.kind === 'accountEmail', () => import('./components/AccountEmail'));
 export const enterprise = part((route) => route?.kind === 'enterprise', () => import('./components/EnterpriseProfile'));
-export const enterpriseJoin = part((route) => route?.kind === 'enterpriseJoin', () => import('./components/EnterpriseJoin'));
+export const enterpriseJoin = part((route) => route?.kind === 'enterpriseJoin' || route?.kind === 'verificationRefused', () => import('./components/EnterpriseJoin'));

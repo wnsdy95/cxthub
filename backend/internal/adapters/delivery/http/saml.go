@@ -137,38 +137,36 @@ func isSAMLACS(r *http.Request) bool {
 	id, suffix, ok := strings.Cut(rest, "/")
 	return ok && suffix == "acs" && domain.ValidateEnterpriseID(id) == nil
 }
-func (s *Server) samlFailure(w http.ResponseWriter) {
-	s.writeError(w, 401, "identity_verification_failed", "Identity verification was not applied. Sign in again and restart from your Enterprise page.")
-}
 func (s *Server) samlACS(w http.ResponseWriter, r *http.Request) {
 	identityCallbackHeaders(w)
 	b := s.samlBackend(w)
 	if b == nil {
 		return
 	}
+	malformed := func() { refuseVerification(w, r, "saml", r.PathValue("enterpriseID"), app.VerificationMalformed) }
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/x-www-form-urlencoded" {
-		s.samlFailure(w)
+		malformed()
 		return
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 512<<10))
 	if err != nil {
-		s.samlFailure(w)
+		malformed()
 		return
 	}
 	form, err := url.ParseQuery(string(raw))
 	if err != nil || len(form) != 2 || len(form["SAMLResponse"]) != 1 || len(form["RelayState"]) != 1 {
-		s.samlFailure(w)
+		malformed()
 		return
 	}
 	xml, err := base64.StdEncoding.Strict().DecodeString(form.Get("SAMLResponse"))
 	if err != nil || len(xml) > 256<<10 {
-		s.samlFailure(w)
+		malformed()
 		return
 	}
 	finish, err := b.ReceiveSAML(r.Context(), r.PathValue("enterpriseID"), form.Get("RelayState"), xml)
 	if err != nil {
-		s.samlFailure(w)
+		verificationFailed(w, r, "saml", err)
 		return
 	}
 	http.Redirect(w, r, "/api/v1/auth/enterprise/saml/finish?ticket="+url.QueryEscape(finish), http.StatusSeeOther)
@@ -181,12 +179,12 @@ func (s *Server) samlFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	if len(q) != 1 || len(q["ticket"]) != 1 {
-		s.samlFailure(w)
+		refuseVerification(w, r, "saml", "", app.VerificationMalformed)
 		return
 	}
 	slug, err := b.CompleteSAML(r.Context(), s.requestToken(r), q.Get("ticket"))
 	if err != nil {
-		s.samlFailure(w)
+		verificationFailed(w, r, "saml", err)
 		return
 	}
 	http.Redirect(w, r, "/enterprises/"+url.PathEscape(slug)+"?tab=identity", http.StatusSeeOther)

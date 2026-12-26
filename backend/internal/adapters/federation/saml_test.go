@@ -172,6 +172,20 @@ func TestSAMLRejectsSignedInvalidClaims(t *testing.T) {
 	}
 }
 
+// The clocks of two servers may differ by a minute; a sign-in older than that was
+// not made for the request, however new the assertion is.
+func TestSAMLSignInTimeBoundaries(t *testing.T) {
+	f := newSAMLFixture(t)
+	started := f.started.Truncate(time.Millisecond)
+	for age, want := range map[time.Duration]error{0: nil, time.Minute: nil, time.Minute + time.Millisecond: outbound.ErrStaleAuthentication, 8 * 24 * time.Hour: outbound.ErrStaleAuthentication} {
+		a := f.assertion()
+		a.AuthnStatements[0].AuthnInstant = started.Add(-age)
+		if _, err := NewSAML().Verify(context.Background(), f.settings, "request-one", f.response(t, a, dsig.RSASHA256SignatureMethod), started); err != want {
+			t.Errorf("a sign-in %v before the request: %v, want %v", age, err, want)
+		}
+	}
+}
+
 // A provider's validity shortens ours and never extends it: Entra's assertions
 // say an hour and more, ours end ten minutes after the issue.
 func TestSAMLAcceptanceEndsTenMinutesAfterTheIssue(t *testing.T) {

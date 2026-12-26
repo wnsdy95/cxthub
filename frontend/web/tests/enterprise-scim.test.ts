@@ -24,6 +24,14 @@ test('an enterprise holds five unrevoked tokens', () => {
   assert.equal(scimActiveTokens(undefined), 0);
 });
 
+test('a refused verification has a page, whatever the code, and the list of enterprises keeps its address', () => {
+  assert.deepEqual(parseRoute('/settings/enterprises', '?enterprise=ent_1&refused=old_company_sign_in'), { kind: 'verificationRefused', reason: 'old_company_sign_in', enterprise: 'ent_1' });
+  assert.deepEqual(parseRoute('/settings/enterprises', '?refused=old_login'), { kind: 'verificationRefused', reason: 'old_login' });
+  assert.deepEqual(parseRoute('/settings/enterprises', '?refused=%3Cb%3Enew'), { kind: 'verificationRefused', reason: 'failed' });
+  assert.deepEqual(parseRoute('/settings/enterprises', ''), { kind: 'account', section: 'enterprises' });
+  assert.deepEqual(parseRoute('/settings/organizations', '?refused=failed'), { kind: 'account', section: 'organizations' });
+});
+
 test('the join page has its own address, and SCIM is no longer coming', () => {
   assert.equal(enterpriseJoinPath('acme corp'), '/enterprises/acme%20corp/join');
   assert.deepEqual(parseRoute('/enterprises/acme/join', ''), { kind: 'enterpriseJoin', slug: 'acme' });

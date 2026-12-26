@@ -184,10 +184,27 @@ func TestOIDCRejectsInvalidProofs(t *testing.T) {
 				f.claims["aud"] = []string{f.settings.ClientID, "other"}
 			}
 			_, err := f.client.Exchange(context.Background(), f.settings, "synthetic-code", testNonce, testVerifier, time.Now().Add(-time.Second))
-			if err != errProof {
+			want := map[string]error{"missing-auth-time": outbound.ErrNoAuthenticationTime, "stale-auth-time": outbound.ErrStaleAuthentication}[scenario]
+			if want == nil {
+				want = errProof
+			}
+			if err != want {
 				t.Fatalf("%s accepted or leaked provider error: %v", scenario, err)
 			}
 		})
+	}
+}
+
+// The clocks of two servers may differ by a minute; a sign-in older than that was
+// not made for the request.
+func TestOIDCSignInTimeBoundaries(t *testing.T) {
+	started := time.Now().UTC().Add(-5 * time.Second).Truncate(time.Second)
+	for age, want := range map[time.Duration]error{0: nil, 60 * time.Second: nil, 61 * time.Second: outbound.ErrStaleAuthentication} {
+		f := newOIDCFixture(t)
+		f.claims["auth_time"] = started.Add(-age).Unix()
+		if _, err := f.client.Exchange(context.Background(), f.settings, "synthetic-code", testNonce, testVerifier, started); err != want {
+			t.Errorf("a sign-in %v before the request: %v, want %v", age, err, want)
+		}
 	}
 }
 

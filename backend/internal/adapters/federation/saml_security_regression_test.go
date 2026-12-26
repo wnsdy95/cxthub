@@ -10,6 +10,8 @@ import (
 	"github.com/beevik/etree"
 	dsig "github.com/russellhaering/goxmldsig"
 	"github.com/russellhaering/goxmldsig/etreeutils"
+
+	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
 func (fixture samlFixture) signedModifiedResponse(t *testing.T, change func(*etree.Element)) []byte {
@@ -157,6 +159,17 @@ func TestSAMLInboundClaimsAndFreshness(t *testing.T) {
 				t.Fatalf("ambiguous attributes accepted: %v", err)
 			}
 		})
+	}
+}
+
+// Without the time of the sign-in nothing shows that it was made for the request.
+func TestSAMLRequiresTheSignInTime(t *testing.T) {
+	fixture := newSAMLFixture(t)
+	raw := fixture.signedModifiedResponse(t, func(root *etree.Element) {
+		samlOne(samlOne(root, samlNS, "Assertion"), samlNS, "AuthnStatement").RemoveAttr("AuthnInstant")
+	})
+	if proof, err := NewSAML().Verify(context.Background(), fixture.settings, "request-one", raw, fixture.started); err != outbound.ErrNoAuthenticationTime || proof.Subject != "" {
+		t.Fatalf("an assertion without AuthnInstant: %v", err)
 	}
 }
 
