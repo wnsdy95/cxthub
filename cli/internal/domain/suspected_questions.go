@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"sort"
 	"strings"
 )
@@ -29,7 +30,10 @@ type SuspectedState struct {
 	Uploaded map[string]string `json:"uploaded,omitempty"`
 	// Sent is what Uploaded was before a person asked for those records to be
 	// looked through too. A string met in them left as written once.
-	Sent      map[string]string   `json:"sent,omitempty"`
+	Sent map[string]string `json:"sent,omitempty"`
+	// Earlier are the marks of the times before that the setting was turned
+	// on, for the strings asked about since (SuspectedString.Earlier).
+	Earlier   []map[string]string `json:"earlier,omitempty"`
 	Questions []SuspectedQuestion `json:"questions,omitempty"`
 	// Passed are the HMACs of strings a tracked file held when they were
 	// first met. They stay so, whatever HEAD is later: the same records and
@@ -63,6 +67,18 @@ type SuspectedString struct {
 	AnsweredAt string          `json:"answered_at,omitempty"`
 	// Sent says that it was uploaded as written before it was asked about.
 	Sent bool `json:"sent,omitempty"`
+	// MaybeSent says that an earlier upload may hold it as written: it also
+	// stands in a record from before the setting was turned on, in a session
+	// that was uploaded then, or a person said that it was no secret before
+	// (Released).
+	MaybeSent bool `json:"maybe_sent,omitempty"`
+	// Released says that it is masked by an answer that replaced "not a
+	// secret": it was uploaded as written in between, if anything was.
+	Released bool `json:"released,omitempty"`
+	// Earlier is set once the setting was turned on again after it was asked
+	// about: the number, from one, of the marks in SuspectedState.Earlier that
+	// say what was uploaded before that.
+	Earlier int `json:"earlier,omitempty"`
 	// Places holds the first place in each session the string was met in;
 	// the first is the one the question names.
 	Places []SuspectedPlace `json:"places"`
@@ -99,6 +115,25 @@ const (
 // Held reports whether the string leaves the computer only masked.
 func (s SuspectedString) Held() bool { return s.Answer != SuspectedNotSecret }
 
+// Answered sets the answer, and reports whether the conversations are uploaded
+// again for it: they are when the string is no secret from now on, and when one
+// uploaded as written is masked, also after it was said to be no secret
+// (SentMaskedDigest).
+func (s *SuspectedString) Answered(answer SuspectedAnswer, at string) (again bool) {
+	held, masked := s.Held(), s.sentMasked()
+	if !held && answer != SuspectedNotSecret {
+		s.Released, s.MaybeSent = true, true
+	}
+	s.Answer, s.AnsweredAt = answer, at
+	return s.Held() != held || s.sentMasked() != masked
+}
+
+// sentMasked reports whether a person had the string masked after it was
+// uploaded as written.
+func (s SuspectedString) sentMasked() bool {
+	return (s.Sent || s.Released) && s.Answer != "" && s.Held()
+}
+
 // Of is the keyed HMAC of a value; empty when the state has no key.
 func (s SuspectedState) Of(value string) string {
 	key, err := hex.DecodeString(s.Key)
@@ -122,17 +157,49 @@ func (s *SuspectedState) String(sum string) *SuspectedString {
 	return nil
 }
 
+// TurnOn keeps when the last record uploaded up to now was written, by session,
+// as the setting is turned on. A string asked about before stays masked while
+// the setting is off: what was uploaded in between does not hold it as written,
+// and the marks it was asked about with are kept for it.
+func (s *SuspectedState) TurnOn(uploaded map[string]string) {
+	asked := false
+	for q := range s.Questions {
+		for i := range s.Questions[q].Strings {
+			if held := &s.Questions[q].Strings[i]; held.Earlier == 0 {
+				held.Earlier, asked = len(s.Earlier)+1, true
+			}
+		}
+	}
+	if asked {
+		marks := map[string]string{}
+		maps.Copy(marks, s.Sent)
+		maps.Copy(marks, s.Uploaded)
+		s.Earlier = append(s.Earlier, marks)
+	}
+	s.Uploaded = uploaded
+}
+
+// UploadedBefore is when the last record of the session was written that was
+// uploaded before the string was looked for. last is what Uploaded or Sent says
+// of the session, which holds for a string that is met for the first time (held
+// is nil) or was asked about since the setting was last turned on.
+func (s SuspectedState) UploadedBefore(held *SuspectedString, session, last string) string {
+	if held == nil || held.Earlier == 0 {
+		return last
+	}
+	if held.Earlier > len(s.Earlier) {
+		return ""
+	}
+	return s.Earlier[held.Earlier-1][session]
+}
+
 // ScanUploaded lifts the marks of what was uploaded before the setting was
 // turned on: those records are looked through from now on.
 func (s *SuspectedState) ScanUploaded() {
-	for session, at := range s.Uploaded {
-		if s.Sent == nil {
-			s.Sent = map[string]string{}
-		}
-		if s.Sent[session] == "" {
-			s.Sent[session] = at
-		}
+	if len(s.Uploaded) > 0 && s.Sent == nil {
+		s.Sent = map[string]string{}
 	}
+	maps.Copy(s.Sent, s.Uploaded)
 	s.Uploaded = nil
 }
 
@@ -160,13 +227,14 @@ func (s SuspectedState) SentOpen() int {
 	return count
 }
 
-// SentMaskedDigest names the set of strings uploaded as written before that
-// are masked by an answer; empty when there is none.
+// SentMaskedDigest names the set of strings uploaded as written before, or
+// said to be no secret then, that are masked by an answer; empty when there is
+// none.
 func (s SuspectedState) SentMaskedDigest() string {
 	var masked []string
 	for _, question := range s.Questions {
 		for _, held := range question.Strings {
-			if held.Sent && held.Answer != "" && held.Held() {
+			if held.sentMasked() {
 				masked = append(masked, held.HMAC)
 			}
 		}

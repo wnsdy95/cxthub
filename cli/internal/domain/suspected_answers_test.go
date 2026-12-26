@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -94,5 +95,123 @@ func TestOnlyAnAnswerChangesWhatWasUploadedBefore(t *testing.T) {
 	strs[0].FoundSent()
 	if strs[0].Answer != SuspectedMaskHere || state.SentMaskedDigest() == "" {
 		t.Error("an answer given since does not count")
+	}
+}
+
+// Only a string that was no secret and is masked after all may have been
+// uploaded as written for an answer; the conversations are uploaded again then.
+func TestAnAnswerThatIsReplacedIsRemembered(t *testing.T) {
+	for _, c := range []struct {
+		answers  []SuspectedAnswer
+		released bool
+		// again says after which answers the conversations are uploaded again,
+		// and sent the same of a string uploaded as written before.
+		again, sent []bool
+	}{
+		{[]SuspectedAnswer{SuspectedMaskHere}, false, []bool{false}, []bool{true}},
+		{[]SuspectedAnswer{SuspectedMaskHere, SuspectedTeamKey}, false, []bool{false, false}, []bool{true, false}},
+		{[]SuspectedAnswer{SuspectedNotSecret, SuspectedNotSecret}, false, []bool{true, false}, []bool{true, false}},
+		{[]SuspectedAnswer{SuspectedNotSecret, SuspectedMaskHere}, true, []bool{true, true}, []bool{true, true}},
+		{[]SuspectedAnswer{SuspectedNotSecret, SuspectedTeamKey, SuspectedMaskHere}, true, []bool{true, true, false}, []bool{true, true, false}},
+	} {
+		for index, answer := range c.answers {
+			plain, sent := SuspectedString{}, SuspectedString{Sent: true}
+			for _, before := range c.answers[:index] {
+				plain.Answered(before, "")
+				sent.Answered(before, "")
+			}
+			if plain.Answered(answer, "") != c.again[index] || sent.Answered(answer, "") != c.sent[index] {
+				t.Errorf("%v: answer %d is not said to have the conversations uploaded again as it does", c.answers, index+1)
+			}
+		}
+		state := SuspectedState{Questions: []SuspectedQuestion{{Strings: []SuspectedString{{Number: 1, HMAC: "a"}}}}}
+		held := &state.Questions[0].Strings[0]
+		for _, answer := range c.answers {
+			held.Answered(answer, "2031-01-02T03:00:00Z")
+		}
+		if held.Released != c.released || held.MaybeSent != c.released || (state.SentMaskedDigest() != "") != c.released || held.Answer != c.answers[len(c.answers)-1] {
+			t.Errorf("%v: %+v, digest %q", c.answers, held, state.SentMaskedDigest())
+		}
+		// Said to be no secret again, it is no string that has to be masked.
+		held.Answered(SuspectedNotSecret, "2031-01-02T04:00:00Z")
+		if state.SentMaskedDigest() != "" {
+			t.Errorf("%v, then no secret: digest %q", c.answers, state.SentMaskedDigest())
+		}
+	}
+}
+
+// The card of a question says what was uploaded as written and what an earlier
+// upload may hold, each of the strings it is true of.
+func TestTheCardSaysWhatAnEarlierUploadHolds(t *testing.T) {
+	const masked, them = "cxt uploads it masked.", "cxt uploads them masked."
+	const (
+		again     = " If you choose to mask it, cxt uploads the conversation again so. A real key should be changed too."
+		againThem = " If you choose to mask them, cxt uploads the conversation again so. A real key should be changed too."
+		may       = "An earlier upload may hold it as written: change it if it is a real key."
+	)
+	const free = "This is uploaded as written, as you answered."
+	// One letter for each string: s was sent as written, m may have been, b is
+	// marked with both, and n was answered "not a secret" with both marks.
+	for marks, c := range map[string]struct{ whole, listed string }{
+		"-":        {masked, ""},
+		"m":        {masked + " " + may, ""},
+		"s":        {"This was uploaded as written before." + again, ""},
+		"b":        {"This was uploaded as written before." + again, ""},
+		"---":      {them, "1 2 3"},
+		"mmm":      {them + " An earlier upload may hold them as written: change each one that is a real key.", "1 2 3"},
+		"sbs":      {"This was uploaded as written before." + againThem, "1 2 3"},
+		"-m-":      {them + " An earlier upload may hold S-AAAA.2 as written: change it if it is a real key.", ".1 .2 .3"},
+		"m-m":      {them + " An earlier upload may hold S-AAAA.1 and S-AAAA.3 as written: change each one that is a real key.", ".1 .2 .3"},
+		"-s-":      {"S-AAAA.2 was uploaded as written before." + againThem, ".1 .2 .3"},
+		"ss-":      {"S-AAAA.1 and S-AAAA.2 were uploaded as written before." + againThem, ".1 .2 .3"},
+		"ms":       {"S-AAAA.2 was uploaded as written before." + againThem + " An earlier upload may hold S-AAAA.1 as written: change it if it is a real key.", ".1 .2"},
+		"--------": {them, "1 2 3 4 5 6 and 2 more"},
+		"-m-----m": {them + " An earlier upload may hold S-AAAA.2 and S-AAAA.8 as written: change each one that is a real key.", ".1 .2 .3 .4 .5 .8 and 2 more"},
+		"n":        {free, ""},
+		"nn":       {"These are uploaded as written, as you answered.", "1 2"},
+		"-n-":      {"S-AAAA.2 is uploaded as written, as you answered. cxt uploads the rest masked.", ".1 .2 .3"},
+		"mnn":      {"S-AAAA.2 and S-AAAA.3 are uploaded as written, as you answered. cxt uploads the rest masked. An earlier upload may hold S-AAAA.1 as written: change it if it is a real key.", ".1 .2 .3"},
+		"sn-":      {"S-AAAA.1 was uploaded as written before." + againThem + " S-AAAA.2 is uploaded as written, as you answered.", ".1 .2 .3"},
+		"-------n": {"S-AAAA.8 is uploaded as written, as you answered. cxt uploads the rest masked.", ".1 .2 .3 .4 .5 .8 and 2 more"},
+		"-mssssmm": {"S-AAAA.3, S-AAAA.4, S-AAAA.5 and S-AAAA.6 were uploaded as written before." + againThem +
+			" An earlier upload may hold S-AAAA.2, S-AAAA.7 and S-AAAA.8 as written: change each one that is a real key.", ".2 .3 .4 .5 .6 .7 and 2 more"},
+	} {
+		asked := SuspectedAsked{Code: "S-AAAA", Source: "your message", Total: len(marks)}
+		for index, mark := range marks {
+			asked.Strings = append(asked.Strings, SuspectedAskedString{Number: index + 1, Shown: fmt.Sprintf("%d…", index+1), Kind: "entropy_run", Length: 40,
+				Sent: strings.ContainsRune("sbn", mark), MaybeSent: strings.ContainsRune("mbn", mark)})
+			if mark == 'n' {
+				asked.Strings[index].Answer = SuspectedNotSecret
+			}
+		}
+		whole := SuspectedCards(asked, false, SuspectedInApp)
+		if len(whole) != 1 || !strings.Contains(whole[0].Question, "Source: your message. "+c.whole+" What should it do?") {
+			t.Errorf("%s: %q", marks, whole)
+			continue
+		}
+		var listed []string
+		for index := range marks {
+			switch shown := fmt.Sprintf("%d… (random-looking, 40 characters)", index+1); {
+			case strings.Contains(whole[0].Question, fmt.Sprintf("S-AAAA.%d ", index+1)+shown):
+				listed = append(listed, fmt.Sprintf(".%d", index+1))
+			case strings.Contains(whole[0].Question, shown):
+				listed = append(listed, fmt.Sprint(index+1))
+			}
+		}
+		if strings.Contains(whole[0].Question, "; and 2 more.") {
+			listed = append(listed, "and 2 more")
+		}
+		if got := strings.Join(listed, " "); len(marks) > 1 && got != c.listed {
+			t.Errorf("%s: the card lists %s, not %s: %q", marks, got, c.listed, whole[0].Question)
+		}
+		for index, card := range SuspectedCards(asked, true, SuspectedInApp) {
+			want := map[byte]string{'-': masked, 'm': masked + " " + may, 's': "This was uploaded as written before." + again, 'b': "This was uploaded as written before." + again, 'n': free}[marks[index]]
+			if !strings.Contains(card.Question, "Source: your message. "+want+" What should it do?") {
+				t.Errorf("%s: the card of %d: %q", marks, index+1, card.Question)
+			}
+			if stays := !strings.Contains(fmt.Sprint(card.Options), "from now on") && strings.Contains(fmt.Sprint(card.Options), "tays masked"); stays != (marks[index] != 'n') {
+				t.Errorf("%s: the options of %d: %q", marks, index+1, card.Options)
+			}
+		}
 	}
 }

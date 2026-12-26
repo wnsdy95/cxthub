@@ -147,14 +147,21 @@ type RecordedItem struct {
 // Codex made of an old file before they were converted have the time of the
 // fork, and are then sessions of their own.
 func (i RecordedItem) copyKey(provider ProviderKind) string {
-	line, converted := strings.CutPrefix(i.Turn, "rollout-")
-	if provider != ProviderCodex || !converted || i.ID == "" {
-		return i.ID
-	}
-	if _, err := strconv.Atoi(line); err != nil {
+	if provider != ProviderCodex || !ConvertedCodexTurn(i.Turn) || i.ID == "" {
 		return i.ID
 	}
 	return i.ID + "@" + strconv.FormatInt(i.AtMs, 10)
+}
+
+// ConvertedCodexTurn reports whether a turn has the name the conversion of an
+// old file gives it, which other threads have too ("rollout-2").
+func ConvertedCodexTurn(turn string) bool {
+	line, converted := strings.CutPrefix(turn, "rollout-")
+	if !converted {
+		return false
+	}
+	_, err := strconv.Atoi(line)
+	return err == nil
 }
 
 // Origin is where the tool says the item was written (SetOrigin).
@@ -342,9 +349,13 @@ type SegmentInputs struct {
 	Sessions []RecordedSession
 	Calls    []RecordedAgentCall
 	Unread   []UnreadSessionRecord
-	// Withheld names, by tool and SessionRecordRead.CopyKey, the records of
-	// sessions removed from the server: those a removed session owns, and those the
-	// last report this computer sent of one holds. The value is
+	// Withheld names, by tool and record identifier, the records of sessions
+	// removed from the server: those a removed session owns, and those the
+	// last report this computer sent of one holds. It is the identifier also
+	// where that alone does not make two records copies (RecordedItem.copyKey):
+	// a fork that Codex made of an old file has the text of what it copied
+	// with a time of its own, and what a person removed does not come back
+	// with it. The value is
 	// the identifier of the removed session. Such a record belongs to the
 	// first session, in the order they started, that names it in Reclaimed;
 	// else to the removed session, when it is the one that started first,
@@ -736,7 +747,7 @@ func BuildSegmentReportWithRecords(in SegmentInputs) (SegmentReport, []SessionRe
 			if key := item.copyKey(state.record.Provider); key != item.ID {
 				read.Key, read.AtMs = key, item.AtMs
 			}
-			_, withheld := in.Withheld[state.record.Provider][read.CopyKey()]
+			_, withheld := in.Withheld[state.record.Provider][item.ID]
 			read.Withheld = withheld && read.Copy
 			ranges.Read = append(ranges.Read, read)
 		}
@@ -846,7 +857,7 @@ func assignRecordOwners(states []*segmentSessionState, withheld map[ProviderKind
 			}
 			seen[item.ID] = struct{}{}
 			key := item.copyKey(state.record.Provider)
-			by, held := withheld[state.record.Provider][key]
+			by, held := withheld[state.record.Provider][item.ID]
 			owner, taker := index, -1
 			for _, other := range holders[recordHolderKey{state.record.Provider, key}] {
 				if earlier(other, owner) {

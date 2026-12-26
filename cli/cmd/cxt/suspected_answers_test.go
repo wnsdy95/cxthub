@@ -415,3 +415,62 @@ func TestALockedSuspectedStateStopsNothing(t *testing.T) {
 		t.Error("the answer does not count once the lock is free")
 	}
 }
+
+// A string said to be no secret is uploaded as written. Once a person says that
+// it is one after all, the next automatic run replaces what the server holds,
+// whether the setting is on, off or was turned off and on in between, and the
+// question says that an earlier upload may hold it.
+func TestAStringSaidToBeASecretAfterAllIsMaskedOnTheServer(t *testing.T) {
+	off := func(f *suspectedCmdFixture) {
+		if _, _, err := suspectedSetting().Off(context.Background(), f.repo); err != nil {
+			t.Fatal(err)
+		}
+		f.collect()
+	}
+	on := func(f *suspectedCmdFixture) {
+		f.run("config", "secrets.suspected", "ask")
+		f.collect()
+	}
+	for name, between := range map[string][]func(*suspectedCmdFixture){
+		"the setting stays on": nil,
+		"it is off":            {off},
+		"it was off and on":    {off, on},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSuspectedCmdFixture(t)
+			f.automatic()
+			value := suspectedCmdValue("after all", 44)
+			on(f)
+			f.write("idle", suspectedCmdRecord{"user", "i1", "p1", "01", "it is " + value})
+			f.collect()
+			f.answer(value, domain.SuspectedNotSecret)
+			f.collect()
+			if !strings.Contains(f.document("idle"), value) {
+				t.Fatal("not a secret, and masked")
+			}
+			for _, step := range between {
+				step(f)
+			}
+			state, _, err := capture.SuspectedStrings.Load(f.repo)
+			if err != nil || len(state.Questions) != 1 {
+				t.Fatalf("%+v %v", state.Questions, err)
+			}
+			show := []string{"secrets", "suspected", "show", state.Questions[0].Code}
+			if out := f.run(show...); !strings.Contains(out, "This is uploaded as written, as you answered.") || strings.Contains(out, "masked in what is uploaded") {
+				t.Fatalf("while it is no secret:\n%s", out)
+			}
+			f.answer(value, domain.SuspectedMaskHere)
+			f.collect()
+			if strings.Contains(f.document("idle"), value) {
+				t.Fatal("masked after all, and the server still holds it as written")
+			}
+			if out := f.run(show...); !strings.Contains(out, "It is masked in what is uploaded.\nAn earlier upload may hold it as written: change it if it is a real key.") {
+				t.Fatalf("masked after all:\n%s", out)
+			}
+			f.collect()
+			if len(f.fake.puts) != 0 {
+				t.Fatal("nothing is new, and it is uploaded again")
+			}
+		})
+	}
+}

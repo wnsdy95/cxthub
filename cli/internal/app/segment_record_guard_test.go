@@ -21,6 +21,8 @@ type storedRemoteFake struct {
 	uploads *segmentRemoteFake
 	held    map[string]domain.AnchoredSessionStored
 	err     error
+	// failFor is the error of single sessions.
+	failFor map[string]error
 	asked   []string
 	lists   int
 }
@@ -55,6 +57,9 @@ func (f *storedRemoteFake) GetStoredAnchoredSession(_ context.Context, _ string,
 	if f.err != nil {
 		return domain.AnchoredSessionStored{}, f.err
 	}
+	if err := f.failFor[sessionID]; err != nil {
+		return domain.AnchoredSessionStored{}, err
+	}
 	if stored, ok := f.held[sessionID]; ok {
 		return stored, nil
 	}
@@ -77,6 +82,8 @@ func (f *storedRemoteFake) GetStoredAnchoredSession(_ context.Context, _ string,
 // server took and a log of every line.
 type guardRecordsFake struct {
 	records map[domain.SessionUploadKey]*domain.SessionUploadRecord
+	// spoke gives the times of each kept conversation, where it is set.
+	spoke map[domain.SessionUploadKey][]int64
 }
 
 func (f *guardRecordsFake) record(key domain.SessionUploadKey) *domain.SessionUploadRecord {
@@ -112,12 +119,20 @@ func (f *guardRecordsFake) ListSessionUploads(context.Context, string) ([]domain
 	return nil, nil
 }
 
-func (f *guardRecordsFake) ReadSessionUpload(_ context.Context, _ string, key domain.SessionUploadKey, _ bool) (domain.SessionUploadRecord, error) {
+func (f *guardRecordsFake) ReadSessionUpload(_ context.Context, _ string, key domain.SessionUploadKey, conversation bool) (domain.SessionUploadRecord, error) {
 	record, ok := f.records[key]
 	if !ok {
 		return domain.SessionUploadRecord{}, domain.ErrNotFound
 	}
-	return *record, nil
+	read := *record
+	if times := f.spoke[key]; conversation && times != nil {
+		var said domain.CIRDocument
+		for _, ms := range times {
+			said.Events = append(said.Events, domain.Event{Ts: time.UnixMilli(ms).UTC().Format(time.RFC3339Nano)})
+		}
+		read.ConversationKept, read.Parts = true, []domain.SessionPartDocument{{Document: said}}
+	}
+	return read, nil
 }
 
 func (f *guardRecordsFake) last(id string) domain.SessionUploadLogEntry {
@@ -520,10 +535,16 @@ func TestResendDoesNotSendTheCopyOverANewerReport(t *testing.T) {
 	copied := *records.records[key].Report
 	copied.Content = nil
 	records.records[key].Report = &copied
-	// The server still holds the copy: it is sent again.
+	// The server still holds the copy: it is sent again. What it leaves out
+	// between the ends of its ranges stays known.
+	line := &records.records[key].Log[len(records.records[key].Log)-1]
+	line.ReportHash, line.LeftOut = domain.Fingerprint(copied), []string{"copy1"}
 	remote.uploads = remote.uploads[:1:1]
 	if result, err := service.ResendSession(context.Background(), "/work/app", key); err != nil || result.Protected != 0 || len(remote.uploads) != 2 {
 		t.Fatalf("over the same report: %+v puts=%d err=%v", result, len(remote.uploads), err)
+	}
+	if entry := records.last("with-commit"); entry.Action != "sent again from the copy" || !reflect.DeepEqual(entry.LeftOut, []string{"copy1"}) {
+		t.Fatalf("log line: %+v", entry)
 	}
 	// Another computer uploaded the session with three more records.
 	if copied.Records != 3 || copied.Uncommitted != nil {

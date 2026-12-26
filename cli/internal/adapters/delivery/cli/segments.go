@@ -776,6 +776,10 @@ func RunSegmentsResend(ctx context.Context, uploader inbound.SegmentUploader, cw
 			if sent.SummaryReason != "" {
 				fmt.Fprintf(w, "A summary was not stored: %s\n", sent.SummaryReason)
 			}
+			for _, spawned := range result.SendAgain {
+				fmt.Fprintf(w, "The server no longer knows where in it %s %s was spawned, and others cannot read that session until its report is sent once more: cxt segments resend %s %s\n",
+					spawned.Provider, spawned.SessionID, spawned.Provider, spawned.SessionID)
+			}
 		}
 	}
 	// A copy whose report named manifest-root documents is rewritten to name

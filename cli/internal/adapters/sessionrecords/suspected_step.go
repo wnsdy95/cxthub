@@ -19,6 +19,9 @@ type suspectedStep struct {
 	reading *capture.SuspectedReading
 	session domain.SessionRecordRanges
 	parts   []*capture.SuspectedPart
+	// always, where a reader sets it before the first part is handed over,
+	// names the events looked through whatever their time.
+	always func(part, event int) bool
 }
 
 // suspectedPlaceReader reads the events of the record at a place back from
@@ -65,7 +68,11 @@ func openSuspectedStep(ctx context.Context, repoRoot string, session domain.Sess
 }
 
 func (s *suspectedStep) look(index int, doc domain.CIRDocument) {
-	s.parts[index] = s.reading.Part(doc)
+	var always func(event int) bool
+	if s.always != nil {
+		always = func(event int) bool { return s.always(index, event) }
+	}
+	s.parts[index] = s.reading.Part(doc, always)
 }
 
 // finish masks the parts and hands their events back. See

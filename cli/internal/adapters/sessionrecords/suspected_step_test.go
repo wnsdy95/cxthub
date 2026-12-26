@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
@@ -371,6 +372,168 @@ func TestSuspectedStringsUploadedBeforeAreNotAskedAbout(t *testing.T) {
 	out := suspectedJSON(t, f.read(NewClaudeContent(), records, ids, domain.SessionPartResume{}).Parts)
 	if !strings.Contains(out, old) || strings.Contains(out, both) || f.state().Open() != 1 {
 		t.Fatalf("open %d:\n%s", f.state().Open(), out)
+	}
+}
+
+// The marks of the first time speak of a session the later ones do not name, as
+// when its copy on this computer was deleted in between.
+func TestTheKeptMarksSpeakOfASessionTheNewOnesDoNotName(t *testing.T) {
+	f := newSuspectedFixture(t)
+	turnOn := func(uploaded map[string]string) {
+		t.Helper()
+		f.opt.Suspected = ""
+		if err := capture.TurnSuspectedOn(f.repo, uploaded); err != nil {
+			t.Fatal(err)
+		}
+		f.opt.Suspected = capture.SuspectedAsk
+	}
+	known, fresh := suspectedValue("kept known", 44), suspectedValue("kept fresh", 44)
+	turnOn(map[string]string{"claude/s": "2031-01-02T03:00:01.000Z"})
+	records, ids := f.session("o", "of another session: "+known)
+	f.read(NewClaudeContent(), records, ids, domain.SessionPartResume{})
+	turnOn(nil)
+	records, ids = f.session("s", "plain "+known, "nothing", "goes on: "+fresh)
+	f.read(NewClaudeContent(), records, ids, domain.SessionPartResume{})
+	state := f.state()
+	held, met := state.String(state.Of(known)), state.String(state.Of(fresh))
+	if held == nil || !held.MaybeSent || held.Sent {
+		t.Errorf("of the string known since the first time: %+v", held)
+	}
+	if met == nil || met.MaybeSent || met.Sent {
+		t.Errorf("of the new string: %+v", met)
+	}
+}
+
+// With the setting turned off and on again, a string goes on being masked: what
+// was uploaded in between does not hold it as written, and nothing is said of an
+// earlier upload. That is said of a string the uploads before it was asked about
+// may hold, whichever time the setting was turned on after them.
+func TestTurnedOffAndOnAStringKeepsWhatWasUploadedBefore(t *testing.T) {
+	f := newSuspectedFixture(t)
+	value := func(name string) string { return suspectedValue("again "+name, 44) }
+	texts := []string{"plain " + value("A"), "nothing", "of the first time: " + value("A") + " " + value("C") + " " + value("F")}
+	mark := func(second int) string { return fmt.Sprintf("2031-01-02T03:00:%02d.000Z", second) }
+	turnOn := func(uploaded map[string]string) {
+		t.Helper()
+		f.opt.Suspected = ""
+		if err := capture.TurnSuspectedOn(f.repo, uploaded); err != nil {
+			t.Fatal(err)
+		}
+		f.opt.Suspected = capture.SuspectedAsk
+	}
+	read := func(id string, texts ...string) string {
+		t.Helper()
+		records, ids := f.session(id, texts...)
+		return suspectedJSON(t, f.read(NewClaudeContent(), records, ids, domain.SessionPartResume{}).Parts)
+	}
+	says := func(when string, want map[string]string) {
+		t.Helper()
+		state := f.state()
+		for name, mark := range want {
+			got := "not known"
+			if held := state.String(state.Of(value(name))); held != nil {
+				got = map[bool]string{true: "maybe", false: ""}[held.MaybeSent]
+				if held.Sent {
+					got = "sent"
+				}
+			}
+			if got != mark {
+				t.Errorf("%s, of %s: %q, not %q", when, name, got, mark)
+			}
+		}
+	}
+
+	turnOn(map[string]string{"claude/s": mark(1), "claude/o": mark(0)})
+	read("s", texts...)
+	says("the first time", map[string]string{"A": "maybe", "C": "", "F": ""})
+
+	// Off, the strings asked about stay masked, and a new one is not.
+	f.opt.Suspected = ""
+	texts = append(texts, "while it is off: "+value("C")+" "+value("D"))
+	if out := read("s", texts...); strings.Contains(out, value("C")) || !strings.Contains(out, value("D")) {
+		t.Fatalf("off:\n%s", out)
+	}
+	turnOn(map[string]string{"claude/s": mark(3), "claude/o": mark(0), "claude/p": mark(0)})
+	texts = append(texts, "of the second time: "+value("C")+" "+value("D")+" "+value("G"))
+	read("s", texts...)
+	// Another session was uploaded before the first time, and holds one of them.
+	other := "plain " + value("F")
+	read("o", other)
+	says("the second time", map[string]string{"A": "maybe", "C": "", "D": "maybe", "F": "maybe"})
+	scan := func() {
+		t.Helper()
+		if err := capture.ScanSuspectedUploaded(f.repo); err != nil {
+			t.Fatal(err)
+		}
+		read("s", texts...)
+		read("o", other)
+	}
+	scan()
+	says("the second time, looked through", map[string]string{"A": "sent", "C": "", "D": "sent", "F": "sent"})
+
+	f.opt.Suspected = ""
+	texts = append(texts, "off once more: "+value("D")+" "+value("E"))
+	read("s", texts...)
+	turnOn(map[string]string{"claude/s": mark(5), "claude/o": mark(0), "claude/p": mark(0)})
+	texts = append(texts, "of the third time: "+value("C")+" "+value("E"))
+	read("s", texts...)
+	says("the third time", map[string]string{"A": "sent", "C": "", "D": "sent", "E": "maybe", "F": "sent", "G": ""})
+	// A session first uploaded between the first time and the second.
+	read("p", "plain "+value("G"))
+	says("the third time, in another session", map[string]string{"C": "", "E": "maybe", "G": "sent"})
+
+	scan()
+	says("the third time, looked through", map[string]string{"A": "sent", "C": "", "D": "sent", "E": "sent", "F": "sent", "G": "sent"})
+}
+
+// The time of what was uploaded before the setting was turned on says nothing
+// about the messages of a converted Codex thread: cxt up to 0.6.0 could leave
+// them out as copies of another thread's. They are looked through, and the
+// thread's other records are not.
+func TestAConvertedCodexThreadIsLookedThroughWhole(t *testing.T) {
+	f := newSuspectedFixture(t)
+	message := func(turn, id string, ordinal int, text string) string {
+		return codexContentInsert("lead", turn, id, ordinal, map[string]any{"type": "userMessage", "content": []any{map[string]any{"type": "text", "text": text}}})
+	}
+	missed, plain, sent, late := suspectedValue("converted missed", 44), "nothing here", suspectedValue("converted sent", 44), suspectedValue("converted late", 44)
+	home := codexContentHome(t, message("rollout-2", "item-1", 1, "DB_"+"PASSWORD="+missed)+message("rollout-4", "item-2", 2, plain)+
+		message("turn-b", "m1", 3, "API_"+"KEY="+sent)+message("turn-b", "m2", 4, "API_"+"KEY="+late))
+	thread := domain.SessionRecordRanges{Provider: domain.ProviderCodex, ID: "lead"}
+	ids := []string{"rollout-2/item-1", "rollout-4/item-2", "turn-b/m1", "turn-b/m2"}
+	read := func(partBytes int) string {
+		t.Helper()
+		reader := NewCodexContent(home)
+		if partBytes > 0 {
+			reader.partBytes = partBytes
+		}
+		out, err := reader.ReadSessionParts(context.Background(), f.repo, thread, ids, domain.SessionPartResume{})
+		if err != nil || len(out.Missing) > 0 {
+			t.Fatalf("missing %v, %v", out.Missing, err)
+		}
+		if partBytes > 0 && len(out.Parts) != len(ids) {
+			t.Fatalf("%d parts", len(out.Parts))
+		}
+		return suspectedJSON(t, out.Parts)
+	}
+
+	f.opt.Suspected = ""
+	if out := read(0); !strings.Contains(out, missed) || !strings.Contains(out, sent) || !strings.Contains(out, late) {
+		t.Fatalf("masked with the setting off:\n%s", out)
+	}
+	// The last upload before ended with turn-b/m1.
+	if err := capture.TurnSuspectedOn(f.repo, map[string]string{"codex/lead": time.UnixMilli(1003).UTC().Format(time.RFC3339Nano)}); err != nil {
+		t.Fatal(err)
+	}
+	f.opt.Suspected = capture.SuspectedAsk
+	for _, partBytes := range []int{0, 1} {
+		out := read(partBytes)
+		if strings.Contains(out, missed) || !strings.Contains(out, sent) || strings.Contains(out, late) || strings.Count(out, suspectedMark) != 2 {
+			t.Errorf("parts of %d bytes:\n%s", partBytes, out)
+		}
+	}
+	state := f.state()
+	if held := state.String(state.Of(missed)); state.Open() != 2 || held == nil || held.Places[0].Record != "rollout-2/item-1" {
+		t.Errorf("%d questions, %+v", state.Open(), held)
 	}
 }
 

@@ -154,7 +154,7 @@ func runSecretsSuspected(ctx context.Context, c *Container, cwd string, parsed p
 	var released int
 	var err error
 	if len(parsed.positionals) == 3 && parsed.positionals[1] == "mask" {
-		return maskSuspected(ctx, c.Suspected, cwd, parsed.positionals[2], t)
+		return maskSuspected(ctx, c, cwd, parsed.positionals[2], t)
 	}
 	if len(parsed.positionals) == 3 {
 		released, err = showSuspected(ctx, c.Suspected, cwd, parsed.positionals[2], parsed.has("--reveal"), t)
@@ -313,7 +313,7 @@ func takenSuspected(ctx context.Context, questions inbound.SuspectedQuestions, c
 	refused, _ := questions.Take(ctx, cwd)
 	for _, each := range refused {
 		if each.Session == t.session {
-			fmt.Fprintf(t.out, "The answer \"%s\" about %s was not taken: %s. The string stays masked. %s\n\n", suspectedAnswerWords[each.Answer], each.Ref, suspectedDoubts[each.Why], suspectedElsewhere(t.place, each.Ref))
+			fmt.Fprintf(t.out, "The answer \"%s\" about %s was not taken: %s. The string stays as it was, masked unless you said before that it is not a secret. %s\n\n", suspectedAnswerWords[each.Answer], each.Ref, suspectedDoubts[each.Why], suspectedElsewhere(t.place, each.Ref))
 		}
 	}
 	return questions.Suspected(ctx, cwd, code)
@@ -362,7 +362,7 @@ func giveSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cw
 		return writeCodexCards(t.out, cards)
 	}
 	if err := questions.Give(ctx, cwd, t.session, cards); err != nil {
-		fmt.Fprintln(t.out, "\nThe questions cannot be asked now: what cxt remembers about them could not be written. The strings stay masked.")
+		fmt.Fprintln(t.out, "\nThe questions cannot be asked now: what cxt remembers about them could not be written. The strings stay as they are.")
 		return err
 	}
 	fmt.Fprint(t.out, "\nFor the agent: ask the person now. Call AskUserQuestion once for each line below, with exactly that input:\n\n")
@@ -384,7 +384,7 @@ Never ask for the team passphrase in the conversation.
 		fmt.Fprintf(t.out, `
 "Not a secret" and adding to the team keys cannot be taken in this session. If
 the person says either in any words, or picks "Decide …", tell them plainly in your next message: it was not
-taken, the string stays masked. %s
+taken, and the string stays as it was: masked, unless they said before that it is not a secret. %s
 `, suspectedElsewhere(t.place, "<code>"))
 	}
 	return nil
@@ -442,27 +442,31 @@ In any other mode that tool is not available: print each question with its
 options in a message and ask the person to choose one. Do not answer for them.
 If they choose to mask, or nobody is there, run: cxt secrets suspected mask <code>
 That writes in the repository's Git directory, so Codex may have to run it
-outside its sandbox. Without it the strings stay masked and are asked about again.
+outside its sandbox. Without it no answer is noted, and the strings stay as they are.
 
 "Not a secret" and adding to the team keys cannot be taken in a Codex session. If
 the person says either in any words, or picks "Decide …", tell them plainly in your next message: it was not
-taken, the string stays masked. %s
+taken, and the string stays as it was: masked, unless they said before that it is not a secret. %s
 `, suspectedElsewhere(domain.SuspectedInApp, "<code>"))
 	return err
 }
 
 // maskSuspected answers a question with "mask on this computer only", which
-// anyone may: the strings are masked already.
-func maskSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd, typed string, t suspectedTerminal) error {
+// anyone may: it uploads nothing that was masked.
+func maskSuspected(ctx context.Context, c *Container, cwd, typed string, t suspectedTerminal) error {
 	code, number := suspectedCode(typed)
-	masked, err := questions.Answer(ctx, cwd, code, number, domain.SuspectedMaskHere)
+	masked, again, err := c.Suspected.Answer(ctx, cwd, code, number, domain.SuspectedMaskHere)
 	if err != nil {
 		if t.codex && !errors.Is(err, domain.ErrNotFound) {
-			return fmt.Errorf("not noted: %w\nThe strings stay masked all the same. Codex's sandbox keeps the Git directory read-only: to note the answer, ask to run this command outside the sandbox", err)
+			return fmt.Errorf("not noted: %w\nThe strings stay as they are. Codex's sandbox keeps the Git directory read-only: to note the answer, ask to run this command outside the sandbox", err)
 		}
 		return err
 	}
-	fmt.Fprintf(t.out, "Strings of %s that stay masked on this computer and are not asked about again: %d.\n", code, masked)
+	fmt.Fprintf(t.out, "Strings of %s that are masked on this computer and not asked about again: %d.\n", code, masked)
+	if again > 0 {
+		fmt.Fprintf(t.out, "An earlier upload may hold %d of them as written: %s.\n", again, domain.SuspectedChangeWords(again))
+		uploadAgain(c, cwd, t, "masked")
+	}
 	return nil
 }
 
@@ -474,9 +478,15 @@ func writeSuspectedAsked(w io.Writer, asked domain.SuspectedAsked, zone *time.Lo
 		fmt.Fprintf(w, "%d suspected secrets from one source (%s)\n", count, asked.Code)
 	}
 	fmt.Fprintf(w, "Session: %s %s\n", asked.Session.Provider, asked.Session.SessionID)
-	if asked.Gone {
+	sent, maybe := asked.SentWords(), asked.MaybeSentWords()
+	switch {
+	case asked.Gone && sent != "":
+		fmt.Fprintf(w, "The record that holds it is no longer on this computer. %s: %s.\n", strings.TrimSuffix(sent, "."), domain.SuspectedChangeWords(asked.SentCount()))
+	case asked.Gone && asked.StaysMasked():
 		fmt.Fprintln(w, "The record that holds it is no longer on this computer. It was uploaded masked and stays so.")
-	} else {
+	case asked.Gone:
+		fmt.Fprintln(w, "The record that holds it is no longer on this computer.")
+	default:
 		turn := "Before the first turn"
 		if asked.Turn > 0 {
 			turn = fmt.Sprintf("Turn %d", asked.Turn)
@@ -516,15 +526,29 @@ func writeSuspectedAsked(w io.Writer, asked domain.SuspectedAsked, zone *time.Lo
 		fmt.Fprintf(w, "  %s%s%s (%s, %d characters%s)\n", label, line, context, each.KindWord(), each.Length, others)
 	}
 	if asked.Gone {
+		if maybe != "" {
+			fmt.Fprintln(w, maybe)
+		}
 		return
 	}
 	defer func() {
-		if asked.Sent {
-			fmt.Fprintln(w, "This was uploaded as written before. Once you answer that it is to be masked, the conversation is uploaded again so. Change it too if it is a real key.")
-		} else if count == 1 {
+		written := asked.SentCount()
+		if written > 0 {
+			fmt.Fprintf(w, "%s Once you answer that it is to be masked, the conversation is uploaded again so. Also %s.\n", sent, domain.SuspectedChangeWords(written))
+		}
+		if released := asked.ReleasedWords(); released != "" {
+			fmt.Fprintln(w, released)
+		}
+		switch masked := asked.MaskedCount(); {
+		case masked == count && count == 1:
 			fmt.Fprintln(w, "It is masked in what is uploaded.")
-		} else {
+		case masked == count:
 			fmt.Fprintf(w, "All %d are masked in what is uploaded.\n", count)
+		case masked > 0:
+			fmt.Fprintln(w, "The rest is masked in what is uploaded.")
+		}
+		if maybe != "" {
+			fmt.Fprintln(w, maybe)
 		}
 	}()
 	commit := asked.Commit[:min(7, len(asked.Commit))]
@@ -551,17 +575,14 @@ func answerSuspected(ctx context.Context, questions inbound.SuspectedQuestions, 
 		case "":
 			return 0, nil
 		case "t":
-			_, err := questions.Answer(ctx, cwd, asked.Code, 0, domain.SuspectedTeamKey)
+			_, _, err := questions.Answer(ctx, cwd, asked.Code, 0, domain.SuspectedTeamKey)
 			if err == nil && t.toAdd != nil {
 				*t.toAdd = append(*t.toAdd, asked.Code)
 			}
 			return 0, err
 		case "m":
-			masked, err := questions.Answer(ctx, cwd, asked.Code, 0, domain.SuspectedMaskHere)
-			if !asked.Sent {
-				masked = 0
-			}
-			return masked, err
+			_, again, err := questions.Answer(ctx, cwd, asked.Code, 0, domain.SuspectedMaskHere)
+			return again, err
 		}
 	}
 	released := 0
@@ -582,14 +603,14 @@ func answerSuspected(ctx context.Context, questions inbound.SuspectedQuestions, 
 		case "n":
 			answer = domain.SuspectedNotSecret
 		}
-		if _, err := questions.Answer(ctx, cwd, asked.Code, one.Number, answer); err != nil {
+		_, again, err := questions.Answer(ctx, cwd, asked.Code, one.Number, answer)
+		if err != nil {
 			return released, err
 		}
-		if answer == domain.SuspectedTeamKey && t.toAdd != nil {
+		if answer != domain.SuspectedTeamKey {
+			released += again
+		} else if t.toAdd != nil {
 			*t.toAdd = append(*t.toAdd, fmt.Sprintf("%s.%d", asked.Code, one.Number))
-		}
-		if answer == domain.SuspectedNotSecret || answer == domain.SuspectedMaskHere && asked.Sent {
-			released++
 		}
 	}
 	return released, nil

@@ -87,7 +87,31 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Codex threads converted with `codex migrate-rollouts` no longer lose the
   beginning of their conversation in the upload. Codex can give the messages of
   two converted threads the same names, and cxt took those of the second thread
-  for copies of the first one's. The next upload adds what was left out.
+  for copies of the first one's. The next upload adds what was left out. With
+  `secrets.suspected ask`, it looks through them first, also in a thread uploaded
+  before the setting was turned on, and the question says when an earlier upload
+  may hold a string as written. What a session you removed from the server held is
+  not added to another thread that has it under the same names; a fork Codex made
+  of the removed thread itself has other names, and has to be removed as well.
+  Turns of the removed thread that a fork left out of its upload stay out, also
+  once the removed thread's file is deleted.
+- A session is uploaded before the sessions it spawned, and a spawned session
+  names the point it was spawned at only where the server's report of its parent
+  has that record. While a parent's report was held back, the point could be
+  another record's position there, so that a commit of the parent opened the
+  spawned session too early. When the server no longer knows that place after a
+  new report of the parent, it says so, and cxt sends the spawned session once
+  more in the same run.
+- A suspected secret you called "not a secret" and then have masked after all is
+  masked on the server too: the conversations are uploaded again, also while
+  `secrets.suspected` is off, and the question says that an earlier upload may
+  hold it as written. While it is no secret, `cxt secrets suspected show` says
+  that it is uploaded as written instead of that it is masked.
+- A question about several suspected secrets says which of them were uploaded as
+  written before. It said so of all when it was true of one.
+- When you turn `secrets.suspected` off and on again with this version,
+  `cxt secrets suspected --scan-uploaded` no longer says of a string that was
+  masked all the time that it was uploaded as written.
 
 ## [0.6.0] - 2026-12-24
 

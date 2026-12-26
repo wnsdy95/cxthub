@@ -103,30 +103,34 @@ func (s *SuspectedQuestionService) Reveal(ctx context.Context, cwd, code string)
 }
 
 // Answer records what a person said the strings of a question are: the one
-// with the number, or with zero every one nobody answered about. It says how
-// many it answered.
-func (s *SuspectedQuestionService) Answer(ctx context.Context, cwd, code string, number int, answer domain.SuspectedAnswer) (int, error) {
+// with the number, or with zero every one nobody answered about. The question
+// of one string is asked without a number, also after it was said to be no
+// secret, so zero names that one too. It says how many it answered, and for how
+// many of them the conversations are uploaded again.
+func (s *SuspectedQuestionService) Answer(ctx context.Context, cwd, code string, number int, answer domain.SuspectedAnswer) (answered, again int, err error) {
 	switch answer {
 	case domain.SuspectedMaskHere, domain.SuspectedNotSecret, domain.SuspectedTeamKey:
 	default:
-		return 0, fmt.Errorf("unknown answer %q", answer)
+		return 0, 0, fmt.Errorf("unknown answer %q", answer)
 	}
 	if answer == domain.SuspectedNotSecret && number == 0 {
-		return 0, errors.New(`"not a secret" is said of one string at a time`)
+		return 0, 0, errors.New(`"not a secret" is said of one string at a time`)
 	}
-	answered := 0
-	err := s.rules.Update(cwd, func(state *domain.SuspectedState) error {
-		answered = 0
+	err = s.rules.Update(cwd, func(state *domain.SuspectedState) error {
+		answered, again = 0, 0
 		for q := range state.Questions {
 			if state.Questions[q].Code != code {
 				continue
 			}
-			for i := range state.Questions[q].Strings {
-				held := &state.Questions[q].Strings[i]
-				if number != 0 && held.Number != number || number == 0 && held.Answer != "" {
+			strs := state.Questions[q].Strings
+			for i := range strs {
+				held := &strs[i]
+				if number != 0 && held.Number != number || number == 0 && held.Answer != "" && (len(strs) > 1 || held.Held()) {
 					continue
 				}
-				held.Answer, held.AnsweredAt = answer, s.now().UTC().Format(time.RFC3339)
+				if held.Answered(answer, s.now().UTC().Format(time.RFC3339)) {
+					again++
+				}
 				answered++
 			}
 		}
@@ -135,7 +139,7 @@ func (s *SuspectedQuestionService) Answer(ctx context.Context, cwd, code string,
 		}
 		return nil
 	})
-	return answered, err
+	return answered, again, err
 }
 
 // Give notes that cards were given to an agent session. It changes nothing of
@@ -435,8 +439,7 @@ func (s *SuspectedQuestionService) ask(ctx context.Context, cwd string, state do
 	}
 	values := map[int]string{}
 	for _, held := range question.Strings {
-		asked.Sent = asked.Sent || held.Sent
-		asked.Strings = append(asked.Strings, domain.SuspectedAskedString{Number: held.Number, Kind: held.Kind, Length: held.Length, Shown: "●●●", Others: len(held.Places) - 1, Answer: held.Answer})
+		asked.Strings = append(asked.Strings, domain.SuspectedAskedString{Number: held.Number, Kind: held.Kind, Length: held.Length, Shown: "●●●", Others: len(held.Places) - 1, Sent: held.Sent, MaybeSent: held.MaybeSent, Released: held.Released, Answer: held.Answer})
 	}
 	var events []domain.Event
 	known := false

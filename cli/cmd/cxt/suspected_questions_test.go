@@ -141,7 +141,7 @@ func (f *suspectedCmdFixture) answer(value string, answer domain.SuspectedAnswer
 	for _, question := range state.Questions {
 		for _, held := range question.Strings {
 			if held.HMAC == state.Of(value) {
-				if answered, err := questions.Answer(context.Background(), f.repo, question.Code, held.Number, answer); err != nil || answered != 1 {
+				if answered, _, err := questions.Answer(context.Background(), f.repo, question.Code, held.Number, answer); err != nil || answered != 1 {
 					f.t.Fatalf("%d answered, %v", answered, err)
 				}
 				return

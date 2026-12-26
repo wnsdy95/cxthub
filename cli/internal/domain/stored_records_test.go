@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"fmt"
 	"reflect"
 	"strconv"
 	"strings"
@@ -333,7 +334,7 @@ func TestStoredRecordsWithinNamesOnlyRangesTheRecordsFit(t *testing.T) {
 	}
 	// The records a report names: those of the ranges that fit, and the
 	// ends read of those that do not.
-	if got := names(StoredRecordsNamed(stored, added, nil, nil, nil, nil)); got != "a1 a3 b2 u1 u2 u3" {
+	if got := names(StoredRecordsNamed(stored, added, nil, nil, nil, nil, 0, nil)); got != "a1 a3 b2 u1 u2 u3" {
 		t.Fatalf("named: %q", got)
 	}
 	// A copy of part of a range: of the records counted, those whose time
@@ -346,14 +347,14 @@ func TestStoredRecordsWithinNamesOnlyRangesTheRecordsFit(t *testing.T) {
 		when, err := time.Parse(time.RFC3339, times[part[position].ID])
 		return when.UnixMilli(), err == nil
 	}
-	if got := names(StoredRecordsNamed(stored, part, nil, at, nil, nil)); got != "a1 a2" {
+	if got := names(StoredRecordsNamed(stored, part, nil, at, nil, nil, 0, nil)); got != "a1 a2" {
 		t.Fatalf("a copy of part of a range: %q", got)
 	}
 	times["x"] = "2031-01-02T03:08:00Z"
-	if got := names(StoredRecordsNamed(stored, part, nil, at, nil, nil)); got != "a1 a2 x" {
+	if got := names(StoredRecordsNamed(stored, part, nil, at, nil, nil, 0, nil)); got != "a1 a2 x" {
 		t.Fatalf("a record of its own in the time of the range: %q", got)
 	}
-	if got := names(StoredRecordsNamed(stored, part, nil, at, func(id string) bool { return id == "a1" || id == "a3" }, nil)); got != "a1" {
+	if got := names(StoredRecordsNamed(stored, part, nil, at, func(id string) bool { return id == "a1" || id == "a3" }, nil, 0, nil)); got != "a1" {
 		t.Fatalf("the removed session's files hold the range: %q", got)
 	}
 	// A copy of the middle of a range, with neither end: only the records
@@ -367,13 +368,106 @@ func TestStoredRecordsWithinNamesOnlyRangesTheRecordsFit(t *testing.T) {
 	}
 	a2, _ := time.Parse(time.RFC3339, times["a2"])
 	copied := func(ms int64) bool { return ms == a2.UnixMilli() }
-	if got := names(StoredRecordsNamed(stored, middle, nil, at, nil, copied)); got != "a2" {
+	if got := names(StoredRecordsNamed(stored, middle, nil, at, nil, copied, 0, nil)); got != "a2" {
 		t.Fatalf("a copy of the middle of a range: %q", got)
 	}
 	// Without the times of the range's records, the whole of its time is
 	// taken.
-	if got := names(StoredRecordsNamed(stored, middle, nil, at, nil, nil)); got != "a2 x" {
+	if got := names(StoredRecordsNamed(stored, middle, nil, at, nil, nil, 0, nil)); got != "a2 x" {
 		t.Fatalf("a copy of the middle of a range, its records' times unknown: %q", got)
+	}
+}
+
+// Of a range with one end among converted Codex records, as many of them are
+// taken from there on as the range and what the report left out had records,
+// and none at all when the records are only looked for as held.
+func TestStoredRecordsNamedTakesOnlySoManyConvertedRecords(t *testing.T) {
+	read := make([]SessionRecordRead, 9)
+	for index := range read {
+		read[index].ID = fmt.Sprintf("rollout-%d/item-%d", 2*index+2, index+1)
+		read[index].Key = fmt.Sprintf("%s@%d", read[index].ID, index)
+	}
+	read[8] = SessionRecordRead{ID: "turn/own"}
+	at := func(int) (int64, bool) { return 0, false }
+	for name, test := range map[string]struct {
+		first, last string
+		records     int
+		leftOut     int
+		at          func(int) (int64, bool)
+		still       func(string) bool
+		want        string
+	}{
+		"from its first record":                 {"rollout-4/item-2", "gone", 3, 0, at, nil, "2 3 4"},
+		"with what the report left out":         {"rollout-4/item-2", "gone", 3, 2, at, nil, "2 3 4 5 6"},
+		"back from its last record":             {"gone", "rollout-10/item-5", 3, 0, at, nil, "3 4 5"},
+		"no further than its last record":       {"rollout-4/item-2", "rollout-8/item-4", 9, 0, at, nil, "2 3 4"},
+		"only converted records":                {"rollout-14/item-7", "gone", 5, 0, at, nil, "7 8"},
+		"the removed session's file has both":   {"rollout-4/item-2", "gone", 3, 0, at, func(string) bool { return true }, "2"},
+		"no end is here":                        {"gone", "gone too", 3, 0, at, nil, ""},
+		"only as what the server holds of it":   {"rollout-4/item-2", "gone", 3, 0, nil, nil, "2"},
+		"as held, and the report left some out": {"rollout-4/item-2", "gone", 3, 2, nil, nil, "2"},
+	} {
+		stored := AnchoredSessionBody{Records: test.records, Uncommitted: &AnchoredUncommitted{AnchoredRange: AnchoredRange{First: test.first, Last: test.last, LastOrdinal: test.records - 1}}}
+		named := StoredRecordsNamed(stored, read, nil, test.at, test.still, nil, test.leftOut, nil)
+		var got []string
+		for index, record := range read {
+			if named[record.ID] {
+				got = append(got, strconv.Itoa(index+1))
+			}
+		}
+		if strings.Join(got, " ") != test.want {
+			t.Errorf("%s: %q, want %q", name, strings.Join(got, " "), test.want)
+		}
+	}
+}
+
+// What a report left out of its ranges is taken once, whatever the number of
+// them: another session that shares a name of each loses no more records than
+// the removed session had.
+func TestStoredRecordsNamedTakesWhatWasLeftOutOnce(t *testing.T) {
+	stored := AnchoredSessionBody{Records: 4}
+	for index, ends := range [][2]string{{"rollout-2/item-1", "gone"}, {"rollout-40/item-20", "gone too"}} {
+		stored.Segments = append(stored.Segments, AnchoredSegment{AnchoredRange: AnchoredRange{First: ends[0], Last: ends[1], FirstOrdinal: 2 * index, LastOrdinal: 2*index + 1}})
+	}
+	var read []SessionRecordRead
+	for k := 1; k <= 40; k++ {
+		id := fmt.Sprintf("rollout-%d/item-%d", 2*k, k)
+		read = append(read, SessionRecordRead{ID: id, Key: id + "@1"})
+	}
+	at := func(int) (int64, bool) { return 0, false }
+	for leftOut, want := range map[int]int{0: 4, 4: 8} {
+		if named := StoredRecordsNamed(stored, read, nil, at, nil, nil, leftOut, nil); len(named) != want {
+			t.Errorf("%d left out: %d taken, want %d", leftOut, len(named), want)
+		}
+	}
+}
+
+// Threads that share only a name of converted records are not known for
+// copies by it: of an ordinary record written within the range's time, the
+// times of the range's records decide.
+func TestStoredRecordsNamedTakesNoTurnsByAConvertedName(t *testing.T) {
+	stored := AnchoredSessionBody{Records: 3, Uncommitted: &AnchoredUncommitted{AnchoredRange: storedRange("rollout-2/item-1", "gone", 0, 2, "2031-01-02T03:00:00Z", "2031-01-02T04:00:00Z")}}
+	read := []SessionRecordRead{{ID: "rollout-2/item-1", Key: "rollout-2/item-1@1"}, {ID: "turn/a"}, {ID: "turn/b"}}
+	from, _ := time.Parse(time.RFC3339, "2031-01-02T03:00:00Z")
+	at := func(position int) (int64, bool) { return from.UnixMilli() + int64(position)*60000, true }
+	copied := func(ms int64) bool { return ms == from.UnixMilli()+2*60000 }
+	if got := StoredRecordsNamed(stored, read, nil, at, nil, copied, 0, nil); !reflect.DeepEqual(got, map[string]bool{"rollout-2/item-1": true, "turn/b": true}) {
+		t.Fatalf("named: %v", got)
+	}
+
+	// A turn the last report of the session passed over is taken whatever its
+	// time, as it has the one of its own fork. A converted record is not: the
+	// count of the range speaks for those.
+	read = append(read, SessionRecordRead{ID: "turn/c"}, SessionRecordRead{ID: "rollout-4/item-2", Key: "rollout-4/item-2@2"}, SessionRecordRead{ID: "rollout-6/item-3", Key: "rollout-6/item-3@3"}, SessionRecordRead{ID: "rollout-8/item-4", Key: "rollout-8/item-4@4"})
+	at = func(position int) (int64, bool) { return from.UnixMilli() + int64(position)*3600000, true }
+	copied = func(int64) bool { return false }
+	passed := func(position int) bool { return position > 1 }
+	if got := StoredRecordsNamed(stored, read, nil, at, nil, copied, 0, passed); !reflect.DeepEqual(got, map[string]bool{"rollout-2/item-1": true, "rollout-4/item-2": true, "rollout-6/item-3": true, "turn/b": true, "turn/c": true}) {
+		t.Fatalf("named with what the last report passed over: %v", got)
+	}
+	// Nothing is taken for it where no converted end is here.
+	if got := StoredRecordsNamed(stored, read[1:], nil, at, nil, copied, 0, func(int) bool { return true }); len(got) != 0 {
+		t.Fatalf("named without an end: %v", got)
 	}
 }
 
@@ -416,6 +510,73 @@ func TestStoredRecordsLackingTakesNoRecordTheReportLeftOut(t *testing.T) {
 	record.Log = append(record.Log, SessionUploadLogEntry{Report: SegmentPushStored, ReportHash: "another"})
 	if _, _, ok := record.TakenLine(); ok {
 		t.Fatal("a copy the newest stored line does not name is not taken")
+	}
+}
+
+// Without a log line, a range that counts just the session's own records
+// between its ends holds no withheld one there. That is taken only of records
+// with a Key: another session may have their names. It is not taken at all where
+// one of the session's own records may be missing from the report, since another
+// session has its name: the withheld one then makes up the count.
+func TestLeftOutByCount(t *testing.T) {
+	keyed := SessionRecordRead{ID: "rollout-4/item-2", Key: "rollout-4/item-2@1", Copy: true, Withheld: true}
+	plain := SessionRecordRead{ID: "a3", Copy: true, Withheld: true}
+	first := SessionRecordRead{ID: "a1", Copy: true, Withheld: true, Key: "a1@1"}
+	own, unique := SessionRecordRead{ID: "rollout-6/item-3", Key: "rollout-6/item-3@1"}, SessionRecordRead{ID: "rollout-7/item-3", Key: "rollout-7/item-3@1"}
+	begin := SessionRecordRead{ID: "a1", Key: "a1@2"}
+	shared := func(id string) bool { return id == own.ID || id == "a1" }
+	for name, test := range map[string]struct {
+		read    []SessionRecordRead
+		records int
+		cleared bool
+	}{
+		"just its own are counted":       {[]SessionRecordRead{{ID: "a1"}, keyed, {ID: "a2"}, {ID: "c1"}}, 3, true},
+		"a kept copy is not counted":     {[]SessionRecordRead{{ID: "a1"}, keyed, {ID: "k", Copy: true}, {ID: "a2"}, {ID: "c1"}}, 3, true},
+		"one more is counted":            {[]SessionRecordRead{{ID: "a1"}, keyed, {ID: "a2"}, {ID: "c1"}}, 4, false},
+		"its own are more than counted":  {[]SessionRecordRead{{ID: "a1"}, keyed, {ID: "a2"}, {ID: "b2"}, {ID: "c1"}}, 3, false},
+		"the removed session's for sure": {[]SessionRecordRead{{ID: "a1"}, plain, {ID: "a2"}, {ID: "c1"}}, 3, false},
+		"after the range":                {[]SessionRecordRead{{ID: "a1"}, {ID: "a2"}, {ID: "c1"}, keyed}, 3, false},
+		"an end is withheld":             {[]SessionRecordRead{first, keyed, {ID: "a2"}, {ID: "b2"}, {ID: "c1"}}, 3, false},
+		"an end is gone":                 {[]SessionRecordRead{{ID: "a1"}, keyed, {ID: "a2"}, {ID: "b2"}}, 3, false},
+		"its own has another's name":     {[]SessionRecordRead{{ID: "a1"}, keyed, own, {ID: "c1"}}, 3, false},
+		"its own has a name of its own":  {[]SessionRecordRead{{ID: "a1"}, keyed, unique, {ID: "c1"}}, 3, true},
+		"an end has another's name":      {[]SessionRecordRead{begin, keyed, {ID: "a2"}, {ID: "c1"}}, 3, true},
+	} {
+		stored := AnchoredSessionBody{Records: test.records, Uncommitted: &AnchoredUncommitted{AnchoredRange: storedRange("a1", "c1", 0, test.records-1, "2031-01-02T03:00:00Z", "2031-01-02T04:00:00Z")}}
+		before, cleared := append([]SessionRecordRead(nil), test.read...), 0
+		for position, record := range LeftOutByCount(stored, test.read, shared) {
+			if test.read[position].Withheld && !record.Withheld {
+				cleared++
+			}
+		}
+		if cleared > 1 || (cleared == 1) != test.cleared || !reflect.DeepEqual(before, test.read) {
+			t.Errorf("%s: %d cleared", name, cleared)
+		}
+	}
+}
+
+// What the last report of a session passed over lies before its last record and
+// in none of its ranges, or is named as left out between the ends of one.
+func TestPassedOver(t *testing.T) {
+	stored := AnchoredSessionBody{Records: 3,
+		Segments:    []AnchoredSegment{{AnchoredRange: storedRange("a1", "a3", 0, 1, "2031-01-02T03:00:00Z", "2031-01-02T03:10:00Z")}},
+		Uncommitted: &AnchoredUncommitted{AnchoredRange: storedRange("b1", "b1", 2, 2, "2031-01-02T04:00:00Z", "2031-01-02T04:00:00Z")}}
+	for ids, want := range map[string]string{
+		"c1 a1 c2 a3 c3 b1 d1": "c1 c2 c3",
+		"a1 a3 b1 d1":          "",
+		"c1 a1 a3 d1":          "", // b1 is gone
+		"d1 d2":                "",
+	} {
+		read := readOf(strings.Fields(ids))
+		var got []string
+		for position, passed := range PassedOver(stored, read, []string{"c2", "d1"}) {
+			if passed {
+				got = append(got, read[position].ID)
+			}
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: %v, want %q", ids, got, want)
+		}
 	}
 }
 

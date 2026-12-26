@@ -687,13 +687,13 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 	if err != nil {
 		return r.result, err
 	}
-	for index := 0; index < len(r.plan.Uploads); {
-		next, err := r.uploadSession(ctx, r.sessionUpload(index))
+	for place := 0; place < len(r.order); {
+		next, err := r.uploadSession(ctx, r.sessionUpload(r.order[place]))
 		if err != nil {
 			return r.result, err
 		}
 		if next != takeAgain {
-			index++
+			place++
 		}
 	}
 	return r.result, nil
@@ -703,7 +703,7 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 // sessions: the branches and the worktrees. The run is returned with an error
 // too, for its result.
 func (s *SegmentUploadService) openRun(ctx context.Context, cwd string, auto *collectorRun, only map[string]bool, dropMissing bool) (*uploadRun, error) {
-	r := &uploadRun{service: s, cwd: cwd, auto: auto, only: only, dropMissing: dropMissing, refusedForGood: map[string]bool{}, skipped: map[string]bool{}, confirmed: map[int]bool{},
+	r := &uploadRun{service: s, cwd: cwd, auto: auto, only: only, dropMissing: dropMissing, refusedForGood: map[string]bool{}, again: map[string]bool{}, taken: map[string]bool{}, skipped: map[string]bool{}, confirmed: map[int]bool{},
 		result: domain.SegmentPushResult{Version: 1, Automatic: auto != nil, Sessions: []domain.SegmentPushSession{}, Unread: []domain.UnreadSessionRecord{}}}
 	if s.reports == nil || s.remote == nil || s.repo == nil {
 		return r, fmt.Errorf("session report upload unavailable")
@@ -760,6 +760,7 @@ func (s *SegmentUploadService) openRun(ctx context.Context, cwd string, auto *co
 	}
 	r.maskSubject = s.subjectMask(ctx, r.inputs.Git.Root)
 	r.plan = domain.BuildAnchoredUploadPlan(r.report, r.inputs.Git.Commits, r.maskSubject, s.machine, s.place)
+	r.order = domain.UploadOrder(r.report.Sessions)
 	r.result.Unread = append(r.result.Unread, r.report.Unread...)
 	r.result.AgentCallsWithoutSender = r.plan.CallsWithoutSender
 	if s.usageRemote != nil {
@@ -1182,6 +1183,9 @@ func (s *SegmentUploadService) resend(ctx context.Context, cwd string, key domai
 	if err == nil && (receipt.WithoutSpawnCall || receipt.WithoutOrigin) {
 		upload.Body = receipt.Sent(upload.Body)
 	}
+	for _, id := range receipt.SendAgain {
+		result.SendAgain = append(result.SendAgain, domain.SessionUploadKey{Provider: key.Provider, SessionID: id})
+	}
 	switch {
 	case err == nil && receipt.Changed:
 		session.State, session.Revision, result.Stored = domain.SegmentPushStored, receipt.Revision, 1
@@ -1211,6 +1215,10 @@ func (s *SegmentUploadService) resend(ctx context.Context, cwd string, key domai
 	entry := domain.SessionUploadLogEntry{At: s.clock().UTC().Format(time.RFC3339Nano), Report: session.State, Revision: session.Revision,
 		ReportHash: domain.Fingerprint(upload.Body), ServerHash: receipt.BodyHash, Reason: session.Reason, Content: session.Content,
 		Summaries: session.Summaries, SummaryReason: session.SummaryReason, Action: "sent again from the copy"}
+	if line, _, ok := record.TakenLine(); ok {
+		// It is the report that line is about, with the same ranges.
+		entry.LeftOut = line.LeftOut
+	}
 	if session.Lacking != nil && (session.State == domain.SegmentPushStored || session.State == domain.SegmentPushUnchanged) {
 		// What replacing the report dropped from the server.
 		entry.Lacking = *session.Lacking

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/codec"
@@ -103,6 +104,29 @@ func (c *CodexContent) ReadSessionParts(ctx context.Context, repoRoot string, re
 	if err != nil {
 		return domain.SessionPartsRead{}, err
 	}
+	// recordAt is the record an event of a part comes from.
+	recordAt := func(part, event int) string {
+		first := 0
+		for _, held := range cut[:part] {
+			first += held
+		}
+		for index, count := range parts[part].Counts {
+			if event < count {
+				return ids[first+index]
+			}
+			event -= count
+		}
+		return ""
+	}
+	if step != nil {
+		// cxt up to 0.6.0 took the records of a converted thread for copies
+		// of another's with the same names and could leave them out, so that
+		// a report of later ones does not say that these were uploaded.
+		step.always = func(part, event int) bool {
+			turn, _, _ := strings.Cut(recordAt(part, event), "/")
+			return domain.ConvertedCodexTurn(turn)
+		}
+	}
 	scrubber := newPartScrubber(parts, repoRoot, scrubWorkers(c.scrubWorkers, len(cut)), c.withoutPatternScrub).withSuspected(step)
 	defer func() {
 		if scrubber != nil {
@@ -151,17 +175,7 @@ func (c *CodexContent) ReadSessionParts(ctx context.Context, repoRoot string, re
 	done.wait()
 	if step != nil {
 		out.Suspected, out.Again, err = step.finish(ctx, parts, func(part, event int) domain.SuspectedPlace {
-			first := 0
-			for _, held := range cut[:part] {
-				first += held
-			}
-			for index, count := range parts[part].Counts {
-				if event < count {
-					return domain.SuspectedPlace{Record: ids[first+index]}
-				}
-				event -= count
-			}
-			return domain.SuspectedPlace{}
+			return domain.SuspectedPlace{Record: recordAt(part, event)}
 		}, from, func(forms [][]byte) (bool, error) {
 			return codexHoldsBefore(items, ids, forms), nil
 		})

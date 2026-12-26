@@ -88,6 +88,122 @@ const (
 	SuspectedInCloud
 )
 
+// marked names the strings of the question that have a mark: with it or them
+// where every one of them has it, and by their references where others stand
+// beside them that do not.
+func (a SuspectedAsked) marked(has func(SuspectedAskedString) bool, it, them string) (name string, count int) {
+	var refs []string
+	for _, one := range a.Strings {
+		if has(one) {
+			refs = append(refs, fmt.Sprintf("%s.%d", a.Code, one.Number))
+		}
+	}
+	switch count = len(refs); {
+	case count == 0:
+		return "", 0
+	case len(a.Strings) == 1:
+		return it, count
+	case count == len(a.Strings):
+		return them, count
+	case count == 1:
+		return refs[0], count
+	}
+	return strings.Join(refs[:count-1], ", ") + " and " + refs[count-1], count
+}
+
+// SentWords says which of the strings of the question were uploaded as written
+// before anybody was asked; it is empty when none was. Those answered "not a
+// secret" are not among them (ReleasedWords).
+func (a SuspectedAsked) SentWords() string {
+	name, count := a.marked(func(one SuspectedAskedString) bool { return one.Sent && one.held() }, "This", "This")
+	switch {
+	case count == 0:
+		return ""
+	case count == 1 || name == "This":
+		return name + " was uploaded as written before."
+	}
+	return name + " were uploaded as written before."
+}
+
+// ReleasedWords says which of the strings are uploaded as written because a
+// person said that they are no secrets; it is empty when none is.
+func (a SuspectedAsked) ReleasedWords() string {
+	name, count := a.marked(func(one SuspectedAskedString) bool { return !one.held() }, "This", "These")
+	switch count {
+	case 0:
+		return ""
+	case 1:
+		return name + " is uploaded as written, as you answered."
+	}
+	return name + " are uploaded as written, as you answered."
+}
+
+// MaybeSentWords says which of the others an earlier upload may hold as
+// written, and what to do about it; it is empty when there is none.
+func (a SuspectedAsked) MaybeSentWords() string {
+	name, count := a.marked(func(one SuspectedAskedString) bool { return one.MaybeSent && !one.Sent && one.held() }, "it", "them")
+	if count == 0 {
+		return ""
+	}
+	return "An earlier upload may hold " + name + " as written: " + SuspectedChangeWords(count) + "."
+}
+
+// SuspectedChangeWords is what to do about strings that left as written.
+func SuspectedChangeWords(count int) string {
+	if count == 1 {
+		return "change it if it is a real key"
+	}
+	return "change each one that is a real key"
+}
+
+// SentCount is how many strings SentWords speaks of.
+func (a SuspectedAsked) SentCount() int {
+	return a.count(func(one SuspectedAskedString) bool { return one.Sent && one.held() })
+}
+
+// MaskedCount is how many of the strings are masked in everything uploaded
+// since they were asked about, and in what SentWords does not speak of.
+func (a SuspectedAsked) MaskedCount() int {
+	return a.count(func(one SuspectedAskedString) bool { return !one.Sent && one.held() })
+}
+
+// StaysMasked reports whether what was uploaded of the record the question
+// names holds none of the strings as written: an answer "not a secret", also
+// one that was replaced since, may have uploaded it so.
+func (a SuspectedAsked) StaysMasked() bool {
+	return a.count(func(one SuspectedAskedString) bool { return one.Released || !one.held() }) == 0
+}
+
+func (a SuspectedAsked) count(has func(SuspectedAskedString) bool) int {
+	count := 0
+	for _, one := range a.Strings {
+		if has(one) {
+			count++
+		}
+	}
+	return count
+}
+
+// onCard chooses the strings a card about several of them lists, in their
+// order. Where its sentences name single ones, refs says so: the list then gives
+// each its reference too, and holds those before others.
+func (a SuspectedAsked) onCard() (listed []SuspectedAskedString, refs bool) {
+	refs = strings.Contains(a.SentWords()+a.ReleasedWords()+a.MaybeSentWords(), a.Code+".")
+	var chosen []int
+	for _, first := range []bool{true, false} {
+		for index, one := range a.Strings {
+			if named := refs && (one.Sent || one.MaybeSent || !one.held()); named == first && len(chosen) < suspectedCardStrings {
+				chosen = append(chosen, index)
+			}
+		}
+	}
+	slices.Sort(chosen)
+	for _, index := range chosen {
+		listed = append(listed, a.Strings[index])
+	}
+	return listed, refs
+}
+
 // SuspectedCards are the cards of a question: one about all of its strings,
 // or with each set, or where it has only one, one for each string. Only a card
 // asked in a terminal offers what a person has to say: "not a secret" and
@@ -101,36 +217,59 @@ func SuspectedCards(asked SuspectedAsked, each bool, place SuspectedAskPlace) []
 		from += fmt.Sprintf(", turn %d", asked.Turn)
 	}
 	release := place == SuspectedInTerminal
-	state := func(them string) string {
-		if asked.Sent {
-			return "This was uploaded as written before. If you choose to mask " + them + ", cxt uploads the conversation again so. A real key should be changed too."
+	state := func(them string, of SuspectedAsked) string {
+		var said []string
+		sent, released := of.SentWords(), of.ReleasedWords()
+		if sent != "" {
+			said = append(said, sent+" If you choose to mask "+them+", cxt uploads the conversation again so. A real key should be changed too.")
 		}
-		return "cxt uploads " + them + " masked."
+		if released != "" {
+			said = append(said, released)
+		}
+		if sent == "" && of.MaskedCount() > 0 {
+			if released != "" {
+				them = "the rest"
+			}
+			said = append(said, "cxt uploads "+them+" masked.")
+		}
+		if maybe := of.MaybeSentWords(); maybe != "" {
+			said = append(said, maybe)
+		}
+		return strings.Join(said, " ")
 	}
-	later := func(ref string) SuspectedOption {
-		if place == SuspectedInCloud {
-			return SuspectedOption{suspectedOpenLabel + ref, "Stays masked. Here you cannot say that it is not a secret: that takes a session in a terminal of your own."}
+	later := func(ref string, held bool) SuspectedOption {
+		stays := "Stays masked."
+		if !held {
+			stays = "Stays as answered."
 		}
-		return SuspectedOption{suspectedLaterLabel + ref, "Stays masked. In your own terminal you can also add it to the team keys, or say that it is not a secret: " + SuspectedCommand(ref)}
+		if place == SuspectedInCloud {
+			return SuspectedOption{suspectedOpenLabel + ref, stays + " Here you cannot say that it is not a secret: that takes a session in a terminal of your own."}
+		}
+		return SuspectedOption{suspectedLaterLabel + ref, stays + " In your own terminal you can also add it to the team keys, or say that it is not a secret: " + SuspectedCommand(ref)}
 	}
 	if len(asked.Strings) > 1 && !each {
 		var named []string
-		for _, one := range asked.Strings[:min(len(asked.Strings), suspectedCardStrings)] {
-			named = append(named, one.words())
+		listed, refs := asked.onCard()
+		for _, one := range listed {
+			words := one.words()
+			if refs {
+				words = fmt.Sprintf("%s.%d %s", asked.Code, one.Number, words)
+			}
+			named = append(named, words)
 		}
 		if more := len(asked.Strings) - len(named); more > 0 {
 			named = append(named, fmt.Sprintf("and %d more", more))
 		}
 		second := SuspectedOption{suspectedChooseLabel + asked.Code, "You are then asked about each string, and can say of one that it is not a secret."}
 		if !release {
-			second = later(asked.Code)
+			second = later(asked.Code, true)
 		}
 		options := []SuspectedOption{{suspectedMaskAllLabel + asked.Code, "They stay masked, and you are not asked about them again."}, second}
 		if release {
 			options = append([]SuspectedOption{{suspectedAddAllLabel + asked.Code, suspectedAddWords}}, options...)
 		}
 		return []SuspectedCard{{Ref: asked.Code,
-			Question: suspectedOneLine(fmt.Sprintf("%d suspected secrets from one source (%s): %s. Source: %s. %s What should it do?", len(asked.Strings), asked.Code, strings.Join(named, "; "), from, state("them"))),
+			Question: suspectedOneLine(fmt.Sprintf("%d suspected secrets from one source (%s): %s. Source: %s. %s What should it do?", len(asked.Strings), asked.Code, strings.Join(named, "; "), from, state("them", asked))),
 			Options:  options}}
 	}
 	var out []SuspectedCard
@@ -139,12 +278,16 @@ func SuspectedCards(asked SuspectedAsked, each bool, place SuspectedAskPlace) []
 		if asked.Total > 1 {
 			ref = fmt.Sprintf("%s.%d", asked.Code, one.Number)
 		}
-		options := []SuspectedOption{{suspectedMaskLabel + ref, "It stays masked, and you are not asked about it again."}, later(ref)}
+		mask := "It stays masked, and you are not asked about it again."
+		if !one.held() {
+			mask = "It is masked from now on, and the conversation is uploaded again so."
+		}
+		options := []SuspectedOption{{suspectedMaskLabel + ref, mask}, later(ref, one.held())}
 		if release {
 			options = []SuspectedOption{{suspectedAddLabel + ref, suspectedAddWords}, options[0], {suspectedReleaseLabel + ref, "Uploaded as written. " + asked.opensTo()}}
 		}
 		out = append(out, SuspectedCard{Ref: ref,
-			Question: suspectedOneLine(fmt.Sprintf("Suspected secret %s: %s. Source: %s. %s What should it do?", ref, one.words(), from, state("it"))),
+			Question: suspectedOneLine(fmt.Sprintf("Suspected secret %s: %s. Source: %s. %s What should it do?", ref, one.words(), from, state("it", SuspectedAsked{Strings: []SuspectedAskedString{one}}))),
 			Options:  options})
 	}
 	return out
@@ -342,7 +485,7 @@ func (s *SuspectedState) Take(session string, replies []SuspectedReply) (answere
 			if held.Answer != "" && (len(strs) > 1 || err == nil && !reply.At.After(before)) {
 				continue
 			}
-			held.Answer, held.AnsweredAt = answer, reply.At.UTC().Format(time.RFC3339Nano)
+			held.Answered(answer, reply.At.UTC().Format(time.RFC3339Nano))
 			answered++
 		}
 		s.Given = append(s.Given[:at:at], s.Given[at+1:]...)

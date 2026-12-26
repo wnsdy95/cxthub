@@ -18,9 +18,6 @@ type SuspectedAsked struct {
 	Strings []SuspectedAskedString
 	// Total is how many strings the question has, answered ones too.
 	Total int
-	// Sent says that a string of it was uploaded as written before it was
-	// asked about.
-	Sent bool
 	// Gone says that the record cannot be read any more, so nothing else is
 	// known. The strings stay masked.
 	Gone bool
@@ -39,9 +36,17 @@ type SuspectedAskedString struct {
 	Context string
 	// Others counts the other sessions the string was met in.
 	Others int
+	// Sent says that it was uploaded as written before it was asked about, and
+	// MaybeSent that an earlier upload may hold it as written
+	// (SuspectedString.MaybeSent). Released says that the answer "not a
+	// secret" was replaced.
+	Sent, MaybeSent, Released bool
 	// Answer is empty while nobody has answered.
 	Answer SuspectedAnswer
 }
+
+// held reports whether the string leaves the computer only masked.
+func (s SuspectedAskedString) held() bool { return s.Answer != SuspectedNotSecret }
 
 // SuspectedOpens says who reads the masked text.
 type SuspectedOpens string

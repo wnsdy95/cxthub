@@ -295,6 +295,10 @@ same document, so chunks the server holds are not sent again.
 - Turning the setting on does not change the fingerprint. "Not a secret" does,
   and the collector then reads every session it uploads by itself again, not
   only those that hold the string; chunks the server holds are not sent again.
+  So does an answer that masks a string said to be no secret before: it was
+  uploaded as written in between. The state remembers that (`released`), so that
+  the conversations are uploaded again also while the setting is off, and the
+  question says that an earlier upload may hold it as written.
 - Turned off, the setting asks about and masks nothing new, and what was masked
   stays so. Turning it off takes a person's terminal, and so does
   `secrets.scrub off` meanwhile.
@@ -382,7 +386,11 @@ model.
 - Codex's sandbox lets a command read the repository and Codex's own records, but
   not write in the Git directory, where cxt keeps the questions. The listing
   works in it; `mask` says that it has to run outside, for which Codex asks the
-  person. Without that the strings stay masked and are asked about again.
+  person. Without that no answer is noted, and the strings stay as they are.
+- `mask` with the code alone answers for every string of the question nobody
+  answered about, and for the only string of a question also after "not a
+  secret". When an upload may hold one as written, it says so and has the
+  conversations uploaded again.
 
 ### Options
 
@@ -486,7 +494,7 @@ taken from an environment variable that any program can set or inherit, so it is
 no evidence. In every session but one in the terminal the question therefore
 offers "Decide in a terminal" in place of both, with the command to
 run there. If the person says "Not a secret" all the same, the agent is told to
-say plainly that it was not taken, that the string stays masked, and that
+say plainly that it was not taken, that the string stays as it was, and that
 command. A cloud session has no terminal of the person's: there the option is
 "Decide later" and the string stays masked. The accepted entry points are one
 list, `suspectedPersonPrompts` in `cli/internal/domain/suspected_answers.go`. `claude -p` alone is
@@ -592,18 +600,32 @@ earlier document is deleted when no report names it, but its pieces stay in
 the server's storage until the operator removes unused pieces, and others may
 have read it. The command says to revoke the key.
 
-**Built so:** the state names the sessions uploaded before the setting was turned
-on, with the time of the last record sent. The command lifts those marks, reads
-each uploaded session that is still on this computer as an upload does, so that
-its strings become questions, and uploads nothing itself. A string that stands in
-a record sent before is marked so, and its question says that it left as written
-and that a real key has to be changed. Looking uploads nothing and leaves the
-masking policy's fingerprint as it is. An answer that masks such a string changes
-it, which has every conversation built and uploaded again, as after "Not a
-secret"; a string answered as masked before it was known to have left as written
-is therefore asked about again. A session that goes on is uploaded with every
-string without an answer masked, as always. A session that cannot be read now, or is no longer on the computer, is counted and
-said.
+**Built so:** the state names the sessions uploaded before the setting was
+turned on, with the time of the last record sent. Records up to that time are
+not looked through, except those of a Codex thread that `codex migrate-rollouts`
+converted from a file without turns (`rollout-2/item-1`): cxt up to 0.6.0 could
+take them for copies of another thread's and leave them out, so their time does
+not say that they were sent. They are looked through when they are read, which a
+sealed part of a long conversation is not while it stays the same. A string
+without an answer that also stands in a record from before that time is marked
+(`maybe_sent`), and its question says that an earlier upload may hold it as
+written, of the strings it is true of and also once their record is gone. A
+string stays masked while the setting is off. When it is turned on again, the
+marks a string was asked about with are kept for it (`earlier`), so that what
+was uploaded in between is not taken for an upload that holds it as written, and
+what was uploaded before still is. What `secrets.scrub off` let through as
+written is not noted. The command lifts the marks, reads each uploaded session
+that is still on this computer as an upload does, so that its strings become
+questions, and uploads nothing itself. A string that stands in a record sent
+before is marked so (`sent`), and its question says of that string that it left
+as written and that a real key has to be changed. A card that says something of
+single strings gives each its reference. Looking uploads nothing and leaves the
+masking policy's fingerprint as it is. An answer that masks such a string
+changes it, which has every conversation built and uploaded again, as after "Not
+a secret"; a string answered as masked before it was known to have left as
+written is therefore asked about again. A session that goes on is uploaded with
+every string without an answer masked, as always. A session that cannot be read
+now, or is no longer on the computer, is counted and said.
 
 ## Several computers, Windows, offline
 
