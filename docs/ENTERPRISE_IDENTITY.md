@@ -88,10 +88,14 @@ A different browser, CLI or MCP token gains no approval from this flow. Signed
 turns specific values into a requirement.
 
 The ID token must carry `auth_time`, no more than a minute before the
-verification was started; without it the verification is refused. **Google is not
-supported over OpenID Connect today:** it sends `auth_time` only when asked for it
-in another way than `max_age`, so every verification is refused, although the
-connection can be saved.
+verification was started; without it the verification is refused. A connection
+to a provider that does not send it can be saved, but verifies nobody:
+
+- **Google is not supported over OpenID Connect today.** It sends `auth_time` only
+  when asked for it in another way than `max_age`.
+- **Microsoft Entra ID does not put `auth_time` into its ID tokens by default.** It
+  is an optional claim. Whether adding it is enough has not been tried: the ID token
+  may be issued more than a minute away from the sign-in it reports. Use SAML.
 
 CXTHub asks the provider for a new sign-in (`max_age=0`, and ForceAuthn in SAML)
 and checks the time the provider states. Whether the person really signed in again
@@ -107,11 +111,12 @@ Reverse-proxy operators must also avoid logging callback query strings.
 
 | Provider | OpenID Connect | SAML 2.0 |
 | --- | --- | --- |
-| Okta | local fixtures only | local fixtures only |
-| Microsoft Entra ID | local fixtures only | local fixtures only |
+| Okta | not checked | local fixtures only |
+| Microsoft Entra ID | refused by default, see above; otherwise not checked | local fixtures only |
 | Google Workspace | not supported | not checked; people are expected to have to sign out of Google first |
 
-None has been checked with a real tenant.
+None has been checked with a real tenant. The local OpenID Connect fixtures are of
+a generic provider that always sends `auth_time`.
 
 ### When a verification is refused
 
@@ -123,12 +128,17 @@ The browser lands on a page that says what to do, in the person's language:
   again, then start again.
 - Anything else: start again, or ask an owner to check the connection.
 
-The address of that page holds one of three fixed codes and the Enterprise's ID,
-never what a provider sent. The API's log has one line for each refusal,
+The address of that page holds one of three fixed codes and, when it is known, the
+Enterprise's ID, never what a provider sent. It is not known when an OpenID Connect
+provider answers with an error, such as a cancelled sign-in, or when the answer
+arrives in another browser. The page then leads to the person's enterprises. The API's log has one line for each refusal,
 `identity verification refused: enterprise=<id> protocol=<oidc|saml> reason=<word>`,
 with one of these words: `old_company_sign_in`, `no_sign_in_time`, `old_login`,
 `provider_refused`, `malformed`, `unknown_attempt`, `invalid_proof`, `not_allowed`,
 `changed`, `unavailable`, `internal`. It names no person, assertion or token.
+Until a request leads to an attempt this server started, the line says
+`enterprise=unknown`, because anybody can send such a request. These lines share an
+allowance of 60 a minute for each process; more are not logged.
 
 ## CLI and MCP identity approvals
 

@@ -290,7 +290,7 @@ func (s *IdentityService) BeginSAML(ctx context.Context, actor, id, token string
 // ReceiveSAML accepts no ambient authentication. It records a protocol proof,
 // never an account link. Completion separately requires the initiating cookie.
 func (s *IdentityService) ReceiveSAML(ctx context.Context, id, state string, raw []byte) (finish string, err error) {
-	at := verificationStep{enterprise: id, reason: VerificationMalformed}
+	at := verificationStep{reason: VerificationMalformed}
 	defer func() { err = at.refused(err) }()
 	st, err := s.samlStore()
 	if err != nil {
@@ -307,6 +307,7 @@ func (s *IdentityService) ReceiveSAML(ctx context.Context, id, state string, raw
 		if err != nil || a.EnterpriseID != id || a.Received || a.Completed {
 			return domain.ErrUnauthorized
 		}
+		at.enterprise = a.EnterpriseID
 		c, _, err = s.checkSAMLAttempt(ctx, st, a)
 		return err
 	})

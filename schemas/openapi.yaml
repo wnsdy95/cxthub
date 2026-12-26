@@ -7234,7 +7234,7 @@ paths:
                 SAMLResponse: {type: string, description: Base64 signed plaintext assertion response}
                 RelayState: {type: string, minLength: 64, maxLength: 64}
       responses:
-        '303': {description: "Same-origin redirect (no-store and no-referrer): to the completion, or, when the verification is refused, to /settings/enterprises with refused (old_company_sign_in, old_login or failed) and the enterprise's ID"}
+        '303': {description: "Same-origin redirect (no-store and no-referrer): to the completion, or, when the verification is refused, to /settings/enterprises with refused (old_company_sign_in, old_login or failed) and the enterprise's ID of the path"}
         '429': {description: Rate limited}
         '503': {description: Identity service unavailable}
   /auth/enterprise/saml/finish:

@@ -40,7 +40,8 @@ const (
 )
 
 // VerificationRefusal is the error of a refused verification. EnterpriseID is
-// empty when the request does not lead to one.
+// the one of the attempt, and empty when the request leads to none: until then
+// it is only what the request says.
 type VerificationRefusal struct {
 	EnterpriseID string
 	Reason       VerificationReason

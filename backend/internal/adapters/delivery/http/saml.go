@@ -143,7 +143,7 @@ func (s *Server) samlACS(w http.ResponseWriter, r *http.Request) {
 	if b == nil {
 		return
 	}
-	malformed := func() { refuseVerification(w, r, "saml", r.PathValue("enterpriseID"), app.VerificationMalformed) }
+	malformed := func() { s.refuseVerification(w, r, "saml", "", app.VerificationMalformed) }
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/x-www-form-urlencoded" {
 		malformed()
@@ -166,7 +166,7 @@ func (s *Server) samlACS(w http.ResponseWriter, r *http.Request) {
 	}
 	finish, err := b.ReceiveSAML(r.Context(), r.PathValue("enterpriseID"), form.Get("RelayState"), xml)
 	if err != nil {
-		verificationFailed(w, r, "saml", err)
+		s.verificationFailed(w, r, "saml", err)
 		return
 	}
 	http.Redirect(w, r, "/api/v1/auth/enterprise/saml/finish?ticket="+url.QueryEscape(finish), http.StatusSeeOther)
@@ -179,12 +179,12 @@ func (s *Server) samlFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	if len(q) != 1 || len(q["ticket"]) != 1 {
-		refuseVerification(w, r, "saml", "", app.VerificationMalformed)
+		s.refuseVerification(w, r, "saml", "", app.VerificationMalformed)
 		return
 	}
 	slug, err := b.CompleteSAML(r.Context(), s.requestToken(r), q.Get("ticket"))
 	if err != nil {
-		verificationFailed(w, r, "saml", err)
+		s.verificationFailed(w, r, "saml", err)
 		return
 	}
 	http.Redirect(w, r, "/enterprises/"+url.PathEscape(slug)+"?tab=identity", http.StatusSeeOther)
