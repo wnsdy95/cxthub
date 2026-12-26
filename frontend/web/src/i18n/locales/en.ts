@@ -425,7 +425,7 @@ export const en: Messages = {
   entity: 'Service provider entity ID', acs: 'Assertion consumer URL', metadata: 'Identity provider metadata XML',
   setup: 'Verify a company domain in Settings first. Then enter these URLs at your provider and paste its metadata here. Saving ends every verification made with this connection before.',
   details: 'What the provider must send and trust',
-  detailsProvider: 'The metadata needs current signing certificates. Configure a persistent NameID and signed plaintext assertions. An assertion is accepted for at most 10 minutes after it is issued, also when it says it is valid for longer. Unsolicited login, encrypted assertions and single logout are not supported.',
+  detailsProvider: 'The metadata needs current signing certificates. Configure signed plaintext assertions and a persistent Name ID that never changes for a person, such as an employee ID, not the e-mail address. An assertion is accepted for at most 10 minutes after it is issued, also when it says it is valid for longer. Unsolicited login, encrypted assertions and single logout are not supported.',
   detailsTrust: 'After saving, import our service provider metadata to trust signed requests.',
  },
  enterpriseIdentity: {
@@ -439,7 +439,7 @@ export const en: Messages = {
   "verify": "Verify with identity provider",
   "empty": "No identity provider is configured.",
   "configure": "Configure OpenID Connect",
-  "setupNote": "Verify a company domain in Settings first. Register the callback below with your provider and enter its exact issuer and client credentials. Saving invalidates previous session verifications.",
+  "setupNote": "Verify a company domain in Settings first. Register the callback below with your provider and enter its exact issuer and client credentials. The provider must say when the person signed in (auth_time in the ID token). Google is not supported over OpenID Connect today, and Microsoft Entra ID does not send it by default: use SAML for Entra ID. Saving invalidates previous session verifications.",
   "callback": "Callback URL",
   "domain": "Verified company domain",
   "issuer": "Issuer URL",
@@ -602,6 +602,14 @@ export const en: Messages = {
   unprovisioned: 'Access through GitHub only ({count})', unprovisionedNote: 'Your identity provider has not named these people. They keep the access their GitHub team gave them. Provision them, or take them out of the team on GitHub to end it.', unprovisionedMore: 'Showing {shown} of {total}.',
   leavers: 'Left by themselves ({count})', leaversNote: 'GitHub teams do not add these people again until they accept an invitation or choose to come back.', leaver: 'left {organization}',
   cause_source_lost: 'The GitHub teams could not be read for seven days', cause_account_unlinked: 'A person unlinked their GitHub account',
+ },
+ verificationRefused: {
+  title: 'The verification was refused',
+  old_company_sign_in: "Your company's identity provider reported a sign-in from before you started here, and CXTHub needs a new one. Sign out at the identity provider, then start again on the enterprise's page.",
+  old_login: "Your sign-in to CXTHub was more than 10 minutes old, and verifying for the first time needs a newer one. Sign out of CXTHub and sign in again. If you just did, start again on the enterprise's page now.",
+  failed: "Start again on the enterprise's page. If that does not help, ask an owner of the enterprise to check its identity connection.",
+  link: 'If you are not a member of the enterprise yet, open the link your company gave you again.',
+  back: 'Back to {name}', enterprises: 'Your enterprises',
  },
  enterpriseJoin: {
   title: 'Join {name}', titleGeneric: 'Join an enterprise',

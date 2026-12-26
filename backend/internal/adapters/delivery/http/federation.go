@@ -2,6 +2,8 @@ package http
 
 import (
 	"context"
+	"errors"
+	"log"
 	"net/http"
 	"net/url"
 	"time"
@@ -85,6 +87,44 @@ func (s *Server) oidcAuthorize(w http.ResponseWriter, r *http.Request) {
 	out, err := b.BeginOIDC(r.Context(), u.ID, r.PathValue("enterpriseID"), s.requestToken(r))
 	s.respond(w, out, err)
 }
+
+// refusedVerificationPath is the page of the web that says why a verification was
+// refused. A web without that page shows the list of the person's enterprises there.
+const refusedVerificationPath = "/settings/enterprises"
+
+// refuseVerification ends a full page load the provider or the browser made: it
+// logs the reason and sends the browser to the page that says it. The address
+// holds a fixed code and the enterprise's ID, never text of the provider.
+//
+// enterpriseID is the one of the attempt, or empty when the request leads to none.
+// Anybody can make such a request, with any enterprise in the path of the ACS. So
+// the log does not name that one, only the address does, and these lines share
+// one allowance for each process.
+func (s *Server) refuseVerification(w http.ResponseWriter, r *http.Request, protocol, enterpriseID string, reason app.VerificationReason) {
+	code := "failed"
+	if reason == app.VerificationOldCompanySignIn || reason == app.VerificationOldLogin {
+		code = string(reason)
+	}
+	q := url.Values{"refused": {code}}
+	page, logged := enterpriseID, enterpriseID
+	if enterpriseID == "" {
+		page, logged = r.PathValue("enterpriseID"), "unknown"
+	}
+	if domain.ValidateEnterpriseID(page) == nil {
+		q.Set("enterprise", page)
+	}
+	if enterpriseID != "" || s.refusalLog.allow("unknown", 60, time.Minute, time.Now()) {
+		log.Printf("identity verification refused: enterprise=%s protocol=%s reason=%s", logged, protocol, reason)
+	}
+	http.Redirect(w, r, refusedVerificationPath+"?"+q.Encode(), http.StatusSeeOther)
+}
+
+func (s *Server) verificationFailed(w http.ResponseWriter, r *http.Request, protocol string, err error) {
+	refusal := &app.VerificationRefusal{Reason: app.VerificationInternal}
+	errors.As(err, &refusal)
+	s.refuseVerification(w, r, protocol, refusal.EnterpriseID, refusal.Reason)
+}
+
 func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -94,13 +134,17 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	// Never render or log provider errors, state or authorization codes.
 	q := r.URL.Query()
-	if q.Get("error") != "" || len(q["state"]) != 1 || len(q["code"]) != 1 {
-		s.writeError(w, 401, "identity_verification_failed", "Restart identity verification from your Enterprise page.")
+	if q.Get("error") != "" {
+		s.refuseVerification(w, r, "oidc", "", app.VerificationProviderRefused)
+		return
+	}
+	if len(q["state"]) != 1 || len(q["code"]) != 1 {
+		s.refuseVerification(w, r, "oidc", "", app.VerificationMalformed)
 		return
 	}
 	slug, err := b.CompleteOIDC(r.Context(), s.requestToken(r), q.Get("state"), q.Get("code"))
 	if err != nil {
-		s.writeError(w, 401, "identity_verification_failed", "Identity verification was not applied. Sign in again and restart from your Enterprise page.")
+		s.verificationFailed(w, r, "oidc", err)
 		return
 	}
 	http.Redirect(w, r, "/enterprises/"+url.PathEscape(slug)+"?tab=identity", http.StatusSeeOther)

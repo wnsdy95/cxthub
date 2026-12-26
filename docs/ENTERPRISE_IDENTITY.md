@@ -87,11 +87,58 @@ A different browser, CLI or MCP token gains no approval from this flow. Signed
 `amr` values are retained as evidence; only an owner's explicit Require MFA list
 turns specific values into a requirement.
 
+The ID token must carry `auth_time`, no more than a minute before the
+verification was started; without it the verification is refused. A connection
+to a provider that does not send it can be saved, but verifies nobody:
+
+- **Google is not supported over OpenID Connect today.** It sends `auth_time` only
+  when asked for it in another way than `max_age`.
+- **Microsoft Entra ID does not put `auth_time` into its ID tokens by default.** It
+  is an optional claim. Whether adding it is enough has not been tried: the ID token
+  may be issued more than a minute away from the sign-in it reports. Use SAML.
+
+CXTHub asks the provider for a new sign-in (`max_age=0`, and ForceAuthn in SAML)
+and checks the time the provider states. Whether the person really signed in again
+depends on the provider.
+
 Provider discovery, token and key requests have bounded time/body sizes. Every
 network connection pins a validated public IP; environment proxies, redirects,
 private-address exceptions and insecure issuer/signature bypasses are disabled.
 Callback responses never echo provider errors/codes and prohibit caching/referrers.
 Reverse-proxy operators must also avoid logging callback query strings.
+
+### Checked providers
+
+| Provider | OpenID Connect | SAML 2.0 |
+| --- | --- | --- |
+| Okta | not checked | local fixtures only |
+| Microsoft Entra ID | refused by default, see above; otherwise not checked | local fixtures only |
+| Google Workspace | not supported | not checked; people are expected to have to sign out of Google first |
+
+None has been checked with a real tenant. The local OpenID Connect fixtures are of
+a generic provider that always sends `auth_time`.
+
+### When a verification is refused
+
+The browser lands on a page that says what to do, in the person's language:
+
+- The provider's sign-in is older than the request: sign out at the identity
+  provider and start again.
+- The login to CXTHub is older than ten minutes at a first link: sign in to CXTHub
+  again, then start again.
+- Anything else: start again, or ask an owner to check the connection.
+
+The address of that page holds one of three fixed codes and, when it is known, the
+Enterprise's ID, never what a provider sent. It is not known when an OpenID Connect
+provider answers with an error, such as a cancelled sign-in, or when the answer
+arrives in another browser. The page then leads to the person's enterprises. The API's log has one line for each refusal,
+`identity verification refused: enterprise=<id> protocol=<oidc|saml> reason=<word>`,
+with one of these words: `old_company_sign_in`, `no_sign_in_time`, `old_login`,
+`provider_refused`, `malformed`, `unknown_attempt`, `invalid_proof`, `not_allowed`,
+`changed`, `unavailable`, `internal`. It names no person, assertion or token.
+Until a request leads to an attempt this server started, the line says
+`enterprise=unknown`, because anybody can send such a request. These lines share an
+allowance of 60 a minute for each process; more are not logged.
 
 ## CLI and MCP identity approvals
 
@@ -346,6 +393,16 @@ and never returned. Certificates expire after three years; use the coordinated
 signing lifecycle below before expiry. Encryption-key rewrap preserves signing
 keys and certificates. Require SSO accepts SAML evidence like OIDC evidence; Require
 MFA reads the retained `AuthnContextClassRef` only when the owner lists it.
+
+The assertion must say when the person signed in (`AuthnInstant`), no more than a
+minute before the verification was started. A provider that ignores ForceAuthn
+reports the older sign-in of its own session, and the verification is refused: sign
+out at the identity provider and start again. Google Workspace is expected to need
+this; it is not checked with a real tenant.
+
+Choose a Name ID that never changes for a person, such as an employee ID, not the
+e-mail address. The account is linked to it: when it changes, the verification is
+refused, and when an address is given to somebody else, so is the identity.
 
 Local signed IdP fixtures exercise API/PostgreSQL, duplicate callbacks, wrong
 browser, restart, replay and revocation. These fixtures do not replace acceptance

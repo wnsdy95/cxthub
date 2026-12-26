@@ -132,9 +132,6 @@ func (o *OIDC) Exchange(ctx context.Context, c outbound.OIDCSettings, code, nonc
 	if len(id.Audience) > 1 && claims.AuthorizedParty != c.ClientID || claims.AuthorizedParty != "" && claims.AuthorizedParty != c.ClientID {
 		return zero, errProof
 	}
-	if claims.AuthTime <= 0 || authenticated.Before(started.Add(-time.Minute)) || authenticated.After(now.Add(time.Minute)) || authenticated.After(id.IssuedAt.Add(time.Minute)) {
-		return zero, errProof
-	}
 	if len(claims.AMR) > 16 || len(claims.ACR) > 256 {
 		return zero, errProof
 	}
@@ -142,6 +139,16 @@ func (o *OIDC) Exchange(ctx context.Context, c outbound.OIDCSettings, code, nonc
 		if method == "" || len(method) > 64 {
 			return zero, errProof
 		}
+	}
+	// Last, so that these two say that all else verified.
+	if claims.AuthTime <= 0 {
+		return zero, outbound.ErrNoAuthenticationTime
+	}
+	if authenticated.After(now.Add(time.Minute)) || authenticated.After(id.IssuedAt.Add(time.Minute)) {
+		return zero, errProof
+	}
+	if staleAuthentication(authenticated, started) {
+		return zero, outbound.ErrStaleAuthentication
 	}
 	// The access/refresh/ID tokens are discarded. Only verified authentication
 	// evidence crosses the port; interpretation as MFA belongs to tenant policy.

@@ -482,7 +482,7 @@ func (*SAML) Verify(ctx context.Context, s outbound.SAMLSettings, id string, raw
 	if n.Format != string(saml.PersistentNameIDFormat) || n.Value == "" || len(n.Value) > 1024 || (n.NameQualifier != "" && n.NameQualifier != sp.IDPMetadata.EntityID) || (n.SPNameQualifier != "" && n.SPNameQualifier != s.EntityID) || n.SPProvidedID != "" || c.Method != "urn:oasis:names:tc:SAML:2.0:cm:bearer" || d == nil || d.InResponseTo != id || d.Recipient != s.ACS || !d.NotBefore.IsZero() || c.NameID != nil {
 		return zero, errProvider
 	}
-	if response.Issuer == nil || response.Issuer.Value != sp.IDPMetadata.EntityID || !validSAMLIssueInstant(response.IssueInstant, now) || !validSAMLIssueInstant(a.IssueInstant, now) || a.IssueInstant.Before(started.Add(-time.Minute)) || auth.AuthnInstant.Before(started.Add(-time.Minute)) || auth.AuthnInstant.After(now.Add(time.Minute)) || started.IsZero() || started.After(now) || now.Sub(started) > 10*time.Minute {
+	if response.Issuer == nil || response.Issuer.Value != sp.IDPMetadata.EntityID || !validSAMLIssueInstant(response.IssueInstant, now) || !validSAMLIssueInstant(a.IssueInstant, now) || a.IssueInstant.Before(started.Add(-time.Minute)) || auth.AuthnInstant.After(now.Add(time.Minute)) || started.IsZero() || started.After(now) || now.Sub(started) > 10*time.Minute {
 		return zero, errProvider
 	}
 	expires := a.Conditions.NotOnOrAfter
@@ -512,6 +512,13 @@ func (*SAML) Verify(ctx context.Context, s outbound.SAMLSettings, id string, raw
 	}
 	if err = ctx.Err(); err != nil {
 		return zero, err
+	}
+	// Last, so that these two say that all else verified.
+	if auth.AuthnInstant.IsZero() {
+		return zero, outbound.ErrNoAuthenticationTime
+	}
+	if staleAuthentication(auth.AuthnInstant, started) {
+		return zero, outbound.ErrStaleAuthentication
 	}
 	return outbound.SAMLProof{AssertionID: a.ID, FederationProof: outbound.FederationProof{Issuer: a.Issuer.Value, Subject: n.Value, AuthenticatedAt: auth.AuthnInstant, ExpiresAt: expires, SessionExpiresAt: auth.SessionNotOnOrAfter, ACR: acr}}, nil
 }

@@ -105,9 +105,14 @@ func TestPGSignedOIDCBrowserCallbackAndReplay(t *testing.T) {
 	if w.Code != 303 || w.Header().Get("Location") != "/enterprises/"+e.Slug+"?tab=identity" || w.Header().Get("Referrer-Policy") != "no-referrer" {
 		t.Fatal("callback", w.Code, w.Body.String())
 	}
+	// The provider's code works once.
 	w = request("GET", callback, nil)
-	if w.Code != 401 {
-		t.Fatal("replay", w.Code)
+	if w.Code != 303 || w.Header().Get("Location") != "/settings/enterprises?refused=failed" || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("replay", w.Code, w.Header().Get("Location"))
+	}
+	w = request("GET", "/api/v1/auth/enterprise/oidc/callback?error=access_denied&error_description=private-words", nil)
+	if w.Code != 303 || w.Header().Get("Location") != "/settings/enterprises?refused=failed" {
+		t.Fatal("provider error", w.Code, w.Header().Get("Location"))
 	}
 	w = request("GET", endpoint, nil)
 	var view app.OIDCView

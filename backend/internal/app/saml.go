@@ -289,7 +289,9 @@ func (s *IdentityService) BeginSAML(ctx context.Context, actor, id, token string
 
 // ReceiveSAML accepts no ambient authentication. It records a protocol proof,
 // never an account link. Completion separately requires the initiating cookie.
-func (s *IdentityService) ReceiveSAML(ctx context.Context, id, state string, raw []byte) (string, error) {
+func (s *IdentityService) ReceiveSAML(ctx context.Context, id, state string, raw []byte) (finish string, err error) {
+	at := verificationStep{reason: VerificationMalformed}
+	defer func() { err = at.refused(err) }()
 	st, err := s.samlStore()
 	if err != nil {
 		return "", err
@@ -297,6 +299,7 @@ func (s *IdentityService) ReceiveSAML(ctx context.Context, id, state string, raw
 	if len(state) != 64 || len(raw) == 0 || len(raw) > 256<<10 {
 		return "", domain.ErrValidation
 	}
+	at.reason = VerificationUnknownAttempt
 	var a domain.SAMLAttempt
 	var c domain.SAMLConnection
 	err = s.withIdentity(ctx, func(ctx context.Context) error {
@@ -304,6 +307,7 @@ func (s *IdentityService) ReceiveSAML(ctx context.Context, id, state string, raw
 		if err != nil || a.EnterpriseID != id || a.Received || a.Completed {
 			return domain.ErrUnauthorized
 		}
+		at.enterprise = a.EnterpriseID
 		c, _, err = s.checkSAMLAttempt(ctx, st, a)
 		return err
 	})
@@ -315,10 +319,11 @@ func (s *IdentityService) ReceiveSAML(ctx context.Context, id, state string, raw
 		return "", err
 	}
 	proof, err := s.saml.provider.Verify(ctx, settings, a.RequestID, raw, a.CreatedAt)
+	at.reason = VerificationInvalidProof
 	if err != nil {
-		return "", domain.ErrUnauthorized
+		return "", unverified(err)
 	}
-	finish := newFederationRandom()
+	finish = newFederationRandom()
 	err = s.withIdentity(ctx, func(ctx context.Context) error {
 		a, err = st.GetSAMLAttempt(ctx, a.Hash)
 		if err != nil {
@@ -361,7 +366,9 @@ func (s *IdentityService) ReceiveSAML(ctx context.Context, id, state string, raw
 	}
 	return finish, nil
 }
-func (s *IdentityService) CompleteSAML(ctx context.Context, token, finish string) (string, error) {
+func (s *IdentityService) CompleteSAML(ctx context.Context, token, finish string) (slug string, err error) {
+	at := verificationStep{reason: VerificationUnknownAttempt}
+	defer func() { err = at.refused(err) }()
 	st, err := s.samlStore()
 	if err != nil {
 		return "", err
@@ -374,6 +381,7 @@ func (s *IdentityService) CompleteSAML(ctx context.Context, token, finish string
 		if err != nil || !a.Received || a.Completed || a.SessionHash != domain.HashToken(token) {
 			return "", domain.ErrUnauthorized
 		}
+		at.enterprise = a.EnterpriseID
 		current, _, err := s.checkSAMLAttempt(ctx, st, a)
 		if err != nil {
 			return "", err

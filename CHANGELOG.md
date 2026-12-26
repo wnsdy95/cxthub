@@ -20,6 +20,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A single sign-on verification that is refused ends on a page that says why and,
+  when the enterprise is known, leads back to it, instead of an error in JSON. It tells a sign-in at
+  the identity provider that is older than the request from a login to CXTHub that
+  is older than ten minutes. The server's log names the reason, and
+  `enterprise=unknown` when the enterprise is not known. The settings and the
+  documentation say what a provider must send: over OpenID Connect, Google is not
+  supported today, and Microsoft Entra ID does not send it by default.
 - A search in a repository's sessions keeps the pull requests, branches and
   commit subjects it reads of the Git hosting provider in the server's memory,
   at most 16 MB of all repositories together, and reads a list again only when

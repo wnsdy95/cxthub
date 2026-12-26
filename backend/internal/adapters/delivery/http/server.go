@@ -58,6 +58,7 @@ type Server struct {
 	// syncInflight is a guard against duplicate execution of GitHub sync lazy TTL (repository ID set).
 	syncInflight sync.Map
 	runtime      outbound.RuntimeStore
+	refusalLog   localAllowance // bounds the log lines of verifications that lead to no attempt
 	allowance    localAllowance // per-process GCRA checked before, and used instead of, runtime allowances
 	b            Backend
 	id           IdentityBackend

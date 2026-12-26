@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -168,15 +169,20 @@ func TestPGSAMLBrowserReceiptAndCompletion(t *testing.T) {
 	if _, err := f.st.GetFederationIdentity(ctx, f.ep.ID, "saml", f.user.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatal("cross-site receipt linked an account", err)
 	}
-	if f.request("GET", finish, "", "", "").Code != 401 || f.request("GET", finish, "sess_wrong", "", "").Code != 401 {
-		t.Fatal("wrong browser accepted")
+	for _, token := range []string{"", "sess_wrong"} {
+		if got := f.request("GET", finish, token, "", "").Header().Get("Location"); got != "/settings/enterprises?refused=failed" {
+			t.Fatal("wrong browser accepted, or told the enterprise", got)
+		}
 	}
 	w = f.request("GET", finish, f.session.Token, "", "")
 	if w.Code != 303 || w.Header().Get("Location") != "/enterprises/"+f.ep.Slug+"?tab=identity" {
 		t.Fatal("finish", w.Code, w.Body.String())
 	}
-	if f.request("GET", finish, f.session.Token, "", "").Code != 401 || f.request("POST", acs, "", body, "application/x-www-form-urlencoded").Code != 401 {
-		t.Fatal("replay accepted")
+	if got := f.request("GET", finish, f.session.Token, "", "").Header().Get("Location"); got != "/settings/enterprises?refused=failed" {
+		t.Fatal("completion replay accepted", got)
+	}
+	if got := f.request("POST", acs, "", body, "application/x-www-form-urlencoded").Header().Get("Location"); got != "/settings/enterprises?enterprise="+f.ep.ID+"&refused=failed" {
+		t.Fatal("assertion replay accepted", got)
 	}
 	view, err := f.ids.GetSAMLView(ctx, f.user.ID, f.ep.ID, f.session.Token)
 	if err != nil || !view.Linked || view.VerifiedUntil == nil {
@@ -207,6 +213,48 @@ func TestPGSAMLBrowserReceiptAndCompletion(t *testing.T) {
 	c, err := f.st.GetSAMLConnection(ctx, f.ep.ID)
 	if err != nil || strings.Contains(c.PrivateKey, "PRIVATE KEY") || !strings.HasPrefix(c.PrivateKey, "v1.") {
 		t.Fatal("key not encrypted", err)
+	}
+}
+
+// A refused verification leads to a page that says what to do, and the log names
+// the reason. Neither holds anything the provider sent.
+func TestPGSAMLRefusalSaysWhy(t *testing.T) {
+	for _, tc := range []struct {
+		name, code, reason string
+		change             func(*saml.Assertion)
+		oldLogin           bool
+	}{
+		{"a company sign-in older than the request", "old_company_sign_in", "old_company_sign_in", func(a *saml.Assertion) { a.AuthnStatements[0].AuthnInstant = time.Now().Add(-time.Hour) }, false},
+		{"an older login to CXTHub", "old_login", "old_login", nil, true},
+		{"another audience", "failed", "invalid_proof", func(a *saml.Assertion) {
+			a.Conditions.AudienceRestrictions[0].Audience.Value = "https://other.example.test"
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSAMLFlow(t)
+			state, raw := f.startWith(t, domain.NewID("assert_"), tc.change)
+			if tc.oldLogin {
+				pool, err := pgxpool.New(context.Background(), os.Getenv("CXT_TEST_DSN"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer pool.Close()
+				if _, err = pool.Exec(context.Background(), `UPDATE sessions SET created_at=now()-interval '11 minutes' WHERE token=$1`, domain.HashToken(f.session.Token)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var logged bytes.Buffer
+			log.SetOutput(&logged)
+			defer log.SetOutput(os.Stderr)
+			body := url.Values{"RelayState": {state}, "SAMLResponse": {base64.StdEncoding.EncodeToString(raw)}}.Encode()
+			w := f.request("POST", "/api/v1/auth/enterprise/saml/"+f.ep.ID+"/acs", "", body, "application/x-www-form-urlencoded")
+			if want := "/settings/enterprises?enterprise=" + f.ep.ID + "&refused=" + tc.code; w.Code != 303 || w.Header().Get("Location") != want || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Referrer-Policy") != "no-referrer" {
+				t.Fatal(w.Code, w.Header(), want)
+			}
+			if want := "identity verification refused: enterprise=" + f.ep.ID + " protocol=saml reason=" + tc.reason + "\n"; !strings.HasSuffix(logged.String(), want) || strings.Contains(logged.String(), "immutable-subject") || strings.Contains(logged.String(), state) {
+				t.Fatalf("log %q, want %q", logged.String(), want)
+			}
+		})
 	}
 }
 

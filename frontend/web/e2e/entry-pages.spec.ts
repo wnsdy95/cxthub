@@ -74,6 +74,34 @@ for (const locale of ['en', 'ko'] as const) {
   });
 }
 
+for (const locale of ['en', 'ko'] as const) {
+  test.describe(`a refused verification, with the browser in ${locale}`, () => {
+    test.use({ locale });
+    test(`says why and leads back, in ${locale}`, async ({ page }) => {
+      const words = (locale === 'ko' ? ko : en).verificationRefused;
+      const unexpected = await installApiFixture(page, answer());
+      const [own] = spacePagesAnswer({ method: 'GET', pathname: '/api/v1/enterprises', searchParams: new URLSearchParams() })?.body as { id: string; name: string; slug: string }[];
+      for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const reason of ['failed', 'old_login', 'old_company_sign_in'] as const) {
+          await page.goto(`/settings/enterprises?enterprise=${own.id}&refused=${reason}`);
+          await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.title);
+          await expect(page.getByText(words[reason])).toBeVisible();
+          await expect(page.getByRole('link', { name: words.back.replace('{name}', own.name) })).toHaveAttribute('href', `/enterprises/${own.slug}?tab=identity`);
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        }
+        await expectNoAxeViolations(page, `a refused verification, ${locale}, ${width}`);
+        // The code of a newer server, and an enterprise that is not in the person's list.
+        await page.goto('/settings/enterprises?enterprise=ent_other&refused=%3Cb%3Enew');
+        await expect(page.getByText(words.failed)).toBeVisible();
+        await expect(page.getByText(words.link)).toBeVisible();
+        await expect(page.getByRole('link', { name: words.enterprises })).toHaveAttribute('href', '/settings/enterprises');
+      }
+      expect(unexpected).toEqual([]);
+    });
+  });
+}
+
 test('the form keeps what was typed and the focus when the sign-in is refused', { tag: '@source' }, async ({ page }) => {
   await withBuildVariables(page, FIREBASE);
   await installApiFixture(page, answer(true));
