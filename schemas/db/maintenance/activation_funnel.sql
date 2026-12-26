@@ -19,7 +19,8 @@
 -- The server keeps no list of payments: "first payment" is when the first one
 -- fell due while the plan was running. A monthly plan of the launch promotion
 -- has its first month free, so its first payment is a month after it started,
--- and shows once PayPal gives a billing date past the second month's start.
+-- and shows once that month is over and PayPal gives a billing date past the
+-- second month's start.
 -- What PayPal took is in PayPal's own reports.
 \set ON_ERROR_STOP off
 SET default_transaction_read_only = on;
@@ -35,7 +36,8 @@ SET application_name = 'cxthub-activation-funnel';
 
 \echo == F0 when, and how many accounts are left out
 WITH listed AS (
-  SELECT unnest(COALESCE(NULLIF(current_setting('cxthub.excluded_accounts', true), ''), '{}')::text[]) AS name
+  SELECT name FROM unnest(COALESCE(NULLIF(current_setting('cxthub.excluded_accounts', true), ''), '{}')::text[]) AS name
+  WHERE name IS NOT NULL
 )
 SELECT now() AS measured_at,
        (SELECT count(*) FROM listed) AS names_listed,
@@ -43,7 +45,8 @@ SELECT now() AS measured_at,
 
 \echo == F1 accounts whose first upload happened each day (last 90 days), and how long after sign-up it came
 WITH listed AS (
-  SELECT unnest(COALESCE(NULLIF(current_setting('cxthub.excluded_accounts', true), ''), '{}')::text[]) AS name
+  SELECT name FROM unnest(COALESCE(NULLIF(current_setting('cxthub.excluded_accounts', true), ''), '{}')::text[]) AS name
+  WHERE name IS NOT NULL
 ),
 excluded AS (
   SELECT name AS id FROM listed UNION SELECT u.id FROM users u WHERE u.username IN (SELECT name FROM listed)
@@ -68,7 +71,8 @@ ORDER BY day;
 
 \echo == F2 of the accounts created each week (last 90 days), how many uploaded within seven days
 WITH listed AS (
-  SELECT unnest(COALESCE(NULLIF(current_setting('cxthub.excluded_accounts', true), ''), '{}')::text[]) AS name
+  SELECT name FROM unnest(COALESCE(NULLIF(current_setting('cxthub.excluded_accounts', true), ''), '{}')::text[]) AS name
+  WHERE name IS NOT NULL
 ),
 excluded AS (
   SELECT name AS id FROM listed UNION SELECT u.id FROM users u WHERE u.username IN (SELECT name FROM listed)
@@ -90,16 +94,16 @@ ORDER BY sign_up_week;
 
 \echo == F3 repositories whose first upload happened each day (last 90 days), and how long after creation it came
 WITH listed AS (
-  SELECT unnest(COALESCE(NULLIF(current_setting('cxthub.excluded_accounts', true), ''), '{}')::text[]) AS name
+  SELECT name FROM unnest(COALESCE(NULLIF(current_setting('cxthub.excluded_accounts', true), ''), '{}')::text[]) AS name
+  WHERE name IS NOT NULL
 ),
 excluded AS (
   SELECT name AS id FROM listed UNION SELECT u.id FROM users u WHERE u.username IN (SELECT name FROM listed)
 ),
 first_upload AS (
-  SELECT repo_id, min(created_at) AS at
+  SELECT DISTINCT ON (repo_id) repo_id, uploader, created_at AS at
   FROM anchored_sessions
-  WHERE uploader NOT IN (SELECT id FROM excluded)
-  GROUP BY repo_id
+  ORDER BY repo_id, created_at, uploader
 )
 SELECT (f.at AT TIME ZONE 'Asia/Seoul')::date AS day,
        count(*) AS repositories,
@@ -109,12 +113,14 @@ SELECT (f.at AT TIME ZONE 'Asia/Seoul')::date AS day,
 FROM first_upload f
 JOIN repos r ON r.id = f.repo_id
 WHERE f.at >= now() - interval '90 days'
+  AND f.uploader NOT IN (SELECT id FROM excluded)
 GROUP BY day
 ORDER BY day;
 
 \echo == F4 the sign-up funnel: of the accounts created each week (last 12 weeks), how many reached each step within seven days, in any order
 WITH listed AS (
-  SELECT unnest(COALESCE(NULLIF(current_setting('cxthub.excluded_accounts', true), ''), '{}')::text[]) AS name
+  SELECT name FROM unnest(COALESCE(NULLIF(current_setting('cxthub.excluded_accounts', true), ''), '{}')::text[]) AS name
+  WHERE name IS NOT NULL
 ),
 excluded AS (
   SELECT name AS id FROM listed UNION SELECT u.id FROM users u WHERE u.username IN (SELECT name FROM listed)
@@ -178,7 +184,8 @@ ORDER BY week, step;
 
 \echo == F5 from sign-up to a payment: of the accounts created each week (last 12 weeks), how many have reached each step by now
 WITH listed AS (
-  SELECT unnest(COALESCE(NULLIF(current_setting('cxthub.excluded_accounts', true), ''), '{}')::text[]) AS name
+  SELECT name FROM unnest(COALESCE(NULLIF(current_setting('cxthub.excluded_accounts', true), ''), '{}')::text[]) AS name
+  WHERE name IS NOT NULL
 ),
 excluded AS (
   SELECT name AS id FROM listed UNION SELECT u.id FROM users u WHERE u.username IN (SELECT name FROM listed)
@@ -194,7 +201,8 @@ cohort AS (
 plans AS (
   SELECT b.created_by AS id, b.created_at, b.activated_at,
          CASE WHEN NOT (b.promo AND b.billing_interval = 'monthly') THEN b.activated_at
-              WHEN b.current_period_end > b.activated_at + interval '45 days' THEN b.activated_at + interval '1 month'
+              WHEN now() >= b.activated_at + interval '1 month'
+               AND b.current_period_end > b.activated_at + interval '45 days' THEN b.activated_at + interval '1 month'
          END AS first_payment_at
   FROM billing_subscriptions b
   WHERE b.provider = 'paypal' AND b.paypal_env = 'live'
@@ -219,7 +227,8 @@ ORDER BY c.week;
 
 \echo == F6 checkouts opened each week (last 12 weeks) by plan, and what became of them
 WITH listed AS (
-  SELECT unnest(COALESCE(NULLIF(current_setting('cxthub.excluded_accounts', true), ''), '{}')::text[]) AS name
+  SELECT name FROM unnest(COALESCE(NULLIF(current_setting('cxthub.excluded_accounts', true), ''), '{}')::text[]) AS name
+  WHERE name IS NOT NULL
 ),
 excluded AS (
   SELECT name AS id FROM listed UNION SELECT u.id FROM users u WHERE u.username IN (SELECT name FROM listed)
@@ -229,7 +238,8 @@ plans AS (
          b.tier, b.billing_interval, b.created_by, b.status, b.activated_at, b.ended_at,
          b.promo AND b.billing_interval = 'monthly' AS free_month,
          CASE WHEN NOT (b.promo AND b.billing_interval = 'monthly') THEN b.activated_at
-              WHEN b.current_period_end > b.activated_at + interval '45 days' THEN b.activated_at + interval '1 month'
+              WHEN now() >= b.activated_at + interval '1 month'
+               AND b.current_period_end > b.activated_at + interval '45 days' THEN b.activated_at + interval '1 month'
          END AS first_payment_at
   FROM billing_subscriptions b
   WHERE b.provider = 'paypal' AND b.paypal_env = 'live'
@@ -244,7 +254,9 @@ SELECT week AS checkout_week, tier, billing_interval,
        count(activated_at) FILTER (WHERE free_month) AS with_free_month,
        count(first_payment_at) AS reached_first_payment,
        count(activated_at) FILTER (WHERE status IN ('CANCELLED', 'EXPIRED')) AS cancelled_since,
-       count(activated_at) FILTER (WHERE status = 'ACTIVE' AND ended_at IS NULL) AS running_now
+       count(activated_at) FILTER (WHERE status = 'ACTIVE' AND ended_at IS NULL) AS running_now,
+       count(activated_at) FILTER (WHERE status NOT IN ('CANCELLED', 'EXPIRED')
+                                     AND NOT (status = 'ACTIVE' AND ended_at IS NULL)) AS on_hold_now
 FROM plans
 GROUP BY week, tier, billing_interval
 ORDER BY week, tier, billing_interval;

@@ -16,6 +16,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `deploy/render-activation-funnel.yaml` runs inside the database's private network;
   it prints counts only and can leave named accounts out.
 
+### Fixed
+
+- A checkout is recorded with its PayPal environment from the moment it is opened, not
+  only once PayPal is read again, so an unfinished one is counted too.
+
 ## [0.6.1] - 2026-12-27
 
 ### Added

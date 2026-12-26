@@ -368,10 +368,10 @@ account or repository identifiers.
 | F0 | When it ran, and how many accounts were left out. |
 | F1 | Accounts whose first upload happened each day, and how long after sign-up it came. |
 | F2 | Of the accounts created each week, how many uploaded within seven days. |
-| F3 | Repositories whose first upload happened each day, and how long after the repository was created it came. |
+| F3 | Repositories whose first upload happened each day, and how long after the repository was created it came. One whose first upload came from an account left out is left out too. |
 | F4 | The sign-up funnel: of the accounts created each week, how many reached each step below within seven days. |
 | F5 | From sign-up to a payment: of the accounts created each week, how many have opened a checkout, started a plan and reached its first payment by now, however long it took. |
-| F6 | Checkouts opened each week, by plan and billing interval: how many started, had a free first month, reached the first payment, were cancelled since, and run now. |
+| F6 | Checkouts opened each week, by plan and billing interval: how many started, had a free first month, reached the first payment, were cancelled since, run now, or are on hold (suspended after a failed payment, paused with a deleted space, or ended by a plan above it that covers it). |
 
 F1 to F3 cover the last 90 days, F4 to F6 the last 12 weeks. An upload is a
 row in `anchored_sessions`: `uploader` is the account (`users.id`) that sent
@@ -394,7 +394,8 @@ repository joins it before connecting GitHub, and both still count.
 A plan that started is not yet a payment: a monthly plan of the launch
 promotion has its first month free. F5 and F6 therefore also count
 `reached_first_payment`: at the start of the plan, or, after a free month, a
-month later, once PayPal gives a billing date past the second month's start.
+month later, once that month is over and PayPal gives a billing date past the
+second month's start.
 Only plans made in PayPal's live environment are counted, never one from its
 sandbox or one the operator granted.
 
@@ -430,7 +431,11 @@ What they cannot see:
   tombstone without the upload time (`anchored_session_removals`). An account
   or repository whose first session was removed shows its earliest remaining
   upload instead, and one with no session left does not appear.
-- **Deleted repositories and accounts.** Their sessions go with them.
+- **Deleted repositories.** Their sessions go with them.
+- **Deleted accounts.** A deleted account still counts as a sign-up and with
+  the plans it bought. Its GitHub connection, memberships and `cxt` sign-ins
+  are gone, so those steps no longer show for it, and it can be left out only
+  by its account ID.
 - **The latest weeks.** In F2 and F4, accounts created less than seven days ago
   have not had their seven days yet, so the latest week reads low. In F5 every
   recent week does: a payment after a free month comes a month later.
@@ -447,9 +452,9 @@ What they cannot see:
   its first time, so `came_back` needs another session.
 - **What PayPal took.** The server keeps no list of payments.
   `reached_first_payment` says that the first payment fell due while the plan
-  was running, not that it succeeded or was never refunded, and a plan paused
-  with a deleted space over that date can count although nothing was charged.
-  Revenue is in PayPal's own reports.
+  was running, not that it succeeded or was never refunded. A plan whose space
+  was deleted and restored in its free month can count although PayPal moved
+  its first payment to a later date. Revenue is in PayPal's own reports.
 - **Custom contracts.** An enterprise that pays by invoice has a plan the
   operator recorded, which is not counted here.
 

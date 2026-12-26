@@ -33,8 +33,9 @@ case $dsn in
 esac
 # MEASURE_EXCLUDED_ACCOUNTS (usernames or account IDs separated by spaces):
 # accounts activation_funnel.sql leaves out. They become a setting of each
-# session, so only the characters of a username or an ID are taken, and they
-# are never printed.
+# session, so only the characters of a username or an ID are taken, each name
+# is quoted (PostgreSQL would read a bare null as no value), and they are never
+# printed.
 excluded=
 for name in ${MEASURE_EXCLUDED_ACCOUNTS:-}; do
   case $name in
@@ -43,7 +44,7 @@ for name in ${MEASURE_EXCLUDED_ACCOUNTS:-}; do
       exit 1
       ;;
   esac
-  excluded=$excluded${excluded:+,}$name
+  excluded=$excluded${excluded:+,}\"$name\"
 done
 # Every measurement runs, one after another, each in its own session; with
 # MEASURE_FILES set (names separated by spaces), only those, in that order.
