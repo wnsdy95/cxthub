@@ -474,6 +474,16 @@ func TestResendSendsTheKeptCopyAndNothingFromTheTool(t *testing.T) {
 		t.Fatalf("log: %+v", records.entries)
 	}
 
+	// What the server asks for once more is named, and not sent.
+	remote.uploads, remote.answer = nil, func(domain.AnchoredSessionUpload) (domain.AnchoredSessionReceipt, error) {
+		return domain.AnchoredSessionReceipt{Revision: 2, Changed: true, SendAgain: []string{"spawned"}}, nil
+	}
+	if result, err := service.ResendSession(context.Background(), "/work/app", key); err != nil || len(remote.uploads) != 1 ||
+		!reflect.DeepEqual(result.SendAgain, []domain.SessionUploadKey{{Provider: key.Provider, SessionID: "spawned"}}) {
+		t.Fatalf("asked for another: %+v err=%v", result, err)
+	}
+	remote.answer = nil
+
 	// A copy of the conversation that is not the document the report names
 	// stops before the report.
 	remote.uploads = nil

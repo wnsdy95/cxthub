@@ -51,10 +51,17 @@ type uploadRun struct {
 	maskSubject func(string) string
 	// plan holds one upload per session of report, in the same order.
 	plan domain.AnchoredUploadPlan
+	// order is the order they are sent in, by their place in plan. It is
+	// made once: the sessions keep their places when the reports are built
+	// again.
+	order []int
 	// owners names the session of the report each record belongs to. It is
 	// built only for a session whose files hold copies of other sessions'
 	// records (ownerOf).
 	owners map[recordOwnerKey]int
+	// converted counts the sessions that have a converted record of each name.
+	// It is built only when the guard asks for one (sharedName).
+	converted map[recordOwnerKey]int
 	// aside is what the files set aside of a session hold, by session.
 	aside map[string]*domain.RecordedAside
 	// usage goes up after each report, and never stops the run.
@@ -64,6 +71,12 @@ type uploadRun struct {
 	// naming a part the server no longer holds, which the next run uploads
 	// again.
 	refusedForGood map[string]bool
+	// again names the sessions the server asked for once more
+	// (AnchoredSessionReceipt.SendAgain): they go up after the one it said so
+	// of, also in a run that is not for them.
+	again map[string]bool
+	// taken names the sessions the run has come to.
+	taken map[string]bool
 	// withoutOrigin is set once the server refused where reports were worked,
 	// in this run or, for an automatic run, less than a day ago.
 	withoutOrigin bool
@@ -119,6 +132,7 @@ func (r *uploadRun) uploadSession(ctx context.Context, u *sessionUpload) (upload
 	if err := ctx.Err(); err != nil {
 		return goOn, err
 	}
+	r.taken[u.key] = true
 	if next := r.choose(u); next != goOn {
 		return next, nil
 	}
@@ -133,6 +147,14 @@ func (r *uploadRun) uploadSession(ctx context.Context, u *sessionUpload) (upload
 	r.recall(u)
 	attached, reused := r.sentConversation(u)
 	known := reused && r.serverHolds(u)
+	if !known && !r.spawnPlaced(ctx, u) {
+		// It names the point it was last sent with, and the server is asked
+		// for the one it holds only when the report is sent.
+		u.upload.Body.Spawn = r.spawnSent(ctx, u)
+		if known = reused && r.serverHolds(u); !known {
+			u.upload.Body.Spawn = r.spawnHeld(ctx, u)
+		}
+	}
 	if !known {
 		// The conversation or the report is about to be sent.
 		if next, err := r.admit(ctx, u); err != nil {
@@ -159,6 +181,10 @@ func (r *uploadRun) uploadSession(ctx context.Context, u *sessionUpload) (upload
 	if err != nil {
 		return goOn, r.stopped(err)
 	}
+	r.askedAgain(u.id.Provider, receipt.SendAgain)
+	if !known && u.session.State == domain.SegmentPushUnchanged {
+		r.answerMissed(u)
+	}
 	if err := r.sendExtras(ctx, u, attached, known, receipt); err != nil {
 		return goOn, err
 	}
@@ -168,10 +194,56 @@ func (r *uploadRun) uploadSession(ctx context.Context, u *sessionUpload) (upload
 	return nextSession, nil
 }
 
+// isFor reports whether the run sends a session: it is for all of them, or
+// for this one, or the server asked for it once more.
+func (r *uploadRun) isFor(key string) bool {
+	return r.only == nil || r.only[key] || r.again[key]
+}
+
+// askedAgain takes up the sessions the server asked for once more. This run
+// sends them when it comes to them, as a sub-session goes up after its parent
+// (domain.UploadOrder). The collector forgets that it sent them, so a run that
+// ends before, or one that took them up already, leaves them to the next one.
+func (r *uploadRun) askedAgain(provider domain.ProviderKind, ids []string) {
+	for _, id := range ids {
+		key := domain.CollectorSessionKey(provider, id)
+		r.again[key] = true
+		if r.auto == nil {
+			continue
+		}
+		if remembered, ok := r.auto.state.Sessions[key]; ok {
+			remembered.Sent, remembered.BodyHash = "", ""
+			r.auto.state.Sessions[key] = remembered
+		}
+	}
+	if r.only != nil && len(ids) > 0 {
+		// They were not looked at when the reports were built.
+		r.considered = false
+	}
+}
+
+// answerMissed is for a report the collector did not know was on the server.
+// The run that sent it, or a person's push, did not get the answer, or ended
+// before it sent what the answer asked for, and the server names a session
+// only with a report it did not hold: the sub-sessions that name a point in
+// this one are sent once more, as if it had asked for them.
+func (r *uploadRun) answerMissed(u *sessionUpload) {
+	if r.auto == nil {
+		return
+	}
+	var spawned []string
+	for _, upload := range r.plan.Uploads {
+		if upload.Provider == u.id.Provider && upload.Body.Parent == u.id.SessionID && upload.Body.Spawn != nil && !r.taken[domain.CollectorSessionKey(upload.Provider, upload.SessionID)] {
+			spawned = append(spawned, upload.SessionID)
+		}
+	}
+	r.askedAgain(u.id.Provider, spawned)
+}
+
 // choose passes over a session the run is not for, and one that the server
 // cannot name.
 func (r *uploadRun) choose(u *sessionUpload) uploadStep {
-	if r.only != nil && !r.only[u.key] {
+	if !r.isFor(u.key) {
 		return nextSession
 	}
 	if r.auto != nil && !domain.InAutomaticScope(r.report.Sessions[u.index], r.auto.enabledAt) {
@@ -320,6 +392,72 @@ func (r *uploadRun) serverHolds(u *sessionUpload) bool {
 	return u.remembered.BodyHash != "" || !r.usage.wants(r.records[u.index])
 }
 
+// spawnPlaced looks at the spawn point the report of a sub-session names
+// before it is sent. The point is a position in the parent's report built in
+// this run, and the server reads it in the parent's report it holds. Where
+// that is another one, as while the parent is held back, the point can be
+// another record's there, and the parent's file, which may have lost the one
+// the session was spawned at, can give an earlier one or none: the sub-session
+// would open with work of the parent it was not spawned at, or close. The
+// report then names the point the server holds, or none, until a run in which
+// the parent's report is on the server.
+//
+// Of a parent the run took up before, that is what became of its report. The
+// server is asked for the report of one it did not take up, as when the run is
+// for the sub-session alone: the point is named when that report has the
+// position in the same place (HoldsPlace) and the server holds no point of the
+// sub-session yet. One it holds is as good as what this run can tell without
+// the parent, and an automatic run, which knows only what it sent itself, would
+// not put a wrong one right. Without a report of the parent there is no place:
+// the first one can still differ from the one built here.
+func (r *uploadRun) spawnPlaced(ctx context.Context, u *sessionUpload) bool {
+	if u.upload.Body.Parent == "" || r.service.storedRemote == nil {
+		return true
+	}
+	parent, spawn := domain.SessionUploadKey{Provider: u.id.Provider, SessionID: u.upload.Body.Parent}, u.upload.Body.Spawn
+	for _, done := range r.result.Sessions {
+		if done.Provider == parent.Provider && done.ID == parent.SessionID {
+			return done.State == domain.SegmentPushStored || done.State == domain.SegmentPushUnchanged
+		}
+	}
+	if spawn == nil {
+		return false
+	}
+	stored, found, err := r.reports.get(ctx, parent)
+	if err != nil || !found {
+		return false
+	}
+	for _, upload := range r.plan.Uploads {
+		if upload.Provider == parent.Provider && upload.SessionID == parent.SessionID {
+			return stored.Body.HoldsPlace(upload.Body, spawn.AtOrdinal) && r.spawnHeld(ctx, u) == nil
+		}
+	}
+	return false
+}
+
+// spawnSent is the spawn point the report of the session was last sent with.
+func (r *uploadRun) spawnSent(ctx context.Context, u *sessionUpload) *domain.AnchoredSpawn {
+	if r.service.uploadRecords == nil {
+		return nil
+	}
+	kept, err := r.service.uploadRecords.ReadSessionUpload(ctx, r.cwd, u.id, false)
+	if err != nil || !kept.LastKnownReport() || kept.Report.Parent != u.upload.Body.Parent {
+		return nil
+	}
+	return kept.Report.Spawn
+}
+
+// spawnHeld is the spawn point in the report the server holds of the session.
+// It need not be the one it was sent with: the server moves it with the
+// parent's records, and takes it out once it does not know where they are.
+func (r *uploadRun) spawnHeld(ctx context.Context, u *sessionUpload) *domain.AnchoredSpawn {
+	stored, found, err := r.reports.get(ctx, u.id)
+	if err != nil || !found || stored.Body.Parent != u.upload.Body.Parent {
+		return nil
+	}
+	return stored.Body.Spawn
+}
+
 // admit is asked once, before the first thing of the session is sent: its
 // conversation, or else its report. It says whether the session may go up, and
 // records in the result why not.
@@ -371,8 +509,13 @@ func (r *uploadRun) replacing(u *sessionUpload) bool {
 // log says the server refused its report for a reason another upload meets
 // again: uploading its conversation again would only leave documents on the
 // server that no report names (domain.PausedByRefusal).
+//
+// A run a person asked for sends a session all the same when it is for it. One
+// that it only takes along, as the server asked for it with its parent, is
+// left as it is, and is nothing the run did not do.
 func (r *uploadRun) paused(ctx context.Context, u *sessionUpload) bool {
-	if r.auto == nil || r.service.uploadRecords == nil {
+	takenAlong := r.only != nil && !r.only[u.key]
+	if r.auto == nil && !takenAlong || r.service.uploadRecords == nil {
 		return false
 	}
 	kept, err := r.service.uploadRecords.ReadSessionUpload(ctx, r.cwd, u.id, false)
@@ -382,6 +525,9 @@ func (r *uploadRun) paused(ctx context.Context, u *sessionUpload) bool {
 	entry, until, ok := domain.PausedByRefusal(kept.Log, r.service.timeNow(), r.service.version)
 	if !ok {
 		return false
+	}
+	if takenAlong {
+		return true
 	}
 	u.session.State, u.session.Reason = domain.SegmentPushRefused, domain.PausedReason(u.id, entry, until)
 	r.result.Refused++
@@ -612,7 +758,7 @@ func (r *uploadRun) keep(ctx context.Context, u *sessionUpload, attached attache
 func (r *uploadRun) wanted(index int) bool {
 	session := r.read.Sessions[index]
 	key := domain.CollectorSessionKey(session.Provider, session.ID)
-	if r.only != nil && !r.only[key] {
+	if !r.isFor(key) {
 		return false
 	}
 	return r.auto == nil || domain.InAutomaticScope(session, r.auto.enabledAt) && r.auto.state.Sessions[key].ContentKey != domain.SessionContentKey(r.readRecords[index], r.auto.epoch)
@@ -711,7 +857,7 @@ func (r *uploadRun) stores(ctx context.Context, index int, ask bool) (ownerOutco
 			return ownerRemoved, nil
 		}
 	}
-	if r.only != nil && !r.only[key] || r.auto != nil && !domain.InAutomaticScope(r.report.Sessions[index], r.auto.enabledAt) {
+	if !r.isFor(key) || r.auto != nil && !domain.InAutomaticScope(r.report.Sessions[index], r.auto.enabledAt) {
 		return ownerUnsent, nil
 	}
 	for _, done := range r.result.Sessions {
@@ -758,12 +904,29 @@ func (r *uploadRun) confirm(ctx context.Context, index int) bool {
 	return done
 }
 
+// sharedName reports whether more than one session of the tool has a converted
+// record of that name, whether it is sent, kept back or removed.
+func (r *uploadRun) sharedName(provider domain.ProviderKind, id string) bool {
+	if r.converted == nil {
+		r.converted = map[recordOwnerKey]int{}
+		for _, session := range r.records {
+			for _, record := range session.Read {
+				if record.Key != "" {
+					r.converted[recordOwnerKey{session.Provider, record.ID}]++
+				}
+			}
+		}
+	}
+	return r.converted[recordOwnerKey{provider, id}] > 1
+}
+
 // guarded is what the guard compares of the session at index: its
 // records, which of them are on the server once the run is done, and the
 // sessions its copies belong to whose report does not hold them there.
 func (r *uploadRun) guarded(ctx context.Context, index int, ask bool) (recordGuard, error) {
 	held := r.records[index]
-	guard := recordGuard{read: held.Read, aside: r.aside[domain.CollectorSessionKey(held.Provider, held.ID)]}
+	guard := recordGuard{read: held.Read, aside: r.aside[domain.CollectorSessionKey(held.Provider, held.ID)],
+		shared: func(id string) bool { return r.sharedName(held.Provider, id) }}
 	var copyOwner map[int]int
 	sent := map[int]bool{}
 	named := map[string]bool{}
@@ -784,7 +947,7 @@ func (r *uploadRun) guarded(ctx context.Context, index int, ask bool) (recordGua
 		if !ok {
 			// A record a removed session held belongs to no session.
 			copyOwner[position] = -1
-			if session, isWithheld := r.removedHeld.withheld[held.Provider][record.CopyKey()]; isWithheld {
+			if session, isWithheld := r.removedHeld.withheld[held.Provider][record.ID]; isWithheld {
 				removedOwner(string(held.Provider) + " " + session)
 			}
 			continue

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,9 +36,20 @@ func (f *suspectedQuestionsFake) Reveal(context.Context, string, string) (domain
 	return f.asked[0], map[int]string{1: "in-full-one", 2: "in-full-two"}, nil
 }
 
-func (f *suspectedQuestionsFake) Answer(_ context.Context, _, code string, number int, answer domain.SuspectedAnswer) (int, error) {
+func (f *suspectedQuestionsFake) Answer(_ context.Context, _, code string, number int, answer domain.SuspectedAnswer) (answered, again int, err error) {
 	f.answers = append(f.answers, fmt.Sprintf("%s.%d=%s", code, number, answer))
-	return 1, nil
+	for _, asked := range f.asked {
+		for _, one := range asked.Strings {
+			if asked.Code == code && (one.Number == number || number == 0 && one.Answer == "") {
+				held := domain.SuspectedString{Answer: one.Answer, Sent: one.Sent, Released: one.Released}
+				answered++
+				if held.Answered(answer, "") {
+					again++
+				}
+			}
+		}
+	}
+	return answered, again, nil
 }
 
 func (f *suspectedQuestionsFake) Give(_ context.Context, _, session string, cards []domain.SuspectedCard) error {
@@ -81,6 +93,98 @@ func TestSuspectedQuestionsAreAnsweredAtATerminal(t *testing.T) {
 		released, err := askSuspected(context.Background(), fake, "/work", suspectedTerminal{in: strings.NewReader(c.typed), out: out, person: true})
 		if err != nil || released != c.released || !reflect.DeepEqual(fake.answers, c.want) {
 			t.Errorf("%s: %d released, %v, answers %v, want %v\n%s", name, released, err, fake.answers, c.want, out)
+		}
+	}
+}
+
+// Of the strings of a question that is said which was uploaded as written, and
+// which an earlier upload may hold. Only an answer about one that was uploaded
+// has the conversations uploaded again.
+func TestASuspectedQuestionSaysWhatWasUploadedAsWritten(t *testing.T) {
+	const (
+		again = " Once you answer that it is to be masked, the conversation is uploaded again so. Also change it if it is a real key.\n"
+		each  = " Once you answer that it is to be masked, the conversation is uploaded again so. Also change each one that is a real key.\n"
+		may   = "An earlier upload may hold S-AAAA.1 as written: change it if it is a real key.\n"
+	)
+	for name, c := range map[string]struct {
+		sent, maybe []int
+		want, gone  string
+		all, one    int
+	}{
+		"nothing":                {nil, nil, "All 2 are masked in what is uploaded.\n", "computer. It was uploaded masked and stays so.\n", 0, 0},
+		"one may have been":      {nil, []int{1}, "All 2 are masked in what is uploaded.\n" + may, "computer. It was uploaded masked and stays so.\n", 0, 0},
+		"one was, one may have":  {[]int{2}, []int{1, 2}, "S-AAAA.2 was uploaded as written before." + again + "The rest is masked in what is uploaded.\n" + may, "computer. S-AAAA.2 was uploaded as written before: change it if it is a real key.\n", 1, 0},
+		"the one that is masked": {[]int{1}, nil, "S-AAAA.1 was uploaded as written before." + again + "The rest is masked in what is uploaded.\n", "computer. S-AAAA.1 was uploaded as written before: change it if it is a real key.\n", 1, 1},
+		"both were":              {[]int{1, 2}, []int{1}, "This was uploaded as written before." + each, "computer. This was uploaded as written before: change each one that is a real key.\n", 2, 1},
+	} {
+		asked := suspectedAskedForTest()[0]
+		for index := range asked.Strings {
+			asked.Strings[index].Sent, asked.Strings[index].MaybeSent = slices.Contains(c.sent, index+1), slices.Contains(c.maybe, index+1)
+		}
+		out := &bytes.Buffer{}
+		writeSuspectedAsked(out, asked, time.UTC, time.Now())
+		if !strings.HasSuffix(out.String(), "may open once pushed\n"+c.want) {
+			t.Errorf("%s:\n%s", name, out)
+		}
+		gone := asked
+		gone.Gone = true
+		out.Reset()
+		writeSuspectedAsked(out, gone, time.UTC, time.Now())
+		if !strings.Contains(out.String(), c.gone) || strings.HasSuffix(out.String(), may) != strings.HasSuffix(c.want, may) {
+			t.Errorf("%s, its record gone:\n%s", name, out)
+		}
+		for typed, want := range map[string]int{"m\n": c.all, "o\nm\n\n": c.one} {
+			fake := &suspectedQuestionsFake{asked: []domain.SuspectedAsked{asked}}
+			if released, err := askSuspected(context.Background(), fake, "/work", suspectedTerminal{in: strings.NewReader(typed), out: &bytes.Buffer{}, person: true}); err != nil || released != want {
+				t.Errorf("%s, answered %q: %d to upload again, not %d, %v", name, typed, released, want, err)
+			}
+		}
+	}
+}
+
+// A string answered "not a secret" is not said to be masked, and masking it
+// after all has the conversations uploaded again.
+func TestASuspectedQuestionSaysWhatIsUploadedAsAnswered(t *testing.T) {
+	const gone = "The record that holds it is no longer on this computer."
+	for name, c := range map[string]struct {
+		released, sent []int
+		before         bool // that answer was replaced since
+		want, gone     string
+		all, second    int
+	}{
+		"one of two":            {[]int{2}, nil, false, "S-AAAA.2 is uploaded as written, as you answered.\nThe rest is masked in what is uploaded.\n", gone + "\n", 0, 1},
+		"one, the other before": {[]int{2}, []int{1}, false, "Also change it if it is a real key.\nS-AAAA.2 is uploaded as written, as you answered.\n", gone + " S-AAAA.1 was uploaded as written before: change it if it is a real key.\n", 1, 1},
+		"both":                  {[]int{1, 2}, []int{2}, false, "pushed\nThese are uploaded as written, as you answered.\n", gone + "\n", 0, 1},
+		"one was":               {[]int{2}, nil, true, "All 2 are masked in what is uploaded.\nAn earlier upload may hold S-AAAA.2 as written: change it if it is a real key.\n", gone + "\n", 0, 0},
+	} {
+		asked := suspectedAskedForTest()[0]
+		for index := range asked.Strings {
+			one := &asked.Strings[index]
+			one.Sent = slices.Contains(c.sent, index+1)
+			if !slices.Contains(c.released, index+1) {
+				continue
+			}
+			if one.Answer = domain.SuspectedNotSecret; c.before {
+				one.Answer, one.Released, one.MaybeSent = domain.SuspectedMaskHere, true, true
+			}
+		}
+		out := &bytes.Buffer{}
+		writeSuspectedAsked(out, asked, time.UTC, time.Now())
+		if !strings.HasSuffix(out.String(), c.want) {
+			t.Errorf("%s:\n%s", name, out)
+		}
+		without := asked
+		without.Gone = true
+		out.Reset()
+		writeSuspectedAsked(out, without, time.UTC, time.Now())
+		if !strings.Contains(out.String(), c.gone) {
+			t.Errorf("%s, its record gone:\n%s", name, out)
+		}
+		for typed, want := range map[string]int{"m\n": c.all, "o\n\nm\n": c.second} {
+			fake := &suspectedQuestionsFake{asked: []domain.SuspectedAsked{asked}}
+			if released, err := askSuspected(context.Background(), fake, "/work", suspectedTerminal{in: strings.NewReader(typed), out: &bytes.Buffer{}, person: true}); err != nil || released != want {
+				t.Errorf("%s, answered %q: %d to upload again, not %d, %v", name, typed, released, want, err)
+			}
 		}
 	}
 }
@@ -234,7 +338,7 @@ func TestAnAgentIsGivenTheQuestionsToAsk(t *testing.T) {
 		t.Errorf("%v:\n%s", err, out)
 	}
 	fake.answers = nil
-	if err := maskSuspected(context.Background(), fake, "/work", "s-aaaa.2", terminal); err != nil || !reflect.DeepEqual(fake.answers, []string{"S-AAAA.2=mask"}) {
+	if err := maskSuspected(context.Background(), &Container{Suspected: fake}, "/work", "s-aaaa.2", terminal); err != nil || !reflect.DeepEqual(fake.answers, []string{"S-AAAA.2=mask"}) {
 		t.Errorf("answers %v, %v", fake.answers, err)
 	}
 }

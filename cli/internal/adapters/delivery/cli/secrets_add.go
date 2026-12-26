@@ -112,7 +112,7 @@ func runSecretsAdd(ctx context.Context, c *Container, cwd, typed string, t suspe
 		if number == 0 && len(asked.Strings) == 1 {
 			number = asked.Strings[0].Number
 		}
-		if _, err := c.Suspected.Answer(ctx, cwd, code, number, domain.SuspectedTeamKey); err != nil && !errors.Is(err, domain.ErrNotFound) {
+		if _, _, err := c.Suspected.Answer(ctx, cwd, code, number, domain.SuspectedTeamKey); err != nil && !errors.Is(err, domain.ErrNotFound) {
 			return err
 		}
 		return addSuspected(ctx, c, cwd, []string{ref}, t)
@@ -198,14 +198,14 @@ func addSuspected(ctx context.Context, c *Container, cwd string, refs []string, 
 		}
 	}
 	if len(values) == 0 {
-		return failed(errors.New("every string it names was answered about in another way; name one alone, as in S-7Q4K.2"))
+		return errors.New("not added to the team keys: every string it names was answered about in another way; name one alone, as in S-7Q4K.2")
 	}
 	if err := shareSecrets(ctx, c, cwd, values); err != nil {
 		return failed(err)
 	}
 	for _, each := range adding {
 		// They are masked for the team now, whatever becomes of this note.
-		_, _ = c.Suspected.Answer(ctx, cwd, each.code, each.number, domain.SuspectedMaskHere)
+		_, _, _ = c.Suspected.Answer(ctx, cwd, each.code, each.number, domain.SuspectedMaskHere)
 	}
 	fmt.Fprintf(t.out, "✓ Added to the team keys (.cxtsecrets, shared encrypted): %d. Others mask it after their next cxt secrets pull.\n", len(values))
 	uploadAgain(c, cwd, t, "with it masked as a team key")

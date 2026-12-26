@@ -2,6 +2,7 @@ package domain
 
 import (
 	"path/filepath"
+	"slices"
 	"time"
 	"unicode/utf8"
 )
@@ -282,6 +283,10 @@ type AnchoredSessionReceipt struct {
 	Revision int64       `json:"revision"`
 	BodyHash ContentHash `json:"body_hash"`
 	Changed  bool        `json:"changed"`
+	// SendAgain names the sessions spawned in this one whose spawn point the
+	// server does not know any more with this report: nothing of them is open
+	// by it until their reports are sent once more, unchanged or not.
+	SendAgain []string `json:"send_again,omitempty"`
 	// WithoutSpawnCall is set, by this computer and never by the server,
 	// when the server took the report only without the spawning call's
 	// identifier: what it stored is Body.WithoutSpawnCall().
@@ -416,6 +421,45 @@ func BuildAnchoredUploadPlan(report SegmentReport, commits []RecordedCommit, mas
 	return plan
 }
 
+// HoldsPlace reports whether a position in next, the report built now of a
+// session, names the same record in b, the one the server holds of it, as far
+// as the two tell: next has no fewer records, and the range that holds the
+// position in b begins with the same record at the same position in next. A
+// segment, which others can read once it is pushed, has to be the same to its
+// end too, and an uncommitted part has to have the same turns up to there.
+func (b AnchoredSessionBody) HoldsPlace(next AnchoredSessionBody, ordinal int) bool {
+	holding := func(body AnchoredSessionBody) (held AnchoredRange, turns []AnchoredTurnMark, segment, ok bool) {
+		for _, segment := range body.Segments {
+			if ordinal >= segment.FirstOrdinal && ordinal <= segment.LastOrdinal {
+				return segment.AnchoredRange, nil, true, true
+			}
+		}
+		if part := body.Uncommitted; part != nil && ordinal >= part.FirstOrdinal && ordinal <= part.LastOrdinal {
+			for _, turn := range part.Turns {
+				if turn.FirstOrdinal <= ordinal {
+					turns = append(turns, turn)
+				}
+			}
+			return part.AnchoredRange, turns, false, true
+		}
+		return AnchoredRange{}, nil, false, false
+	}
+	was, before, segment, held := holding(b)
+	is, now, cut, holds := holding(next)
+	if !held || !holds || next.Records < b.Records || was.First != is.First || was.FirstOrdinal != is.FirstOrdinal {
+		return false
+	}
+	if segment {
+		return was.Last == is.Last && was.LastOrdinal == is.LastOrdinal
+	}
+	return cut || slices.EqualFunc(before, now, func(a, b AnchoredTurnMark) bool {
+		// The server writes a time without the zeros at its end.
+		at, _ := time.Parse(time.RFC3339Nano, a.StartedAt)
+		again, _ := time.Parse(time.RFC3339Nano, b.StartedAt)
+		return a.FirstOrdinal == b.FirstOrdinal && at.Equal(again)
+	})
+}
+
 // ValidAnchoredSessionID reports whether a tool's session identifier can be
 // used as a key on the server. One that cannot is reported, never rewritten.
 func ValidAnchoredSessionID(id string) bool {
@@ -539,6 +583,10 @@ type SegmentPushResult struct {
 	LocalRecords *SegmentPushLocalRecords `json:"local_records,omitempty"`
 	// Usage is absent when this run sends no token usage.
 	Usage *SegmentPushUsage `json:"usage,omitempty"`
+	// SendAgain names sessions the server asks for once more
+	// (AnchoredSessionReceipt) that were not sent: only sending a copy again
+	// leaves them.
+	SendAgain []SessionUploadKey `json:"send_again,omitempty"`
 	// NotFound names sessions the run was asked for that the tools' records
 	// on this computer do not hold. It is set only by a run for named
 	// sessions.

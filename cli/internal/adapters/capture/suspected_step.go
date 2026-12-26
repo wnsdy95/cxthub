@@ -133,13 +133,11 @@ type SuspectedReading struct {
 	tier     ScrubTier
 	paths    *domain.UploadPaths
 	// uploaded is when the last record uploaded before the setting was
-	// turned on was written; records up to it are not looked through.
+	// turned on was written; records up to it are not looked through, but for
+	// those Part is told of.
 	uploaded time.Time
-	// sent is the same once a person asked for those records to be looked
-	// through: what stands in them left as written.
-	sent    time.Time
-	strings map[string]*domain.SuspectedString
-	passed  map[string]bool
+	strings  map[string]*domain.SuspectedString
+	passed   map[string]bool
 }
 
 // OpenSuspected begins the step for a session. It returns nil when the step
@@ -169,9 +167,6 @@ func OpenSuspected(repoRoot string, provider domain.ProviderKind, sessionID stri
 	}
 	if at := mode.State.Uploaded[r.key()]; at != "" {
 		r.uploaded, _ = time.Parse(time.RFC3339Nano, at)
-	}
-	if at := mode.State.Sent[r.key()]; at != "" {
-		r.sent, _ = time.Parse(time.RFC3339Nano, at)
 	}
 	for q := range mode.State.Questions {
 		for i := range mode.State.Questions[q].Strings {
@@ -209,7 +204,7 @@ func (r *SuspectedReading) Unknown() []domain.SuspectedString {
 // Learn looks in the events of a record for a held string by its HMAC: at
 // the offset its place names, then among what the rules find.
 func (r *SuspectedReading) Learn(events []domain.Event, held domain.SuspectedString, place domain.SuspectedPlace) bool {
-	value, ok := FindSuspectedAgain(r.mode.State, r.Part(domain.CIRDocument{Events: events}).Events, held, place)
+	value, ok := FindSuspectedAgain(r.mode.State, r.Part(domain.CIRDocument{Events: events}, nil).Events, held, place)
 	if ok {
 		knowSuspected(r.root, held.HMAC, value)
 	}
@@ -261,8 +256,12 @@ type suspectedFind struct {
 }
 
 // Part scrubs a part of the conversation up to this step and looks through
-// it. Parts are independent: several goroutines can each scrub one.
-func (r *SuspectedReading) Part(doc domain.CIRDocument) *SuspectedPart {
+// it. Parts are independent: several goroutines can each scrub one. always,
+// where it is given, names the events that are looked through although they
+// are older than what was uploaded before the setting was turned on: their
+// time does not say that they were uploaded. What is found there may still have
+// been, and is marked so (SuspectedString.MaybeSent).
+func (r *SuspectedReading) Part(doc domain.CIRDocument, always func(event int) bool) *SuspectedPart {
 	part := &SuspectedPart{Events: r.scrub(doc), found: map[string]suspectedFind{}}
 	found, at := map[string]SuspectedKind{}, map[string]int{}
 	for index := range part.Events {
@@ -286,7 +285,7 @@ func (r *SuspectedReading) Part(doc domain.CIRDocument) *SuspectedPart {
 		if len(found) == 0 {
 			continue
 		}
-		looked := r.looks(part.Events[index].Ts)
+		looked := r.looks(part.Events[index].Ts) || r.mode.Ask && always != nil && always(index)
 		for value, kind := range found {
 			seen, ok := part.found[value]
 			if !ok || looked && !seen.looked {
@@ -324,11 +323,23 @@ func (r *SuspectedReading) looks(at string) bool {
 	return err != nil || written.After(r.uploaded)
 }
 
-// wasSent reports whether what was written at at was uploaded before the
-// step looked at it.
-func (r *SuspectedReading) wasSent(at string) bool {
+// sentBefore reports whether what was written at at was uploaded before the
+// step looked for the string there: certainly where those records were looked
+// through since, and maybe where they were not. held is what is known of the
+// string, nil when it is met for the first time. The marks kept for one asked
+// about before the setting was last turned on speak also of a session the new
+// marks do not name, as after its copy under .cxt/sessions was deleted.
+func (r *SuspectedReading) sentBefore(at string, held *domain.SuspectedString) (sent, maybe bool) {
 	written, err := time.Parse(time.RFC3339Nano, at)
-	return err == nil && !r.sent.IsZero() && !written.After(r.sent)
+	if err != nil {
+		return false, false
+	}
+	state := r.mode.State
+	until := func(marks map[string]string) bool {
+		last, err := time.Parse(time.RFC3339Nano, state.UploadedBefore(held, r.key(), marks[r.key()]))
+		return err == nil && !written.After(last)
+	}
+	return state.Sent[r.key()] != "" && until(state.Sent), r.mode.Ask && until(state.Uploaded)
 }
 
 // suspectedDecision is what becomes of the strings of a read.
@@ -465,12 +476,16 @@ func (r *SuspectedReading) Finish(ctx context.Context, parts []*SuspectedPart, l
 		return a.at < b.at
 	})
 	places := map[string]domain.SuspectedPlace{}
-	var sent []string
+	var sent, maybe []string
 	for value, first := range met {
 		sum := mask[value]
 		// Where it was met first: a later record may be the one asked about.
-		if held := r.strings[sum]; (held == nil || !held.Sent) && r.wasSent(parts[first.part].Events[first.event].Ts) {
+		at := parts[first.part].Events[first.event].Ts
+		held := r.strings[sum]
+		if was, may := r.sentBefore(at, held); was && (held == nil || !held.Sent) {
 			sent = append(sent, sum)
+		} else if may && (held == nil || held.Answer == "" && !held.Sent && !held.MaybeSent) {
+			maybe = append(maybe, sum)
 		}
 		if _, isFresh := d.fresh[value]; !isFresh && r.hasPlace(sum) {
 			continue
@@ -491,7 +506,7 @@ func (r *SuspectedReading) Finish(ctx context.Context, parts []*SuspectedPart, l
 		opened = append(opened, mask[value])
 	}
 	note = r.mode.State.HeldDigest(opened...)
-	if len(fresh) == 0 && len(places) == 0 && len(d.passed) == 0 && len(sent) == 0 {
+	if len(fresh) == 0 && len(places) == 0 && len(d.passed) == 0 && len(sent) == 0 && len(maybe) == 0 {
 		return note, false, nil
 	}
 	err = SuspectedStrings.Update(r.root, func(state *domain.SuspectedState) error {
@@ -513,6 +528,11 @@ func (r *SuspectedReading) Finish(ctx context.Context, parts []*SuspectedPart, l
 		for _, sum := range sent {
 			if held := state.String(sum); held != nil {
 				held.FoundSent()
+			}
+		}
+		for _, sum := range maybe {
+			if held := state.String(sum); held != nil {
+				held.MaybeSent = true
 			}
 		}
 		kept := map[string]bool{}
@@ -756,7 +776,7 @@ func maskSuspectedMemory(repoRoot string) (func(string) string, error) {
 		return nil, err
 	}
 	return func(s string) string {
-		part := r.Part(domain.CIRDocument{Events: []domain.Event{{Kind: domain.EventMessage, Blocks: []domain.ContentBlock{{Text: s}}}}})
+		part := r.Part(domain.CIRDocument{Events: []domain.Event{{Kind: domain.EventMessage, Blocks: []domain.ContentBlock{{Text: s}}}}}, nil)
 		d := r.decide(context.Background(), []*SuspectedPart{part})
 		for sum, held := range r.strings {
 			if value, known := knownSuspected(repoRoot, sum); known && held.Held() {

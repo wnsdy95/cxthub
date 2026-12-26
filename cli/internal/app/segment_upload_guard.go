@@ -40,8 +40,8 @@ const (
 // removedRecords is what a run withholds of the sessions removed from the
 // server, and what other sessions take back of it.
 type removedRecords struct {
-	// withheld names, by tool and SessionRecordRead.CopyKey, the removed
-	// session a withheld record is withheld for (SegmentInputs.Withheld).
+	// withheld names, by tool and record identifier, the removed session a
+	// withheld record is withheld for (SegmentInputs.Withheld).
 	withheld map[domain.ProviderKind]map[string]string
 	// fromServer names, by CollectorSessionKey of a session, the withheld
 	// records it took back from the report the server holds of it, as this
@@ -87,6 +87,9 @@ type recordGuard struct {
 	owners domain.CopyOwners
 	// aside is what the reader set aside of the session's files.
 	aside *domain.RecordedAside
+	// shared says that another session of the tool read in the run has a
+	// converted record of that name (SessionRecordRead.Key).
+	shared func(id string) bool
 	// fingerprint is the RecordsReadFingerprint of read and kept, in an
 	// automatic run.
 	fingerprint string
@@ -107,6 +110,17 @@ func (g recordGuard) strictly() func(position int) bool {
 		return g.strict
 	}
 	return g.kept
+}
+
+// orConverted is kept, or strict, with the withheld records of converted
+// Codex threads (SessionRecordRead.Key) counted as kept.
+func (g recordGuard) orConverted(kept func(position int) bool) func(position int) bool {
+	if kept == nil {
+		return nil
+	}
+	return func(position int) bool {
+		return kept(position) || g.read[position].Withheld && g.read[position].Key != ""
+	}
 }
 
 // storedLack is what the report the server holds of a session has that the
@@ -291,7 +305,7 @@ func (s *SegmentUploadService) withoutRemovedOwners(ctx context.Context, cwd str
 			if !record.Copy {
 				return true
 			}
-			if _, isWithheld := withheld[session.Provider][record.CopyKey()]; isWithheld {
+			if _, isWithheld := withheld[session.Provider][record.ID]; isWithheld {
 				return true
 			}
 			owner, ok := owners[recordOwnerKey{session.Provider, record.CopyKey()}]
@@ -344,7 +358,7 @@ func (s *SegmentUploadService) withoutRemovedOwners(ctx context.Context, cwd str
 		}
 		for position, record := range session.Read {
 			if within == nil || !record.Copy || within[position] {
-				withhold(session.Provider, record.CopyKey(), session.ID)
+				withhold(session.Provider, record.ID, session.ID)
 			}
 		}
 	}
@@ -370,19 +384,39 @@ func (s *SegmentUploadService) withoutRemovedOwners(ctx context.Context, cwd str
 			}
 		}
 	}
+	// passedOver marks what the report last sent of a session left out though
+	// the session went on after it.
+	passed := map[string][]bool{}
+	passedOver := func(session domain.SessionRecordRanges) []bool {
+		key := domain.CollectorSessionKey(session.Provider, session.ID)
+		if marks, known := passed[key]; known {
+			return marks
+		}
+		marks := make([]bool, len(session.Read))
+		if kept, err := s.uploadRecords.ReadSessionUpload(ctx, cwd, domain.SessionUploadKey{Provider: session.Provider, SessionID: session.ID}, false); err == nil && kept.LastKnownReport() {
+			line, _, _ := kept.TakenLine()
+			marks = domain.PassedOver(*kept.Report, session.Read, line.LeftOut)
+		}
+		passed[key] = marks
+		return marks
+	}
 	for _, key := range keys {
 		kept, has := copies[key]
 		if !has {
 			continue
 		}
 		removal := removed[key]
+		leftOut := 0
+		if line, _, ok := kept.TakenLine(); ok {
+			leftOut = len(line.LeftOut)
+		}
 		// The times of the conversation that report named, read once a
 		// session holds a record within one of its ranges that it names by
 		// nothing else: a copy keeps the time of its record, and only a copy
 		// has the time of one of that conversation's events.
 		var events map[int64]bool
 		asked := false
-		copied := func(ms int64) bool {
+		timed := func(ms int64) bool {
 			if !asked {
 				asked = true
 				events = s.conversationTimes(ctx, cwd, domain.SessionUploadKey{Provider: removal.Provider, SessionID: removal.SessionID})
@@ -393,10 +427,6 @@ func (s *SegmentUploadService) withoutRemovedOwners(ctx context.Context, cwd str
 			if session.Provider != removal.Provider || gone(session) {
 				continue
 			}
-			keys := make(map[string]string, len(session.Read))
-			for _, record := range session.Read {
-				keys[record.ID] = record.CopyKey()
-			}
 			at := func(position int) (int64, bool) {
 				if record := session.Read[position]; record.Key != "" {
 					return record.AtMs, true
@@ -405,8 +435,14 @@ func (s *SegmentUploadService) withoutRemovedOwners(ctx context.Context, cwd str
 				return ms, ok
 			}
 			still := func(id string) bool { return files[key][id] }
-			for id := range domain.StoredRecordsNamed(*kept.Report, session.Read, counted(session), at, still, copied) {
-				withhold(session.Provider, keys[id], removal.SessionID)
+			// A fork that Codex made of an old file gave what it copied a time
+			// of its own, also the turns that are named. While the removed
+			// session's file was there they were known for its records, and the
+			// report last sent of the fork passed over them: they stay off once
+			// that file is gone.
+			passed := func(position int) bool { return passedOver(session)[position] }
+			for id := range domain.StoredRecordsNamed(*kept.Report, session.Read, counted(session), at, still, timed, leftOut, passed) {
+				withhold(session.Provider, id, removal.SessionID)
 			}
 		}
 	}
@@ -423,7 +459,7 @@ func (s *SegmentUploadService) withoutRemovedOwners(ctx context.Context, cwd str
 		}
 		key := domain.CollectorSessionKey(session.Provider, session.ID)
 		for _, record := range session.Read {
-			if _, isWithheld := withheld[session.Provider][record.CopyKey()]; !isWithheld {
+			if _, isWithheld := withheld[session.Provider][record.ID]; !isWithheld {
 				continue
 			}
 			holds = true
@@ -518,7 +554,7 @@ func (s *SegmentUploadService) withoutRemovedOwners(ctx context.Context, cwd str
 				}
 			}
 		}
-		within := domain.StoredRecordsNamed(stored.Body, session.Read, fit, nil, nil, nil)
+		within := domain.StoredRecordsNamed(stored.Body, session.Read, fit, nil, nil, nil, 0, nil)
 		for _, id := range held[key] {
 			if within[id] && !leftOut[id] {
 				take[key] = append(take[key], id)
@@ -631,7 +667,15 @@ func (s *SegmentUploadService) lackOnServer(ctx context.Context, cwd, repoID str
 		// The server holds no report of the session: nothing is replaced.
 		return storedLack{}, nil
 	}
-	held.read = read(stored.BodyHash)
+	if held.read = read(stored.BodyHash); record == nil || !record.HoldsReport(stored.BodyHash) {
+		held.read = domain.LeftOutByCount(stored.Body, held.read, held.shared)
+	}
+	if !stored.Body.NamesConversation() {
+		// The server holds no text of the session, only the names of its
+		// records, and other converted threads have the names of the withheld
+		// ones with a Key too: the report goes on without them.
+		held.kept, held.strict = held.orConverted(held.kept), held.orConverted(held.strict)
+	}
 	lacking := domain.StoredRecordsLacking(stored.Body, held.read, held.kept)
 	if len(held.unconfirmed) > 0 && domain.StoredRecordsLacking(stored.Body, held.read, held.strict).Records > lacking.Records {
 		// Copies of a session the run did not ask about decide it: the

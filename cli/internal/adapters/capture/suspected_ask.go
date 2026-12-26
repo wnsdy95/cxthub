@@ -50,7 +50,7 @@ func TurnSuspectedOn(repoRoot string, uploaded map[string]string) error {
 	}
 	return SuspectedStrings.Update(repoRoot, func(state *domain.SuspectedState) error {
 		if !mode.Ask && !state.Asking {
-			state.Uploaded = uploaded
+			state.TurnOn(uploaded)
 		}
 		state.Asking = false
 		return nil

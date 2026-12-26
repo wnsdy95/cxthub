@@ -106,8 +106,11 @@ type SuspectedQuestions interface {
 	// person at a terminal only.
 	Reveal(ctx context.Context, cwd, code string) (domain.SuspectedAsked, map[int]string, error)
 	// Answer records an answer a person gave: about one string by its
-	// number, or with zero about all that have none.
-	Answer(ctx context.Context, cwd, code string, number int, answer domain.SuspectedAnswer) (int, error)
+	// number, or with zero about all that have none. Zero names the only
+	// string of a question also when it was said to be no secret. It says how
+	// many it answered, and for how many of them the conversations are
+	// uploaded again.
+	Answer(ctx context.Context, cwd, code string, number int, answer domain.SuspectedAnswer) (answered, again int, err error)
 	// Give notes that cards were given to an agent session to ask a person,
 	// and Take applies what the records of those sessions say was answered.
 	Give(ctx context.Context, cwd, session string, cards []domain.SuspectedCard) error

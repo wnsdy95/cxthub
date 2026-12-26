@@ -606,7 +606,18 @@ What is uploaded for a session:
   spawned session its parent, the record of the parent it was spawned at and,
   when that record made the recorded call, the call's identifier. A server
   from before that field refuses it; the report is then sent once more
-  without it, and later runs offer it again;
+  without it, and later runs offer it again. The record is named by its
+  position in the parent's report, so a parent is uploaded before the sessions
+  it spawned. While the server holds no report of the parent, or one that does
+  not have that record there, as when the parent's report is held back, the
+  spawned session keeps the record the server holds for it, or is sent without
+  one until the parent's report is stored; without one, no commit of the parent
+  opens it. A run for the spawned session alone keeps the record the server holds
+  as well. When a parent's new report leaves the server unsure
+  where a spawned session's record is, its answer names that session, and
+  cxt sends that report once more in the same run, also when the run was for the
+  parent alone. Where the answer did not arrive, or the run ended before it did
+  so, the next automatic upload of the parent sends it;
 - its segments: the first and last record identifier, where the range sits
   among the session's own records, the number of commands, the times, and the
   commits the segment ends at, each with the rule that linked it and the
@@ -1075,34 +1086,46 @@ server holds of the session with the records it read:
   neither end, as a session made from the middle of a file begun anew, only
   the records whose time is that of an event of the conversation kept with
   that report (a copy keeps its record's time), or every record in that time
-  when no conversation is kept with it. Only when this computer does not
-  know that report is every record of the removed session's files withheld:
-  no copy is kept here, or the copy is not the report the server held when
-  this computer last learned what it held, as when another computer or clone
-  sent the session since and a run here compared it. So removing a session that resumed or forked another takes
-  nothing of the other's own records, also those not sent yet. A withheld record
-  goes into another session's report only when the report the server holds
-  of that other session holds it already, with its conversation: it is an end
-  of one of its ranges, or lies in a range whose two ends are read with
-  exactly as many records between them as it counts. A report this computer
-  sent names in its log line (`left_out`) the records between the ends of its
-  ranges that it left out: copies of other sessions' records and withheld
-  ones. While the server holds that report, those are never taken for records
-  it holds, and the others between the ends are counted; of any other report,
-  every record read between the ends is counted, since nothing tells which of
-  them it held, and a range that does not fit names only its ends. A report
-  the server took without its conversation holds none of what its ranges
-  name, and nothing is taken back from it: the session is held back, naming
-  the removed session. That is the history of a session a
-  fork took over before the fork was removed: it stays in the original's
-  report, nothing of it leaves the server, and the original is not held
-  back. Any other withheld record stays in no report and no conversation, so
-  a fork or a resumed session goes on being sent without the records it
-  copied from a session that was removed, also when it started first. To
-  tell, the run asks which sessions are removed before it compares any
-  session it may send, and reads the report the server holds of each session
-  that holds withheld records (once; the comparison below uses the same
-  read), except that the automatic upload does not read it while the
+  when no conversation is kept with it. A converted Codex thread's records
+  (`rollout-2/item-1`) are not told by their time, which can be that of a fork.
+  Where an end of the range is such a record and the session holds one with
+  that name, its converted records from there on, on the range's side, are
+  taken: no more than the range and what the report left out had records. Turns
+  after the conversion have names of their own: those its own last report left
+  out, though it went on after them, stay out too. Only
+  when this computer does not know that report is every record of the removed
+  session's files withheld: no copy is kept here, or the copy is not the
+  report the server held when this computer last learned what it held, as when
+  another computer or clone sent the session since and a run here compared it.
+  So removing a session that resumed or forked another takes nothing of the
+  other's own records, also those not sent yet. A withheld record goes into
+  another session's report only when the report the server holds of that other
+  session holds it already, with its conversation: it is an end of one of its
+  ranges, or lies in a range whose two ends are read with exactly as many
+  records between them as it counts. A report this computer sent names in its
+  log line (`left_out`) the records between the ends of its ranges that it
+  left out: copies of other sessions' records and withheld ones. While the
+  server holds that report, those are never taken for records it holds, and
+  the others between the ends are counted; of any other report, every record
+  read between the ends is counted, since nothing tells which of them it held,
+  and a range that does not fit names only its ends. A report the server took
+  without its conversation holds none of what its ranges name, and nothing is
+  taken back from it: the session is held back, naming the removed session,
+  except that it goes on without the withheld records of a converted Codex
+  thread, whose names say nothing of whose they are. That is
+  the history of a session a fork took over before the fork was removed: it
+  stays in the original's report, nothing of it leaves the server, and the
+  original is not held back. A converted thread is held back too when a range
+  counts more records than are known to be its own and others there have the
+  names of another converted thread's, since any of them may be one it holds.
+  Allow the removed session the output names again, or give up the records with
+  `--drop-missing`. Any other withheld record stays in no report and no
+  conversation, so a fork or a resumed session goes on being sent without the
+  records it copied from a session that was removed, also when it started
+  first. To tell, the run asks which sessions are removed before it compares
+  any session it may send, and reads the report the server holds of each
+  session that holds withheld records (once; the comparison below uses the
+  same read), except that the automatic upload does not read it while the
   session's records are the ones it last sent the session with, with or
   without the withheld ones. What is not known on this computer cannot be
   withheld: a removed session uploaded only from another computer or clone,
@@ -1470,18 +1493,21 @@ cxt segments resend claude|codex <session id> --drop-missing [--json]
   of the events of its conversation, or the records of its files when no such
   report is kept here. The session is then `protected` too, the output names
   the removed session, and `cxt segments allow` of that session is the way to
-  send the copy; `--drop-missing` does not change it. A server
-  that cannot be read stops the command before anything is sent. A copy of
-  the conversation that is not the document its report names is not sent, and
-  neither is a session that is removed. A copy
-  whose report names documents in the earlier manifest-root format is sent in
-  the format the server reads, as every upload sends it now, when each such
-  document of the copy is exactly the one its report names; the report then
-  names the documents that were sent, as the server's conversion did, and the
-  copy and the log are kept as an upload keeps them. A copy that cannot be
+  send the copy; `--drop-missing` does not change it. When the server no longer
+  knows where in the session another one was spawned, the output names that one:
+  others cannot read it until its report is sent once more, by
+  `cxt segments resend` of it or the next `cxt push`. With `--json` these
+  sessions are in `send_again`. A server that cannot be read stops the command
+  before anything is sent. A copy of the conversation that is not the document
+  its report names is not sent, and neither is a session that is removed. A
+  copy whose report names documents in the earlier manifest-root format is
+  sent in the format the server reads, as every upload sends it now, when each
+  such document of the copy is exactly the one its report names; the report
+  then names the documents that were sent, as the server's conversion did, and
+  the copy and the log are kept as an upload keeps them. A copy that cannot be
   written then stays the one it was, which is sent again the same way: the
-  command says why and fails, the log says what the server holds, and
-  `cxt segments resend` again writes the copy once it can be written. A run
+  command says why and fails, the log says what the server holds, and `cxt
+  segments resend` again writes the copy once it can be written. A run
   cancelled while the summaries are written still keeps the copy and the log
   of the report the server took.
 
@@ -1562,7 +1588,27 @@ file (`rollout-2/item-1`), so two converted threads can hold the same names. cxt
 takes two of them as copies of one message only when they also have the same
 time. Threads that Codex forked from one such old file before they were converted
 have the time of their fork, so each of them is uploaded with the whole
-conversation.
+conversation. What a session you removed from the server held is known by the name
+alone, whatever its time, so that it does not come back with another fork of the
+same file whose messages have the same names. A fork that Codex made of the
+removed thread itself before both were converted has its messages one line
+further, under other names: it is a session of its own, and has to be removed as
+well. A turn after the conversion keeps its name in every fork that copied it.
+Such a fork goes on without the removed thread's turns once its report did,
+whenever it was made and also when the removed thread's file is gone. Only a fork
+that is uploaded for the first time after that file is gone, or that had no turn
+of its own after them until then, can bring them, since nothing on this computer
+then tells whose they were. The price of going by
+the names is that a converted thread that has nothing to do with the removed one
+is uploaded without the messages of the same names, as cxt 0.6.0 did, unless the
+server holds them already with their conversation. When the removed thread's
+file is gone, the converted messages next to one of the same name are left out
+as well. It loses no more of those messages than the removed thread had, and
+none of its own later turns while what was last sent of the removed thread is
+kept here with its conversation. Turns it copied from a third thread, in whose
+report they are, stay out of its own once that thread's file is gone as well.
+Allow the removed session again
+(`cxt segments allow`) to have them uploaded.
 
 Reading a long conversation takes one request for every 64 KiB of it.
 
@@ -2080,8 +2126,8 @@ Plan mode and in a message in any other mode, where Codex does not offer that
 tool. You can choose to mask, which the agent notes with
 `cxt secrets suspected mask <code>`, or to decide in a terminal. That command
 writes in the Git directory, which Codex's sandbox keeps read-only, so Codex may
-ask you to let it run outside the sandbox; without it the string stays masked and
-is asked about again. "Not a secret" and adding to the team keys are never taken
+ask you to let it run outside the sandbox; without it no answer is noted, and the
+string stays as it is. "Not a secret" and adding to the team keys are never taken
 in Codex, not in its terminal either: its records do not show whether a person
 or a program answered. Say so in a terminal of your own:
 `cxt secrets suspected show <code>`.
@@ -2118,11 +2164,27 @@ uploaded without its conversation, and says why.
 Sessions uploaded before the setting was turned on are not looked through, and
 what they gain afterwards is. A string found later is masked in them as well
 the next time their conversation is uploaded; revoke a key that was uploaded
-before.
+before. Of a Codex thread converted with `codex migrate-rollouts`, the messages
+from its old file are looked through all the same when that part of the
+conversation is read again: cxt up to 0.6.0 may have left them out, and nothing
+here tells whether it did. A question about a string that may have left as written
+then says so, of each string it is true of: change it if it is a real key. The
+beginning of a conversation of more than 4 MB that goes on is not read again,
+unless something in it changed; `cxt secrets suspected --scan-uploaded` looks
+through that too.
 Turning the setting off, or `secrets.scrub off` while strings are masked, also
 takes a terminal of your own. After `secrets.suspected off` nothing new is
 masked or asked about, and what was masked stays so until you say it is not a
-secret. With `secrets.scrub off` the step does nothing.
+secret. Turned on again, the setting leaves out what was uploaded meanwhile as it
+did the first time, and says of an earlier upload only what was uploaded before a
+string was asked about. With `secrets.scrub off` the step does nothing: strings
+are uploaded as written, and what cxt says of them later does not count that.
+
+A string you said is not a secret is uploaded as written, and `suspected show`
+says so. If you have it masked after all, the conversations are uploaded again in
+the background with it masked, also while the setting is off (for one you uploaded
+yourself, run `cxt push`), and the question says that an earlier upload may hold
+it as written: change it if it is a real key.
 
 `suspected --scan-uploaded` is for what was uploaded before the setting was
 turned on, which cxt does not look through unless you ask. It reads those
@@ -2134,11 +2196,13 @@ take the place of the stored ones; for one you uploaded yourself, run `cxt push`
 A string without an answer is masked too in any conversation that is uploaded
 again, for this or because the session went on. A string you had answered about
 before is asked about once more if it turns out that it went out as written.
-This does not take back what was sent. Others may have read a string meanwhile, and the pieces of the earlier text stay in the
-server's storage until its operator removes unused ones, so **change every one
-that is a real key**. A conversation whose records are no longer on this computer
-stays as it was uploaded; the command says how many there are. It needs
-`secrets.suspected ask`.
+This does not take back what was sent. Others may have read a string meanwhile,
+and the pieces of the earlier text stay in the server's storage until its
+operator removes unused ones, so **change every one that is a real key**. Of the
+first messages of a converted Codex thread, which cxt up to 0.6.0 may have left
+out, it says so also where they never went out. A conversation whose records are
+no longer on this computer stays as it was uploaded; the command says how many
+there are. It needs `secrets.suspected ask`.
 
 `suspected --count` counts the strings in this repository's Claude Code and
 Codex sessions that look like a secret but are neither masked by the

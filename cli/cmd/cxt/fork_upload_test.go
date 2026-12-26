@@ -58,6 +58,18 @@ func (f *codexForkTest) sql(database, script string) {
 
 func sqlText(value string) string { return "'" + strings.ReplaceAll(value, "'", "''") + "'" }
 
+// addMessage adds what the person says at a line of the thread's file, a
+// minute for each line after the thread began.
+func (f *codexForkTest) addMessage(thread, turn, id string, line int, text string) {
+	f.t.Helper()
+	body, err := json.Marshal(map[string]any{"type": "userMessage", "id": id, "content": []any{map[string]any{"type": "text", "text": text}}})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	at := int64(1925089200000) + int64(line)*60000
+	f.sql(f.history, fmt.Sprintf("INSERT INTO thread_items VALUES (%s,%s,%s,%d,%d,%s,'userMessage',%d,NULL,%d);", sqlText(thread), sqlText(turn), sqlText(id), line, at, sqlText(string(body)), line, at))
+}
+
 // resume does to a session file what "codex resume" does with one message and
 // one command that commits: it keeps the thread in the mode the file names,
 // lists the items of a paginated one, and writes a legacy one to the file

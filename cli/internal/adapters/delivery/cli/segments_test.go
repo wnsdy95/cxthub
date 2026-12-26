@@ -696,6 +696,13 @@ func TestSegmentsRefreshArchiveAndResendSayWhatWasDone(t *testing.T) {
 		!strings.Contains(out.String(), "Sent again from the copy under .cxt/sessions: report stored (revision 1), with its conversation, 2 summaries written again") {
 		t.Fatalf("resend: %v asked=%+v %s", err, asked, out.String())
 	}
+	uploader.result.SendAgain = []domain.SessionUploadKey{{Provider: key.Provider, SessionID: "thread-2"}}
+	out.Reset()
+	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, false, &out); err != nil ||
+		!strings.Contains(out.String(), "\nThe server no longer knows where in it codex thread-2 was spawned, and others cannot read that session until its report is sent once more: cxt segments resend codex thread-2\n") {
+		t.Fatalf("resend of a parent: %v %s", err, out.String())
+	}
+	asked, uploader.result.SendAgain = asked[:1], nil
 	// A copy the server holds a newer report than is not sent, and that is
 	// no failure; --drop-missing asks for it all the same, and the output
 	// says what that dropped.

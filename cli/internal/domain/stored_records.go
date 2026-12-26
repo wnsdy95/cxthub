@@ -308,22 +308,34 @@ func StoredRecordsWithin(stored AnchoredSessionBody, read []SessionRecordRead, c
 // taken: a copy of part of a range holds its records next to records of its
 // own that no count tells apart, so the whole of that time is taken. When it
 // holds neither, as a copy of the middle of a range, only those copied says
-// are copies of the range's records: copied is given the time, and nil
-// takes them all. still says which records the removed session's own files
-// hold now; a range whose two ends they hold is known by them, and names
-// only its ends here.
+// are copies of the range's records: copied is given the time, and nil takes
+// them all. An end that read holds with a Key is none by itself here, as
+// converted Codex threads that have nothing to do with one another have the same
+// names. still says which records the removed session's own files hold now; a
+// range whose two ends they hold is known by them, and names only its ends here.
 //
-// The identifier of a record with a Key can be another thread's too, so with
-// at such a record is named only when its time lies within a range's and
-// copied says that it is a copy.
-func StoredRecordsNamed(stored AnchoredSessionBody, read []SessionRecordRead, counted func(position int) bool, at func(position int) (int64, bool), still func(id string) bool, copied func(ms int64) bool) map[string]bool {
-	if at != nil {
-		read = withoutOthersIDs(stored, read, copied)
-	}
+// Two forks that Codex made of one old file hold the same records with other
+// times and one identifier each (RecordedItem.copyKey), and no time tells
+// them. Of a range with one end that read holds with a Key, the records with
+// a Key next to that end are taken, on the range's side of it: as many as the
+// range has room for, and leftOut more over all ranges, the number of records
+// the report left out of them. The turns after the conversion have names that
+// two such forks share, and no time that tells whose they are: those passed
+// marks are taken, whatever their time. They are the ones the last report of
+// this session passed over (PassedOver), as it did while the files of the
+// removed one were there.
+//
+// A nil at says that the records are not looked for to withhold them but as
+// those the server holds. Then nothing is taken that the ranges do not name.
+func StoredRecordsNamed(stored AnchoredSessionBody, read []SessionRecordRead, counted func(position int) bool, at func(position int) (int64, bool), still func(id string) bool, copied func(ms int64) bool, leftOut int, passed func(position int) bool) map[string]bool {
 	named := StoredRecordsWithin(stored, read, counted)
 	held := make(map[string]bool, len(read))
-	for _, record := range read {
+	keyed := map[string]int{}
+	for position, record := range read {
 		held[record.ID] = true
+		if record.Key != "" {
+			keyed[record.ID] = position
+		}
 	}
 	for _, r := range reportRanges(stored) {
 		if r.First == "" || r.Last == "" || named[r.First] && named[r.Last] {
@@ -333,11 +345,37 @@ func StoredRecordsNamed(stored AnchoredSessionBody, read []SessionRecordRead, co
 		for _, id := range []string{r.First, r.Last} {
 			if held[id] {
 				named[id] = true
-				ends++
+				if _, ok := keyed[id]; !ok {
+					ends++
+				}
 			}
 		}
 		if at == nil || still != nil && still(r.First) && still(r.Last) {
 			continue
+		}
+		position, step := 0, 0
+		if first, ok := keyed[r.First]; ok {
+			position, step = first, 1
+		} else if last, ok := keyed[r.Last]; ok {
+			position, step = last, -1
+		}
+		for size := r.LastOrdinal - r.FirstOrdinal + 1; step != 0 && size+leftOut > 0 && position >= 0 && position < len(read); position += step {
+			if record := read[position]; record.Key != "" && (counted == nil || counted(position)) {
+				named[record.ID] = true
+				if size > 0 {
+					size--
+				} else {
+					leftOut--
+				}
+			}
+			if step > 0 && read[position].ID == r.Last {
+				break
+			}
+		}
+		for position, record := range read {
+			if step != 0 && passed != nil && record.ID != "" && record.Key == "" && (counted == nil || counted(position)) && passed(position) {
+				named[record.ID] = true
+			}
 		}
 		from, fromErr := time.Parse(time.RFC3339Nano, r.StartedAt)
 		to, toErr := time.Parse(time.RFC3339Nano, r.EndedAt)
@@ -354,27 +392,6 @@ func StoredRecordsNamed(stored AnchoredSessionBody, read []SessionRecordRead, co
 		}
 	}
 	return named
-}
-
-// withoutOthersIDs is read without the identifiers of the records with a Key
-// that are no copies of the records of the report stored, by their time.
-func withoutOthersIDs(stored AnchoredSessionBody, read []SessionRecordRead, copied func(ms int64) bool) []SessionRecordRead {
-	out := append([]SessionRecordRead(nil), read...)
-	for position, record := range out {
-		if record.Key == "" {
-			continue
-		}
-		within := false
-		for _, r := range reportRanges(stored) {
-			from, fromErr := time.Parse(time.RFC3339Nano, r.StartedAt)
-			to, toErr := time.Parse(time.RFC3339Nano, r.EndedAt)
-			within = within || fromErr == nil && toErr == nil && record.AtMs >= from.UnixMilli() && record.AtMs <= to.UnixMilli()
-		}
-		if !within || copied != nil && !copied(record.AtMs) {
-			out[position].ID = ""
-		}
-	}
-	return out
 }
 
 // StoredRangePositions marks the positions of read from the first to the
@@ -402,6 +419,38 @@ func StoredRangePositions(stored AnchoredSessionBody, read []SessionRecordRead) 
 		}
 	}
 	return within
+}
+
+// PassedOver marks the positions of read whose records report, the last one
+// sent of the session, leaves out though it went on after them: those before
+// the last record of its ranges that no range holds, and those leftOut names,
+// which lie between the ends of one. They were another session's when it was
+// built. It marks none when read lacks an end of a range, since nothing then
+// tells what that range holds.
+func PassedOver(report AnchoredSessionBody, read []SessionRecordRead, leftOut []string) []bool {
+	held := make(map[string]bool, len(read))
+	for _, record := range read {
+		held[record.ID] = true
+	}
+	for _, r := range reportRanges(report) {
+		if r.First == "" || r.Last == "" || !held[r.First] || !held[r.Last] {
+			return make([]bool, len(read))
+		}
+	}
+	passed, last := StoredRangePositions(report, read), -1
+	for position, within := range passed {
+		if within {
+			last = position
+		}
+	}
+	between := make(map[string]bool, len(leftOut))
+	for _, id := range leftOut {
+		between[id] = true
+	}
+	for position := range passed {
+		passed[position] = position < last && (!passed[position] || between[read[position].ID])
+	}
+	return passed
 }
 
 // RecordsReadFingerprint names what a run compares of a session with the
@@ -762,6 +811,13 @@ func (r SessionUploadRecord) LeftOutOf(hash ContentHash) (ids []string, ok bool)
 	return line.LeftOut, true
 }
 
+// HoldsReport reports whether the record is of the report the server holds,
+// by the hash it answered for it: LeftOutOf then says what that left out.
+func (r SessionUploadRecord) HoldsReport(hash ContentHash) bool {
+	_, ok := r.LeftOutOf(hash)
+	return ok
+}
+
 // LeftOut is read with the records ids names no longer marked withheld: a
 // report this computer built without them, and that the server still holds,
 // does not hold them between the ends of its ranges (LeftOutOf), so they are
@@ -781,6 +837,50 @@ func LeftOut(read []SessionRecordRead, ids []string) []SessionRecordRead {
 		}
 	}
 	return cleared
+}
+
+// LeftOutByCount is read with the withheld records with a Key no longer marked
+// withheld that the report stored cannot hold: those between the two ends of a
+// range that counts just the records of the session's own there. It is for a
+// report no log line speaks of, as after .cxt/sessions was deleted. Other
+// withheld records stay marked: they are the removed session's for certain,
+// and only a log line says that the server does not hold them.
+//
+// The count says so only when the report holds all the session's own records
+// there. It need not hold one with a Key that another session has under the
+// same name, as shared says: cxt 0.6.0 left the name out of every report but
+// one, and it was left out while the other session was removed. Another record,
+// a withheld one, then makes up the count, so nothing of such a range is
+// cleared.
+func LeftOutByCount(stored AnchoredSessionBody, read []SessionRecordRead, shared func(id string) bool) []SessionRecordRead {
+	at := make(map[string]int, len(read))
+	for position, record := range read {
+		if _, seen := at[record.ID]; !seen && record.ID != "" {
+			at[record.ID] = position
+		}
+	}
+	var ids []string
+	for _, r := range reportRanges(stored) {
+		first, hasFirst := at[r.First]
+		last, hasLast := at[r.Last]
+		if r.First == "" || r.Last == "" || !hasFirst || !hasLast || last < first || read[first].Withheld || read[last].Withheld {
+			continue
+		}
+		own, certain, withheld := 0, true, []string(nil)
+		for position := first; position <= last; position++ {
+			switch record := read[position]; {
+			case !record.Copy:
+				own++
+				certain = certain && (record.Key == "" || position == first || position == last || !shared(record.ID))
+			case record.Withheld && record.Key != "":
+				withheld = append(withheld, record.ID)
+			}
+		}
+		if certain && own == r.LastOrdinal-r.FirstOrdinal+1 {
+			ids = append(ids, withheld...)
+		}
+	}
+	return LeftOut(read, ids)
 }
 
 // NewerReportReason says why a session was not sent: another run on this
