@@ -322,6 +322,43 @@ func TestSAMLRejectsInvalidPinnedMetadata(t *testing.T) {
 		})
 	}
 }
+
+// What identity providers put in their metadata beside the sign-in address.
+// The library reads the whole document, so a part that CXTHub never uses can
+// still make it unreadable: an indexed endpoint needs its index.
+func TestSAMLReadsWhatProvidersAddToTheirMetadata(t *testing.T) {
+	f := newSAMLFixture(t)
+	const artifact = `<md:ArtifactResolutionService Binding="urn:oasis:names:tc:SAML:2.0:bindings:SOAP" Location="https://idp.example.test/artifact"%s/>`
+	const post = `<md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://idp.example.test/post"/>`
+	beforeSignIn := func(added string) string {
+		return strings.Replace(f.settings.Metadata, `<md:SingleSignOnService `, added+`<md:SingleSignOnService `, 1)
+	}
+	for _, test := range []struct {
+		name     string
+		metadata string
+		accepted bool
+	}{
+		{"Okta and Google: a second binding and a name format", beforeSignIn(`<md:NameIDFormat>urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress</md:NameIDFormat>` + post), true},
+		{"Entra: roles of another protocol", strings.Replace(f.settings.Metadata, `<md:IDPSSODescriptor `, `<md:RoleDescriptor xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:fed="http://docs.oasis-open.org/wsfed/federation/200706" xsi:type="fed:SecurityTokenServiceType" protocolSupportEnumeration="http://docs.oasis-open.org/wsfed/federation/200706"><fed:PassiveRequestorEndpoint/></md:RoleDescriptor><md:IDPSSODescriptor `, 1), true},
+		{"Keycloak and PingFederate: an artifact endpoint", beforeSignIn(strings.Replace(artifact, "%s", ` index="0" isDefault="true"`, 1)), true},
+		{"AD FS: the provider is a service provider too", strings.Replace(f.settings.Metadata, `</md:EntityDescriptor>`, `<md:SPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://idp.example.test/acs" index="0" isDefault="true"/></md:SPSSODescriptor></md:EntityDescriptor>`, 1), true},
+		{"an artifact endpoint without its index", beforeSignIn(strings.Replace(artifact, "%s", "", 1)), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := f.settings
+			s.Metadata = test.metadata
+			if _, err := NewSAML().Validate(context.Background(), s); (err == nil) != test.accepted {
+				t.Fatalf("accepted=%v, expected %v: %v", err == nil, test.accepted, err)
+			}
+			if !test.accepted {
+				return
+			}
+			if _, err := NewSAML().Verify(context.Background(), s, "request-one", f.response(t, f.assertion(), dsig.RSASHA256SignatureMethod), f.started); err != nil {
+				t.Fatalf("a sign-in with this metadata: %v", err)
+			}
+		})
+	}
+}
 func FuzzSAMLXML(f *testing.F) {
 	f.Add([]byte(`<Response xmlns="urn:oasis:names:tc:SAML:2.0:protocol"><Assertion ID="a"/></Response>`))
 	f.Add([]byte(`<!DOCTYPE a><a/>`))
