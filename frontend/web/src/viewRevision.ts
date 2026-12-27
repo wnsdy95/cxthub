@@ -1,10 +1,22 @@
 // What an open Sessions tab does to stay current. The server keeps one short
 // mark for a repository, which is another one after anything the tab shows
-// was stored. The tab asks for the mark every few seconds and reads its lists
-// again only when the mark is another one than the last it saw.
+// was stored. The tab asks for the mark every few seconds while somebody uses
+// it, less often once nobody does, and reads its lists again only when the mark
+// is another one than the last it saw.
 
-/** How often an open Sessions tab asks for the mark. */
+/** How often an open Sessions tab asks for the mark while it is in use. */
 export const VIEW_REVISION_MS = 3_000;
+
+/**
+ * How long to wait before the next question for the mark, by how long nobody
+ * has used the page and nothing new has come. A page left open all day on a
+ * second screen would otherwise ask 28,800 times. Whoever comes back to it is
+ * answered at once (useFollowViewRevision).
+ */
+export function revisionWait(quietMs: number): number {
+  if (quietMs < 5 * 60_000) return VIEW_REVISION_MS;
+  return quietMs < 30 * 60_000 ? 15_000 : 60_000;
+}
 
 /**
  * How often the lists are read again whatever the mark says. This is the

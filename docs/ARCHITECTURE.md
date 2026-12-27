@@ -161,9 +161,11 @@ An open Sessions tab stays current by following one mark of the repository
 anything the tab shows was stored: a session's report, summary, archive or
 removal, a note, a worktree list, a branch registration, a push the Git host
 delivered, and the end of a read of the Git host. The tab asks for it every
-three seconds while it is in view and reads its lists again only when it is
-another one; as a fallback it reads them every five minutes whatever the mark
-says. The mark is the repository's revision counters, which each of those
+three seconds while it is in view and in use, every fifteen seconds once nobody
+has used it and nothing new has come for five minutes, and once a minute after
+half an hour; whoever comes back is answered at once. It reads its lists again
+only when the mark is another one; as a fallback it reads them every five
+minutes whatever the mark says. The mark is the repository's revision counters, which each of those
 writes moves in its own transaction. What a read of the Git host stores on
 its way does not move them, so a page never reads half a pass.
 

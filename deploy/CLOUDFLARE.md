@@ -20,8 +20,9 @@ reloaded, calls the Worker once. The free plan allows 100,000 such calls a day,
 counted from midnight UTC. Above that, until the next midnight, only the landing
 page and the files are still answered: any other page shows Cloudflare's own
 error, and a page that is already open says that the server cannot be reached.
-An open Sessions page asks once every three seconds, which is 1,200 calls an
-hour, so look at the Worker's **Metrics** now and then. The paid plan has no such
+An open Sessions page asks once every three seconds while somebody uses it, which
+is 1,200 calls an hour, and once a minute when nobody has for half an hour, so
+look at the Worker's **Metrics** now and then. The paid plan has no such
 limit. See [Cloudflare's limits](https://developers.cloudflare.com/workers/platform/limits/).
 
 ## Set it up
