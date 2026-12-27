@@ -2,7 +2,7 @@
 
 Nobody can reach the {{kind}} any more, but nothing is lost yet: you can restore it.
 
-At least one {{inner}} in it has a paid plan of its own. Every such plan is paused, and nothing is charged for it while the {{kind}} is deleted. Each can go on if you restore the {{kind}} before the day its paid time ends. Settings > Deleted says until when.
+At least one {{inner}} in it has a paid plan of its own. Every such plan is paused, and nothing is charged for it while the {{kind}} is deleted. Each can go on if you restore the {{kind}} before that plan's paid time ends. Settings > Deleted says until when.
 
 Deleted: {{deleted}}
 Can be deleted for good from: {{from}}

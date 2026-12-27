@@ -985,8 +985,8 @@ func TestPGPauseEveryPlanOfAnEnterprise(t *testing.T) {
 	}
 }
 
-// The owners' e-mail about a deletion names the plan only when a restore on a
-// later day lets it go on. Of plans of what is in it, it says only that there
+// The owners' e-mail about a deletion names the plan, and the hour until when a
+// restore lets it go on, only when one can. Of plans of what is in it, it says only that there
 // are any, on the same condition.
 func TestPGPauseOwnersEmail(t *testing.T) {
 	f := newPauseFlow(t)
@@ -999,7 +999,7 @@ func TestPGPauseOwnersEmail(t *testing.T) {
 		return text
 	}
 	id := f.delete()
-	if text, day := told(id), f.until.UTC().Format("January 2, 2006"); !strings.Contains(text, "Its Basic plan is paused") || !strings.Contains(text, "before "+day+", the plan goes on") || !strings.Contains(text, "Paid until: "+day) {
+	if text, until := told(id), f.until.UTC().Format("January 2, 2006, 3:04 PM UTC"); !strings.Contains(text, "Its Basic plan is paused") || !strings.Contains(text, "before "+until+", the plan goes on") || !strings.Contains(text, "Paid until: "+until+"\n") {
 		t.Fatalf("a plan that can go on: %s", text)
 	}
 	f.restore(id)

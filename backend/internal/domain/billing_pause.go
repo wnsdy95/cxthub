@@ -108,13 +108,9 @@ func (p BillingPause) InTimeToRenew(now time.Time) bool {
 	return p.PeriodEnd != nil && now.Before(p.PeriodEnd.Add(-billingRenewalLead))
 }
 
-// RenewsBeforeItsLastDay says whether a restore before the day the period ends
-// can still let the payments go on, which is what the owners are told. Days are those of UTC, as in the e-mails.
-func (p BillingPause) RenewsBeforeItsLastDay(now time.Time) bool {
-	if p.Provider != BillingProviderPayPal || !p.Renews || !p.InTimeToRenew(now) {
-		return false
-	}
-	return now.UTC().Format(time.DateOnly) < p.PeriodEnd.UTC().Format(time.DateOnly)
+// CanRenew says whether a restore now lets the payments go on.
+func (p BillingPause) CanRenew(now time.Time) bool {
+	return p.Provider == BillingProviderPayPal && p.Renews && p.InTimeToRenew(now)
 }
 
 // DueWhilePaused is when a paused plan is ended by itself, nil for never.

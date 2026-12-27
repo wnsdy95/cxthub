@@ -24,8 +24,9 @@ const (
 	DeletionNoticeMonths = 1
 )
 
-// DeletionYearEnds is when a deletion nobody decided about is deleted for
-// good, and DeletionLastNotice when its owners are told that it will be.
+// DeletionYearEnds is when the year of a deletion nobody decided about ends,
+// and DeletionLastNotice when its owners are told that it will be deleted for
+// good.
 func DeletionYearEnds(deletedAt time.Time) time.Time {
 	return deletionMonths(deletedAt, DeletionYearMonths)
 }
@@ -34,10 +35,18 @@ func DeletionLastNotice(deletedAt time.Time) time.Time {
 	return deletionMonths(deletedAt, DeletionYearMonths-DeletionNoticeMonths)
 }
 
-// DeletionNoticeEnds is the first day a deletion may be deleted for good by
-// itself after its owners were told at told.
-func DeletionNoticeEnds(told time.Time) time.Time {
-	return deletionMonths(told, DeletionNoticeMonths)
+// DeletionEnds is when a deletion nobody decided about is deleted for good: at
+// the end of its year, and not before a month after each moment of the last
+// notice: when it was queued, which gives the time the notice names, and when
+// the provider accepted it.
+func DeletionEnds(deletedAt time.Time, notice ...time.Time) time.Time {
+	ends := DeletionYearEnds(deletedAt)
+	for _, at := range notice {
+		if month := deletionMonths(at, DeletionNoticeMonths); ends.Before(month) {
+			ends = month
+		}
+	}
+	return ends
 }
 
 // DeletionStorageWaived is the rule for what a deleted repository's content

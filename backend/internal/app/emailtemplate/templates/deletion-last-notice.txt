@@ -1,6 +1,6 @@
 {{date}}: {{name}} will be deleted for good
 
-The {{kind}} {{name}} was deleted on {{deleted}}. Until {{date}} you can still restore it.
+The {{kind}} {{name}} was deleted on {{deleted}}. You can still restore it until {{until}}.
 
 After that, everything in it is gone and cannot be restored.
 
