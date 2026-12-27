@@ -1,7 +1,7 @@
 # The web on Cloudflare Workers
 
-The web can run on Vercel or on Cloudflare Workers. Both are built from the same
-source and the same rules: `frontend/web/vercel.mjs` is the only place where a
+The web runs on Cloudflare Workers, and can run on Vercel. Both are built from the
+same source and the same rules: `frontend/web/vercel.mjs` is the only place where a
 route or a security header is written, and `npm run build:cloudflare` writes the
 same rules in Cloudflare's forms. A rule it cannot write fails the build. The
 API and the MCP server stay on [Render](RENDER.md).
@@ -20,8 +20,9 @@ reloaded, calls the Worker once. The free plan allows 100,000 such calls a day,
 counted from midnight UTC. Above that, until the next midnight, only the landing
 page and the files are still answered: any other page shows Cloudflare's own
 error, and a page that is already open says that the server cannot be reached.
-The paid plan has no such limit. See [Cloudflare's
-limits](https://developers.cloudflare.com/workers/platform/limits/).
+An open Sessions page asks once every three seconds, which is 1,200 calls an
+hour, so look at the Worker's **Metrics** now and then. The paid plan has no such
+limit. See [Cloudflare's limits](https://developers.cloudflare.com/workers/platform/limits/).
 
 ## Set it up
 
@@ -44,7 +45,9 @@ limits](https://developers.cloudflare.com/workers/platform/limits/).
    address](RENDER.md#setting-the-client-address-for-ip-allowlists) says. The
    Worker forwards nothing until it is there: pages load, and every request to
    the servers answers 503. It stays through later deployments.
-3. Open the `workers.dev` address. Pages, files and reading public repositories
+3. Open the Worker's `workers.dev` address. Each deployment turns it off, so that
+   the web answers under one name: turn it on for this check under **Settings >
+   Domains & Routes**. Pages, files and reading public repositories
    work there. Signing in does not: the servers take a change only from their
    `CXT_PUBLIC_URL`.
 4. If an enterprise has its IP allowlist on, measure before the domain moves:
@@ -79,14 +82,24 @@ the web after it, so that each step can be taken back alone.
    | Security > Settings > Browser integrity check | Off | It refuses programs by their name |
    | Security > Settings > Bot fight mode | Off | The same, with a question that `cxt` cannot answer |
    | Security > Settings > Email Address Obfuscation | Off | It adds a script to the pages |
-   | Web Analytics, in the account | No site for this domain | It adds a script that the privacy policy does not name |
+   | Security > Settings > Replace insecure JavaScript libraries | Off | It rewrites pages |
+   | SSL/TLS > Edge Certificates > Automatic HTTPS Rewrites | Off | It rewrites pages |
+   | Speed > Settings > Content Optimization > Speed Brain | Off | It has browsers load pages that nobody opened |
+   | Network > Network Error Logging | Off | It has browsers send reports that the privacy policy does not name |
+   | Caching > Configuration > Browser Cache TTL | Respect Existing Headers | Any other value replaces the time the pages give themselves |
+   | Web Analytics, in the account, and Speed > Real user monitoring | No site for this domain, and **Disable completely** | It adds a script that the privacy policy does not name |
 
+   Then add a rule under **Security > Security rules > Create rule > Custom
+   rules**: the hostname equals `<domain>`, action **Skip**, and only **All
+   managed rules** to skip. Cloudflare's managed rules read what people send, and
+   a commit's title or a note about code can hold an example that such a rule takes
+   for an attack. The protection against floods of requests stays on.
 4. Enter Cloudflare's two nameservers at the registrar and wait until the domain
    is **Active** and **SSL/TLS > Edge Certificates** shows an active certificate
    for it. The web is still served by the earlier host. Send one mail to the
    domain and one from the sending subdomain, and see both arrive.
-5. Under the Worker's **Settings > Domains & Routes > Add > Route**, add
-   `<domain>/*` and let it **fail closed**. It has no effect while the domain's
+5. On the Worker's **Domains** tab, add the route `<domain>/*` and let it **fail
+   closed**. It has no effect while the domain's
    record is DNS only. Then change that record, the domain's own `A` or `CNAME`,
    from **DNS only** to **Proxied**: from then on the Worker answers. The name
    always has an address, so nobody finds the site gone in between. (A custom
@@ -94,6 +107,9 @@ the web after it, so that each step can be taken back alone.
    name.) Give `www` no route: the web would answer on a second name, where the
    servers refuse every change. If it is in use, proxy its record and add a
    redirect rule to the domain itself.
+   Cloudflare turns real user monitoring on by itself when the record becomes
+   proxied, so look at that setting again now: `curl -s https://<domain>/ | grep
+   cloudflareinsights` must print nothing.
 6. Check what [step 1 of the client
    address](RENDER.md#setting-the-client-address-for-ip-allowlists) lists, sign
    in, and compare the address that **Settings > IP allowlist** shows with your

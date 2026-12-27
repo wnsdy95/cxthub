@@ -1,10 +1,11 @@
 # Deploying CXTHub
 
-The production topology is **Vercel frontend + Render API (`cxtd`) + Render
-MCP (`cxt-mcp`) + shared PostgreSQL**. Start with [Render deployment](RENDER.md)
-and the repository-root `render.yaml`. The web can run on [Cloudflare
-Workers](CLOUDFLARE.md) instead, from the same source. These templates do not create resources
-until an operator imports/applies them.
+The production topology is **Cloudflare Workers frontend + Render API (`cxtd`) +
+Render MCP (`cxt-mcp`) + shared PostgreSQL**. Start with [Render
+deployment](RENDER.md) and the repository-root `render.yaml`, and put the web on
+[Cloudflare Workers](CLOUDFLARE.md). It can run on Vercel instead, from the same
+source. These templates do not create resources until an operator imports/applies
+them.
 
 The Terraform configuration below is retained for existing Cloud Run API
 installations. It requires `mcp_origin` for a separately deployed MCP service;
@@ -40,7 +41,7 @@ Use `postgres_secret_id` to override the default ID.
 
 ## Remote MCP routing
 
-Codex app and Claude app connect to `https://<domain>/mcp`. Vercel keeps that
+Codex app and Claude app connect to `https://<domain>/mcp`. The web host keeps that
 public same-origin URL and proxies these paths to the independent MCP service:
 
 - `/mcp`

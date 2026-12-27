@@ -192,7 +192,7 @@ test('the privacy policy says what the terms say about keeping data, and where t
     for (const n of [7, 10, 11]) assert.ok(body(n).includes(OPERATOR.privacy), `${locale} section ${n} names the address`);
     assert.ok(body(12).includes(translate(locale, 'legal.effectiveDate', legalDateVars(PRIVACY_EFFECTIVE_DATE, locale))), `${locale} names its day`);
     // Every company named as a processor is also among the transfers abroad.
-    for (const company of ['Render', 'Amazon Web Services', 'Vercel', 'Google (Firebase)', 'Resend', 'Sentry', 'PostHog']) {
+    for (const company of ['Render', 'Amazon Web Services', 'Cloudflare', 'Google (Firebase)', 'Resend', 'Sentry', 'PostHog']) {
       const name = locale === 'ko' ? company.replace(' (', '(') : company;
       for (const n of [4, 5]) assert.ok(body(n).split('\n').some((line) => line.startsWith(`- ${name}`) && line.includes(':')), `${locale} section ${n} names ${company}`);
     }

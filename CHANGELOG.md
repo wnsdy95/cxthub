@@ -40,6 +40,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The terms and the privacy policy say that content deleted for good stays in backups for
   30 days, and that erasing it there can take days or weeks more. They said at most 30
   days, which the object store does not promise.
+- The privacy policy names Cloudflare in place of Vercel: it serves the website and
+  forwards requests to the servers.
 
 ### Fixed
 

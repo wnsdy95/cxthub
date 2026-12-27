@@ -59,7 +59,7 @@ distribution.
 - Fail closed on unexpected paths, credentials, missing inputs, or independent
   mirror edits. Do not overwrite drift or force-push to make a check pass.
 - The publisher must never call a cloud deploy hook or API. The owner-approved
-  Vercel Git integration deploys frontend mirror pushes automatically. Render
+  Cloudflare Git integration deploys frontend mirror pushes automatically. Render
   API/MCP deployment and database operations remain manual.
 
 The source monorepo maintains `distrib/repositories.json`,
@@ -177,7 +177,7 @@ repository creation or ownership changes require a separate owner action. The
 owner created and published all four repositories with the visibility listed
 above and `main` as their default branch. Initial publication used owner
 authentication; subsequent synchronization uses the dedicated App. The frontend
-is connected to Vercel with automatic Git deployment approved by the owner.
+is connected to Cloudflare with automatic Git deployment approved by the owner.
 
 ## Exporter commands
 
@@ -256,7 +256,7 @@ The four pushes are **not atomic**. Even a successful source workflow step or
 three successful pushes is not a completed release set.
 
 1. Confirm automatic Render deployments and Blueprint synchronization remain
-   disabled. Vercel Git deployment is enabled for the frontend by explicit owner
+   disabled. Cloudflare Git deployment is enabled for the frontend by explicit owner
    approval; a frontend push may deploy before the remaining mirror checks finish.
 2. Publish the four generated heads using the approved owner bootstrap or the
    gated source App workflow. Record each destination's actual commit SHA.
@@ -277,7 +277,7 @@ three successful pushes is not a completed release set.
    commits rather than resolving a later moving `main` at deploy time.
 
 If any push, verification, or check fails, mark the entire set incomplete and
-do not manually deploy Render services. Vercel may already have deployed the
+do not manually deploy Render services. Cloudflare may already have deployed the
 frontend: inspect its exact commit and review rollback if compatibility is broken.
 Automatic frontend deployment is not an atomic four-service release. Investigate drift,
 retry only through the exporter using the same source SHA where appropriate,

@@ -431,10 +431,11 @@ $0.30 a GB.
   database (after its ten people's cost); the operator is told at 400 GiB a
   bundle. Conversation documents in object storage (1 TiB about $25 a
   month) move every case toward the $2.20 column.
-- Fixed cost is about $20 to $70 a month as run today, about $90 to $100 at
-  the least to take payments (an MCP service that does not sleep, Vercel
-  for commercial use), and about $170 with every service on `render.yaml`'s
-  plans. About 20 to 32 paying writers cover $100.
+- Fixed cost is about $20 to $70 a month as run today, about $75 to $85 at
+  the least to take payments (an MCP service that does not sleep, and
+  Cloudflare's $5 plan for the web, whose free plan ends at 100,000 requests a
+  day), and about $170 with every service on `render.yaml`'s plans. About 17 to
+  28 paying writers cover $85.
 - A seat added mid-period is charged from the next payment: on a monthly
   plan that leaves about half a month unpaid on average (about $2 a
   person), accepted; on an annual plan up to eleven months.
