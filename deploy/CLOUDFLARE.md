@@ -87,7 +87,7 @@ the web after it, so that each step can be taken back alone.
    | Speed > Settings > Content Optimization > Speed Brain | Off | It has browsers load pages that nobody opened |
    | Network > Network Error Logging | Off | It has browsers send reports that the privacy policy does not name |
    | Caching > Configuration > Browser Cache TTL | Respect Existing Headers | Any other value replaces the time the pages give themselves |
-   | Web Analytics, in the account | No site for this domain | It adds a script that the privacy policy does not name |
+   | Web Analytics, in the account, and Speed > Real user monitoring | No site for this domain, and **Disable completely** | It adds a script that the privacy policy does not name |
 
    Then add a rule under **Security > Security rules > Create rule > Custom
    rules**: the hostname equals `<domain>`, action **Skip**, and only **All
@@ -98,8 +98,8 @@ the web after it, so that each step can be taken back alone.
    is **Active** and **SSL/TLS > Edge Certificates** shows an active certificate
    for it. The web is still served by the earlier host. Send one mail to the
    domain and one from the sending subdomain, and see both arrive.
-5. Under the Worker's **Settings > Domains & Routes > Add > Route**, add
-   `<domain>/*` and let it **fail closed**. It has no effect while the domain's
+5. On the Worker's **Domains** tab, add the route `<domain>/*` and let it **fail
+   closed**. It has no effect while the domain's
    record is DNS only. Then change that record, the domain's own `A` or `CNAME`,
    from **DNS only** to **Proxied**: from then on the Worker answers. The name
    always has an address, so nobody finds the site gone in between. (A custom
@@ -107,6 +107,9 @@ the web after it, so that each step can be taken back alone.
    name.) Give `www` no route: the web would answer on a second name, where the
    servers refuse every change. If it is in use, proxy its record and add a
    redirect rule to the domain itself.
+   Cloudflare turns real user monitoring on by itself when the record becomes
+   proxied, so look at that setting again now: `curl -s https://<domain>/ | grep
+   cloudflareinsights` must print nothing.
 6. Check what [step 1 of the client
    address](RENDER.md#setting-the-client-address-for-ip-allowlists) lists, sign
    in, and compare the address that **Settings > IP allowlist** shows with your
