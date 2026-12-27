@@ -698,6 +698,9 @@ func TestRemoteGitPassRemembersCommitsTheProviderRefuses(t *testing.T) {
 			if !reflect.DeepEqual(state.Unreadable, []string{gone, refused}) || state.Remaining || state.SyncedAt == nil || !state.NextAt.Equal(fixture.clock.Add(domain.RemoteGitSyncEvery)) {
 				t.Fatalf("state after the provider refused two commits: %+v", state)
 			}
+			if page, err := fixture.service.ReadRemoteGit(anchoredActor("member-a"), fixture.repo, domain.RemoteCommitCursor{}, 10); err != nil || page.Complete {
+				t.Fatalf("a history cut off at what the provider refused was called complete: %v", err)
+			}
 			// They are not asked for again.
 			fixture.clock = fixture.clock.Add(domain.RemoteGitSyncEvery)
 			if requests, err = fixture.pass(t); err != nil || !reflect.DeepEqual(requests, []string{"default", "heads:1", "pulls:1"}) {
@@ -1105,6 +1108,34 @@ func TestRemoteGitReadSaysWhenEverythingIsStored(t *testing.T) {
 	fixture.nextPass(t)
 	if !complete(domain.RemoteCommitCursor{}) {
 		t.Fatal("what was pushed was read")
+	}
+	// A pass that fails after the newest commits of a long push leaves those
+	// under them to the next one, and so does one that is still running.
+	provider.heads["main"] = provider.chain(5, pushed)
+	provider.failures["commits:"+strings.TrimLeft(provider.heads["main"], "0")+":2"] = outbound.GitProviderStatusError{Status: 502}
+	fixture.asked(t)
+	if _, err := fixture.pass(t); err == nil {
+		t.Fatal("the pass was meant to fail")
+	}
+	if missing, err := fixture.storage.MissingRemoteCommits(context.Background(), fixture.repo, []string{provider.heads["main"]}); err != nil || len(missing) != 0 {
+		t.Fatalf("the newest commit was meant to be stored: %v %v", missing, err)
+	}
+	if state := fixture.state(t); state.Remaining || complete(domain.RemoteCommitCursor{}) {
+		t.Fatalf("a part of the push is still to be read: %+v", state)
+	}
+	provider.failures = map[string]error{}
+	fixture.nextPass(t)
+	if !complete(domain.RemoteCommitCursor{}) {
+		t.Fatal("the rest of the push was read")
+	}
+	// A pass that fails before it stored anything takes nothing away.
+	provider.failures["default"] = outbound.GitProviderStatusError{Status: 502}
+	fixture.asked(t)
+	if _, err := fixture.pass(t); err == nil {
+		t.Fatal("the pass was meant to fail")
+	}
+	if !complete(domain.RemoteCommitCursor{}) {
+		t.Fatal("everything is still stored")
 	}
 	// What was read from an earlier origin says nothing of the one now.
 	fixture.setOrigin("https://github.com/example/moved")

@@ -508,7 +508,8 @@ function mergeKind(merged: AnchoredCommitRow, head: AnchoredCommitRow | undefine
  *
  * A force-push can also change what a copy is told by, the author time or the subject. The pushes the server saw then
  * tell: the newest commit of a push, which no branch and no pull request holds, gave way to the one the next push of
- * the same branch brought.
+ * the same branch brought. Where that push took commits back, or put the branch on the default branch again, it brought
+ * no newer version.
  */
 function copyRelations(commitBySha: Map<string, AnchoredCommitRow>, remote: AnchoredRemote | undefined, pulls: RemotePull[], lifetimes: BranchLifetime[]): void {
   if (!remote) return;
@@ -519,6 +520,12 @@ function copyRelations(commitBySha: Map<string, AnchoredCommitRow>, remote: Anch
   const later = (a: AnchoredCommitRow, b: AnchoredCommitRow) => time(a.at) > time(b.at) || (time(a.at) === time(b.at) && a.sha > b.sha);
   const newestOf = (rows: AnchoredCommitRow[]) => rows.reduce((best, entry) => (later(entry, best) ? entry : best));
   const { landed, left } = leftBehind(row, remote, pulls);
+  // Of several pull requests that end at one commit, an open one comes first, then the newest: the list is in that
+  // order. What a closed one left can have landed through another.
+  for (const pull of pulls) {
+    const last = pull.state === 'open' || (pull.state === 'closed' && !landed.has(pull.head_sha)) ? row(pull.head_sha) : undefined;
+    if (last) last.pullHead ??= { number: pull.number, state: pull.state === 'open' ? 'open' : 'closed' };
+  }
   const { onBranch, unknownFrom } = heldByBranches(row, remote, remote.branches.filter(branch => !left.has(branch.name)));
   // Whether a branch may still hold the commit: it does, or the commits read so far cannot tell that it does not.
   const mayBeOnBranch = (entry: AnchoredCommitRow) => onBranch.has(entry.sha) || !(time(entry.at) > unknownFrom);
@@ -548,6 +555,11 @@ function copyRelations(commitBySha: Map<string, AnchoredCommitRow>, remote: Anch
 
   // A commit a pull request ends at was the last of its branch: nothing took its place there.
   const ended = new Set(pulls.map(pull => pull.head_sha));
+  const mainLine = new Set<string>();
+  for (let at = row(remote.branches.find(branch => branch.name === remote.defaultBranch)?.sha ?? ''); at && !mainLine.has(at.sha); at = row(at.parents[0] ?? '')) mainLine.add(at.sha);
+  // A branch put at a commit of the default branch starts over there, unless its own pull request brought that commit.
+  const startsOver = (name: string, sha: string) => name !== remote.defaultBranch && mainLine.has(sha)
+    && !pulls.some(pull => !pull.fork && pull.head_ref === name && pull.commits.includes(sha));
   const byBranch = new Map<string, AnchoredPush[]>();
   for (const push of remote.pushes ?? []) byBranch.set(push.branch, [...(byBranch.get(push.branch) ?? []), push]);
   for (const [name, pushes] of byBranch) {
@@ -556,9 +568,12 @@ function copyRelations(commitBySha: Map<string, AnchoredCommitRow>, remote: Anch
     pushes.forEach((push, at) => {
       const old = row(push.sha);
       if (!old || hasChild.has(old.sha) || ended.has(old.sha) || mergedAway.has(old.sha) || old.rebasedAs || old.pickedAs || mayBeOnBranch(old)) return;
-      const next = pushes.slice(at + 1).find(other => { const brought = row(other.sha); return brought && later(brought, old); });
+      const next = pushes.slice(at + 1).find(other => {
+        const brought = row(other.sha);
+        return brought && (startsOver(name, other.sha) || (time(brought.at) > time(old.at) && !leadsTo(row, old, brought)));
+      });
       // A branch that was closed in between is another one of the same name.
-      if (!next || closed.some(moment => moment >= time(push.at) && moment <= time(next.at))) return;
+      if (!next || startsOver(name, next.sha) || closed.some(moment => moment >= time(push.at) && moment <= time(next.at))) return;
       const now = row(next.sha)!;
       old.replacedBy = now.sha;
       pushUnique(now.earlier ??= [], old.sha);
@@ -567,12 +582,26 @@ function copyRelations(commitBySha: Map<string, AnchoredCommitRow>, remote: Anch
   }
 }
 
+/** Whether the commit comes after the other one, as far as the listed commits tell. */
+function leadsTo(row: (sha: string) => AnchoredCommitRow | undefined, from: AnchoredCommitRow, to: AnchoredCommitRow): boolean {
+  const seen = new Set<string>();
+  const walk = [...from.parents];
+  while (walk.length > 0) {
+    const sha = walk.pop()!;
+    if (sha === to.sha) return true;
+    if (seen.has(sha)) continue;
+    seen.add(sha);
+    walk.push(...(row(sha)?.parents ?? []));
+  }
+  return false;
+}
+
 /** The commits these branches hold among the listed ones, and the newest commit time they may still reach beyond them. */
 function heldByBranches(row: (sha: string) => AnchoredCommitRow | undefined, remote: AnchoredRemote, branches: RemoteBranch[]): { onBranch: Set<string>; unknownFrom: number } {
   const onBranch = new Set<string>();
   let unknownFrom = -Infinity;
   // Once the server has read everything, a commit not listed is on a page further down: it is older than every listed
-  // commit, and so is all it leads to. Until then it may be one not read yet, of any age: a head then tells nothing,
+  // commit, and so is all it leads to, unless it was given a date before its parents'. Until then it may be one not read yet, of any age: a head then tells nothing,
   // and a missing parent can lead to any commit made before the one that names it.
   const edge = remote.complete ? remote.commits.reduce((oldest, commit) => Math.min(oldest, time(commit.committed_at)), Infinity) : Infinity;
   const walk: { sha: string; from: number }[] = branches.map(branch => ({ sha: branch.sha, from: Infinity }));
@@ -593,19 +622,20 @@ function heldByBranches(row: (sha: string) => AnchoredCommitRow | undefined, rem
 /**
  * Branches whose work all went on elsewhere, by name, and the commits that work can have landed as: those of the
  * default branch, of the merged pull requests and of the open ones. A branch is left behind when each commit it has and
- * the default branch does not is one of those or has a copy among them. A commit that only merges landed commits into
- * the branch brings nothing of its own. The default branch and the branch of an open pull request are never left
+ * the default branch does not is one of those or has a later copy among them: the copy of an earlier one, as on a branch
+ * of backports, is work of this branch. A commit that only merges landed commits into the branch brings nothing of its
+ * own. The default branch and the branch of an open pull request are never left
  * behind, and neither is a branch whose own commits are not all listed.
  */
 function leftBehind(row: (sha: string) => AnchoredCommitRow | undefined, remote: AnchoredRemote, pulls: RemotePull[]): { landed: Set<string>; left: Set<string> } {
   const main = remote.branches.find(branch => branch.name === remote.defaultBranch);
   const left = new Set<string>();
-  if (!main || !row(main.sha)) return { landed: new Set(), left };
-  const { onBranch: onMain } = heldByBranches(row, remote, [main]);
+  const onMain = main && row(main.sha) ? heldByBranches(row, remote, [main]).onBranch : new Set<string>();
   const landed = new Set(onMain);
   for (const pull of pulls) if (pull.state !== 'closed') for (const sha of pull.commits) landed.add(sha);
+  if (onMain.size === 0) return { landed, left };
   const open = new Set(pulls.filter(pull => pull.state === 'open' && !pull.fork).map(pull => pull.head_ref));
-  const went = (commit: AnchoredCommitRow) => landed.has(commit.sha) || Boolean(commit.copies?.some(copy => landed.has(copy)))
+  const went = (commit: AnchoredCommitRow) => landed.has(commit.sha) || Boolean(commit.copies?.some(sha => { const copy = landed.has(sha) && row(sha); return copy && time(copy.at) >= time(commit.at); }))
     || (commit.parents.length > 1 && commit.parents.slice(1).every(parent => landed.has(parent)));
   for (const branch of remote.branches) {
     if (branch === main || open.has(branch.name)) continue;
@@ -671,9 +701,6 @@ export function buildAnchoredIndex(
   const pulls = [...(remote?.pulls ?? [])].sort((a, b) => Number(b.state === 'open') - Number(a.state === 'open') || b.number - a.number);
   for (const pull of pulls) {
     for (const sha of pull.commits) commitBySha.get(sha)?.pulls.push(pull.number);
-    // Of several, an open one comes first, then the newest: the list is in that order.
-    const last = pull.state === 'merged' ? undefined : commitBySha.get(pull.head_sha);
-    if (last) last.pullHead ??= { number: pull.number, state: pull.state === 'open' ? 'open' : 'closed' };
     const merged = pull.merge_sha ? commitBySha.get(pull.merge_sha) : undefined;
     if (merged) {
       merged.merged = pull.number;

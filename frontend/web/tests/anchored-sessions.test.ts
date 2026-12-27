@@ -850,6 +850,12 @@ test('a branch whose work all went on elsewhere holds nothing: its lane ends at 
   assert.deepEqual([other('open'), other('closed')].map(built => built.commitBySha.get(sha('4'))!.pullHead), [{ number: 5, state: 'open' }, { number: 5, state: 'closed' }]);
   assert.equal(index.commitBySha.get(sha('4'))!.pullHead, undefined, 'a merged one is said at the commit it became');
 
+  // A pull request that was closed and opened again under another number, or closed because its work was in main already.
+  const again = (over: object) => build({ pulls: [{ ...pull, number: 9, state: 'closed', merge_sha: undefined, ...over }, pull] });
+  assert.equal(again({}).commitBySha.get(sha('4'))!.pullHead, undefined, 'what a closed one left was merged by another');
+  assert.equal(again({ head_sha: sha('b'), commits: [] }).commitBySha.get(sha('b'))!.pullHead, undefined, 'or is in the default branch');
+  assert.deepEqual(again({ head_sha: sha('2'), commits: [sha('1'), sha('2')] }).commitBySha.get(sha('2'))!.pullHead, { number: 9, state: 'closed' });
+
   // The branch of an open pull request is never left behind, and neither is one with a commit that went nowhere.
   const own = { number: 6, title: 'Old', state: 'open', head_ref: 'old', head_sha: sha('2'), base_ref: 'main', commits: [sha('1'), sha('2')], updated_at: at(8) };
   assert.deepEqual(said(build({ pulls: [pull, own] }), '2'), { ...none, pickedAs: [sha('4')] });
@@ -857,6 +863,12 @@ test('a branch whose work all went on elsewhere holds nothing: its lane ends at 
   const more = build({ branches: [{ name: 'main', sha: sha('s') }, { name: 'old', sha: sha('9') }], commits: [...commits, commit('9', 9, ['2'])] });
   assert.deepEqual(said(more, '2'), { ...none, pickedAs: [sha('4')] });
   assert.deepEqual(said(more, '1'), { ...none, pickedAs: [sha('3')] });
+
+  // A branch of backports from main goes on, also where another one took the same commit later.
+  const ports = build({ pulls: [], branches: [{ name: 'main', sha: sha('b') }, { name: 'release-1', sha: sha('6') }, { name: 'release-2', sha: sha('7') }],
+    commits: [commit('a', 1, []), commit('b', 4, ['a'], ['6', '7']), commit('6', 5, ['a'], ['b', '7']), commit('7', 6, ['a'], ['b', '6'])] });
+  assert.deepEqual(['b', '6', '7'].map(letter => said(ports, letter).rebasedAs), [undefined, undefined, undefined]);
+  assert.deepEqual(said(ports, '6'), { rebasedAs: undefined, pickedAs: [sha('7')], pickedFrom: sha('b'), joined: [sha('b')] });
 
   // Main merged into the branch brings nothing of its own; a merge of what landed nowhere does.
   const merging = (parent: string) => build({ branches: [{ name: 'main', sha: sha('s') }, { name: 'old', sha: sha('9') }], commits: [...commits, commit('9', 9, ['2', parent]), commit('8', 8, ['a'])] });
@@ -904,6 +916,18 @@ test('a version a force-push replaced is joined to the one that came after it on
   // A push that went back to an older commit replaced nothing by something newer.
   assert.equal(build({ commits: commits.filter(entry => ![sha('4'), sha('5')].includes(entry.sha)), branches: [{ name: 'main', sha: sha('b') }, { name: 'topic', sha: sha('1') }],
     pushes: [push('topic', '3', 6), push('topic', '1', 8)] }).commitBySha.get(sha('3'))!.replacedBy, undefined);
+  // Nor did one that took the last commit back, though both were made in the same second: a line there would lead back to where it came from.
+  const back = build({ commits: [commit('a', 1, []), commit('9', 5, ['a']), commit('3', 5, ['9'])], branches: [{ name: 'main', sha: sha('a') }, { name: 'topic', sha: sha('9') }], pushes: [push('topic', '3', 5), push('topic', '9', 6)] });
+  assert.deepEqual([back.commitBySha.get(sha('3'))!.replacedBy, back.commitBySha.get(sha('9'))!.joined], [undefined, undefined]);
+  // Or one that put the branch on main again, unless a pull request of the branch took its commit there.
+  const reset = (pulls: unknown[]) => build({ pulls, commits: commits.filter(entry => ![sha('3'), sha('4'), sha('5')].includes(entry.sha)), branches: [{ name: 'main', sha: sha('b') }, { name: 'topic', sha: sha('b') }], pushes: [push('topic', '2', 3), push('topic', 'b', 6)] });
+  assert.deepEqual([reset([]).commitBySha.get(sha('2'))!.replacedBy, reset([]).commitBySha.get(sha('b'))!.joined], [undefined, undefined]);
+  assert.equal(reset([{ number: 4, title: 'Fast-forward', state: 'merged', head_ref: 'topic', head_sha: sha('b'), base_ref: 'main', merge_sha: sha('b'), commits: [sha('b')], updated_at: at(8) }]).commitBySha.get(sha('2'))!.replacedBy, sha('b'));
+  // What was pushed after the branch was put on main again is other work, also where main's commit is the older one.
+  const anew = build({ branches: [{ name: 'main', sha: sha('a') }, { name: 'topic', sha: sha('5') }], pushes: [push('topic', '2', 3), push('topic', 'a', 6), push('topic', '5', 10)] });
+  assert.equal(anew.commitBySha.get(sha('2'))!.replacedBy, undefined);
+  // The default branch itself can be rewritten.
+  assert.equal(build({ branches: [{ name: 'main', sha: sha('5') }], pushes: [push('main', '2', 3), push('main', '5', 10)] }).commitBySha.get(sha('2'))!.replacedBy, sha('5'));
   // The last commit of a pull request was not replaced in it: a later push used the name again. So it is for a branch the ledger closed in between.
   const ended = { number: 3, title: 'First', state: 'closed', head_ref: 'topic', head_sha: sha('2'), base_ref: 'main', commits: [sha('1'), sha('2')], updated_at: at(5) };
   assert.deepEqual([build({ pulls: [ended] }).commitBySha.get(sha('2'))!.replacedBy, build({ pulls: [ended] }).commitBySha.get(sha('3'))!.replacedBy], [undefined, sha('4')]);
