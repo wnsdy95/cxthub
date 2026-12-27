@@ -1,4 +1,4 @@
-# CXTHub component spec, v2.20
+# CXTHub component spec, v2.21
 
 This is the contract for every component the reference screens use. cxthub
 copies this file and `tokens/tokens.css` at a pinned commit of this
@@ -1609,6 +1609,9 @@ While it is cancelled the button says "Cancelling&hellip;". A refusal is a note 
   and what stays ("Nothing stored is deleted").
 - Short of seats, payment refused, loading, not available, no access: notes
   and page states (sections 21, 28).
+- Too few seats or bundles: once the payment day has passed, the note no longer names it. For bundles
+  it then says that the enterprise's settings cannot change until they are approved; for seats it
+  says that nothing is locked, as before.
 
 **Tokens.** `--color-ink`, `--color-paper`, `--color-ink-soft`,
 `--color-ink-muted`, `--color-focus`, `--status-*`, `--font-mono`,
@@ -1657,8 +1660,9 @@ row. There are two kinds.
 such question. The section of a screen says when it asks; how it asks is said here.
 
 - The title is the question and names the thing. Where the title is always the same ("Cancel the
-  subscription?"), the address of the thing stands right under it. The same button often stands in
-  several rows, and only here can somebody notice that it was the wrong one.
+  subscription?"), a line right under it says which one is meant: its address, or what tells it from
+  the others (sections 48 and 49). The same button often stands in several rows, and only here can
+  somebody notice that it was the wrong one.
 - The body says what stops or is lost, and what is still possible afterwards.
 - The first button does it, in the words of the button that led here. It is a line button.
 - The second button is the safe answer, filled, and it has the focus. It says what stays,
@@ -2736,6 +2740,9 @@ The body says what ends:
 | a team whose members are synchronized | "People who are in the CXTHub team only through GitHub leave it at once, and lose the access it gives them." |
 | a team without that | "The people in the CXTHub team stay in it." |
 
+Disconnect says "Until you connect again, sessions stop appearing under new commits of the
+repositories linked here." It speaks of team memberships only for an organization.
+
 **Tokens.** The status sets, `--color-ink`, `--color-ink-soft`,
 `--color-hairline`, `--border-style-pending`, `--menu-min-width`, `--z-menu`,
 `--font-mono`, `--card-padding`, `--entry-card-width`.
@@ -2815,6 +2822,8 @@ the button stays disabled.
   app opens Deleted, below, with a note over its list: "acme-labs is deleted. You can restore it
   here."
 - *A change that could lock you out* needs its own checkbox that says so.
+- *Disabling an identity connection*: the question has a line under its title with the kind (OpenID
+  Connect or SAML) and the issuer, because both can stand on one page with the same button.
 - Emergency access: a warning note over the whole page for as long as it lasts.
 - Empty tabs: one line each. No access: the tab is not there.
 - Creating: one column; an address that is taken is an error at its field.
@@ -2950,7 +2959,8 @@ then role, date and what became of the email in words ("Email sent", "Email coul
 not be sent. Copy the link instead."). A pending one has Copy link, Renew and
 resend, Cancel; an expired one only Renew. Cancel asks first, and so does Revoke on a
 repository's invite link (section 27); the safe answers are "Keep the invitation" and
-"Keep the link".
+"Keep the link". The line under the title of the second has the link's role and until when it works;
+for a link that has expired it says "expired" instead of a date to come.
 
 *Answering.* The inbox on your profile has Accept (primary) and Decline in the
 row. The link opens an entry card with the same two.
@@ -3474,7 +3484,8 @@ reader may have no access any more.
   here". A second action is a text link in the note.
 - A deletion is not red. Its words say what is lost, until when, and what can still be done.
 - What a machine printed (an endpoint, an error, a setting's value) is in `--font-mono`.
-- "December 29, 2026"; with a time, "December 29, 2026, 4:43 PM UTC".
+- "December 29, 2026"; with a time, "December 29, 2026, 4:43 PM UTC". A limit until which the reader
+  can still do something has the time (section 1). A day by which nobody has to act is the day alone.
 - No picture but the logo, no icon, no marketing, no "unsubscribe": these e-mails are part
   of the service.
 
