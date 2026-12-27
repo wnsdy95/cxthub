@@ -1188,8 +1188,9 @@ an hour (then daily), when a restored plan's period ended and PayPal has not
 said whether its payments go on (it keeps the plan and asks for 72 hours, then
 cancels), when a restored plan's payments could not go on before the next one
 was due (it cancels them: from an hour before that date it never activates
-them, because it is not known whether PayPal would charge what fell due
-meanwhile), when something deleted was active at PayPal, and when PayPal would
+them, because PayPal skips a payment that falls due while it is suspended, and
+the plan would go on unpaid), when something deleted was active at PayPal, when
+PayPal reports a payment of something deleted, and when PayPal would
 charge a restored plan before the period paid for ends. In the last case it
 suspends the payments again and waits for a decision, repeating the line daily;
 without one it cancels when the period ends:

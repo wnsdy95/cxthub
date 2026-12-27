@@ -355,12 +355,22 @@ the e-mails about a deletion link to.
   is one; which, and until when, is only on the page of deletions.
 - **Never after the next payment was due.** From an hour before the date on which
   the next payment would have been, a restored plan's payments are not started
-  again but cancelled at PayPal, because it is not known whether PayPal would then
-  charge what fell due while it was deleted. When PayPal does not answer, the plan
+  again but cancelled at PayPal: a payment that falls due while it is suspended is
+  skipped, and not charged later either (tried in PayPal's sandbox with daily plans,
+  December 2026), so the plan would go on for a period nobody paid for. When PayPal
+  does not answer, the plan
   is kept for up to 72 hours after that date, only to learn whether a start that
   was sent in time arrived; an answer that the payments are still suspended cancels
-  them at once. When the deletion itself failed, the payments go on also after
-  that date: nothing was deleted, so every payment is owed.
+  them at once. When the deletion itself failed, the plan and its payments go on
+  also after that date, because nothing was deleted; PayPal skips the payment that
+  fell due, and the operator is told.
+- **Cancelling while it is deleted.** Nobody manages what is deleted, and PayPal's
+  own page has no button to cancel a suspended subscription. The account that pays
+  sees such a plan in `paused` of `GET /api/v1/billing` (Settings > Billing), until
+  the period paid for ends, and only that account can cancel it there. A restore
+  within the period then brings the plan back until the period ends, and nothing
+  more is charged. One PayPal had suspended before the deletion is listed too
+  (`suspended_before`): a restore brings it back like that.
 - **Without a plan.** Once the period paid for is over, the subscription is
   cancelled at PayPal, and it comes back as after its plan ended: everything
   can be read, and a space above the limits of Free takes no new uploads until

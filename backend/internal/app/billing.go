@@ -399,7 +399,7 @@ func (b *BillingService) manage(ctx context.Context, account string, subject dom
 }
 
 // Overview answers every subject an account manages, with its plan and
-// storage.
+// storage, and the plans it pays for whose payments a deletion stopped.
 func (b *BillingService) Overview(ctx context.Context, account string) (domain.BillingOverview, error) {
 	subjects, err := b.store.BillingManagedSubjects(ctx, account)
 	if err != nil {
@@ -417,7 +417,8 @@ func (b *BillingService) Overview(ctx context.Context, account string) (domain.B
 		}
 		out.Spaces = append(out.Spaces, space)
 	}
-	return out, nil
+	out.Paused, err = b.pausedPlansOf(ctx, account)
+	return out, err
 }
 
 func (b *BillingService) space(ctx context.Context, info outbound.BillingSubjectInfo, promotionUsed bool) (domain.BillingSpace, error) {
@@ -982,10 +983,7 @@ func (b *BillingService) current(ctx context.Context, subject domain.BillingSubj
 // Cancel cancels a space's subscription at the provider. It keeps its tier
 // until the end of the period paid for.
 func (b *BillingService) Cancel(ctx context.Context, account string, subject domain.BillingSubject) (domain.BillingOverview, error) {
-	if err := b.manage(ctx, account, subject); err != nil {
-		return domain.BillingOverview{}, err
-	}
-	sub, err := b.current(ctx, subject, domain.BillingActive, domain.BillingSuspended, domain.BillingApproved)
+	sub, err := b.cancellable(ctx, account, subject)
 	if err != nil {
 		return domain.BillingOverview{}, err
 	}
@@ -1003,6 +1001,31 @@ func (b *BillingService) Cancel(ctx context.Context, account string, subject dom
 		return domain.BillingOverview{}, err
 	}
 	return b.Overview(ctx, account)
+}
+
+// cancellable answers the subscription an account may cancel: the subject's,
+// when it manages it. Nobody manages what is deleted, and PayPal's own page
+// offers no cancellation of a suspended subscription, so the account that pays
+// may cancel the one the deletion stopped.
+func (b *BillingService) cancellable(ctx context.Context, account string, subject domain.BillingSubject) (domain.BillingSubscription, error) {
+	err := b.manage(ctx, account, subject)
+	if errors.Is(err, domain.ErrForbidden) {
+		paused, pausedErr := b.store.PausedPlansOf(ctx, account)
+		if pausedErr != nil {
+			return domain.BillingSubscription{}, pausedErr
+		}
+		for _, p := range paused {
+			if sub, subErr := b.store.GetBillingSubscription(ctx, p.Provider, p.SubscriptionID); subErr != nil {
+				return domain.BillingSubscription{}, subErr
+			} else if sub.Subject == subject {
+				return sub, nil
+			}
+		}
+	}
+	if err != nil {
+		return domain.BillingSubscription{}, err
+	}
+	return b.current(ctx, subject, domain.BillingActive, domain.BillingSuspended, domain.BillingApproved)
 }
 
 // ChangeQuantity asks PayPal to change how many seats (Pro) or bundles
@@ -1187,7 +1210,31 @@ func (b *BillingService) HandleWebhook(ctx context.Context, delivery outbound.Bi
 		_, err = b.store.RecordBillingEvent(ctx, domain.BillingProviderPayPal, event.ID, event.Type, subscriptionID)
 		return err
 	}
-	_, _, err = b.sync(ctx, read, &event)
+	sub, fresh, err := b.sync(ctx, read, &event)
+	if err == nil && fresh && event.Type == "PAYMENT.SALE.COMPLETED" {
+		return b.lookAtPayment(ctx, sub)
+	}
+	return err
+}
+
+// lookAtPayment tells the operator about a payment of a subscription that has
+// ended here, or that a deletion is stopping: PayPal takes one that is due a
+// moment later, and then nothing gives the period it is for.
+func (b *BillingService) lookAtPayment(ctx context.Context, sub domain.BillingSubscription) error {
+	if sub.EndedAt != nil {
+		log.Printf("billing: operator alert: PayPal reported a payment of subscription %s, which ended here on %s: if what it pays for was deleted, check when it was charged, and refund it if that was later; if a plan above it covers it, the server refunds it by itself, so refund it by hand only when PayPal shows no refund some minutes later",
+			sub.SubscriptionID, sub.EndedAt.UTC().Format(time.RFC3339))
+		return nil
+	}
+	pause, err := b.store.OpenBillingPause(ctx, sub.Provider, sub.SubscriptionID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
+	// Paused when the deletion was committed since.
+	if err == nil && (pause.State == domain.BillingPauseSuspending || pause.State == domain.BillingPausePaused) {
+		log.Printf("billing: operator alert: PayPal reported a payment of subscription %s while what it pays for was being deleted: check when it was charged, and refund it if the deletion went through and nobody can use that period",
+			sub.SubscriptionID)
+	}
 	return err
 }
 

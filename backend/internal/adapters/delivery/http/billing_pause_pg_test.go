@@ -3,9 +3,12 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -202,7 +205,7 @@ func TestPGPauseRestoreInTimeGoesOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.expect("the worker", "done", domain.BillingActive, true)
-	f.event("RE-ACTIVATED")
+	f.event("ACTIVATED")
 	f.mustPass()
 	stored := f.stored(f.sub)
 	if stored.EndedAt != nil || stored.Status != domain.BillingActive || !stored.CurrentPeriodEnd.Equal(f.until) || f.changes("activate") != 1 || f.changes("cancel") != 0 {
@@ -388,15 +391,19 @@ func TestPGPauseNextPaymentIsNear(t *testing.T) {
 	if mails := f.mails(); f.changes("activate") != 0 || len(mails) != 1 || !strings.Contains(mails[0], "is not renewed") || strings.Contains(mails[0], noAccess) {
 		t.Fatalf("activated %d times, e-mails %v", f.changes("activate"), mails)
 	}
-	// A deletion that failed changes nothing about what is owed.
+	// A deletion that failed ends no plan, also when the payment fell due
+	// meanwhile: PayPal skips it and gives the next regular date.
 	f = newPauseFlow(t)
-	f.ends(time.Now().Add(50 * time.Minute))
+	due := time.Now().Add(-26 * time.Hour).UTC().Truncate(time.Second)
+	f.fake.SetNextBilling(f.sub, due)
 	if paused, err := f.billing.PauseForDeletion(f.ctx, f.sub, domain.BillingPause{DeletionID: domain.NewID("del_"), Kind: domain.SpaceRepository, Name: f.name}); err != nil || !paused {
 		t.Fatal(paused, err)
 	}
-	f.ends(time.Now().Add(50 * time.Minute))
 	f.mustPass()
 	f.expect("not deleted after all", "done", domain.BillingActive, true)
+	if next := f.stored(f.sub).CurrentPeriodEnd; next == nil || !next.Equal(due.AddDate(0, 1, 0)) {
+		t.Fatalf("the next payment is on %v, want a month after %v", next, due)
+	}
 }
 
 // PayPal would charge before the period ends: suspended again, the plan
@@ -476,7 +483,7 @@ func TestPGPauseChangesAtPayPalMeanwhile(t *testing.T) {
 	f = newPauseFlow(t)
 	id = f.delete()
 	f.fake.SetStatus(f.sub, domain.BillingActive)
-	f.event("RE-ACTIVATED")
+	f.event("ACTIVATED")
 	if err := f.billing.ProcessPauses(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -503,6 +510,173 @@ func TestPGPauseChangesAtPayPalMeanwhile(t *testing.T) {
 	f.ends(time.Now().Add(-time.Minute))
 	f.mustPass()
 	f.expect("suspended before, period over", "done", domain.BillingCancelled, false)
+}
+
+// Who pays for what was deleted sees its plan on the billing page and cancels
+// it there: nobody manages it any more, and PayPal's own page offers no
+// cancellation of a suspended subscription. Nobody else can.
+func TestPGPauseBuyerCancelsWhileDeleted(t *testing.T) {
+	f := newPauseFlow(t)
+	subject := repositoryOf(f.repo.ID)
+	_, stranger := f.login("stranger")
+	paused := func(token string) []domain.BillingPausedPlan {
+		t.Helper()
+		out := f.overview(token)
+		if out.Paused == nil {
+			t.Fatal("no list of paused plans")
+		}
+		if _, managed := space(out, subject); managed && len(out.Paused) > 0 {
+			t.Fatal("what is deleted is still managed")
+		}
+		return out.Paused
+	}
+	cancel := func(token string) (int, map[string]any) {
+		t.Helper()
+		return f.call(http.MethodPost, "/api/v1/billing/cancel", token, map[string]any{"subject": subject}, nil)
+	}
+	if plans := paused(f.token); len(plans) != 0 {
+		t.Fatalf("nothing is deleted yet: %+v", plans)
+	}
+	id := f.delete()
+	plans := paused(f.token)
+	if len(plans) != 1 || plans[0].Subject != subject || plans[0].Kind != domain.SpaceRepository || plans[0].Name != f.name || plans[0].Tier != domain.BillingTierBasic ||
+		plans[0].Interval != domain.BillingMonthly || plans[0].Quantity != 1 || plans[0].Until == nil || !plans[0].Until.Equal(f.until) || !plans[0].Renews {
+		t.Fatalf("the buyer's paused plans: %+v", plans)
+	}
+	if plans := paused(stranger); len(plans) != 0 {
+		t.Fatalf("a stranger sees %+v", plans)
+	}
+	if status, out := cancel(stranger); status != http.StatusForbidden || f.changes("cancel") != 0 {
+		t.Fatalf("a stranger's cancellation: %d %v", status, out)
+	}
+	// PayPal does not answer: nothing changes, and it can be tried again.
+	f.fake.Down = true
+	if status, out := cancel(f.token); status != http.StatusBadGateway {
+		t.Fatalf("a cancellation without PayPal: %d %v", status, out)
+	}
+	f.fake.Down = false
+	f.expect("PayPal was down", "paused", domain.BillingSuspended, false)
+	for _, when := range []string{"cancelled", "cancelled again"} {
+		if status, out := cancel(f.token); status != http.StatusOK {
+			t.Fatalf("%s: %d %v", when, status, out)
+		}
+		f.expect(when, "paused", domain.BillingCancelled, false)
+		if plans := paused(f.token); len(plans) != 1 || plans[0].Renews || !plans[0].Until.Equal(f.until) {
+			t.Fatalf("%s: %+v", when, plans)
+		}
+	}
+	// PayPal's own message about it changes nothing any more.
+	f.event("CANCELLED")
+	if plans := f.plans(); len(plans) != 1 || plans[0].Renews {
+		t.Fatalf("what a restore brings back: %+v", plans)
+	}
+	f.restore(id)
+	f.mustPass()
+	f.expect("restored", "done", domain.BillingCancelled, true)
+	if f.changes("activate") != 0 || len(paused(f.token)) != 0 {
+		t.Fatal("something of the pause is left")
+	}
+	// Suspended by PayPal before the deletion: a restore brings no plan back,
+	// and it can be cancelled all the same.
+	f = newPauseFlow(t)
+	subject = repositoryOf(f.repo.ID)
+	f.fake.SetStatus(f.sub, domain.BillingSuspended)
+	f.event("SUSPENDED")
+	id = f.delete()
+	if plans := paused(f.token); len(plans) != 1 || plans[0].Renews || !plans[0].SuspendedBefore {
+		t.Fatalf("suspended before the deletion: %+v", plans)
+	}
+	if status, out := cancel(f.token); status != http.StatusOK {
+		t.Fatalf("suspended before the deletion: %d %v", status, out)
+	}
+	f.expect("suspended before, cancelled", "paused", domain.BillingCancelled, false)
+	if plans := paused(f.token); len(plans) != 1 || plans[0].Renews || plans[0].SuspendedBefore {
+		t.Fatalf("suspended before, cancelled: %+v", plans)
+	}
+	f.restore(id)
+	f.mustPass()
+	f.expect("suspended before, cancelled and restored", "done", domain.BillingCancelled, true)
+	// The period is over: there is nothing to cancel, and nothing is shown.
+	f = newPauseFlow(t)
+	subject = repositoryOf(f.repo.ID)
+	f.delete()
+	f.ends(time.Now().Add(50 * time.Minute))
+	if plans := paused(f.token); len(plans) != 1 || plans[0].Renews {
+		t.Fatalf("in the last hour: %+v", plans)
+	}
+	f.ends(time.Now().Add(-time.Minute))
+	if plans := paused(f.token); len(plans) != 0 {
+		t.Fatalf("after the period: %+v", plans)
+	}
+}
+
+// Who bought the plan of an organization cancels it, not the owner who
+// deleted it; what is deleted for good is not on the page any more.
+func TestPGPauseOnlyTheBuyerCancels(t *testing.T) {
+	f := newPauseFlow(t)
+	org, subject := f.organization(f.owner, "Bought Org")
+	buyer, buyerToken := f.login("payer")
+	if err := f.ids.UpdateOrganizationMember(f.ctx, f.owner.ID, org.ID, buyer.ID, domain.OrganizationOwner); err != nil {
+		t.Fatal(err)
+	}
+	f.sub = f.subscribe(buyerToken, subject, "pro", "monthly", 0)
+	if err := f.ids.DeleteOrganization(f.ctx, f.owner.ID, org.ID, org.Slug); err != nil {
+		t.Fatal(err)
+	}
+	if mine, theirs := f.overview(f.token).Paused, f.overview(buyerToken).Paused; len(mine) != 0 || len(theirs) != 1 || theirs[0].Kind != domain.SpaceOrganization || theirs[0].Name != org.Slug || theirs[0].Quantity != 2 {
+		t.Fatalf("the owner's %+v, the buyer's %+v", mine, theirs)
+	}
+	body := map[string]any{"subject": subject}
+	if status, out := f.call(http.MethodPost, "/api/v1/billing/cancel", f.token, body, nil); status != http.StatusForbidden {
+		t.Fatalf("the owner who does not pay: %d %v", status, out)
+	}
+	if status, out := f.call(http.MethodPost, "/api/v1/billing/cancel", buyerToken, body, nil); status != http.StatusOK {
+		t.Fatalf("the buyer: %d %v", status, out)
+	}
+	f.expect("cancelled by the buyer", "paused", domain.BillingCancelled, false)
+	f.exec(`UPDATE billing_pauses SET state='cancelling' WHERE subscription_id=$1`, f.sub)
+	if plans := f.overview(buyerToken).Paused; len(plans) != 0 {
+		t.Fatalf("deleted for good: %+v", plans)
+	}
+}
+
+// A payment PayPal reports of what is deleted is told to the operator, also
+// when the subscription was cancelled since: one that was due when it was
+// deleted, and that PayPal took a moment later.
+func TestPGPausePaymentWhileDeleted(t *testing.T) {
+	f := newPauseFlow(t)
+	pay := func() string {
+		t.Helper()
+		var logged bytes.Buffer
+		log.SetOutput(&logged)
+		defer log.SetOutput(os.Stderr)
+		if status, out := f.webhook(paypaltest.Event(domain.NewID("WH-"), "PAYMENT.SALE.COMPLETED", f.sub, true)); status != http.StatusOK {
+			t.Fatalf("webhook: %d %v", status, out)
+		}
+		return logged.String()
+	}
+	if logged := pay(); strings.Contains(logged, "reported a payment") {
+		t.Fatal("a payment that is due: ", logged)
+	}
+	f.delete()
+	if logged := pay(); !strings.Contains(logged, "operator alert: PayPal reported a payment of subscription "+f.sub) {
+		t.Fatal("a payment while it is deleted: ", logged)
+	}
+	f.expect("after the payment", "paused", domain.BillingSuspended, false)
+	f.ends(time.Now().Add(-time.Minute))
+	f.mustPass()
+	f.expect("the period is over", "done", domain.BillingCancelled, false)
+	if logged := pay(); !strings.Contains(logged, "which ended here on ") {
+		t.Fatal("a payment after the cancellation: ", logged)
+	}
+	// While the deletion still stops the payments, before it is committed.
+	f = newPauseFlow(t)
+	if paused, err := f.billing.PauseForDeletion(f.ctx, f.sub, domain.BillingPause{DeletionID: domain.NewID("del_"), Kind: domain.SpaceRepository, Name: f.name}); err != nil || !paused {
+		t.Fatal(paused, err)
+	}
+	if logged := pay(); !strings.Contains(logged, "operator alert: PayPal reported a payment of subscription "+f.sub+" while what it pays for was being deleted") {
+		t.Fatal("a payment during the deletion: ", logged)
+	}
 }
 
 // Deleted again before the payments went on, it is paused as before.

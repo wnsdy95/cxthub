@@ -17,9 +17,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it prints counts only and can leave named accounts out.
 - The web can be deployed to Cloudflare Workers as well as to Vercel, from the same
   rules (`npm run build:cloudflare`, `deploy/CLOUDFLARE.md`).
+- Settings > Billing shows the plans you pay for whose payments stopped because the
+  repository, organization or enterprise was deleted, and you can cancel them there
+  (`paused` in `GET /api/v1/billing`). Until now nobody could while it was deleted,
+  because PayPal's own page has no button to cancel a suspended subscription.
 
 ### Fixed
 
+- The operator is told when PayPal reports a payment of a subscription that had already
+  ended, or that a deletion is stopping at that moment, so that it can be refunded.
 - A checkout is recorded with its PayPal environment from the moment it is opened, not
   only once PayPal is read again, so an unfinished one is counted too.
 - With `secrets.suspected ask`, cxt no longer asks about the checksum of a Go
