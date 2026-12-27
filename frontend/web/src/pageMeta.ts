@@ -16,6 +16,9 @@ export const DEFAULT_TITLE = 'CXTHub — Coding-agent sessions beside your Git c
 export const DEFAULT_DESCRIPTION =
   'CXTHub keeps each Claude Code and Codex session with the Git commits it produced, so your team reads the conversation behind every pushed commit, right beside the code.';
 
+/** The public pages with a fixed address besides the landing page. Each gets a file of its own in the build, and stands in public/sitemap.xml. */
+export const FIXED_PAGES = ['/pricing', '/guide', '/legal/terms', '/legal/refund', '/legal/privacy'];
+
 export interface PageMeta {
   title: string;
   description: string;

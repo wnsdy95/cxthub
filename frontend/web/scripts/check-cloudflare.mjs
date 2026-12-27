@@ -98,7 +98,7 @@ const local = { ...site, forwarded: site.forwarded.map((rule) => ({ ...rule, ori
 
 // A project like the one Cloudflare builds, with a small build in it.
 const project = mkdtempSync(join(tmpdir(), 'cxt-web-cloudflare-'));
-mkdirSync(join(project, 'dist/assets'), { recursive: true });
+for (const folder of ['dist/assets', 'dist/legal']) mkdirSync(join(project, folder), { recursive: true });
 cpSync(join(root, 'cloudflare'), join(project, 'cloudflare'), { recursive: true });
 cpSync(join(root, 'wrangler.jsonc'), join(project, 'wrangler.jsonc'));
 symlinkSync(join(root, 'node_modules'), join(project, 'node_modules'), 'junction');
@@ -107,6 +107,9 @@ for (const [path, text] of Object.entries({
   'dist/_headers': headersFile(local),
   'dist/_redirects': redirectsFile(local),
   'dist/index.html': '<!doctype html><title>the page</title>',
+  // As scripts/page-files.mjs writes them for the public pages with a fixed address.
+  'dist/pricing.html': '<!doctype html><title>the prices</title>',
+  'dist/legal/terms.html': '<!doctype html><title>the terms</title>',
   'dist/robots.txt': 'User-agent: *\n',
   'dist/assets/app-abc.js': 'export {};\n',
 })) writeFileSync(join(project, path), text);
@@ -136,7 +139,7 @@ try {
   };
 
   // Pages and files, opened in a browser and asked for by a program.
-  for (const path of ['/', '/acme/repository', '/acme/repository?tab=commits', '/legal/terms', '/apis', '/xwell-known/a', '/mcp/more',
+  for (const path of ['/', '/acme/repository', '/acme/repository?tab=commits', '/legal', '/legal/', '/Pricing', '/pricing/more', '/apis', '/xwell-known/a', '/mcp/more',
     '/index', '/index/', '/index/index?tab=members', '/acme/index', '/acme/a.b', '/acme/', '//acme']) {
     for (const init of [{}, opened]) {
       const page = await ask(path, init);
@@ -144,6 +147,16 @@ try {
       securityHeaders(page, path);
       assert.equal(page.headers.get('Cache-Control'), 'public, max-age=0, must-revalidate', `${path}: a deployment is seen at once`);
     }
+  }
+  for (const [path, title] of [['/pricing', 'the prices'], ['/pricing?plan=pro', 'the prices'], ['/legal/terms', 'the terms']]) {
+    const page = await ask(path, opened);
+    assert.deepEqual([page.status, page.body.includes(title), page.reached], [200, true, []], path);
+    securityHeaders(page, path);
+    assert.equal(page.headers.get('Cache-Control'), 'public, max-age=0, must-revalidate', path);
+  }
+  for (const path of ['/pricing/', '/pricing.html']) {
+    const other = await ask(path, opened);
+    assert.deepEqual([other.status, other.headers.get('Location')], [307, '/pricing'], `${path}: one address for a page`);
   }
   const file = await ask('/robots.txt');
   assert.equal(file.body, 'User-agent: *\n');

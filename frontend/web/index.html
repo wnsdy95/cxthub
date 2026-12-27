@@ -9,13 +9,19 @@
     <meta name="color-scheme" content="light dark" />
     <!-- Safari on a phone makes links of what looks like a telephone number, a date or an address: a commit's number, say. -->
     <meta name="format-detection" content="telephone=no, date=no, email=no, address=no" />
-    <!-- No canonical link or og:url here: this file is served for every address, so src/pageMeta.ts sets them per page. -->
+    <!-- No canonical link or og:url here: this file is served for every address without a file of its own (scripts/page-files.mjs), so src/pageMeta.ts sets them per page. -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="CXTHub" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:title" content="CXTHub — Coding-agent sessions beside your Git commits" />
     <meta property="og:description" content="CXTHub keeps each Claude Code and Codex session with the Git commits it produced, so your team reads the conversation behind every pushed commit, right beside the code." />
-    <meta name="twitter:card" content="summary" />
+    <!-- The picture of every page: scripts/link-preview.mjs draws it. Its address is a whole one, as those who show it ask. -->
+    <meta property="og:image" content="https://cxthub.io/link-preview.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="CXTHub: Where the code goes, the context follows. Claude Code and Codex sessions, kept with the Git commits they produced." />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="CXTHub — Coding-agent sessions beside your Git commits" />
     <meta name="twitter:description" content="CXTHub keeps each Claude Code and Codex session with the Git commits it produced, so your team reads the conversation behind every pushed commit, right beside the code." />
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
