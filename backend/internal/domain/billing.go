@@ -714,10 +714,11 @@ type BillingEnterpriseSettings struct {
 }
 
 // BillingOverview is what the billing page shows a person: every subject
-// they manage.
+// they manage, and the plans they pay for of what is deleted.
 type BillingOverview struct {
-	Spaces         []BillingSpace `json:"spaces"`
-	PromotionUntil time.Time      `json:"promotion_until"`
+	Spaces         []BillingSpace      `json:"spaces"`
+	Paused         []BillingPausedPlan `json:"paused"`
+	PromotionUntil time.Time           `json:"promotion_until"`
 }
 
 // BillingCatalog is the public price list.

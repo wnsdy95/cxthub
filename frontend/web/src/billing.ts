@@ -141,7 +141,28 @@ export interface CoverageRefund {
   paid_cents?: number;
   refund_cents?: number;
 }
-export interface BillingOverview { spaces: BillingSpace[]; promotion_until: string }
+/** A plan the account pays for whose payments stopped because what it is for is deleted. */
+export interface PausedPlan {
+  subject: BillingSubject;
+  kind: 'repository' | 'organization' | 'enterprise';
+  /** Its address when it was deleted: owner/slug for a repository. */
+  name: string;
+  tier: PaidTier;
+  interval: BillingInterval;
+  quantity: number;
+  /** The end of the period paid for: restored before, the plan goes on until then. */
+  until: string;
+  /** The payments can go on from then after a restore, if the account then has access. */
+  renews: boolean;
+  /** PayPal had suspended it before the deletion: a restore brings it back like that. */
+  suspended_before: boolean;
+}
+export interface BillingOverview {
+  spaces: BillingSpace[];
+  /** Absent from a server that does not list them yet. */
+  paused?: PausedPlan[];
+  promotion_until: string;
+}
 export interface BillingRedirect { subscription_id: string; approve_url: string }
 
 export const GiB = 2 ** 30;

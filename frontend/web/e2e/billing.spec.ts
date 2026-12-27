@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { capturePageErrors, installApiFixture } from './api-fixture';
 import { expectNoAxeViolations } from './axe';
 import { ko } from '../src/i18n/locales/ko';
-import { DEFAULT_CATALOG, type BillingOverview, type BillingSpace, type BillingSubscription } from '../src/billing';
+import { DEFAULT_CATALOG, type BillingOverview, type BillingSpace, type BillingSubscription, type PausedPlan } from '../src/billing';
 
 const user = { id: 'billing-user', username: 'alice', name: 'Alice', nickname: '', email: 'alice@example.test', locale: 'en', show_token_activity: true, created_at: '2026-01-01T00:00:00Z' };
 const GiB = 2 ** 30;
@@ -383,6 +383,53 @@ test('an organization whose payer left keeps its plan and asks another owner to 
   expect(fixture.unexpected).toEqual([]);
 });
 
+/** A repository on Basic that was deleted: its payments stopped, and nobody manages it. */
+const deletedNotes: PausedPlan = {
+  subject: { kind: 'repository', id: 'ws-gone' }, kind: 'repository', name: 'alice/gone', tier: 'basic', interval: 'monthly', quantity: 1, until: '2099-01-02T12:30:00Z', renews: true, suspended_before: false,
+};
+const deletedOrg: PausedPlan = { ...deletedNotes, subject: { kind: 'namespace', id: 'ns-gone' }, kind: 'organization', name: 'gone-org', tier: 'pro', interval: 'annual', quantity: 4, renews: false };
+
+test.describe('plans stopped because of a deletion', () => {
+  test.use({ timezoneId: 'UTC' });
+
+  test('who pays for what was deleted sees that its payments stopped, and cancels the subscription', async ({ page }) => {
+    const errors = capturePageErrors(page);
+    const before: BillingOverview = { ...free, paused: [deletedNotes, deletedOrg] };
+    const fixture = await billingFixture(page, before, ({ pathname }) => pathname === '/api/v1/billing/cancel' ? { ...before, paused: [{ ...deletedNotes, renews: false }, deletedOrg] } : undefined);
+    await page.goto('/settings/billing');
+    const stopped = page.getByRole('region', { name: 'Plans stopped because of a deletion' });
+    const repository = stopped.getByRole('listitem', { name: 'alice/gone' }), organization = stopped.getByRole('listitem', { name: 'gone-org' });
+    await expect(repository).toContainText('alice/gone Basic');
+    await expect(repository).toContainText('Payments stopped');
+    await expect(repository).toContainText('If it is restored before Jan 2, 2099, 12:30 PM, the plan comes back, and the payments go on from then if you have access to it.');
+    // One that is cancelled already has nothing to cancel.
+    await expect(organization).toContainText('Not renewed');
+    await expect(organization).toContainText('Nothing more is charged. If it is restored before Jan 2, 2099, 12:30 PM, the plan comes back until then.');
+    await expect(organization.getByRole('button')).toHaveCount(0);
+    await repository.getByRole('button', { name: 'Cancel subscription (alice/gone)' }).click();
+    const question = sheet(page, 'Cancel the subscription?');
+    await expect(question).toContainText('alice/gone');
+    await expect(question).toContainText('NowThe subscription ends at PayPal, and nothing more is charged.');
+    await expect(question).toContainText('If it is restored before Jan 2, 2099, 12:30 PMThe plan comes back until then and is not renewed.');
+    await expect(question.getByRole('button', { name: 'Keep Basic' })).toBeFocused();
+    await question.getByRole('button', { name: 'Cancel subscription' }).click();
+    await expect(repository.getByRole('status')).toContainText('Not renewed');
+    await expect(repository.getByRole('button')).toHaveCount(0);
+    expect(fixture.calls).toEqual([{ method: 'POST', pathname: '/api/v1/billing/cancel', body: { subject: deletedNotes.subject } }]);
+    expect(fixture.unexpected).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test('one PayPal had stopped before the deletion does not promise the plan, and can be cancelled', async ({ page }) => {
+    await billingFixture(page, { ...free, paused: [{ ...deletedNotes, renews: false, suspended_before: true }] });
+    await page.goto('/settings/billing');
+    const repository = page.getByRole('region', { name: 'Plans stopped because of a deletion' }).getByRole('listitem', { name: 'alice/gone' });
+    await expect(repository).toContainText('PayPal had already stopped this subscription before the deletion. If it is restored before Jan 2, 2099, 12:30 PM, it comes back like that.');
+    await expect(repository).toContainText('Payments stopped');
+    await expect(repository.getByRole('button', { name: 'Cancel subscription' })).toBeVisible();
+  });
+});
+
 test('the next payment stands first: when, how much and for what, with the arithmetic in its section', async ({ page }) => {
   const later = onBasic(notes, 2, { next_billing_at: '2099-03-04T00:00:00Z' });
   const fixture = await billingFixture(page, { ...free, spaces: [personal, later, onPro(org, 6), coveredApi] });
@@ -444,7 +491,8 @@ test('a change PayPal does not take says whose problem it is, what stays, and wh
 for (const scheme of ['light', 'dark'] as const) {
   test(`billing, its checkout and its cancel sheet pass axe and fit each width in the ${scheme} colour scheme`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-    await billingFixture(page, { ...free, spaces: [personal, notes, onPro({ ...org, name: 'Acme With A Very Long Organization Name', slug: 'acme-with-a-very-long-organization-name' }, 3, { people: 5, required_quantity: 5 }), coveredApi, enterprise] });
+    await billingFixture(page, { ...free, spaces: [personal, notes, onPro({ ...org, name: 'Acme With A Very Long Organization Name', slug: 'acme-with-a-very-long-organization-name' }, 3, { people: 5, required_quantity: 5 }), coveredApi, enterprise],
+      paused: [{ ...deletedNotes, name: 'alice/a-deleted-repository-with-a-very-long-name-that-has-to-wrap' }, deletedOrg] });
     for (const [width, height] of [[1440, 900], [768, 1024], [375, 812]] as const) {
       await page.setViewportSize({ width, height });
       await page.goto('/settings/billing');
@@ -457,6 +505,9 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.keyboard.press('Escape');
       await card(page, org).getByRole('button', { name: 'Cancel subscription' }).click();
       await expectNoAxeViolations(page, `the cancel sheet, ${scheme}, ${width}`);
+      await page.keyboard.press('Escape');
+      await page.getByRole('region', { name: 'Plans stopped because of a deletion' }).getByRole('button', { name: 'Cancel subscription' }).click();
+      await expectNoAxeViolations(page, `the cancel sheet of a deleted repository, ${scheme}, ${width}`);
       await page.keyboard.press('Escape');
       await expect(page.locator('dialog')).toHaveCount(0);
     }
@@ -473,6 +524,18 @@ test.describe('the browser is in Korean', () => {
     await expect(checkout.getByRole('note').first()).toContainText(ko.billing.paypalRegion);
     await expect(checkout.getByText(ko.billing.chargedToday)).toBeVisible();
     await expect(checkout.getByRole('button', { name: ko.billing.subscribe })).toBeAttached();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  });
+
+  test('the plans of what was deleted are in Korean', async ({ page }) => {
+    await billingFixture(page, { ...free, paused: [deletedNotes, deletedOrg] });
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/settings/billing');
+    const stopped = page.getByRole('region', { name: ko.billing.pausedTitle });
+    await expect(stopped.getByText(ko.billing.pausedStopped)).toBeVisible();
+    await expect(stopped.getByText(ko.billing.pausedEnded)).toBeVisible();
+    await stopped.getByRole('button', { name: ko.billing.cancel }).click();
+    await expect(page.getByRole('dialog', { name: ko.billing.cancelTitle })).toContainText(ko.billing.pausedCancelNow);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   });
 });

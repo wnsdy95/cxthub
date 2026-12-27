@@ -100,9 +100,10 @@ func (p BillingPause) Over(now time.Time) bool {
 	return !now.Before(*p.PeriodEnd)
 }
 
-// InTimeToRenew says whether the next payment is still ahead. Activated later
-// than that, the provider might charge what fell due while it was deleted, so
-// the subscription is cancelled instead.
+// InTimeToRenew says whether the next payment is still ahead. A payment that
+// falls due while it is suspended is never charged at PayPal, also not when it
+// is activated later (its sandbox, December 2026): the plan would go on for a
+// period nobody paid for, so the subscription is cancelled instead.
 func (p BillingPause) InTimeToRenew(now time.Time) bool {
 	return p.PeriodEnd != nil && now.Before(p.PeriodEnd.Add(-billingRenewalLead))
 }
@@ -157,6 +158,26 @@ func BuyerReturns(detail DeletionDetail, buyer string, account *DeletionAccount,
 	}
 	return held.RepositoryRole != "" || detail.Kind == SpaceOrganization && held.OrganizationRole != "" || detail.Kind == SpaceEnterprise && held.EnterpriseRole != "" ||
 		slices.ContainsFunc(detail.People, func(p DeletionPerson) bool { return p.UserID == buyer })
+}
+
+// BillingPausedPlan is a plan whose payments a deletion stopped, as the account
+// that pays for it sees it on the billing page.
+type BillingPausedPlan struct {
+	Subject  BillingSubject  `json:"subject"`
+	Kind     SpaceKind       `json:"kind"`
+	Name     string          `json:"name"`
+	Tier     BillingTier     `json:"tier"`
+	Interval BillingInterval `json:"interval"`
+	Quantity int             `json:"quantity"`
+	// Until is the end of the period paid for: restored before, the plan
+	// goes on until then.
+	Until *time.Time `json:"until"`
+	// Renews says that its payments can go on from Until after a restore, when
+	// the account has access to what is restored.
+	Renews bool `json:"renews"`
+	// SuspendedBefore says that the provider had suspended it before the
+	// deletion: a restore brings it back like that, and it can be cancelled.
+	SuspendedBefore bool `json:"suspended_before"`
 }
 
 // DeletionPlan is a plan a restore brings back, as those see it who may

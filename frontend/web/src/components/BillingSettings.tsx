@@ -8,7 +8,7 @@ import { errorCategory, track } from '../telemetry/events';
 import { AppLink } from './AppLink';
 import { BillingFailure, StorageMeter } from './BillingParts';
 import { BillingWaiting } from './BillingWaiting';
-import { CancelPlan, CheckoutSheet, Seats, useArithmetic, useNextSum } from './BillingPlan';
+import { CancelPlan, CheckoutSheet, PausedPlans, Seats, useArithmetic, useNextSum } from './BillingPlan';
 import { Note } from './Form';
 import { priceTexts, useBillingCatalogState } from './Pricing';
 import { PlanTable } from './PricingDetails';
@@ -286,7 +286,7 @@ export function BillingSettings() {
     return unavailable ? <div className="ds-empty"><p>{t('billing.unavailable')}</p></div>
       : <div className="ds-stack"><ErrorText error={overview.error} /><button type="button" className="ds-btn" onClick={() => void overview.refetch()}>{t('billing.retry')}</button></div>;
   }
-  const spaces = overview.data.spaces;
+  const { spaces, paused = [] } = overview.data;
   const tops = spaces.filter((s) => s.kind !== 'repository');
   const repositoriesOf = (space: BillingSpace) => spaces.filter((s) => s.kind === 'repository' && !s.elsewhere && s.parent && sameSubject(s.parent, space.subject));
   // Repositories the account owns in spaces it does not manage: every owner
@@ -309,6 +309,7 @@ export function BillingSettings() {
     <NextPayment spaces={spaces} />
     {tops.map((space) => <SpaceCard key={`${space.subject.kind}:${space.subject.id}`} space={space} repositories={repositoriesOf(space)} preset={preset} target={target} />)}
     {elsewhere.length > 0 && <ElsewhereCard repositories={elsewhere} preset={preset} target={target} />}
+    {paused.length > 0 && <PausedPlans plans={paused} />}
     <Compare />
   </div>;
 }

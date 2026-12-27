@@ -1530,7 +1530,24 @@ components:
       type: object
       properties:
         spaces: { type: array, items: { $ref: '#/components/schemas/BillingSpace' }, description: 'Every subject the account manages: its personal space, the organizations it owns and the repositories of both, the enterprises it owns, then the repositories of other spaces it owns (elsewhere).' }
+        paused:
+          type: array
+          description: 'The plans the account pays for by PayPal whose payments stopped because what they are for is deleted, until the period paid for ends. Nobody manages what is deleted, so only the account that pays sees and cancels them (POST /billing/cancel with the subject).'
+          items: { $ref: '#/components/schemas/BillingPausedPlan' }
         promotion_until: { type: string, format: date-time }
+    BillingPausedPlan:
+      type: object
+      required: [subject, kind, name, tier, interval, quantity, until, renews, suspended_before]
+      properties:
+        subject: { $ref: '#/components/schemas/BillingSubject' }
+        kind: { type: string, enum: [repository, organization, enterprise] }
+        name: { type: string, description: 'Its address when it was deleted; owner/slug for a repository.' }
+        tier: { type: string, enum: [basic, pro, enterprise] }
+        interval: { type: string, enum: [monthly, annual] }
+        quantity: { type: integer, description: Seats (Basic and Pro) or bundles of ten people (Enterprise). }
+        until: { type: string, format: date-time, description: 'The end of the period paid for: restored before, the plan goes on until then. Nothing is charged meanwhile.' }
+        renews: { type: boolean, description: 'Whether the payments can go on from until after a restore. They do only when the account that pays then has access to what is restored. False once it is cancelled, in the last hour before until, and with suspended_before.' }
+        suspended_before: { type: boolean, description: 'PayPal had suspended it before the deletion. A restore brings it back like that, without the plan; it can be cancelled meanwhile.' }
     BillingRedirect:
       type: object
       properties:
@@ -4944,7 +4961,7 @@ paths:
   /billing:
     get:
       tags: [billing]
-      summary: Read the plans and storage of the spaces the signed-in account manages
+      summary: Read the plans and storage of the spaces the signed-in account manages, and the plans it pays for of what is deleted
       responses:
         '200':
           description: Billing overview
@@ -5016,7 +5033,7 @@ paths:
     post:
       tags: [billing]
       summary: Cancel a space's subscription at PayPal
-      description: Any manager of the space may cancel. The plan stays until the end of the period paid for. Rate limited to five requests per minute.
+      description: Any manager of the space may cancel. While the space is deleted nobody manages it, and the account that pays may cancel. The plan stays until the end of the period paid for. Rate limited to five requests per minute.
       requestBody:
         required: true
         content:
@@ -5034,8 +5051,9 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/BillingOverview' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { description: The account does not manage the space. }
+        '403': { description: 'The account does not manage the space, nor pay for its plan while it is deleted.' }
         '404': { description: No active subscription. }
+        '409': { description: 'The deletion or the restore of the space changed the subscription at the same moment; try again.' }
         '429': { description: Retry later. }
         '502': { description: PayPal did not answer. }
         '503': { $ref: '#/components/responses/BillingUnavailable' }

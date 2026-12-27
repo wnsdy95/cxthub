@@ -181,10 +181,10 @@ func TestPGBillingSubscriptionsAndEvents(t *testing.T) {
 		t.Fatalf("bob's space has %d subscriptions %v", len(subs), err)
 	}
 	event := domain.NewID("WH-")
-	if fresh, err := st.RecordBillingEvent(ctx, domain.BillingProviderPayPal, event, "BILLING.SUBSCRIPTION.RE-ACTIVATED", sub.SubscriptionID); err != nil || !fresh {
+	if fresh, err := st.RecordBillingEvent(ctx, domain.BillingProviderPayPal, event, "BILLING.SUBSCRIPTION.ACTIVATED", sub.SubscriptionID); err != nil || !fresh {
 		t.Fatalf("first event %v %v", fresh, err)
 	}
-	if fresh, err := st.RecordBillingEvent(ctx, domain.BillingProviderPayPal, event, "BILLING.SUBSCRIPTION.RE-ACTIVATED", sub.SubscriptionID); err != nil || fresh {
+	if fresh, err := st.RecordBillingEvent(ctx, domain.BillingProviderPayPal, event, "BILLING.SUBSCRIPTION.ACTIVATED", sub.SubscriptionID); err != nil || fresh {
 		t.Fatalf("repeated event %v %v", fresh, err)
 	}
 	if _, err := st.PruneBillingEvents(ctx, time.Now().Add(time.Minute)); err != nil {

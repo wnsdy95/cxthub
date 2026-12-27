@@ -50,8 +50,8 @@ type Subscription struct {
 	Quantity        int
 	Status          domain.BillingStatus
 	NextBillingTime *time.Time
-	// resumes is the next billing time a suspended one had, which an
-	// activation gives back.
+	// resumes is the next billing time a suspended one had, from which an
+	// activation goes on.
 	resumes         *time.Time
 	PendingQuantity int
 	PendingPlanID   string
@@ -163,12 +163,25 @@ func (s *Server) Approve(id string, now time.Time) {
 	sub.Status = domain.BillingActive
 	at := now.UTC().Truncate(time.Second)
 	sub.StatusTime = &at
-	next := now.AddDate(0, 1, 0)
-	if strings.Contains(sub.PlanID, "ANNUAL") {
-		next = now.AddDate(1, 0, 0)
-	}
-	next = next.UTC().Truncate(time.Second)
+	next := nextBilling(sub.PlanID, at)
 	sub.NextBillingTime = &next
+}
+
+// nextBilling is one interval of a plan after a billing time.
+func nextBilling(plan string, at time.Time) time.Time {
+	if strings.Contains(plan, "ANNUAL") {
+		return at.AddDate(1, 0, 0)
+	}
+	return at.AddDate(0, 1, 0)
+}
+
+// SetNextBilling moves the next billing time of a subscription, as when time
+// went by.
+func (s *Server) SetNextBilling(id string, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at = at.UTC().Truncate(time.Second)
+	s.subscriptions[id].NextBillingTime = &at
 }
 
 // ApproveRevision is the subscriber approving a quantity revision.
@@ -407,13 +420,21 @@ func (s *Server) suspend(w http.ResponseWriter, id string) {
 	})
 }
 
-// activate gives a suspended subscription the next billing time it had, as the
-// sandbox did on the same day. What it does later is not known, so
+// activate gives a suspended subscription the next billing time it had, or,
+// when that has passed, the next one of its plan, as PayPal's sandbox did in
+// December 2026: a payment that fell due while it was suspended is skipped.
 // ActivatedNextBilling overrides it.
 func (s *Server) activate(w http.ResponseWriter, id string) {
 	s.change(w, id, "activate", func(sub *Subscription) bool {
 		if sub.Status != domain.BillingSuspended {
 			return false
+		}
+		if sub.resumes != nil {
+			next := *sub.resumes
+			for now := time.Now(); !next.After(now); {
+				next = nextBilling(sub.PlanID, next)
+			}
+			sub.resumes = &next
 		}
 		sub.Status, sub.NextBillingTime, sub.resumes = domain.BillingActive, sub.resumes, nil
 		if s.ActivatedNextBilling != nil {

@@ -1,9 +1,9 @@
 // What an owner does with a plan: buy it, change its seats, cancel it. Each amount shown comes from the server's own
 // price list; when that cannot be read, no amount is shown and nothing can be bought.
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
-import { bytesLabel, chosenQuantity, cycleTotal, legalLinksReady, nextPayment, planOf, scheduleFor, storageOf, usd, type BillingInterval, type BillingSpace, type PaidTier } from '../billing';
+import { bytesLabel, chosenQuantity, cycleTotal, legalLinksReady, nextPayment, planOf, scheduleFor, storageOf, usd, type BillingInterval, type BillingSpace, type BillingSubject, type PaidTier, type PausedPlan } from '../billing';
 import { useT } from '../i18n';
 import { errorCategory, track } from '../telemetry/events';
 import { BillingFailure, LegalLinks, RedirectRefused, Stepper, WritersNote, bySeat, goToPayPal, requiredOf } from './BillingParts';
@@ -196,36 +196,74 @@ export function Seats({ space }: { space: BillingSpace }) {
   </>;
 }
 
-/** Cancelling, asked in a sheet that says until when the plan stays and what follows. */
-export function CancelPlan({ space }: { space: BillingSpace }) {
+/** The button that cancels a subscription, and the sheet that asks first; `children` say what follows. */
+export function CancelSubscription({ subject, tier, name, children }: { subject: BillingSubject; tier: PaidTier; /** What the plan is for, when several buttons stand in one list. */ name?: string; children: ReactNode }) {
   const t = useT();
   const qc = useQueryClient();
-  const { date } = useDateFormat();
-  const { catalog } = useBillingCatalogState();
   const [asking, setAsking] = useState(false);
-  const sub = space.subscription!;
-  const cancel = useMutation({ mutationFn: () => api.billingCancel(space.subject), onSuccess: (data) => {
+  const cancel = useMutation({ mutationFn: () => api.billingCancel(subject), onSuccess: (data) => {
     qc.setQueryData(['billing'], data);
-    track('plan_changed', { plan: sub.tier, change: 'cancelled' });
+    track('plan_changed', { plan: tier, change: 'cancelled' });
   } });
-  const end = sub.status === 'ACTIVE' ? space.next_billing_at : null;
-  const plan = t(`pricing.name_${sub.tier}`);
-  const count = t(`billing.count_${bySeat(sub.tier) ? 'seats' : 'bundles'}`, { count: sub.quantity });
-  const holds = space.entitlement.storage_bytes > 0 ? t('billing.cancelUntil', { count, size: bytesLabel(space.entitlement.storage_bytes) }) : t('billing.cancelUntilUnlimited', { count });
-  const free = planOf(catalog, 'free').terms;
   return <div className="bill-ends">
-    <button type="button" className="ds-quiet" aria-busy={cancel.isPending || undefined} onClick={() => { if (!cancel.isPending) setAsking(true); }}>{t(cancel.isPending ? 'billing.cancelling' : 'billing.cancel')}</button>
+    <button type="button" className="ds-quiet" aria-busy={cancel.isPending || undefined} onClick={() => { if (!cancel.isPending) setAsking(true); }}>{t(cancel.isPending ? 'billing.cancelling' : 'billing.cancel')}{name && <span className="ds-vh"> ({name})</span>}</button>
     <BillingFailure error={cancel.error} action="cancel" retry={() => void qc.invalidateQueries({ queryKey: ['billing'] }).then(() => cancel.reset())} />
     {asking && <Sheet title={t('billing.cancelTitle')} onClose={() => setAsking(false)}>
-      <dl className="bill-when">
-        {end && <><dt>{t('billing.cancelUntilDate', { date: date(end) })}</dt><dd>{holds} {t('billing.cancelNoCharge')}</dd></>}
-        <dt>{t(end ? 'billing.cancelAfter' : 'billing.cancelNow')}</dt><dd>{t(`billing.cancelAfter_${sub.tier}`, { name: space.name, size: bytesLabel(free.storage_bytes) })}</dd>
-        <dt>{t('billing.cancelAlways')}</dt><dd>{t('billing.cancelKept')}</dd>
-      </dl>
+      {name && <p><code className="ds-any">{name}</code></p>}
+      <dl className="bill-when">{children}</dl>
       <div className="ds-row">
         <button type="button" className="ds-btn ds-btn-l" onClick={() => { setAsking(false); cancel.mutate(); }}>{t('billing.cancel')}</button>
-        <button type="button" className="ds-btn ds-btn-1 ds-btn-l" data-first onClick={() => setAsking(false)}>{t('billing.keepPlan', { plan })}</button>
+        <button type="button" className="ds-btn ds-btn-1 ds-btn-l" data-first onClick={() => setAsking(false)}>{t('billing.keepPlan', { plan: t(`pricing.name_${tier}`) })}</button>
       </div>
     </Sheet>}
   </div>;
+}
+
+/** Cancelling the plan of a space or repository: until when it stays and what follows. */
+export function CancelPlan({ space }: { space: BillingSpace }) {
+  const t = useT();
+  const { date } = useDateFormat();
+  const { catalog } = useBillingCatalogState();
+  const sub = space.subscription!;
+  const end = sub.status === 'ACTIVE' ? space.next_billing_at : null;
+  const count = t(`billing.count_${bySeat(sub.tier) ? 'seats' : 'bundles'}`, { count: sub.quantity });
+  const holds = space.entitlement.storage_bytes > 0 ? t('billing.cancelUntil', { count, size: bytesLabel(space.entitlement.storage_bytes) }) : t('billing.cancelUntilUnlimited', { count });
+  const free = planOf(catalog, 'free').terms;
+  return <CancelSubscription subject={space.subject} tier={sub.tier}>
+    {end && <><dt>{t('billing.cancelUntilDate', { date: date(end) })}</dt><dd>{holds} {t('billing.cancelNoCharge')}</dd></>}
+    <dt>{t(end ? 'billing.cancelAfter' : 'billing.cancelNow')}</dt><dd>{t(`billing.cancelAfter_${sub.tier}`, { name: space.name, size: bytesLabel(free.storage_bytes) })}</dd>
+    <dt>{t('billing.cancelAlways')}</dt><dd>{t('billing.cancelKept')}</dd>
+  </CancelSubscription>;
+}
+
+/** The plans whose payments stopped because what they are for is deleted. Only the account that pays sees and cancels them. */
+export function PausedPlans({ plans }: { plans: PausedPlan[] }) {
+  const t = useT();
+  const { dateTime } = useDateFormat();
+  return <section className="bill-space" aria-labelledby="billing-paused">
+    <header>
+      <h2 id="billing-paused">{t('billing.pausedTitle')}</h2>
+      <p className="ds-meta ds-read">{t('billing.pausedHint')}</p>
+    </header>
+    <ul className="bill-repos">{plans.map((plan) => {
+      const id = `billing-paused-${plan.subject.kind}-${plan.subject.id}`;
+      // With the hour: a restore on that day, before it, still lets the payments go on.
+      const until = dateTime(plan.until);
+      const open = plan.renews || plan.suspended_before;
+      return <li key={id} className="bill-repo" aria-labelledby={id}>
+        <p className="bill-repo-head"><code id={id}>{plan.name}</code> <b>{t(`pricing.name_${plan.tier}`)}</b></p>
+        <p className="ds-row ds-small" role="status">
+          <span className="ds-b ds-b-warn">{t(open ? 'billing.pausedStopped' : 'billing.pausedEnded')}</span>
+          <span>{t(`billing.kind_${plan.kind}`)}</span>
+          <span>{t(`billing.interval_${plan.interval}`)}</span>
+        </p>
+        <p className="ds-small ds-read">{t(plan.renews ? 'billing.pausedRenews' : plan.suspended_before ? 'billing.pausedBefore' : 'billing.pausedEnds', { date: until })}</p>
+        {open && <CancelSubscription subject={plan.subject} tier={plan.tier} name={plan.name}>
+          <dt>{t('billing.cancelNow')}</dt><dd>{t('billing.pausedCancelNow')}</dd>
+          <dt>{t('billing.pausedRestored', { date: until })}</dt><dd>{t('billing.pausedRestoredThen')}</dd>
+          <dt>{t('billing.pausedContent')}</dt><dd>{t('billing.pausedContentKept')}</dd>
+        </CancelSubscription>}
+      </li>;
+    })}</ul>
+  </section>;
 }

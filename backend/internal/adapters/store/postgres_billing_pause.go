@@ -69,6 +69,15 @@ func (s *PostgresStore) ListBillingPauses(ctx context.Context, deletionID string
 	return pgx.CollectRows(rows, scanBillingPause)
 }
 
+func (s *PostgresStore) PausedPlansOf(ctx context.Context, account string) ([]domain.BillingPause, error) {
+	rows, err := s.db(ctx).Query(ctx, `SELECT `+billingPauseColumns+` FROM billing_pauses WHERE state='paused' AND provider=$1
+		AND subscription_id IN (SELECT subscription_id FROM billing_subscriptions WHERE provider=$1 AND created_by=$2) ORDER BY created_at, id`, domain.BillingProviderPayPal, account)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, scanBillingPause)
+}
+
 func (s *PostgresStore) ClaimBillingPause(ctx context.Context, now, lease time.Time) (domain.BillingPause, error) {
 	return s.billingPause(ctx, `UPDATE billing_pauses SET leased_until=$2, attempts=attempts+1, version=version+1, updated_at=$1
 		WHERE id=(SELECT id FROM billing_pauses WHERE state<>'done' AND next_attempt<=$1 AND (leased_until IS NULL OR leased_until<=$1)

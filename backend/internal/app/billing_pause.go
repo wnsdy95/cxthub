@@ -140,6 +140,29 @@ func (b *BillingService) readPaused(ctx context.Context, sub domain.BillingSubsc
 	return read, err
 }
 
+// pausedPlansOf answers the plans an account pays for whose payments a deletion
+// stopped, until the period paid for ends.
+func (b *BillingService) pausedPlansOf(ctx context.Context, account string) ([]domain.BillingPausedPlan, error) {
+	plans := []domain.BillingPausedPlan{}
+	pauses, err := b.store.PausedPlansOf(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	now := b.now()
+	for _, p := range pauses {
+		if p.Over(now) {
+			continue
+		}
+		sub, err := b.store.GetBillingSubscription(ctx, p.Provider, p.SubscriptionID)
+		if err != nil {
+			return nil, err
+		}
+		plans = append(plans, domain.BillingPausedPlan{Subject: sub.Subject, Kind: p.Kind, Name: p.Name, Tier: sub.Tier, Interval: sub.Interval, Quantity: sub.Quantity,
+			Until: p.PeriodEnd, Renews: p.Renews && p.InTimeToRenew(now), SuspendedBefore: sub.Status == domain.BillingSuspended && !p.Renews})
+	}
+	return plans, nil
+}
+
 // ReleaseForDeletion lets the payments go on that were suspended for a
 // deletion which was not committed. What PayPal does not take now, the worker
 // tries again.
@@ -372,7 +395,8 @@ func (b *BillingService) activatePaused(ctx context.Context, p domain.BillingPau
 	}
 	read, err := b.readPaused(ctx, sub)
 	if err == nil && read.Status == domain.BillingSuspended {
-		// What was not deleted after all owes every payment.
+		// What was not deleted after all keeps its plan, also when PayPal
+		// skips the payment that fell due meanwhile.
 		if p.RestoredAt != nil && !p.InTimeToRenew(b.now()) {
 			log.Printf("billing: operator alert: the payments of restored subscription %s could not go on before the next one was due; it is cancelled at PayPal, and its plan ends with the period paid for", sub.SubscriptionID)
 			p, err := b.advancePause(ctx, p, domain.BillingPauseCancelling, domain.BillingCancelled)
@@ -409,7 +433,7 @@ func (b *BillingService) activatePaused(ctx context.Context, p domain.BillingPau
 		return b.store.ChangeBillingPause(ctx, b.attention(p))
 	}
 	if read.NextBillingTime != nil && p.PeriodEnd != nil && read.NextBillingTime.After(p.PeriodEnd.Add(domain.BillingLatePayment)) {
-		log.Printf("billing: operator alert: the next payment of subscription %s is on %s, later than %s when the period paid for ends; the plan goes on meanwhile",
+		log.Printf("billing: operator alert: the next payment of subscription %s is on %s, later than %s when the period paid for ends: PayPal does not charge what fell due while the payments were stopped; the plan goes on meanwhile",
 			sub.SubscriptionID, read.NextBillingTime.UTC().Format(time.RFC3339), p.PeriodEnd.UTC().Format(time.RFC3339))
 	}
 	return b.store.WithinBilling(ctx, func(ctx context.Context) error {

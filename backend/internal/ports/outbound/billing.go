@@ -151,6 +151,9 @@ type BillingPauseStore interface {
 	// ListBillingPauses answers the pauses of a deletion, or the open ones
 	// of all with "".
 	ListBillingPauses(ctx context.Context, deletionID string) ([]domain.BillingPause, error)
+	// PausedPlansOf answers the PayPal pauses of what is deleted now whose
+	// subscriptions an account bought.
+	PausedPlansOf(ctx context.Context, account string) ([]domain.BillingPause, error)
 	// ClaimBillingPause gives the caller the next due pause until lease;
 	// domain.ErrNotFound when none is due.
 	ClaimBillingPause(ctx context.Context, now, lease time.Time) (domain.BillingPause, error)
