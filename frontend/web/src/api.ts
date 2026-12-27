@@ -111,9 +111,9 @@ async function call<T>(method: string, path: string, body?: unknown, idpToken?: 
   }
 }
 
-/** A text as UTF-8 in base64url without padding. */
-const base64url = (text: string): string =>
-  btoa(String.fromCharCode(...new TextEncoder().encode(text))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+/** A text as UTF-8 in hexadecimal. A firewall reads base64 in an address as well. */
+const hexadecimal = (text: string): string =>
+  Array.from(new TextEncoder().encode(text), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
 /**
  * Whether something in front of our server refused the request. A firewall there reads it, and can take an example in a text
@@ -276,9 +276,9 @@ export const api = {
       const onTheWay = (failure: unknown) => failure instanceof ApiError && failure.status === 403 && failure.code === '';
       if (!onTheWay(error)) throw error;
       try {
-        return await search(`q64=${base64url(query)}`);
+        return await search(`q_hex=${hexadecimal(query)}`);
       } catch (again) {
-        // A server from before q64 finds the query missing (422).
+        // A server from before q_hex finds the query missing (422).
         throw onTheWay(again) || again instanceof ApiError && again.status === 422 ? error : again;
       }
     }
