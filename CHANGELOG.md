@@ -37,6 +37,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The e-mails about a deletion give the hour, in UTC, until when a restore lets a paid
   plan go on, also when that is the same day, and the last notice the hour until when
   what was deleted can be restored.
+- The terms and the privacy policy say that content deleted for good stays in backups for
+  30 days, and that erasing it there can take days or weeks more. They said at most 30
+  days, which the object store does not promise.
 
 ### Fixed
 

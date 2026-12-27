@@ -799,8 +799,9 @@ the backup, and close it again right after.
    **outside the database**. Nothing else belongs in that list. Audit logs of
    organizations say only "account deleted on request".
 7. **By day 10.** Tell the person that it is done. Say what still runs after
-   that: backups hold the data for at most 30 more days, and a plan of another
-   space ends with the period that was paid.
+   that: backups hold the data for 30 more days, and erasing it there can take
+   days or weeks more; a plan of another space ends with the period that was
+   paid.
 8. **Three years after the last answer**, delete the request and the answers
    from the mailbox. Until then they stay there, as the privacy policy says.
 
