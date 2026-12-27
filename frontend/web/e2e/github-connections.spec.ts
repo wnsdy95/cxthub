@@ -74,7 +74,7 @@ for (const [locale, sync] of [['en', true], ['en', false], ['ko', true]] as cons
 for (const locale of ['en', 'ko'] as const) {
  test.describe(`${locale}, long names on a phone`, () => {
   test.use({ locale, viewport: { width: 375, height: 812 } });
-  test('the question before a repository\'s link ends names both sides', async ({ page }, testInfo) => {
+  test('the question before a link or the whole connection ends names both sides', async ({ page }, testInfo) => {
    const words = (locale === 'ko' ? ko : en).github, writes: unknown[] = [];
    const pair = (n: number, name: string) => ({ remote: { id: n, account_id: 21, full_name: `acme/${name}`, private: true }, local: { id: `local-${n}`, slug: name }, binding: { repository_id: `local-${n}`, context_repo_id: `context-${n}`, external_id: n } });
    const pairs = [pair(25, 'api'), pair(26, 'a-repository-with-a-very-long-name-and-no-place-to-break-it.js')];
@@ -96,6 +96,13 @@ for (const locale of ['en', 'ko'] as const) {
     await question.getByRole('button', { name: words.unlink, exact: true }).click();
     await expect.poll(() => writes.at(-1)).toEqual({ generation: 4, action: 'unbind', binding });
    }
+   const asked = words.disconnectConfirm.replace('{github}', 'acme').replace('{own}', 'acme'), end = asked.indexOf('?') + 1;
+   await page.getByRole('button', { name: `${words.disconnect} acme`, exact: true }).click();
+   const question = page.getByRole('dialog', { name: asked.slice(0, end), exact: true });
+   await expect(question.getByText(asked.slice(end + 1), { exact: true })).toBeVisible();
+   await page.screenshot({ path: testInfo.outputPath('question-disconnect.png') });
+   await question.getByRole('button', { name: words.keepConnected, exact: true }).click();
+   expect(writes).toHaveLength(pairs.length);
   });
  });
 }
@@ -127,6 +134,12 @@ test('an empty pairing list shows the steps, and an organization without an inst
  await expect(personal.getByText('Repository: dlyks/demo')).toBeVisible();
  await expect(personal.locator('.copy-command code').first()).toHaveText(/^cxt setup http:\/\/127\.0\.0\.1:\d+\/dlyks\/demo$/);
  await expect(personal.locator('.copy-command code').last()).toHaveText('cxt setup');
+ // A person's own connection brings no team memberships: its question does not say that any are lost.
+ await personal.getByRole('button', { name: 'Disconnect alex', exact: true }).click();
+ const question = page.getByRole('dialog', { name: 'Disconnect alex on GitHub from alex on CXTHub?', exact: true });
+ await expect(question).toContainText('Uploaded sessions stay.');
+ await expect(question).not.toContainText('team');
+ await question.getByRole('button', { name: 'Keep it connected', exact: true }).click();
  const organization = page.getByRole('region', { name: 'dlyks', exact: true });
  await expect(organization.getByText('No installation for this organization')).toBeVisible();
  await expect(organization.getByText('Not connected', { exact: true })).toHaveCount(0);

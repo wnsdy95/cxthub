@@ -368,6 +368,8 @@ test('an organization whose payer left keeps its plan and asks another owner to 
   await orgCard.getByRole('button', { name: 'Cancel subscription' }).click();
   // The sheet says what happens and when; the way out has the focus, and nothing is sent by it.
   const question = sheet(page, 'Cancel the subscription?');
+  // Its title is the same for every plan: the address right under it says which one.
+  await expect(question.locator('h2 + p')).toHaveText('acme');
   await expect(question).toContainText('Until Jan 2, 2099Nothing changes: 3 seats and 30 GiB of storage. Nothing more is charged.');
   await expect(question).toContainText('Acme is on Free, with 1 GiB for each private repository.');
   await expect(question).toContainText('Nothing stored is deleted, and everything stays readable.');
@@ -381,6 +383,64 @@ test('an organization whose payer left keeps its plan and asks another owner to 
   await expect.poll(() => fixture.calls.length).toBe(1);
   expect(fixture.calls).toEqual([{ method: 'POST', pathname: '/api/v1/billing/cancel', body: { subject: org.subject } }]);
   expect(fixture.unexpected).toEqual([]);
+});
+
+test('after a cancellation the focus goes to the name of what the plan was for, unless the reader is elsewhere', async ({ page }) => {
+  const before: BillingOverview = { ...free, spaces: [personal, onBasic(notes, 2), onPro(org, 3), coveredApi] };
+  const cancelled = (space: BillingSpace): BillingSpace => ({ ...space, subscription: { ...space.subscription!, status: 'CANCELLED' }, next_billing_at: null, ends_at: '2099-01-02T00:00:00Z' });
+  let overview = before;
+  const fixture = await billingFixture(page, before, ({ pathname, body }) => {
+    if (pathname !== '/api/v1/billing/cancel') return undefined;
+    const { subject } = body as { subject: BillingSpace['subject'] };
+    overview = { ...overview, spaces: overview.spaces.map((space) => space.subject.id === subject.id ? cancelled(space) : space) };
+    return overview;
+  });
+  await page.goto('/settings/billing');
+  const question = sheet(page, 'Cancel the subscription?');
+  // Several plans stand on one page: each button says which one it cancels.
+  await card(page, org).getByRole('button', { name: 'Cancel subscription (acme)', exact: true }).click();
+  await question.getByRole('button', { name: 'Cancel subscription', exact: true }).click();
+  const title = card(page, org).getByRole('heading', { name: 'Acme: Pro' });
+  await expect(title).toBeFocused();
+  await expect(title).toHaveCSS('outline-style', 'none');
+  await expect(card(page, org).getByRole('button', { name: /^Cancel subscription/ })).toHaveCount(0);
+  await row(page, notes).getByRole('button', { name: 'Cancel subscription (alice/notes)', exact: true }).click();
+  await expect(question.locator('h2 + p')).toHaveText('alice/notes');
+  await question.getByRole('button', { name: 'Cancel subscription', exact: true }).click();
+  await expect(row(page, notes).locator('.bill-repo-head code')).toBeFocused();
+
+  // An answer that comes late does not take the focus from where the reader has gone.
+  overview = before;
+  await page.reload();
+  let release = () => {};
+  const waited = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/api/v1/billing/cancel', async (route) => { await waited; await route.fallback(); });
+  await card(page, org).getByRole('button', { name: 'Cancel subscription (acme)', exact: true }).click();
+  await question.getByRole('button', { name: 'Cancel subscription', exact: true }).click();
+  await expect(card(page, org).getByRole('button', { name: 'Cancelling' })).toBeFocused();
+  const compare = page.getByText('Compare the plans');
+  await compare.focus();
+  release();
+  await expect(card(page, org).getByRole('button', { name: /^Cancel/ })).toHaveCount(0);
+  await expect(compare).toBeFocused();
+  expect(fixture.unexpected).toEqual([]);
+});
+
+test('a cancellation that went through although its answer was an error gives the focus to the name too', async ({ page }) => {
+  let overview: BillingOverview = { ...free, spaces: [onPro(org, 3)] };
+  await billingFixture(page, overview);
+  await page.route('**/api/v1/billing', (route) => route.fulfill({ json: overview }));
+  await page.route('**/api/v1/billing/cancel', async (route) => {
+    overview = { ...overview, spaces: overview.spaces.map((space) => ({ ...space, subscription: { ...space.subscription!, status: 'CANCELLED' }, next_billing_at: null, ends_at: '2099-01-02T00:00:00Z' })) };
+    await route.fulfill({ status: 502, json: { error: { code: 'billing_provider_unavailable', message: 'PayPal did not answer' } } });
+  });
+  await page.goto('/settings/billing');
+  await card(page, org).getByRole('button', { name: 'Cancel subscription (acme)', exact: true }).click();
+  await sheet(page, 'Cancel the subscription?').getByRole('button', { name: 'Cancel subscription', exact: true }).click();
+  await expect(card(page, org).getByRole('alert')).toContainText('The cancellation is not confirmed');
+  await card(page, org).getByRole('alert').getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(card(page, org).getByRole('heading', { name: 'Acme: Pro' })).toBeFocused();
+  await expect(card(page, org).getByRole('button', { name: /^Cancel subscription/ })).toHaveCount(0);
 });
 
 /** A repository on Basic that was deleted: its payments stopped, and nobody manages it. */
@@ -415,6 +475,7 @@ test.describe('plans stopped because of a deletion', () => {
     await question.getByRole('button', { name: 'Cancel subscription' }).click();
     await expect(repository.getByRole('status')).toContainText('Not renewed');
     await expect(repository.getByRole('button')).toHaveCount(0);
+    await expect(repository.locator('.bill-repo-head code')).toBeFocused();
     expect(fixture.calls).toEqual([{ method: 'POST', pathname: '/api/v1/billing/cancel', body: { subject: deletedNotes.subject } }]);
     expect(fixture.unexpected).toEqual([]);
     expect(errors).toEqual([]);

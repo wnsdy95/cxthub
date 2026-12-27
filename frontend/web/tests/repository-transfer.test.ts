@@ -259,7 +259,7 @@ test('the billing page lists repositories owned in other spaces, once, under the
   assert.match(shown, /Repositories of other creators/);
   assert.match(shown, /Every owner of a repository can pay for and manage its Basic/);
   const elsewhere = shown.slice(shown.indexOf('Repositories of other creators'));
-  assert.match(elsewhere, /<code id="billing-space-repository-ws_else">acme\/api<\/code>/);
+  assert.match(elsewhere, /<code id="billing-space-repository-ws_else"[^>]*>acme\/api<\/code>/);
   assert.doesNotMatch(elsewhere, /alice\/notes/, 'a repository of a space the account manages stays under it');
   assert.equal(shown.split('acme/api</code>').length - 1, 1, 'listed once');
   assert.equal(shown.split('Subscribe to Basic').length - 1, 2, 'each repository buys Basic');

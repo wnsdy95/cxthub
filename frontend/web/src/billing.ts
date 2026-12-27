@@ -283,6 +283,17 @@ export function nextPayment(space: BillingSpace, quantity = space.subscription?.
   return sub.next_payment_cents % sub.quantity === 0 ? (sub.next_payment_cents / sub.quantity) * quantity : undefined;
 }
 
+/**
+ * Before when a plan with too few seats or bundles wants an approval. The server keeps the end of the period in which it
+ * came to be short. Once that has passed, the settings of an enterprise are locked and nothing is left to wait for; seats
+ * lock nothing, and are asked for before the payment that comes next.
+ */
+export function shortfallDue({ subscription, next_billing_at }: BillingSpace): string | null {
+  const first = subscription?.shortfall_due_at;
+  if (first && Date.parse(first) > Date.now()) return first;
+  return first && subscription.tier === 'enterprise' ? null : next_billing_at ?? null;
+}
+
 /** The price of one person on a bundle, in cents (Enterprise: $190 for ten is $19). */
 export function perPerson(plan: CatalogPlan, interval: BillingInterval): number {
   const schedule = interval === 'monthly' ? plan.monthly : plan.annual;

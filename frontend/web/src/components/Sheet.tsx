@@ -42,6 +42,8 @@ export function Sheet({ title, onClose, children }: { title: ReactNode; onClose:
 export interface Question {
   /** What is asked. Without `body`, the first question is the title and the sentences after it are the body. */
   text: string;
+  /** What tells this one from the others in its list, right under the title. */
+  about?: string;
   /** The words of the button that does it. */
   action: string;
   /** The words of the way out: what stays ("Keep the link"), or "Cancel" where the action gives or adds something. */
@@ -63,6 +65,7 @@ export function useAsk(): [(question: Question) => void, ReactNode] {
   if (!question) return [ask, null];
   const { title, body } = splitQuestion(question.text);
   return [ask, <Sheet key="ask" title={title} onClose={close}>
+    {question.about && <p className="ds-small ds-soft ds-any">{question.about}</p>}
     {body && <p className="ds-read">{body}</p>}
     <div className="ds-row">
       <button type="button" className="ds-btn ds-btn-l" onClick={() => { close(); question.run(); }}>{question.action}</button>

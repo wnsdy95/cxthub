@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { promptLead } from '../src/components/AnchoredEvents';
+import { promptLead } from '../src/anchoredSessions';
 
 test('a session is titled by the first line of its first prompt, cut short', () => {
   assert.equal(promptLead('\n# **Fix** the `webhook` retry\nmore'), 'Fix the webhook retry');

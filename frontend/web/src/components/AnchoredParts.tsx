@@ -7,7 +7,7 @@ import { createContext, useContext, useState, type ReactNode } from 'react';
 import type { AnchoredSelection } from '../route';
 import type { AnchoredNote, AnchoredNoteTarget, AnchoredSessionSummary, PushCollector, RemotePull, Repo } from '../types';
 import { useDeleteAnchoredNote, useMe, useSaveAnchoredNote } from '../hooks';
-import { ANCHORED_PROVIDERS, anchoredKey, anchoredNotesFor, anchoredParent, anchoredSessionName, anchoredShortId, anchoredShortSha, anchoredSpawnedWithin, type AnchoredIndex } from '../anchoredSessions';
+import { ANCHORED_PROVIDERS, anchoredKey, anchoredNotesFor, anchoredParent, anchoredSessionName, anchoredShortId, anchoredShortSha, anchoredSpawnedWithin, promptLead, type AnchoredIndex } from '../anchoredSessions';
 import { computerText } from '../computerName';
 import { mayRename, originNoteState, type CommitOrigin } from '../pushOrigins';
 import { when } from '../timeFormat';
@@ -147,7 +147,7 @@ export function Notes({ repo, notes, target, canAdd: nothingExplains }: { repo: 
   );
   return (
     <section className="anchor-notes" aria-label={t('anchored.notes')}>
-      {own.map(note => (
+      {own.map(note => { const lead = promptLead(note.body); return (
         <article key={note.id} className="anchor-note" data-note={note.id}>
           <header className="anchor-card-head">
             <span className="ds-b">{t('anchored.manualNote')}</span>
@@ -161,13 +161,13 @@ export function Notes({ repo, notes, target, canAdd: nothingExplains }: { repo: 
               {note.author === me?.id && (
                 <div className="anchor-note-actions">
                   <button className="ds-btn ds-btn-s" onClick={() => open(note.id, note.body)}>{t('common.edit')}</button>
-                  <button className="ds-btn ds-btn-s" disabled={remove.isPending} onClick={() => ask({ text: t('anchored.noteDeleteConfirm'), action: t('common.delete'), keep: t('anchored.noteKeep'), run: () => remove.mutate({ repoId: repo.id, noteId: note.id }) })}>{t('common.delete')}</button>
+                  <button className="ds-btn ds-btn-s" disabled={remove.isPending} onClick={() => ask({ text: t('anchored.noteDeleteConfirm'), about: lead && `“${lead}”`, action: t('common.delete'), keep: t('anchored.noteKeep'), run: () => remove.mutate({ repoId: repo.id, noteId: note.id }) })}>{t('common.delete')}</button>
                 </div>
               )}
             </>
           )}
         </article>
-      ))}
+      ); })}
       {remove.error && <Failure message={t('anchored.noteDeleteFailed')} error={remove.error} />}
       {canAdd && editing !== 'new' && (
         <p className="anchor-note-hint">
