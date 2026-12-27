@@ -20,8 +20,9 @@ reloaded, calls the Worker once. The free plan allows 100,000 such calls a day,
 counted from midnight UTC. Above that, until the next midnight, only the landing
 page and the files are still answered: any other page shows Cloudflare's own
 error, and a page that is already open says that the server cannot be reached.
-The paid plan has no such limit. See [Cloudflare's
-limits](https://developers.cloudflare.com/workers/platform/limits/).
+An open Sessions page asks once every three seconds, which is 1,200 calls an
+hour, so look at the Worker's **Metrics** now and then. The paid plan has no such
+limit. See [Cloudflare's limits](https://developers.cloudflare.com/workers/platform/limits/).
 
 ## Set it up
 
@@ -81,8 +82,18 @@ the web after it, so that each step can be taken back alone.
    | Security > Settings > Browser integrity check | Off | It refuses programs by their name |
    | Security > Settings > Bot fight mode | Off | The same, with a question that `cxt` cannot answer |
    | Security > Settings > Email Address Obfuscation | Off | It adds a script to the pages |
+   | Security > Settings > Replace insecure JavaScript libraries | Off | It rewrites pages |
+   | SSL/TLS > Edge Certificates > Automatic HTTPS Rewrites | Off | It rewrites pages |
+   | Speed > Settings > Content Optimization > Speed Brain | Off | It has browsers load pages that nobody opened |
+   | Network > Network Error Logging | Off | It has browsers send reports that the privacy policy does not name |
+   | Caching > Configuration > Browser Cache TTL | Respect Existing Headers | Any other value replaces the time the pages give themselves |
    | Web Analytics, in the account | No site for this domain | It adds a script that the privacy policy does not name |
 
+   Then add a rule under **Security > Security rules > Create rule > Custom
+   rules**: the hostname equals `<domain>`, action **Skip**, and only **All
+   managed rules** to skip. Cloudflare's managed rules read what people send, and
+   a commit's title or a note about code can hold an example that such a rule takes
+   for an attack. The protection against floods of requests stays on.
 4. Enter Cloudflare's two nameservers at the registrar and wait until the domain
    is **Active** and **SSL/TLS > Edge Certificates** shows an active certificate
    for it. The web is still served by the earlier host. Send one mail to the
