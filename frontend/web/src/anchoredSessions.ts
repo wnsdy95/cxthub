@@ -1,6 +1,7 @@
 // Pure helpers for the sessions tab: they turn the caller's own session
 // reports into the lists the screen shows. Nothing here guesses: a list holds
 // only what a report or the branch ledger states.
+import { literalStars } from './literalStars';
 import type {
   AnchoredAgentCall, AnchoredCommit, AnchoredLinkRule, AnchoredNote, AnchoredNoteTarget, AnchoredOrigin, AnchoredPlace, AnchoredProvider, AnchoredRange,
   AnchoredSessionBody, AnchoredSessionSummary, BranchLifetime, PushOrigin, RemoteBranch, RemoteCommit, RemotePull, ReportedWorktree,
@@ -96,7 +97,7 @@ export function anchoredSessionName(index: Pick<AnchoredIndex, 'sessions' | 'arc
 export function anchoredSnippet(snippet: string, query: string): { text: string; found: boolean }[] {
   const text = snippet
     .replace(/```[\w-]*\n?/g, '')
-    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
+    .replace(/\*\*(?=\S)((?:(?!\*\*)[\s\S])*\S)\*\*/g, (typed: string, words: string, at: number, whole: string) => (literalStars(whole, at, at + typed.length - 2, 2) ? typed : words))
     .replace(/`([^`]*)`/g, '$1')
     .replace(/^\s{0,3}#{1,6}\s+/gm, '')
     .replace(/\s+/g, ' ')

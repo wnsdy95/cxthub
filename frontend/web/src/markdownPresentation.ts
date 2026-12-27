@@ -4,6 +4,8 @@
 // quotes and rules; inline bold, italics, code and http(s) links. Raw HTML,
 // images and anything else stay literal text. Every scan moves forward, so the
 // time it takes grows with the length of the text, however it is written.
+import { literalStars } from './literalStars';
+
 export type MarkdownInline =
   | { type: 'text'; text: string }
   | { type: 'strong'; children: MarkdownInline[] }
@@ -36,6 +38,7 @@ const RULE_RE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const LEADING_SPACE_RE = /^\s*/;
 const WORD_RE = /[\p{L}\p{N}_]/u;
 const SPACE_RE = /\s/;
+const ASCII_WORD_RE = /[A-Za-z0-9]/;
 // How deep inline marks nest (bold in a link label, code in bold), and how deep quotes and lists nest.
 const INLINE_DEPTH = 2;
 const BLOCK_DEPTH = 6;
@@ -54,9 +57,11 @@ function parseInline(text: string, depth = 0): MarkdownInline[] {
   let nextBacktick = -1;
   let nextBracket = -1;
   let nextUrlTerminator = -1;
+  // A single star inside a word or a product, as in n*n, closes nothing.
   const star = (from: number) => {
     if (nextStar < from) {
       nextStar = text.indexOf('*', from);
+      while (nextStar > 0 && ASCII_WORD_RE.test(text[nextStar - 1]) && ASCII_WORD_RE.test(text[nextStar + 1] ?? '')) nextStar = text.indexOf('*', nextStar + 1);
       if (nextStar < 0) nextStar = text.length;
     }
     return nextStar;
@@ -70,14 +75,14 @@ function parseInline(text: string, depth = 0): MarkdownInline[] {
     if (marker === '*' && text[cursor + 1] === '*') {
       const contentStart = cursor + 2;
       const close = star(contentStart);
-      if (close > contentStart && text[close + 1] === '*') {
+      if (close > contentStart && text[close + 1] === '*' && !literalStars(text, cursor, close, 2)) {
         token = { type: 'strong', children: inner(text.slice(contentStart, close), depth) };
         tokenEnd = close + 2;
       }
     } else if (marker === '*') {
       const contentStart = cursor + 1;
       const close = star(contentStart);
-      if (emphasis(contentStart, close) && text[close + 1] !== '*') {
+      if (emphasis(contentStart, close) && text[close + 1] !== '*' && !literalStars(text, cursor, close, 1)) {
         token = { type: 'em', children: inner(text.slice(contentStart, close), depth) };
         tokenEnd = close + 1;
       }

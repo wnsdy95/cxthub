@@ -51,6 +51,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A message keeps the stars of a product, a power or a file pattern: `n*n is 4*k*(k+1)`
+  read as "nn is 4k*(k+1)", and `logs-*.txt, web-*.md` lost its stars too, with the words
+  between them in italics. A search result reads a message the same way.
 - The commit graph of the Sessions tab joins the work of a branch that was rebased into
   another pull request, also while the old branch still exists: its commits read "Rebased
   as" and its line ends at the version that came next. Before, they read as cherry-picked,
