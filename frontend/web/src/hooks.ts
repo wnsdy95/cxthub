@@ -3,7 +3,7 @@
 // Authentication status is represented by the `me` query: success (200) → logged in, failure (401) → logged out.
 // Tokens are stored in HttpOnly cookies, which JS cannot read, so cookie validity is determined by the single judge, the `me` query on the server.
 import { errorCategory, track, trackedOutcome, type ErrorCategory, type EventProperties } from './telemetry/events';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData, queryOptions, infiniteQueryOptions, type QueryKey } from '@tanstack/react-query';
 import { api, ServerDownError, type UserPatch } from './api';
 import { documentReadRetry } from './readRetry';
@@ -14,7 +14,7 @@ import { useT } from './i18n';
 import { useDocumentReadScope } from './documentReadScope';
 import { useDocumentEventReader } from './documentEventReader';
 import { documentBodyKey } from './documentPageCache';
-import { followRevision, SESSIONS_FALLBACK_MS, VIEW_REVISION_MS, type SeenRevision } from './viewRevision';
+import { followRevision, revisionWait, SESSIONS_FALLBACK_MS, VIEW_REVISION_MS, type SeenRevision } from './viewRevision';
 
 // ── Authentication/Query ─────────────────────────────────────────
 // me: Called once on boot to check cookie session validity. A 401 is normal (not logged in), so no retry.
@@ -346,28 +346,54 @@ export function useCreateInvite() {
     onSuccess: (_r, v) => qc.invalidateQueries({ queryKey: ['invites', v.repositoryId] }),
   });
 }
+/** What a person does on a page they use. */
+const USE_EVENTS = ['pointermove', 'pointerdown', 'wheel', 'scroll', 'keydown'] as const;
 /**
  * Keeps the Sessions tab current while it is in view: asks for the
  * repository's mark every few seconds and reads everything the tab shows
  * again when the mark is another one. Nothing is read again while the mark
- * stays the same, so an open tab costs one short request every few seconds.
+ * stays the same, so an open tab costs one short request every few seconds,
+ * and fewer once nobody uses it (revisionWait). Coming back asks at once.
  */
 export function useFollowViewRevision(repoId: string | null) {
   const qc = useQueryClient();
   const seen = useRef<SeenRevision | null>(null);
-  const revision = useQuery({
+  // When somebody last used the page, or something new last came.
+  const [used] = useState(() => ({ at: Date.now() }));
+  const { data, refetch } = useQuery({
     queryKey: ['view-revision', repoId],
     queryFn: ({ signal }) => api.viewRevision(repoId as string, signal),
     enabled: Boolean(repoId),
     retry: false,
-    refetchInterval: VIEW_REVISION_MS,
-  }).data?.revision;
+    refetchInterval: () => revisionWait(Date.now() - used.at),
+  });
+  const revision = data?.revision;
   useEffect(() => {
     if (!repoId || !revision) return;
     const next = followRevision(seen.current, repoId, revision);
     seen.current = next.seen;
+    if (next.readAgain.length > 0) used.at = Date.now();
     for (const key of next.readAgain) void qc.invalidateQueries({ queryKey: [key, repoId] });
-  }, [qc, repoId, revision]);
+  }, [qc, repoId, revision, used]);
+  useEffect(() => {
+    if (!repoId) return;
+    const use = () => {
+      const waited = revisionWait(Date.now() - used.at);
+      used.at = Date.now();
+      if (waited > VIEW_REVISION_MS) void refetch({ cancelRefetch: false });
+    };
+    const shown = () => {
+      if (document.visibilityState !== 'visible') return;
+      used.at = Date.now();
+      void refetch({ cancelRefetch: false });
+    };
+    for (const event of USE_EVENTS) window.addEventListener(event, use, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', shown);
+    return () => {
+      for (const event of USE_EVENTS) window.removeEventListener(event, use, { capture: true });
+      document.removeEventListener('visibilitychange', shown);
+    };
+  }, [refetch, repoId, used]);
 }
 
 // What the Sessions tab reads first, shared by its hooks and by the early start below.

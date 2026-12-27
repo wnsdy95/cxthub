@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { api } from '../src/api';
-import { followRevision, SESSIONS_FALLBACK_MS, SESSIONS_TAB_QUERIES, VIEW_REVISION_MS } from '../src/viewRevision';
+import { followRevision, revisionWait, SESSIONS_FALLBACK_MS, SESSIONS_TAB_QUERIES, VIEW_REVISION_MS } from '../src/viewRevision';
 
 test('the mark of a repository is read with one small request', async () => {
   const originalFetch = globalThis.fetch;
@@ -50,4 +50,14 @@ test('an open tab asks every few seconds and falls back to minutes', () => {
     assert.equal((SESSIONS_TAB_QUERIES as readonly string[]).includes(key), true, key);
   }
   assert.equal(new Set(SESSIONS_TAB_QUERIES).size, SESSIONS_TAB_QUERIES.length);
+});
+
+test('a tab that nobody uses asks less often', () => {
+  const minute = 60_000;
+  assert.equal(revisionWait(0), VIEW_REVISION_MS);
+  assert.equal(revisionWait(5 * minute - 1), VIEW_REVISION_MS);
+  assert.equal(revisionWait(5 * minute), 15_000);
+  assert.equal(revisionWait(30 * minute - 1), 15_000);
+  assert.equal(revisionWait(30 * minute), 60_000);
+  assert.equal(revisionWait(24 * 60 * minute), 60_000);
 });

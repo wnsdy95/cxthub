@@ -42,6 +42,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   days, which the object store does not promise.
 - The privacy policy names Cloudflare in place of Vercel: it serves the website and
   forwards requests to the servers.
+- An open Sessions page that nobody uses asks for news less often: every 15 seconds
+  after five minutes, and once a minute after half an hour. Whoever comes back to it
+  sees what is new at once.
 
 ### Fixed
 

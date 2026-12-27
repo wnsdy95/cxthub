@@ -1075,6 +1075,51 @@ test('an open sessions tab reads its lists again when the mark of the repository
   expect(unexpected).toEqual([]);
 });
 
+test('an open sessions tab that nobody uses asks for the mark less often, and at once when somebody comes back', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const member = fixture('member', []);
+  const state = { revision: '1.0.0', marks: 0 };
+  const unexpected = await installApiFixture(page, request => {
+    if (request.method === 'GET' && request.pathname === '/api/v1/repos/repo/revision') {
+      state.marks++;
+      return { body: { revision: state.revision } };
+    }
+    return member(request);
+  });
+  /** How often the tab asks within a time in which nobody does anything. A step lets the answer of the one before come in. */
+  const askedWithin = async (seconds: number) => {
+    const before = state.marks;
+    for (let at = 0; at < seconds; at += 3) {
+      await page.clock.runFor(3_000);
+      await page.evaluate(() => fetch('/api/v1/me').then(answer => answer.text()));
+    }
+    return state.marks - before;
+  };
+  await page.clock.install();
+  await page.goto('/alice/app?tab=sessions&show=all');
+  await expect(page.getByRole('navigation', { name: 'Sessions, branches and pull requests' }).getByRole('link', { name: /All sessions/ })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await page.mouse.move(200, 200);
+  expect(await askedWithin(30)).toBeGreaterThanOrEqual(9);
+
+  // Nobody has used it for more than five minutes, then for more than half an hour.
+  await page.clock.fastForward('06:00');
+  await askedWithin(3);
+  expect(await askedWithin(60)).toBeLessThanOrEqual(4);
+  await page.clock.fastForward('30:00');
+  await askedWithin(3);
+  expect(await askedWithin(60)).toBeLessThanOrEqual(1);
+
+  // Somebody comes back: the tab asks at once, and every few seconds from then on.
+  const left = state.marks;
+  await page.mouse.move(300, 300);
+  await expect.poll(() => state.marks).toBe(left + 1);
+  expect(await askedWithin(30)).toBeGreaterThanOrEqual(9);
+
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
 test('a commit without a session says where it was pushed from, and the owner of a failing cxt is told', async ({ page }) => {
   const errors = capturePageErrors(page);
   const member = fixture('member', []);
