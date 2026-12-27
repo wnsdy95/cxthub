@@ -517,10 +517,14 @@ func (s RemoteGitState) WithUnreadable(sha string) RemoteGitState {
 type RemoteGitPage struct {
 	DefaultBranch string
 	SyncedAt      *time.Time
-	Branches      []RemoteBranch
-	Pulls         []RemotePull
-	Commits       []RemoteCommit
-	Next          *RemoteCommitCursor
+	// Complete, with the page from the top: every commit that leads to a
+	// branch or a stored commit is stored, so a commit a page does not hold
+	// is on a page further down.
+	Complete bool
+	Branches []RemoteBranch
+	Pulls    []RemotePull
+	Commits  []RemoteCommit
+	Next     *RemoteCommitCursor
 	// Copies names, for a commit of the page, the other stored commits with
 	// its key (RemoteCommitKey): what a rebase, a force-push or a
 	// cherry-pick left of it, or what it was made from. Only commit numbers

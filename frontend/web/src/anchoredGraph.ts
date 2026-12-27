@@ -13,7 +13,7 @@ export interface GitNode {
   mergedFrom?: string[];
   /**
    * Commits drawn joining this one with a dotted line though they are not
-   * its parents: an earlier version of this commit, which a rebase or a
+   * its parents: the version before this commit, which a rebase or a
    * force-push left, or the commit it was cherry-picked from. Reachability
    * ignores them.
    */

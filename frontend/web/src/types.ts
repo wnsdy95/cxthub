@@ -584,8 +584,11 @@ export interface RemotePull {
   number: number; title: string; state: 'open' | 'closed' | 'merged'; head_ref: string; head_sha: string; base_ref: string;
   merge_sha?: string; fork?: boolean; commits: string[]; truncated?: boolean; updated_at: string;
 }
-/** One page. `branches`, `pulls`, `default_branch` and `synced_at` come with the first page only. */
-export interface RemoteGitView { default_branch?: string; synced_at?: string; branches?: RemoteBranch[]; pulls?: RemotePull[]; commits: RemoteCommit[]; next?: string }
+/**
+ * One page. `branches`, `pulls`, `default_branch`, `synced_at` and `complete` come with the first page only. `complete`:
+ * the server has read all of the history, so a commit this page does not hold is on a page further down.
+ */
+export interface RemoteGitView { default_branch?: string; synced_at?: string; complete?: boolean; branches?: RemoteBranch[]; pulls?: RemotePull[]; commits: RemoteCommit[]; next?: string }
 
 /** What a setting change request is about: POST /repositories/{id}/setting-requests or /organizations/{id}/setting-requests. */
 export type SettingChangeKind = 'repository' | 'organization';

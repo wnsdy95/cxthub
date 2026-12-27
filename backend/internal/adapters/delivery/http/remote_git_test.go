@@ -135,7 +135,7 @@ func TestRemoteGitReadHTTP(t *testing.T) {
 		AuthoredAt: synced.Add(-time.Hour), CommittedAt: synced.Add(-time.Minute), Subject: "A subject", Head: a}
 	root := domain.RemoteCommit{SHA: b, AuthorName: "Author", AuthorEmail: "author@example.com", AuthoredAt: synced.Add(-2 * time.Hour), CommittedAt: synced.Add(-2 * time.Hour), Subject: "Start"}
 	next := domain.RemoteCommitCursorAt(root)
-	backend.page = domain.RemoteGitPage{DefaultBranch: "main", SyncedAt: &synced,
+	backend.page = domain.RemoteGitPage{DefaultBranch: "main", SyncedAt: &synced, Complete: true,
 		Branches: []domain.RemoteBranch{{Name: "main", SHA: a}},
 		Pulls: []domain.RemotePull{
 			{Number: 2, Title: "Second", State: domain.RemotePullMerged, HeadRef: "topic", HeadSHA: a, BaseRef: "main", MergeSHA: b, Fork: true, Commits: []string{a}, Truncated: false, UpdatedAt: synced},
@@ -150,12 +150,13 @@ func TestRemoteGitReadHTTP(t *testing.T) {
 	if strings.Contains(body, "email") || strings.Contains(body, "author@example.com") || strings.Contains(body, "null") {
 		t.Fatalf("the answer carries an email or a null list: %s", body)
 	}
-	if keys := remoteGitHTTPKeys(t, response.Body.Bytes()); !reflect.DeepEqual(keys, []string{"branches", "commits", "default_branch", "next", "pulls", "synced_at"}) {
+	if keys := remoteGitHTTPKeys(t, response.Body.Bytes()); !reflect.DeepEqual(keys, []string{"branches", "commits", "complete", "default_branch", "next", "pulls", "synced_at"}) {
 		t.Fatalf("fields of the first page: %v", keys)
 	}
 	var first struct {
 		DefaultBranch string                `json:"default_branch"`
 		SyncedAt      time.Time             `json:"synced_at"`
+		Complete      bool                  `json:"complete"`
 		Branches      []domain.RemoteBranch `json:"branches"`
 		Pulls         []json.RawMessage     `json:"pulls"`
 		Commits       []json.RawMessage     `json:"commits"`
@@ -164,7 +165,7 @@ func TestRemoteGitReadHTTP(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &first); err != nil {
 		t.Fatal(err)
 	}
-	if first.DefaultBranch != "main" || !first.SyncedAt.Equal(synced) || !reflect.DeepEqual(first.Branches, backend.page.Branches) || first.Next != next.String() || len(first.Pulls) != 2 || len(first.Commits) != 2 {
+	if first.DefaultBranch != "main" || !first.SyncedAt.Equal(synced) || !first.Complete || !reflect.DeepEqual(first.Branches, backend.page.Branches) || first.Next != next.String() || len(first.Pulls) != 2 || len(first.Commits) != 2 {
 		t.Fatalf("the first page: %+v", first)
 	}
 	if got := string(first.Commits[0]); got != `{"sha":"`+a+`","parents":["`+b+`"],"author_name":"Author","authored_at":"2031-01-02T02:00:00Z","committed_at":"2031-01-02T02:59:00Z","subject":"A subject","head":"`+a+`","copies":["`+b+`"]}` {
@@ -193,7 +194,7 @@ func TestRemoteGitReadHTTP(t *testing.T) {
 	if keys := remoteGitHTTPKeys(t, response.Body.Bytes()); !reflect.DeepEqual(keys, []string{"commits"}) || strings.Contains(response.Body.String(), "email") {
 		t.Fatalf("fields of the last page: %v %s", keys, response.Body.String())
 	}
-	backend.page = domain.RemoteGitPage{Commits: []domain.RemoteCommit{commit}, Next: &next, DefaultBranch: "main", SyncedAt: &synced,
+	backend.page = domain.RemoteGitPage{Commits: []domain.RemoteCommit{commit}, Next: &next, DefaultBranch: "main", SyncedAt: &synced, Complete: true,
 		Branches: []domain.RemoteBranch{{Name: "main", SHA: a}}}
 	response = bpHTTP(t, handler, http.MethodGet, base+"/remote-git?before="+url.QueryEscape(first.Next), "", true)
 	if keys := remoteGitHTTPKeys(t, response.Body.Bytes()); response.Code != 200 || !reflect.DeepEqual(keys, []string{"commits", "next"}) {

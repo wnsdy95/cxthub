@@ -754,11 +754,12 @@ test('copies the server names are told apart: an earlier version a rebase left, 
   const commit = (letter: string, minute: number, parents: string[], copies: string[] = []): RemoteCommit =>
     ({ sha: sha(letter), parents: parents.map(sha), author_name: 'Dev', authored_at: at(1), committed_at: at(minute), subject: letter,
       ...(copies.length ? { copies: copies.map(sha) } : {}) });
-  // topic was a - 1 - 2 and was rebased onto b as 3 - 4 (3 copies 1, 4 copies 2). fix (a - p) was cherry-picked onto main as q.
+  // topic was a - 1 - 2 and was rebased onto b as 3 - 4 (3 copies 1, 4 copies 2). p of fix (a - p - r) was cherry-picked
+  // onto main as e, and r was not.
   const remote = {
     default_branch: 'main', synced_at: at(58),
-    branches: [{ name: 'main', sha: sha('q') }, { name: 'topic', sha: sha('4') }, { name: 'fix', sha: sha('p') }],
-    commits: [commit('a', 1, []), commit('1', 2, ['a'], ['3']), commit('2', 3, ['1'], ['4']), commit('p', 4, ['a'], ['e']), commit('b', 5, ['a']),
+    branches: [{ name: 'main', sha: sha('q') }, { name: 'topic', sha: sha('4') }, { name: 'fix', sha: sha('r') }],
+    commits: [commit('r', 10, ['p']), commit('a', 1, []), commit('1', 2, ['a'], ['3']), commit('2', 3, ['1'], ['4']), commit('p', 4, ['a'], ['e']), commit('b', 5, ['a']),
       commit('3', 6, ['b'], ['1']), commit('4', 7, ['3'], ['2']), commit('e', 8, ['b'], ['p']), commit('q', 9, ['e'])],
     pulls: [],
   } as unknown as AnchoredRemote;
@@ -779,7 +780,7 @@ test('copies the server names are told apart: an earlier version a rebase left, 
   const gone = buildAnchoredIndex([], [], { remote: { ...remote, branches: (remote.branches as { name: string; sha: string }[]).filter(branch => branch.name !== 'fix') } as unknown as AnchoredRemote });
   assert.deepEqual([gone.commitBySha.get(sha('p'))!.rebasedAs, gone.commitBySha.get(sha('p'))!.pickedAs], [sha('e'), undefined]);
   const twice = buildAnchoredIndex([], [], { remote: { ...remote, commits: [...(remote.commits as RemoteCommit[]).map(entry => entry.sha === sha('2') ? { ...entry, copies: [sha('4'), sha('5')] } : entry),
-    commit('5', 10, ['1'], ['2'])] } as unknown as AnchoredRemote });
+    commit('5', 11, ['1'], ['2'])] } as unknown as AnchoredRemote });
   assert.equal(twice.commitBySha.get(sha('2'))!.rebasedAs, sha('4'), 'the copy topic holds, not the newer one no branch holds');
 });
 
@@ -814,4 +815,127 @@ test('where the commits read so far cannot tell whether a branch holds the origi
   assert.deepEqual([row(older, 'p').rebasedAs, row(older, 'p').pickedAs], [sha('e'), undefined], 'the missing y is a parent of a, committed before p');
   const newer = index([commit('a', 1, []), commit('p', 2, ['a'], ['e']), commit('b', 5, ['a']), commit('e', 6, ['b', 'z'], ['p'])], [branches[0]]);
   assert.deepEqual([row(newer, 'p').rebasedAs, row(newer, 'p').pickedAs], [undefined, [sha('e')]], 'the missing z, a parent of e, may lead to p');
+});
+
+test('a branch whose work all went on elsewhere holds nothing: its lane ends at the copy of its newest commit', () => {
+  const commit = (letter: string, minute: number, parents: string[], copies: string[] = []): RemoteCommit =>
+    ({ sha: sha(letter), parents: parents.map(sha), author_name: 'Dev', authored_at: at(1), committed_at: at(minute), subject: letter,
+      ...(copies.length ? { copies: copies.map(sha) } : {}) });
+  // old: a - 1 - 2. It was rebased onto b under another name as 3 - 4, and pull request 5 merged that by squash as s.
+  const commits = [commit('a', 1, []), commit('1', 2, ['a'], ['3']), commit('2', 3, ['1'], ['4']), commit('b', 4, ['a']),
+    commit('3', 5, ['b'], ['1']), commit('4', 6, ['3'], ['2']), commit('s', 7, ['b'])];
+  const pull = { number: 5, title: 'Topic', state: 'merged', head_ref: 'topic', head_sha: sha('4'), base_ref: 'main', merge_sha: sha('s'), commits: [sha('3'), sha('4')], updated_at: at(8) };
+  const build = (over: Partial<{ commits: RemoteCommit[]; branches: { name: string; sha: string }[]; pulls: unknown[] }> = {}) => buildAnchoredIndex([], [], { remote: { read: true, defaultBranch: 'main',
+    branches: [{ name: 'main', sha: sha('s') }, { name: 'old', sha: sha('2') }], pulls: [pull], commits, ...over } as unknown as AnchoredRemote });
+  const said = (index: AnchoredIndex, letter: string) => { const { rebasedAs, pickedAs, pickedFrom, joined } = index.commitBySha.get(sha(letter))!; return { rebasedAs, pickedAs, pickedFrom, joined }; };
+  const none = { rebasedAs: undefined, pickedAs: undefined, pickedFrom: undefined, joined: undefined };
+  const index = build();
+  assert.deepEqual(index.commitBySha.get(sha('2'))!.heads, ['old'], 'the branch is still there');
+  assert.deepEqual(said(index, '2'), { ...none, rebasedAs: sha('4') });
+  assert.deepEqual(said(index, '1'), { ...none, rebasedAs: sha('3') });
+  assert.deepEqual(said(index, '4'), { ...none, joined: [sha('2')] }, 'one dotted line, from the newest commit');
+  assert.deepEqual(said(index, '3'), none);
+  assert.deepEqual(index.commitBySha.get(sha('s'))!.mergedFrom, [sha('4')], 'and the copy meets the squash');
+
+  // Rebased twice, the versions are one chain: each is joined to the next, and each says what stands for it now.
+  const twice = build({ commits: [...commits.map(entry => ({ ...entry, copies: ({ 2: [sha('4'), sha('6')], 4: [sha('2'), sha('6')] } as Record<string, string[]>)[entry.subject] ?? entry.copies })),
+    { ...commit('6', 5, ['b'], ['2', '4']), committed_at: '2031-01-02T03:05:30Z' }] });
+  assert.deepEqual(['2', '6', '4'].map(letter => said(twice, letter)), [{ ...none, rebasedAs: sha('4') }, { ...none, rebasedAs: sha('4'), joined: [sha('2')] }, { ...none, joined: [sha('6')] }]);
+
+  // While the other pull request is still open the work went on there all the same. Closed, it went nowhere.
+  const other = (state: string) => build({ branches: [{ name: 'main', sha: sha('b') }, { name: 'old', sha: sha('2') }, { name: 'topic', sha: sha('4') }],
+    pulls: [{ ...pull, state, merge_sha: undefined }], commits: commits.filter(entry => entry.sha !== sha('s')) });
+  assert.deepEqual(said(other('open'), '2'), { ...none, rebasedAs: sha('4') });
+  assert.deepEqual(said(other('closed'), '2'), { ...none, pickedAs: [sha('4')] }, 'both branches hold their own');
+  assert.deepEqual([other('open'), other('closed')].map(built => built.commitBySha.get(sha('4'))!.pullHead), [{ number: 5, state: 'open' }, { number: 5, state: 'closed' }]);
+  assert.equal(index.commitBySha.get(sha('4'))!.pullHead, undefined, 'a merged one is said at the commit it became');
+
+  // A pull request that was closed and opened again under another number, or closed because its work was in main already.
+  const again = (over: object) => build({ pulls: [{ ...pull, number: 9, state: 'closed', merge_sha: undefined, ...over }, pull] });
+  assert.equal(again({}).commitBySha.get(sha('4'))!.pullHead, undefined, 'what a closed one left was merged by another');
+  assert.equal(again({ head_sha: sha('b'), commits: [] }).commitBySha.get(sha('b'))!.pullHead, undefined, 'or is in the default branch');
+  assert.deepEqual(again({ head_sha: sha('2'), commits: [sha('1'), sha('2')] }).commitBySha.get(sha('2'))!.pullHead, { number: 9, state: 'closed' });
+
+  // The branch of an open pull request is never left behind, and neither is one with a commit that went nowhere.
+  const own = { number: 6, title: 'Old', state: 'open', head_ref: 'old', head_sha: sha('2'), base_ref: 'main', commits: [sha('1'), sha('2')], updated_at: at(8) };
+  assert.deepEqual(said(build({ pulls: [pull, own] }), '2'), { ...none, pickedAs: [sha('4')] });
+  assert.deepEqual(said(build({ pulls: [pull, { ...own, fork: true }] }), '2'), { ...none, rebasedAs: sha('4') }, 'a fork has a branch of that name too');
+  const more = build({ branches: [{ name: 'main', sha: sha('s') }, { name: 'old', sha: sha('9') }], commits: [...commits, commit('9', 9, ['2'])] });
+  assert.deepEqual(said(more, '2'), { ...none, pickedAs: [sha('4')] });
+  assert.deepEqual(said(more, '1'), { ...none, pickedAs: [sha('3')] });
+
+  // A branch of backports from main goes on, also where another one took the same commit later.
+  const ports = build({ pulls: [], branches: [{ name: 'main', sha: sha('b') }, { name: 'release-1', sha: sha('6') }, { name: 'release-2', sha: sha('7') }],
+    commits: [commit('a', 1, []), commit('b', 4, ['a'], ['6', '7']), commit('6', 5, ['a'], ['b', '7']), commit('7', 6, ['a'], ['b', '6'])] });
+  assert.deepEqual(['b', '6', '7'].map(letter => said(ports, letter).rebasedAs), [undefined, undefined, undefined]);
+  assert.deepEqual(said(ports, '6'), { rebasedAs: undefined, pickedAs: [sha('7')], pickedFrom: sha('b'), joined: [sha('b')] });
+
+  // Main merged into the branch brings nothing of its own; a merge of what landed nowhere does.
+  const merging = (parent: string) => build({ branches: [{ name: 'main', sha: sha('s') }, { name: 'old', sha: sha('9') }], commits: [...commits, commit('9', 9, ['2', parent]), commit('8', 8, ['a'])] });
+  assert.deepEqual(said(merging('b'), '2'), { ...none, rebasedAs: sha('4') });
+  assert.deepEqual(said(merging('8'), '2'), { ...none, pickedAs: [sha('4')] });
+
+  // Where the branch leaves the listed commits before it meets main, it may hold more.
+  assert.deepEqual(said(build({ commits: commits.filter(entry => entry.sha !== sha('1')) }), '2'), { ...none, pickedAs: [sha('4')] });
+});
+
+test('once the server has read everything, what is not listed yet is older and holds none of the listed commits', () => {
+  const commit = (letter: string, minute: number, parents: string[], copies: string[] = []): RemoteCommit =>
+    ({ sha: sha(letter), parents: parents.map(sha), author_name: 'Dev', authored_at: at(1), committed_at: at(minute), subject: letter,
+      ...(copies.length ? { copies: copies.map(sha) } : {}) });
+  // topic was rebased from 1 onto b as 2. The branch quiet ends at a commit further down than this page.
+  const listed = [commit('2', 9, ['b'], ['1']), commit('b', 8, ['c']), commit('1', 7, ['c'], ['2']), commit('c', 6, ['z'])];
+  const build = (complete: boolean | undefined, commits = listed) => buildAnchoredIndex([], [], { remote: { read: true, defaultBranch: 'main', complete, pulls: [], commits,
+    branches: [{ name: 'main', sha: sha('b') }, { name: 'topic', sha: sha('2') }, { name: 'quiet', sha: sha('0') }] } as unknown as AnchoredRemote });
+  const old = (index: AnchoredIndex) => [index.commitBySha.get(sha('1'))!.rebasedAs, index.commitBySha.get(sha('1'))!.pickedAs];
+  assert.deepEqual(old(build(true)), [sha('2'), undefined], 'quiet is on a page further down');
+  assert.deepEqual(old(build(undefined)), [undefined, [sha('2')]], 'quiet may be one the server has not read yet');
+  assert.deepEqual(old(build(false)), [undefined, [sha('2')]]);
+  // The oldest commit of the page is as old as what is further down can be.
+  const last = [commit('2', 9, ['b'], ['1']), commit('b', 8, ['c']), commit('1', 7, ['c'], ['2'])];
+  assert.deepEqual(old(build(true, last)), [undefined, [sha('2')]]);
+});
+
+test('a version a force-push replaced is joined to the one that came after it on the branch, though it is no copy', () => {
+  const commit = (letter: string, minute: number, parents: string[]): RemoteCommit =>
+    ({ sha: sha(letter), parents: parents.map(sha), author_name: 'Dev', authored_at: at(minute), committed_at: at(minute), subject: letter });
+  const push = (branch: string, letter: string, minute: number) => ({ branch, sha: sha(letter), at: at(minute), state: 'no_cxt' });
+  // topic was pushed at a - 1 - 2, and then force-pushed twice: to b - 3 and to b - 4. Then 5 was pushed on top.
+  const commits = [commit('a', 1, []), commit('1', 2, ['a']), commit('2', 3, ['1']), commit('b', 4, ['a']), commit('3', 5, ['b']), commit('4', 7, ['b']), commit('5', 9, ['4'])];
+  const pushes = [push('topic', '5', 10), push('topic', '4', 8), push('topic', '3', 6), push('topic', '2', 3), push('main', 'b', 4)];
+  const build = (over: object = {}, lifetimes: unknown[] = []) => buildAnchoredIndex([], lifetimes as never, { remote: { read: true, defaultBranch: 'main', complete: true, pulls: [], commits, pushes,
+    branches: [{ name: 'main', sha: sha('b') }, { name: 'topic', sha: sha('5') }], ...over } as unknown as AnchoredRemote });
+  const newer = (index: AnchoredIndex) => ['1', '2', '3', '4', '5', 'b'].map(letter => index.commitBySha.get(sha(letter))!.replacedBy);
+  const index = build();
+  assert.deepEqual(newer(index), [undefined, sha('3'), sha('4'), undefined, undefined, undefined], 'only the newest commit of a push that is gone says so');
+  assert.deepEqual([index.commitBySha.get(sha('3'))!.joined, index.commitBySha.get(sha('3'))!.earlier], [[sha('2')], [sha('2')]]);
+  assert.deepEqual(index.commitBySha.get(sha('4'))!.joined, [sha('3')]);
+  assert.deepEqual(newer(build({ pushes: undefined })), Array(6).fill(undefined), 'without the pushes nothing is said');
+  // A version that was never listed is passed over.
+  assert.equal(build({ commits: commits.filter(entry => entry.sha !== sha('3')) }).commitBySha.get(sha('2'))!.replacedBy, sha('4'));
+  // A push that went back to an older commit replaced nothing by something newer.
+  assert.equal(build({ commits: commits.filter(entry => ![sha('4'), sha('5')].includes(entry.sha)), branches: [{ name: 'main', sha: sha('b') }, { name: 'topic', sha: sha('1') }],
+    pushes: [push('topic', '3', 6), push('topic', '1', 8)] }).commitBySha.get(sha('3'))!.replacedBy, undefined);
+  // Nor did one that took the last commit back, though both were made in the same second: a line there would lead back to where it came from.
+  const back = build({ commits: [commit('a', 1, []), commit('9', 5, ['a']), commit('3', 5, ['9'])], branches: [{ name: 'main', sha: sha('a') }, { name: 'topic', sha: sha('9') }], pushes: [push('topic', '3', 5), push('topic', '9', 6)] });
+  assert.deepEqual([back.commitBySha.get(sha('3'))!.replacedBy, back.commitBySha.get(sha('9'))!.joined], [undefined, undefined]);
+  // Or one that put the branch on main again, unless a pull request of the branch took its commit there.
+  const reset = (pulls: unknown[]) => build({ pulls, commits: commits.filter(entry => ![sha('3'), sha('4'), sha('5')].includes(entry.sha)), branches: [{ name: 'main', sha: sha('b') }, { name: 'topic', sha: sha('b') }], pushes: [push('topic', '2', 3), push('topic', 'b', 6)] });
+  assert.deepEqual([reset([]).commitBySha.get(sha('2'))!.replacedBy, reset([]).commitBySha.get(sha('b'))!.joined], [undefined, undefined]);
+  assert.equal(reset([{ number: 4, title: 'Fast-forward', state: 'merged', head_ref: 'topic', head_sha: sha('b'), base_ref: 'main', merge_sha: sha('b'), commits: [sha('b')], updated_at: at(8) }]).commitBySha.get(sha('2'))!.replacedBy, sha('b'));
+  // What was pushed after the branch was put on main again is other work, also where main's commit is the older one.
+  const anew = build({ branches: [{ name: 'main', sha: sha('a') }, { name: 'topic', sha: sha('5') }], pushes: [push('topic', '2', 3), push('topic', 'a', 6), push('topic', '5', 10)] });
+  assert.equal(anew.commitBySha.get(sha('2'))!.replacedBy, undefined);
+  // The default branch itself can be rewritten.
+  assert.equal(build({ branches: [{ name: 'main', sha: sha('5') }], pushes: [push('main', '2', 3), push('main', '5', 10)] }).commitBySha.get(sha('2'))!.replacedBy, sha('5'));
+  // The last commit of a pull request was not replaced in it: a later push used the name again. So it is for a branch the ledger closed in between.
+  const ended = { number: 3, title: 'First', state: 'closed', head_ref: 'topic', head_sha: sha('2'), base_ref: 'main', commits: [sha('1'), sha('2')], updated_at: at(5) };
+  assert.deepEqual([build({ pulls: [ended] }).commitBySha.get(sha('2'))!.replacedBy, build({ pulls: [ended] }).commitBySha.get(sha('3'))!.replacedBy], [undefined, sha('4')]);
+  const lifetime = { repo_id: 'repo', ledger_id: 'one', name: 'topic', opened_at: at(1), opened_by: {}, closed_at: at(4), closed_by: {}, linked: [] };
+  assert.deepEqual(['2', '3'].map(letter => build({}, [lifetime]).commitBySha.get(sha(letter))!.replacedBy), [undefined, sha('4')]);
+  // Another branch still holds the old version: it was not lost.
+  assert.equal(build({ branches: [{ name: 'main', sha: sha('b') }, { name: 'topic', sha: sha('5') }, { name: 'kept', sha: sha('2') }] }).commitBySha.get(sha('2'))!.replacedBy, undefined);
+  // A copy says more than the order of the pushes.
+  const copied = commits.map(entry => ({ ...entry, ...(entry.sha === sha('2') ? { copies: [sha('4')] } : entry.sha === sha('4') ? { copies: [sha('2')] } : {}) }));
+  assert.deepEqual([build({ commits: copied }).commitBySha.get(sha('2'))!.rebasedAs, build({ commits: copied }).commitBySha.get(sha('2'))!.replacedBy], [sha('4'), undefined]);
 });

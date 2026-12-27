@@ -85,6 +85,9 @@ func (s *Service) ReadRemoteGit(ctx context.Context, repo domain.ContentHash, be
 			if page.Pulls, err = store.ListRemotePulls(bound, repo); err != nil {
 				return domain.RemoteGitPage{}, err
 			}
+			if page.Complete, err = remoteGitComplete(bound, store, repo, state, page.Branches); err != nil {
+				return domain.RemoteGitPage{}, err
+			}
 		}
 		// One more than the page shows whether another page follows.
 		commits, err := store.ListRemoteCommits(bound, repo, before, limit+1)
@@ -113,6 +116,30 @@ func (s *Service) ReadRemoteGit(ctx context.Context, repo domain.ContentHash, be
 		}
 	}
 	return page, nil
+}
+
+// remoteGitComplete reports whether the store holds everything that leads to
+// the branches: a pass has read it all, no branch is at a commit that is still
+// to be read, as one that was just pushed is, and the provider refused nothing.
+// A pass stores the newest commits of a branch before those under them, so
+// while one runs, and after one that failed, a parent may still be missing.
+func remoteGitComplete(ctx context.Context, store outbound.RemoteGitStore, repo domain.ContentHash, state domain.RemoteGitState, branches []domain.RemoteBranch) (bool, error) {
+	if state.SyncedAt == nil || state.Remaining {
+		return false, nil
+	}
+	needed := append(make([]string, 0, len(state.Unreadable)+len(branches)), state.Unreadable...)
+	for _, branch := range branches {
+		needed = append(needed, branch.SHA)
+	}
+	missing, err := store.MissingRemoteCommits(ctx, repo, needed)
+	if err != nil || len(missing) > 0 {
+		return false, err
+	}
+	if state.AttemptedAt != nil && state.AttemptedAt.Equal(*state.SyncedAt) {
+		return true, nil
+	}
+	parents, err := store.RemoteCommitFrontier(ctx, repo, 1)
+	return err == nil && len(parents) == 0, err
 }
 
 // remoteCommitCopies names, for each commit of a page, the other stored
