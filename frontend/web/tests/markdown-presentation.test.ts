@@ -28,13 +28,22 @@ function referenceInline(source: string, depth = 0): MarkdownInline[] {
     let found: { token: MarkdownInline; end: number } | undefined;
     const char = source[at];
     const closing = (mark: string, from: number) => { const index = source.indexOf(mark, from); return index < 0 ? source.length : index; };
+    // A star between two letters or digits closes nothing.
+    const closingStar = (from: number) => { const index = source.slice(from).search(/(?<![A-Za-z0-9])\*|\*(?![A-Za-z0-9])/); return index < 0 ? source.length : from + index; };
+    // Two stars that both stand between factors, or an opening one that does before a space and a star, are typed as such.
+    const factors = (from: number, width: number) => /[A-Za-z0-9)\]]\*?$/.test(source.slice(0, from)) && /^[A-Za-z0-9_([-]/.test(source.slice(from + width));
+    const products = (end: number, width: number) => factors(at, width) && (/\s$/.test(source.slice(0, end)) || (/[A-Za-z0-9)\]]$/.test(source.slice(0, end)) && factors(end, width)));
+    // So are those of a file pattern, but *path/to/file* is a path in italics.
+    const pattern = (end: number) => !factors(at, 1) && (/^\*[,;]/.test(source.slice(at)) || (/\/\*?$/.test(source.slice(0, at)) && !WORD.test(source[at + 1] ?? ''))
+      || (/^\*[./]/.test(source.slice(at)) && !(/^\S*[\p{L}\p{N}_]$/u.test(source.slice(at, end)) && !/^\*[\p{L}\p{N}_./]/u.test(source.slice(end)))));
     const flanked = (start: number, end: number) => end > start && end < source.length && !/\s/.test(source[start]) && !/\s/.test(source[end - 1]);
     if (char === '*' && source[at + 1] === '*') {
-      const end = closing('*', at + 2);
-      if (end > at + 2 && source[end + 1] === '*') found = { token: strong(...nested(source.slice(at + 2, end))), end: end + 2 };
+      const end = closingStar(at + 2);
+      const folders = /\/\*?$/.test(source.slice(0, at)) && source[at + 2] === '/';
+      if (end > at + 2 && source[end + 1] === '*' && !products(end, 2) && !folders) found = { token: strong(...nested(source.slice(at + 2, end))), end: end + 2 };
     } else if (char === '*') {
-      const end = closing('*', at + 1);
-      if (flanked(at + 1, end) && source[end + 1] !== '*') found = { token: em(...nested(source.slice(at + 1, end))), end: end + 1 };
+      const end = closingStar(at + 1);
+      if (flanked(at + 1, end) && source[end + 1] !== '*' && !products(end, 1) && !pattern(end)) found = { token: em(...nested(source.slice(at + 1, end))), end: end + 1 };
     } else if (char === '_' && (at === 0 || !WORD.test(source[at - 1]))) {
       const end = closing('_', at + 1);
       if (flanked(at + 1, end) && (end + 1 === source.length || !WORD.test(source[end + 1]))) found = { token: em(...nested(source.slice(at + 1, end))), end: end + 1 };
@@ -171,13 +180,26 @@ test('only the supported inline grammar is recognized and link destinations stay
   for (const source of [
     '[label](javascript:alert(1))', '[label](data:text/html,payload)', '[label](/relative)',
     '[label](HTTP://example.test)', '[label](https://example.test/has space)', '[label](https://)', '[](https://example.test)',
-    '**unfinished', '**', '``', 'a * spaced *', '~~strike~~', '<script>alert(1)</script> &amp;',
+    'n*n is 4*k*(k+1) since n = 2*k+1', '2**3 and x**2', '(a+b)*(c-d)*e', 'a[i]*b[j]*-c', 'src/*.ts,lib/*.ts', 'src/**/*.ts and test/**/*.ts', '**/*.go',
+    'GET */users/* and */teams/*', 'logs-*, shots-*', '*.log, web-*', '2**3 is even', 'char *a, *b;', '**unfinished', '**', '``', 'a * spaced *', '~~strike~~', '<script>alert(1)</script> &amp;',
   ]) {
     assert.deepEqual(parseMarkdownPresentation(source), [paragraph(text(source))], source);
   }
   assert.deepEqual(parseMarkdownPresentation('![label](https://example.test/image) [paren](https://example.test/a_(b))'), [
     paragraph(text('!'), link('https://example.test/image', text('label')), text(' '), link('https://example.test/a_(b', text('paren')), text(')')),
   ]);
+});
+
+test('stars that are typed as such stay, and marks beside words of any script still open and close', () => {
+  assert.deepEqual(parseMarkdownPresentation('**n*n is odd** and *4*k is even*, 2**3 is **8**, *src/a.ts* and */home/alex*'), [
+    paragraph(strong(text('n*n is odd')), text(' and '), em(text('4*k is even')), text(', 2**3 is '), strong(text('8')), text(', '), em(text('src/a.ts')), text(' and '), em(text('/home/alex'))),
+  ]);
+  assert.deepEqual(parseMarkdownPresentation('**C**ascading **S**heets, **yes**/**no**, *a*/*b*, *f*(x), **.env** and **/login**, API**key** and "\\n**Why.** So"'), [
+    paragraph(strong(text('C')), text('ascading '), strong(text('S')), text('heets, '), strong(text('yes')), text('/'), strong(text('no')), text(', '), em(text('a')), text('/'), em(text('b')),
+      text(', '), em(text('f')), text('(x), '), strong(text('.env')), text(' and '), strong(text('/login')), text(', API'), strong(text('key')), text(' and "\\n'), strong(text('Why.')), text(' So"')),
+  ]);
+  // "API**<Hangul>**<Hangul>" and the same with one star.
+  assert.deepEqual(parseMarkdownPresentation('API**\uac00**\ub294 \uac00*\ub098*\ub294'), [paragraph(text('API'), strong(text('\uac00')), text('\ub294 \uac00'), em(text('\ub098')), text('\ub294'))]);
 });
 
 test('linear inline scanning exactly matches the plain grammar on small finite inputs', () => {
@@ -188,6 +210,11 @@ test('linear inline scanning exactly matches the plain grammar on small finite i
   let samples = [''];
   for (let length = 0; length < 5; length++) {
     samples = samples.flatMap(sample => ['*', '_', '`', '[', ']', 'a', ' '].map(character => sample + character));
+    for (const sample of samples) compare(sample);
+  }
+  samples = [''];
+  for (let length = 0; length < 5; length++) {
+    samples = samples.flatMap(sample => ['*', '/', '.', '(', 'a', '\uac00', ' '].map(character => sample + character));
     for (const sample of samples) compare(sample);
   }
   const fragments = [

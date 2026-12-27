@@ -716,6 +716,7 @@ test('a search snippet is read as text, with each place the query was found set 
   const parts = anchoredSnippet('Use **Retry** with `backoff`:\n```go\nretry()\n```\n## Next', 'retry');
   assert.equal(parts.map(part => part.text).join(''), 'Use Retry with backoff: retry() Next', 'the Markdown marks are left out');
   assert.deepEqual(parts.filter(part => part.found).map(part => part.text), ['Retry', 'retry'], 'every place is found, whatever its case');
+  assert.equal(anchoredSnippet('Is 2**3 more than 3**2 in __init__? 2**3 is **less**', 'none').map(part => part.text).join(''), 'Is 2**3 more than 3**2 in __init__? 2**3 is less', 'as the conversation draws them');
   assert.deepEqual(anchoredSnippet('a b', 'x'), [{ text: 'a b', found: false }]);
   assert.deepEqual(anchoredSnippet('ab', 'a'), [{ text: 'ab', found: false }], 'a query too short to search marks nothing');
 });
