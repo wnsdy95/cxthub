@@ -487,6 +487,13 @@ test('an enterprise page asks before it takes something away, and before typed n
   await asks(/^Remove Mina/, /^Remove .* from this enterprise\?$/, 'Keep the member');
   await settled(page, enterprise('identity'));
   await asks('Disable identity connection', /^Disable this identity connection\?$/, 'Keep the connection');
+  // The same button stands under OpenID Connect and under SAML: the question says which connection it is about.
+  for (const [title, issuer] of [[en.enterpriseIdentity.title, 'https://id.acme.example/oauth2/default'], [en.enterpriseSAML.title, 'https://id.acme.example/saml']]) {
+    await page.getByRole('region', { name: title, exact: true }).getByRole('button', { name: 'Disable identity connection', exact: true }).click();
+    const question = page.getByRole('dialog', { name: 'Disable this identity connection?', exact: true });
+    await expect(question.locator('h2 + p')).toHaveText(`${title} \u00b7 ${issuer}`);
+    await question.getByRole('button', { name: 'Keep the connection', exact: true }).click();
+  }
   await settled(page, enterprise('settings'));
   await asks('Release domain claim', /^Release acme\.example\?$/, 'Keep the domain');
   const networks = page.getByRole('region', { name: en.enterpriseIPAllowlist.title, exact: true }).getByRole('textbox');

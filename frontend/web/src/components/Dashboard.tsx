@@ -325,7 +325,7 @@ function MembersTab({ repository, members, role }: { repository: Repository; /**
 /** Links that invite people: a new one with its role, expiry and address, then every one made. Only the waiting ones are listed until asked. */
 function InvitePanel({ repositoryId }: { repositoryId: string }) {
   const t = useT();
-  const { date } = useDateFormat();
+  const { date, dateTime } = useDateFormat();
   const createInv = useCreateInvite();
   const revoke = useRevokeInvite();
   const invitesQ = useInvites(repositoryId, true);
@@ -372,24 +372,25 @@ function InvitePanel({ repositoryId }: { repositoryId: string }) {
           <h3>{showAll ? t('dashboard.allHistory') : t('dashboard.onlyPending')}</h3>
           <button type="button" className="ds-btn ds-btn-s" onClick={() => setShowAll(!showAll)}>{showAll ? t('dashboard.onlyPending') : t('dashboard.allHistory')}</button>
         </div>
-        <Read keep pending={invitesQ.isPending} shape={<RowsShape name={t('dashboard.anyoneWithLink')} lines={[`${roleLabel.member} · Dec 22, 2026`]} acts={<><span className="ds-b">{t('dashboard.inviteStatus_pending')}</span><ButtonShape>{t('dashboard.revoke')}</ButtonShape></>} />}>{invitesQ.error && !invitesQ.data ? <Failure error={invitesQ.error} retry={() => void invitesQ.refetch()} /> : list.length > 0 ? (
+        <Read keep pending={invitesQ.isPending} shape={<RowsShape name={t('dashboard.anyoneWithLink')} lines={[`${roleLabel.member} · Dec 22, 2026 · ${t('dashboard.expiresOn', { date: 'Dec 25, 2026, 9:12 AM' })}`]} acts={<><span className="ds-b">{t('dashboard.inviteStatus_pending')}</span><ButtonShape>{t('dashboard.revoke')}</ButtonShape></>} />}>{invitesQ.error && !invitesQ.data ? <Failure error={invitesQ.error} retry={() => void invitesQ.refetch()} /> : list.length > 0 ? (
           <ul className="ds-rows invites">
             {list.map((invite) => {
               const expired = Boolean(invite.expires_at) && new Date(invite.expires_at!) < new Date();
               const who = invite.email || t('dashboard.anyoneWithLink');
+              const about = [roleLabel[invite.role as Role] ?? invite.role, date(invite.created_at), expired ? '' : invite.expires_at ? t('dashboard.expiresOn', { date: dateTime(invite.expires_at) }) : ''].filter(Boolean).join(' · ');
               const status = INVITE_STATUSES.find((entry) => entry === invite.status);
               const level = expired && status === 'pending' ? 'warn' : status === 'pending' ? 'info' : status === 'accepted' ? 'ok' : '';
               return (
                 <li key={invite.token}>
                   <div>
                     <p className="ds-name">{who}</p>
-                    <p className="ds-meta">{[roleLabel[invite.role as Role] ?? invite.role, date(invite.created_at), expired ? '' : invite.expires_at ? t('dashboard.expiresOn', { date: date(invite.expires_at) }) : ''].filter(Boolean).join(' · ')}</p>
+                    <p className="ds-meta">{about}</p>
                   </div>
                   <div className="ds-acts">
                     <span className={`ds-b${level ? ` ds-b-${level}` : ''}`}>{expired && status === 'pending' ? t('dashboard.expired') : status ? t(`dashboard.inviteStatus_${status}`) : invite.status}</span>
                     {invite.status === 'pending' && <>
                       {!expired && <CopyButton text={address(invite)} label={`${t('dashboard.copyLink')}, ${who}`} target={() => null} onCopy={copied} />}
-                      <button type="button" className="ds-btn ds-btn-s" disabled={revoke.isPending} onClick={() => ask({ text: t('dashboard.revokeConfirm'), action: t('dashboard.revoke'), keep: t('dashboard.revokeKeep'), run: () => revoke.mutate({ repositoryId, token: invite.token }) })}>{t('dashboard.revoke')}<span className="ds-vh">, {who}</span></button>
+                      <button type="button" className="ds-btn ds-btn-s" disabled={revoke.isPending} onClick={() => ask({ text: invite.email ? t('dashboard.revokeConfirm', { email: invite.email }) : t('dashboard.revokeConfirmAnyone'), about: expired ? `${about} \u00b7 ${t('dashboard.expired')}` : about, action: t('dashboard.revoke'), keep: t('dashboard.revokeKeep'), run: () => revoke.mutate({ repositoryId, token: invite.token }) })}>{t('dashboard.revoke')}<span className="ds-vh">, {who}</span></button>
                     </>}
                   </div>
                 </li>

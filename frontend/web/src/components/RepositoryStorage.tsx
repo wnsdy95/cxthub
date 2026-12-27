@@ -40,7 +40,7 @@ const PLAN_NAMES = {
 
 export function RepositoryStorageView({ storage, isPublic = false }: { storage: RepositoryStorage; isPublic?: boolean }) {
   const t = useT();
-  const { date } = useDateFormat();
+  const { dateTime } = useDateFormat();
   const shared = storage.scope === 'space';
   // A repository's owner who may not read the space's storage is told only
   // that the limit is shared, the plan, the state and what the repository holds.
@@ -71,7 +71,7 @@ export function RepositoryStorageView({ storage, isPublic = false }: { storage: 
     {limited && storage.state === 'metering' && <p>{t('repositoryStorage.metering')}</p>}
     {storage.state === 'warning' && <Note level="warn" word={t('repositoryStorage.nearWord')} role="status"><p>{t('repositoryStorage.warning')}</p></Note>}
     {storage.grace_until && storage.grace_limit_bytes
-      ? <Note level="warn" word={t('repositoryStorage.graceWord')} role="status"><p>{t('repositoryStorage.grace', { date: date(storage.grace_until), limit: usageLabel(storage.grace_limit_bytes) })}</p></Note>
+      ? <Note level="warn" word={t('repositoryStorage.graceWord')} role="status"><p>{t('repositoryStorage.grace', { date: dateTime(storage.grace_until), limit: usageLabel(storage.grace_limit_bytes) })}</p></Note>
       : hidden && storage.state === 'grace' ? <Note level="warn" word={t('repositoryStorage.graceWord')} role="status"><p>{t('repositoryStorage.graceHidden')}</p></Note> : null}
     {storage.state === 'read_only' && <Note level="warn" word={t('repositoryStorage.fullWord')} role="status"><p>{t(shared ? 'repositoryStorage.fullSpace' : 'repositoryStorage.full')}</p></Note>}
     {storage.can_upgrade && (storage.plan === 'free' || storage.plan === 'basic' || storage.plan === 'pro') && <p className="ds-small">
@@ -94,7 +94,7 @@ export function RepositoryStorageBanner({ repositoryId }: { repositoryId: string
 
 export function RepositoryStorageNotice({ storage }: { storage: RepositoryStorage }) {
   const t = useT();
-  const { date } = useDateFormat();
+  const { dateTime } = useDateFormat();
   const shared = storage.scope === 'space';
   // An owner who may not read the space's storage is told that the space is
   // past its limit, not by how much, nor its limit or the grace's end.
@@ -105,7 +105,7 @@ export function RepositoryStorageNotice({ storage }: { storage: RepositoryStorag
   const vars = { used: usageLabel(storage.current_bytes), limit: usageLabel(storage.limit_bytes), plan: planKey ? t(planKey) : '' };
   const text = hidden ? t(inGrace ? 'repositoryStorage.noticeGraceSpaceHidden' : 'repositoryStorage.noticeFullSpaceHidden')
     : inGrace ? t(shared ? 'repositoryStorage.noticeGraceSpace' : 'repositoryStorage.noticeGrace',
-      { ...vars, date: date(storage.grace_until ?? undefined), grace: usageLabel(storage.grace_limit_bytes ?? 0) })
+      { ...vars, date: dateTime(storage.grace_until ?? undefined), grace: usageLabel(storage.grace_limit_bytes ?? 0) })
       : t(shared ? 'repositoryStorage.noticeFullSpace' : 'repositoryStorage.noticeFull', vars);
   return <Note level="warn" word={t(inGrace ? 'repositoryStorage.graceWord' : 'repositoryStorage.fullWord')} role="status" className="storage-notice">
     <p>{text}</p>

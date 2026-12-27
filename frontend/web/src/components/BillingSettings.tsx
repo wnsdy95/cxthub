@@ -34,10 +34,10 @@ export function refundAmount(cents: number | undefined): string {
 
 function EnterpriseSettingsNote({ space }: { space: BillingSpace }) {
   const t = useT();
-  const { date } = useDateFormat();
+  const { dateTime } = useDateFormat();
   const s = space.enterprise_settings;
   if (!s) return null;
-  if (s.open && s.grace_until && space.entitlement.tier !== 'enterprise') return <Note level="info" word={t('billing.settingsWord')}><p>{t('billing.settingsGrace', { date: date(s.grace_until) })}</p></Note>;
+  if (s.open && s.grace_until && space.entitlement.tier !== 'enterprise') return <Note level="info" word={t('billing.settingsWord')}><p>{t('billing.settingsGrace', { date: dateTime(s.grace_until) })}</p></Note>;
   if (s.open) return null;
   const locked = s.reason === 'bundles' ? 'billing.settingsLockedBundles' : s.reason === 'invoice_overdue' ? 'billing.settingsLockedInvoice' : 'billing.settingsLocked';
   return <Note level="warn" word={t('billing.settingsWord')}><p>{t(locked)}</p></Note>;
@@ -147,7 +147,7 @@ function RepositoryRow({ space, preset, open }: { space: BillingSpace; preset: P
   const id = subjectId(space);
   const plan = space.covered_by === 'operator' ? t('billing.operatorGrant') : !space.covered_by && space.public ? t('billing.publicLabel') : t(`pricing.name_${space.covered_by ?? space.entitlement.tier}`);
   return <li className="bill-repo" aria-labelledby={id}>
-    <p className="bill-repo-head"><code id={id}>{space.slug}</code> <b>{plan}</b></p>
+    <p className="bill-repo-head"><code id={id} tabIndex={-1} className="ds-focus-quiet">{space.slug}</code> <b>{plan}</b></p>
     <NothingToBuy space={space} />
     <PlanStatus space={space} />
     <PlanSum space={space} />
@@ -155,7 +155,7 @@ function RepositoryRow({ space, preset, open }: { space: BillingSpace; preset: P
     {!space.covered_by && <StorageMeter storage={space.storage} label={space.slug} />}
     {isActive(space) && <Seats space={space} />}
     <Subscribe space={space} preset={preset} open={open} small />
-    {canCancel(space) && <CancelPlan space={space} />}
+    {canCancel(space) && <CancelPlan space={space} at={id} />}
   </li>;
 }
 
@@ -167,7 +167,7 @@ function SpaceCard({ space, repositories, preset, target }: { space: BillingSpac
   return <section className="bill-space" aria-labelledby={id}>
     <header>
       <p className="ds-meta">{t(`billing.kind_${space.kind}`)}{' · '}<code>{space.slug}</code></p>
-      <h2 id={id}>{space.name}: {t(`pricing.name_${tier}`)}</h2>
+      <h2 id={id} tabIndex={-1} className="ds-focus-quiet">{space.name}: {t(`pricing.name_${tier}`)}</h2>
       <PlanStatus space={space} />
       <NothingToBuy space={space} />
     </header>
@@ -181,7 +181,7 @@ function SpaceCard({ space, repositories, preset, target }: { space: BillingSpac
         ? <p className="ds-meta">{t('billing.noRepositories')}</p>
         : <ul className="bill-repos">{repositories.map((r) => <RepositoryRow key={r.subject.id} space={r} preset={preset} open={r === target} />)}</ul>}
     </Row>}
-    {canCancel(space) && <CancelPlan space={space} />}
+    {canCancel(space) && <CancelPlan space={space} at={id} />}
   </section>;
 }
 

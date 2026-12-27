@@ -11,6 +11,7 @@ import { encryptSecrets, decryptSecrets, fingerprint } from '../secretscrypto';
 import { generatePassphrase, passphraseError } from '../passphrase';
 import { saveBlob } from '../zip';
 import { useT, Rich } from '../i18n';
+import { useDateFormat } from './SpaceParts';
 import { Part, Said, Told, failed, type NameOf, type Outcome } from './AboutParts';
 import { Check, Field, type FieldControl } from './Form';
 import { Sheet } from './Sheet';
@@ -35,6 +36,7 @@ export function SecretsPanel({
   nameOf: NameOf;
 }) {
   const t = useT();
+  const { date } = useDateFormat();
   const [open, setOpen] = useState(false);
   const [lines, setLines] = useState('');
   const [pass, setPass] = useState('');
@@ -164,7 +166,7 @@ export function SecretsPanel({
       setBaseline({ repo: repoId, revision: env.revision, fingerprint: env.fingerprint });
       setConflict(false);
       setOpen(true); // decryption result confirmed and editable in modal
-      done(t('about.decrypted') + (env.updated_at ? ` (${env.updated_at.slice(0, 10)})` : ''));
+      done(t('about.decrypted') + (env.updated_at ? ` (${date(env.updated_at)})` : ''));
     } catch (x) {
       refused(x);
     } finally {
@@ -211,7 +213,7 @@ export function SecretsPanel({
   }
 
   const status = envelope.data
-    ? [t('about.configured'), envelope.data.fingerprint && t('about.fingerprint', { id: envelope.data.fingerprint }), envelope.data.updated_at?.slice(0, 10), envelope.data.updated_by && t('about.byName', { name: nameOf(envelope.data.updated_by) })].filter(Boolean).join(' \u00b7 ')
+    ? [t('about.configured'), envelope.data.fingerprint && t('about.fingerprint', { id: envelope.data.fingerprint }), date(envelope.data.updated_at), envelope.data.updated_by && t('about.byName', { name: nameOf(envelope.data.updated_by) })].filter(Boolean).join(' \u00b7 ')
     : t('common.unset');
   /** A passphrase field: Show and Hide, and for whoever may write, one made up. */
   const passphrase = (label: string, value: string, set: (value: string) => void, generate: boolean) => (

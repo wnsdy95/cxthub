@@ -1,4 +1,4 @@
-# CXTHub component spec, v2.19
+# CXTHub component spec, v2.20
 
 This is the contract for every component the reference screens use. cxthub
 copies this file and `tokens/tokens.css` at a pinned commit of this
@@ -227,6 +227,19 @@ Every page works in both:
 - Korean text breaks between words, never inside one (`word-break: keep-all`). Only a
   word longer than its line is broken (`overflow-wrap`).
 - The page's `lang` names the language it is shown in.
+
+### Dates and limits
+
+A page writes a date in the reader's language and time zone: "Jan 2, 2027", and with the time
+"Jan 2, 2027, 4:43 PM". How an e-mail writes it: section 58.
+
+*A limit within a day shows the hour.* Where something can still be done on the last day, the date
+alone is wrong. "Before January 20" leaves out the morning of the 20th, which still counts; "until
+January 20" also promises its evening, which may not count. So a sentence that says before, until or
+by when somebody can restore, answer, accept or upload shows the date and the time.
+
+A day on which something happens by itself keeps the date alone: the next payment, "Deleted on", "Held
+since".
 
 ### Focus
 
@@ -1516,6 +1529,8 @@ Reference: `billing.html` (`.sumline`, `.total`, `.stepper`, `.meter`,
 - **Each space** on its own: its name and plan as a heading, the *status row*, the next
   payment with its sum ("6 seats × $8/mo = $48/mo"), Seats, Storage, its repositories,
   and at the end Cancel subscription.
+- **Plans stopped because of a deletion**: after the reader's own spaces and before "Compare the
+  plans", only when there is one (below).
 - **Status row**: one badge for how the subscription stands, then plain words for the
   interval and the offer ("Monthly", "Launch offer").
 - **Seat stepper**: a component of its own, used here and in the checkout (section 27).
@@ -1558,6 +1573,36 @@ happened and what to do about it. Neither takes the place of the other.
 | several subscriptions | each its own | the first block shows the payment due first, never a sum, and says how many more there are |
 | no amount from the server | as it stands | the date takes the amount's place, at `--font-size-24`, with the seats; the sum is left out, never shown as zero or a dash |
 
+**Plans stopped because of a deletion** (`.repo-list` with `.paused`). When a repository, an
+organization or an enterprise is deleted, nobody manages it any more, but one account still pays for
+its plan. That account sees the plan here and can cancel it. Nobody else sees it, and without such a
+plan the section is not there.
+
+- The heading is that of a space, "Plans stopped because of a deletion". Under it: "Nothing is
+  charged while the repository, organization or enterprise is deleted. Only you see this list,
+  because you pay for these plans."
+- A row has the address in mono and the plan in bold at the right end; under them a warn badge with
+  the kind and the interval in plain words; then one sentence; then Cancel subscription, quiet, where
+  there is something to cancel. For a screen reader the button also says the address.
+
+| It is so | Badge | The sentence | Cancel |
+|---|---|---|---|
+| the payments can go on | Payments stopped | "If it is restored before {date and time}, the plan comes back, and the payments go on from then if you have access to it. If it is not restored, the subscription ends by itself." | yes |
+| PayPal had stopped it before the deletion | Payments stopped | "PayPal had already stopped this subscription before the deletion. If it is restored before {date and time}, it comes back like that. If it is not restored, the subscription ends by itself." | yes |
+| cancelled already | Not renewed | "Nothing more is charged. If it is restored before {date and time}, the plan comes back until then." | no |
+
+*Its sheet* (section 27) has the title "Cancel the subscription?" and under it the address of what
+was deleted, in mono. Its buttons are "Cancel subscription" and "Keep {plan}", which has the focus.
+
+| Part | What it says |
+|---|---|
+| Now | "The subscription ends at PayPal, and nothing more is charged." |
+| If it is restored before {date and time} | "The plan comes back until then and is not renewed. After that, whoever manages it can subscribe again." |
+| What was deleted | "It stays as it is, and can be restored as before." |
+
+While it is cancelled the button says "Cancelling&hellip;". A refusal is a note under the button
+(section 21). Then the row stays, with "Not renewed" and without a button.
+
 **Other states.**
 
 - Meter: at the limit, a status note says what stops ("take no new uploads")
@@ -1579,6 +1624,8 @@ happened and what to do about it. Neither takes the place of the other.
   fewer" and "One seat more"; the field is `type="number"` with `min` and `max` and the
   group's name, so the arrow keys change it. Tab goes minus, field, plus. The hint with
   the least count is its `aria-describedby`.
+- After a subscription is cancelled its button is gone. The focus goes to the name of the space, or
+  to the address in the row (`tabindex="-1"`), and no frame is drawn there (section 1).
 - The meter is `role="meter"` with `aria-valuemin`, `aria-valuemax`,
   `aria-valuenow` and `aria-valuetext` ("21.4 GiB of 60 GiB").
 
@@ -1609,8 +1656,10 @@ row. There are two kinds.
 **Before something that cannot be undone, a sheet asks.** This is the one rule for every
 such question. The section of a screen says when it asks; how it asks is said here.
 
-- The title is the question and names the thing. The body says what stops or is lost, and
-  what is still possible afterwards.
+- The title is the question and names the thing. Where the title is always the same ("Cancel the
+  subscription?"), the address of the thing stands right under it. The same button often stands in
+  several rows, and only here can somebody notice that it was the wrong one.
+- The body says what stops or is lost, and what is still possible afterwards.
 - The first button does it, in the words of the button that led here. It is a line button.
 - The second button is the safe answer, filled, and it has the focus. It says what stays,
   not only "Cancel": "Keep Pro", "Keep the link", "Stay here". The table below has the words.
@@ -1627,6 +1676,7 @@ none was given.
 
 | Question | Safe answer |
 |---|---|
+| Cancel a subscription, also that of something deleted | Keep and the plan: Keep Pro |
 | Leave an organization; leave a repository | Stay in the organization; Stay in the repository |
 | Remove a person from a repository, an organization or an enterprise | Keep the member |
 | Remove a person who stayed behind, in a row that has its own button Keep (section 48) | Decide later |
@@ -2676,7 +2726,9 @@ on this server: one neutral note, no buttons. The other tab, after GitHub saved:
 entry card that says it can be closed.
 
 *Disconnect and Remove link ask first*, in a sheet whose safe answer is "Keep it connected"
-(section 27). Remove link asks "Remove this link?", and its body says what ends:
+(section 27). Remove link asks "Remove the link between {github} on GitHub and {own} on CXTHub?".
+Both sides often have the same name, so the sentence also says where each one is. A long name wraps.
+The body says what ends:
 
 | The link of | The body |
 |---|---|

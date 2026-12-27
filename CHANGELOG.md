@@ -22,6 +22,19 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`paused` in `GET /api/v1/billing`). Until now nobody could while it was deleted,
   because PayPal's own page has no button to cancel a suspended subscription.
 
+### Changed
+
+- The web shows the hour of a limit within a day, in your time zone, not only its date:
+  until when an invite link works, a repository's transfer or a request to join an
+  enterprise can be answered, uploads go on past a storage limit, an enterprise's
+  settings can change without enough bundles or without a subscription, and the launch
+  offer applies.
+- Five questions say what they are about: revoking an invite link, deleting a note,
+  disconnecting GitHub, disabling an identity connection and cancelling a plan. The
+  buttons that cancel a plan say whose plan it is to a screen reader.
+- The question before GitHub is disconnected says that sessions stop appearing under new
+  commits, and speaks of team memberships only for an organization.
+
 ### Fixed
 
 - The operator is told when PayPal reports a payment of a subscription that had already
@@ -30,6 +43,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   only once PayPal is read again, so an unfinished one is counted too.
 - With `secrets.suspected ask`, cxt no longer asks about the checksum of a Go
   module (`h1:…`), as `go version -m` prints it.
+- After a plan is cancelled the keyboard focus goes to the name of what it was for. The
+  button that had it is gone, and the focus was lost.
+- Billing no longer calls a day that has passed the next payment when a plan is short of
+  seats or bundles: an enterprise reads that its settings are locked, and seats are asked
+  for before the payment that really comes next.
+- The day `.cxtsecrets` were saved is shown in your language and time zone.
 
 ## [0.6.1] - 2026-12-27
 

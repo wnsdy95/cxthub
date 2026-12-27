@@ -114,7 +114,7 @@ export function Pricing({ onSignIn }: { onSignIn?: OpenSignIn }) {
   const t = useT();
   const me = useMe().data;
   const { catalog, state } = useBillingCatalogState();
-  const { date } = useDateFormat();
+  const { dateTime } = useDateFormat();
   const [interval, setBillingInterval] = useState<BillingInterval>('monthly');
   useEffect(() => { window.scrollTo({ top: 0, left: 0 }); }, []);
   // A signed-out visitor's choice is kept while they sign in: signed in, this
@@ -171,7 +171,7 @@ export function Pricing({ onSignIn }: { onSignIn?: OpenSignIn }) {
               </fieldset>
             </div>
             <div>
-              {promo && offers.some((offer, i) => TIERS[i] !== 'free' && offer === 'open') && <p data-part="launch-offer">{t('pricing.promoUntil', { date: date(catalog.promotion_until) })}</p>}
+              {promo && offers.some((offer, i) => TIERS[i] !== 'free' && offer === 'open') && <p data-part="launch-offer">{t('pricing.promoUntil', { date: dateTime(catalog.promotion_until) })}</p>}
             </div>
           </section>
           <section className="pub-plans" aria-label={t('pricing.planAria')}>

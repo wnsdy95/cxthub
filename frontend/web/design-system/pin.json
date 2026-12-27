@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/wnsdy95/cxthub-design-system",
-  "commit": "d1b13ee578dd3162980c534d95f67d333de2789b",
+  "commit": "4199b08642d94a8db0d4bd3d25475b6875455d56",
   "files": {
     "tokens.css": {
       "source": "tokens/tokens.css",
@@ -8,7 +8,7 @@
     },
     "SPEC.md": {
       "source": "components/SPEC.md",
-      "sha256": "b6b04fe3e6edbefad8c22cbfe8ebd507e694fc9df6aa9fe7197645046569b4fa"
+      "sha256": "2118113efac18837762655d59e9e12abb39c7c9c89c7eb4cb6fd09e5d1866126"
     },
     "LICENSE": {
       "source": "LICENSE",

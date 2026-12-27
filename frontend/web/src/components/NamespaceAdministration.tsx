@@ -80,7 +80,7 @@ function useTransferAnswer(answered:(result:Repository|RepositoryTransfer|null,a
  * is open the section shows it and lets the creator side withdraw it.
  */
 export function TransferNamespace({repository}:{repository:Repository}) {
- const t=useT();const qc=useQueryClient();const me=useMe().data;const organizations=useOrganizations();const { date } = useDateFormat();
+ const t=useT();const qc=useQueryClient();const me=useMe().data;const organizations=useOrganizations();const { dateTime } = useDateFormat();
  const [destination,setDestination]=useState('');const [confirmed,setConfirmed]=useState(false);
  const source=organizations.data?.find(org=>org.namespace_id===repository.owner_namespace_id);
  const canTransfer=source?source.effective_role==='owner':me?.username===repository.owner_username;
@@ -102,7 +102,7 @@ export function TransferNamespace({repository}:{repository:Repository}) {
  // An open request takes the place of the form: it can only be answered there or withdrawn here.
  if(open)return <li aria-busy={cancel.waiting?.id===open.id||undefined}>
   <div><p className="ds-name">{t('namespace.transfer')}</p>
-   <div role="status"><p>{t('namespace.pendingTitle',{destination:open.destination_slug})}</p><p className="ds-meta ds-read">{t('namespace.pendingDetail',{date:date(open.expires_at)})}</p></div></div>
+   <div role="status"><p>{t('namespace.pendingTitle',{destination:open.destination_slug})}</p><p className="ds-meta ds-read">{t('namespace.pendingDetail',{date:dateTime(open.expires_at)})}</p></div></div>
   <div className="ds-acts">{open.can_cancel && <button type="button" className="ds-btn" disabled={Boolean(cancel.waiting)} onClick={()=>cancel.send({id:open.id,action:'cancel'})}>{cancel.waiting?.id===open.id?t('namespace.cancelling'):t('namespace.cancelRequest')}</button>}</div>
   {error && <div className="ds-full"><ErrorText error={error} /></div>}
  </li>;
@@ -120,10 +120,10 @@ export function TransferNamespace({repository}:{repository:Repository}) {
 
 /** One request as its recipient or its sender reads it. */
 function TransferLine({transfer,audience}:{transfer:RepositoryTransfer;audience:'incoming'|'outgoing'}) {
- const t=useT();const { date } = useDateFormat();
+ const t=useT();const { dateTime } = useDateFormat();
  const path=`${transfer.source_slug}/${transfer.repository_slug}`;
  return <div><p className="ds-name">{t(`namespace.line_${audience}`,{path,destination:transfer.destination_slug})}</p>
-  <p className="ds-meta">{transfer.status==='pending'?t('namespace.expiresOn',{date:date(transfer.expires_at)}):t(`namespace.status_${transfer.status}`)}</p>
+  <p className="ds-meta">{transfer.status==='pending'?t('namespace.expiresOn',{date:dateTime(transfer.expires_at)}):t(`namespace.status_${transfer.status}`)}</p>
   {audience==='incoming' && transfer.status==='pending' && <TransferSize transfer={transfer}/>}</div>;
 }
 

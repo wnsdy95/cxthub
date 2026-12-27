@@ -19,7 +19,7 @@ function rowsById(data: { incoming?: EnterpriseJoinRequest[]; sent?: EnterpriseJ
 export function JoinRequests({ enterpriseId, organizationId }: { enterpriseId?: string; organizationId?: string }) {
   const t = useT();
   const qc = useQueryClient();
-  const { date } = useDateFormat();
+  const { dateTime } = useDateFormat();
   const joins = useQuery({ queryKey: ['enterpriseJoins'], queryFn: api.listEnterpriseJoins });
   const answer = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'accept' | 'decline' | 'cancel' }) => api.answerEnterpriseJoin(id, action),
@@ -44,7 +44,7 @@ export function JoinRequests({ enterpriseId, organizationId }: { enterpriseId?: 
     <h3 id="enterprise-join-requests">{t('enterprise.requests')}</h3>
     <ErrorText error={joins.error ?? answer.error} />
     {rows.length > 0 && <ul className="ds-rows">{rows.map((r) => <li key={r.id}>
-      <div><p className="ds-name">{label(r)}</p><p className="ds-meta">{r.status === 'pending' ? t('enterprise.requestUntil', { date: date(r.expires_at) }) : t(`enterprise.requestStatus_${r.status}`)}</p></div>
+      <div><p className="ds-name">{label(r)}</p><p className="ds-meta">{r.status === 'pending' ? t('enterprise.requestUntil', { date: dateTime(r.expires_at) }) : t(`enterprise.requestStatus_${r.status}`)}</p></div>
       <div className="ds-acts">
         {r.can_answer && <><button type="button" className="ds-btn ds-btn-1 ds-btn-s" disabled={answer.isPending} onClick={() => answer.mutate({ id: r.id, action: 'accept' })}>{t('enterprise.accept')}</button>
           <button type="button" className="ds-btn ds-btn-s" disabled={answer.isPending} onClick={() => answer.mutate({ id: r.id, action: 'decline' })}>{t('enterprise.decline')}</button></>}

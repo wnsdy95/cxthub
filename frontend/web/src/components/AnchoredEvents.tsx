@@ -5,7 +5,7 @@ import type { AnchoredSelection } from '../route';
 import type { AnchoredProvider, AnchoredSessionSummary } from '../types';
 import { api } from '../api';
 import { useAnchoredEvents } from '../hooks';
-import { anchoredKey, anchoredOpenStarts, anchoredShortSha, anchoredStart, anchoredStream, type AnchoredIndex, type AnchoredPart } from '../anchoredSessions';
+import { anchoredKey, anchoredOpenStarts, anchoredShortSha, anchoredStart, anchoredStream, promptLead, type AnchoredIndex, type AnchoredPart } from '../anchoredSessions';
 import { DocumentReadScope } from '../documentReadScope';
 import { DocumentEventReaderContext, type DocumentEventReader } from '../documentEventReader';
 import { useT } from '../i18n';
@@ -28,16 +28,6 @@ function PartDivider({ part, restLabel }: { part: AnchoredPart; restLabel: strin
       {part.hidden && <span> · {t('anchored.notOpenYet')}</span>}
     </h4>
   );
-}
-
-// How long the first prompt may be as the session's title.
-const LEAD_LENGTH = 80;
-
-/** What a prompt says first, on one line and without Markdown marks, cut to a title's length. */
-export function promptLead(text: string): string | undefined {
-  const line = text.split('\n').map(value => value.replace(/^[#>\-*\s]+/, '').replace(/\*\*|__|`/g, '').trim()).find(value => value !== '');
-  if (!line) return undefined;
-  return line.length > LEAD_LENGTH ? `${line.slice(0, LEAD_LENGTH - 1).trimEnd()}…` : line;
 }
 
 /** Who the session's exchanges are with: its parent when it is a sub-session, and the sessions it spawned. */

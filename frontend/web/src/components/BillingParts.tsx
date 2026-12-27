@@ -55,7 +55,7 @@ export function WritersNote({ space }: { space: BillingSpace }) {
 /** What is stored, against its limit. `each`: a space without a plan has no limit of its own, but each repository has. */
 export function StorageMeter({ storage, label, each }: { storage: BillingStorage; label: string; each?: boolean }) {
   const t = useT();
-  const { date } = useDateFormat();
+  const { dateTime } = useDateFormat();
   const limited = storage.limit_bytes > 0;
   const used = bytesLabel(storage.current_bytes), limit = bytesLabel(storage.limit_bytes);
   const share = limited ? Math.min(1, storage.current_bytes / storage.limit_bytes) : 0;
@@ -65,7 +65,7 @@ export function StorageMeter({ storage, label, each }: { storage: BillingStorage
       aria-valuenow={Math.min(storage.current_bytes, storage.limit_bytes)} aria-valuetext={t('billing.storageValue', { used, limit })}>
       <i style={{ width: `${(share * 100).toFixed(1)}%` }} />
     </div>}
-    {storage.grace_until && storage.grace_limit_bytes ? <Note level="warn" word={t('billing.storage')}><p>{t('billing.grace', { date: date(storage.grace_until), limit: bytesLabel(storage.grace_limit_bytes) })}</p></Note> : null}
+    {storage.grace_until && storage.grace_limit_bytes ? <Note level="warn" word={t('billing.storage')}><p>{t('billing.grace', { date: dateTime(storage.grace_until), limit: bytesLabel(storage.grace_limit_bytes) })}</p></Note> : null}
     {storage.state === 'read_only' && <Note level="bad" word={t('billing.storage')}><p>{t('billing.readOnly')}</p></Note>}
   </div>;
 }

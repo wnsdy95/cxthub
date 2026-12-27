@@ -23,6 +23,16 @@ export function anchoredShortSha(sha: string): string {
   return sha.slice(0, 10);
 }
 
+// How long a first line may be where it stands for the whole text: a session's title, a note that is asked about.
+const LEAD_LENGTH = 80;
+
+/** What a prompt or a note says first, on one line and without Markdown marks, cut to a title's length. */
+export function promptLead(text: string): string | undefined {
+  const line = text.split('\n').map(value => value.replace(/^[#>\-*\s]+/, '').replace(/\*\*|__|`/g, '').trim()).find(value => value !== '');
+  if (!line) return undefined;
+  return line.length > LEAD_LENGTH ? `${line.slice(0, LEAD_LENGTH - 1).trimEnd()}…` : line;
+}
+
 /** The parent of a session, when the reader has its summary: a parent that is not listed is never named. */
 export function anchoredParent(index: Pick<AnchoredIndex, 'sessions' | 'archived'>, summary: Pick<AnchoredSessionSummary, 'provider' | 'parent'> | undefined): AnchoredSessionSummary | undefined {
   if (!summary?.parent) return undefined;

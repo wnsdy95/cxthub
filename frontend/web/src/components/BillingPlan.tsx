@@ -1,9 +1,9 @@
 // What an owner does with a plan: buy it, change its seats, cancel it. Each amount shown comes from the server's own
 // price list; when that cannot be read, no amount is shown and nothing can be bought.
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
-import { bytesLabel, chosenQuantity, cycleTotal, legalLinksReady, nextPayment, planOf, scheduleFor, storageOf, usd, type BillingInterval, type BillingSpace, type BillingSubject, type PaidTier, type PausedPlan } from '../billing';
+import { bytesLabel, chosenQuantity, cycleTotal, legalLinksReady, nextPayment, planOf, scheduleFor, shortfallDue, storageOf, usd, type BillingInterval, type BillingSpace, type BillingSubject, type PaidTier, type PausedPlan } from '../billing';
 import { useT } from '../i18n';
 import { errorCategory, track } from '../telemetry/events';
 import { BillingFailure, LegalLinks, RedirectRefused, Stepper, WritersNote, bySeat, goToPayPal, requiredOf } from './BillingParts';
@@ -137,7 +137,7 @@ export function CheckoutSheet({ space, tier, first, onClose }: { space: BillingS
  */
 export function Seats({ space }: { space: BillingSpace }) {
   const t = useT();
-  const { date } = useDateFormat();
+  const { date, dateTime } = useDateFormat();
   const cycle = useCycleWord();
   const { catalog } = useBillingCatalogState();
   const sub = space.subscription!;
@@ -161,7 +161,7 @@ export function Seats({ space }: { space: BillingSpace }) {
     },
   });
   const send = (n: number) => { if (change.isPending) return; setRefused(false); change.mutate(n); };
-  const due = sub.shortfall_due_at ?? space.next_billing_at;
+  const due = shortfallDue(space);
   const tooMany = quantity > plan.terms.max_quantity;
   /** What the next payment becomes with another count: the amounts only when the server gives one. */
   const preview = (n: number) => {
@@ -176,7 +176,7 @@ export function Seats({ space }: { space: BillingSpace }) {
     {short && <Note level="warn" word={t(seats ? 'billing.seats' : 'billing.bundles')} role="status">
       <p>{seats
         ? (due ? t('billing.shortfallSeats', { date: date(due), required }) : t('billing.shortfallSeatsNow', { required }))
-        : (due ? t('billing.shortfall', { date: date(due), required }) : t('billing.shortfallNow', { required }))}</p>
+        : (due ? t('billing.shortfall', { date: dateTime(due), required }) : t('billing.shortfallNow', { required }))}</p>
       <p>{preview(required)}</p>
       <button type="button" className="ds-btn ds-btn-1" aria-busy={change.isPending || undefined} onClick={() => send(0)}>{t(seats ? 'billing.approveSeats' : 'billing.approveBundles', { count: required })}</button>
     </Note>}
@@ -196,20 +196,28 @@ export function Seats({ space }: { space: BillingSpace }) {
   </>;
 }
 
-/** The button that cancels a subscription, and the sheet that asks first; `children` say what follows. */
-export function CancelSubscription({ subject, tier, name, children }: { subject: BillingSubject; tier: PaidTier; /** What the plan is for, when several buttons stand in one list. */ name?: string; children: ReactNode }) {
+/**
+ * The button that cancels a subscription, and the sheet that asks first; `children` say what follows. Cancelled, the
+ * button is gone: the focus it had goes to what the plan is for, unless the reader has gone elsewhere meanwhile. That
+ * holds too when only the next reading of the list says that it went through.
+ */
+export function CancelSubscription({ subject, tier, name, at, children }: { subject: BillingSubject; tier: PaidTier; /** The address of what the plan is for. */ name: string; /** The id of its name on the page. */ at: string; children: ReactNode }) {
   const t = useT();
   const qc = useQueryClient();
   const [asking, setAsking] = useState(false);
-  const cancel = useMutation({ mutationFn: () => api.billingCancel(subject), onSuccess: (data) => {
+  const sent = useRef(false);
+  const cancel = useMutation({ mutationFn: () => api.billingCancel(subject), onMutate: () => { sent.current = true; }, onSuccess: (data) => {
     qc.setQueryData(['billing'], data);
     track('plan_changed', { plan: tier, change: 'cancelled' });
   } });
+  useEffect(() => () => {
+    if (sent.current && (document.activeElement === document.body || !document.activeElement)) document.getElementById(at)?.focus();
+  }, [at]);
   return <div className="bill-ends">
-    <button type="button" className="ds-quiet" aria-busy={cancel.isPending || undefined} onClick={() => { if (!cancel.isPending) setAsking(true); }}>{t(cancel.isPending ? 'billing.cancelling' : 'billing.cancel')}{name && <span className="ds-vh"> ({name})</span>}</button>
+    <button type="button" className="ds-quiet" aria-busy={cancel.isPending || undefined} onClick={() => { if (!cancel.isPending) setAsking(true); }}>{t(cancel.isPending ? 'billing.cancelling' : 'billing.cancel')}<span className="ds-vh"> ({name})</span></button>
     <BillingFailure error={cancel.error} action="cancel" retry={() => void qc.invalidateQueries({ queryKey: ['billing'] }).then(() => cancel.reset())} />
     {asking && <Sheet title={t('billing.cancelTitle')} onClose={() => setAsking(false)}>
-      {name && <p><code className="ds-any">{name}</code></p>}
+      <p><code className="ds-any">{name}</code></p>
       <dl className="bill-when">{children}</dl>
       <div className="ds-row">
         <button type="button" className="ds-btn ds-btn-l" onClick={() => { setAsking(false); cancel.mutate(); }}>{t('billing.cancel')}</button>
@@ -219,8 +227,8 @@ export function CancelSubscription({ subject, tier, name, children }: { subject:
   </div>;
 }
 
-/** Cancelling the plan of a space or repository: until when it stays and what follows. */
-export function CancelPlan({ space }: { space: BillingSpace }) {
+/** Cancelling the plan of a space or repository: until when it stays and what follows. `at` is the id of its name. */
+export function CancelPlan({ space, at }: { space: BillingSpace; at: string }) {
   const t = useT();
   const { date } = useDateFormat();
   const { catalog } = useBillingCatalogState();
@@ -229,7 +237,7 @@ export function CancelPlan({ space }: { space: BillingSpace }) {
   const count = t(`billing.count_${bySeat(sub.tier) ? 'seats' : 'bundles'}`, { count: sub.quantity });
   const holds = space.entitlement.storage_bytes > 0 ? t('billing.cancelUntil', { count, size: bytesLabel(space.entitlement.storage_bytes) }) : t('billing.cancelUntilUnlimited', { count });
   const free = planOf(catalog, 'free').terms;
-  return <CancelSubscription subject={space.subject} tier={sub.tier}>
+  return <CancelSubscription subject={space.subject} tier={sub.tier} name={space.slug} at={at}>
     {end && <><dt>{t('billing.cancelUntilDate', { date: date(end) })}</dt><dd>{holds} {t('billing.cancelNoCharge')}</dd></>}
     <dt>{t(end ? 'billing.cancelAfter' : 'billing.cancelNow')}</dt><dd>{t(`billing.cancelAfter_${sub.tier}`, { name: space.name, size: bytesLabel(free.storage_bytes) })}</dd>
     <dt>{t('billing.cancelAlways')}</dt><dd>{t('billing.cancelKept')}</dd>
@@ -251,14 +259,14 @@ export function PausedPlans({ plans }: { plans: PausedPlan[] }) {
       const until = dateTime(plan.until);
       const open = plan.renews || plan.suspended_before;
       return <li key={id} className="bill-repo" aria-labelledby={id}>
-        <p className="bill-repo-head"><code id={id}>{plan.name}</code> <b>{t(`pricing.name_${plan.tier}`)}</b></p>
+        <p className="bill-repo-head"><code id={id} tabIndex={-1} className="ds-focus-quiet">{plan.name}</code> <b>{t(`pricing.name_${plan.tier}`)}</b></p>
         <p className="ds-row ds-small" role="status">
           <span className="ds-b ds-b-warn">{t(open ? 'billing.pausedStopped' : 'billing.pausedEnded')}</span>
           <span>{t(`billing.kind_${plan.kind}`)}</span>
           <span>{t(`billing.interval_${plan.interval}`)}</span>
         </p>
         <p className="ds-small ds-read">{t(plan.renews ? 'billing.pausedRenews' : plan.suspended_before ? 'billing.pausedBefore' : 'billing.pausedEnds', { date: until })}</p>
-        {open && <CancelSubscription subject={plan.subject} tier={plan.tier} name={plan.name}>
+        {open && <CancelSubscription subject={plan.subject} tier={plan.tier} name={plan.name} at={id}>
           <dt>{t('billing.cancelNow')}</dt><dd>{t('billing.pausedCancelNow')}</dd>
           <dt>{t('billing.pausedRestored', { date: until })}</dt><dd>{t('billing.pausedRestoredThen')}</dd>
           <dt>{t('billing.pausedContent')}</dt><dd>{t('billing.pausedContentKept')}</dd>
