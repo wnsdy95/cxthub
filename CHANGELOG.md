@@ -21,6 +21,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   repository, organization or enterprise was deleted, and you can cancel them there
   (`paused` in `GET /api/v1/billing`). Until now nobody could while it was deleted,
   because PayPal's own page has no button to cancel a suspended subscription.
+- A link to cxthub.io shows a picture where it is shared, and a link to the price
+  list, the guide or a legal page shows that page's own title and text. Before, no
+  link had a picture, and each of these showed the landing page's.
 
 ### Changed
 

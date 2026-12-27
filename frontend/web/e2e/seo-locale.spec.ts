@@ -3,6 +3,8 @@ import { capturePageErrors, installApiFixture, type ApiRequest, type ApiResponse
 import { alex, spacePagesAnswer } from './space-pages-fixture';
 import { en } from '../src/i18n/locales/en';
 import { ko } from '../src/i18n/locales/ko';
+import { FIXED_PAGES, pageMeta } from '../src/pageMeta';
+import { parseRoute } from '../src/route';
 
 const anonymous: ApiResponse = { status: 401, body: { error: { message: 'anonymous fixture' } } };
 const signedOut = ({ method, pathname }: ApiRequest): ApiResponse | undefined =>
@@ -41,6 +43,19 @@ for (const [language, shown] of [['ko-KR', 'ko'], ['en-US', 'en'], ['ja-JP', 'en
     });
   });
 }
+
+// As a chat or a network reads a page to show a preview of its link: the file alone, without the app.
+test('the file of each public page has its own title and address, and a picture that is there', async ({ request }) => {
+  for (const address of ['/', ...FIXED_PAGES]) {
+    const html = await (await request.get(address)).text();
+    const { title, canonical } = pageMeta(parseRoute(address, ''));
+    expect(html, address).toContain(`<title>${title}</title>`);
+    expect(html.includes(`<link rel="canonical" href="${canonical}" />`), address).toBe(address !== '/');
+    const picture = /<meta property="og:image" content="https:\/\/cxthub\.io(\/[^"]+)" \/>/.exec(html)?.[1];
+    const answer = await request.get(picture ?? '');
+    expect([answer.status(), answer.headers()['content-type']], address).toEqual([200, 'image/png']);
+  }
+});
 
 test('each public page names its title, description and canonical address; private screens are noindex', async ({ page }) => {
   const unexpected = await installApiFixture(page, (request) => {

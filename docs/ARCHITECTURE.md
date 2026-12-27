@@ -459,10 +459,16 @@ legal pages also take a language in their address (`?lang=ko`, `?lang=en`),
 since the Korean version governs and everyone must be able to open it; the
 canonical address stays the plain one.
 
-`index.html` carries the site's title, description and Open Graph and
-Twitter card text (no preview image yet), but no canonical link or `og:url`:
-it is served for every address, so a fixed one would name the landing page
-as the canonical address of every page. It also holds a short page for
+`index.html` carries the site's title, description, Open Graph and Twitter card
+text and the picture a link shows (`public/link-preview.png`, drawn by
+`scripts/link-preview.mjs`), but no canonical link or `og:url`: it is served
+for every address without a file of its own, so a fixed one would name the
+landing page as the canonical address of every page. The public pages with a
+fixed address (pricing, the guide, the legal pages) do have a file of their
+own: the build copies `index.html` with their title, description and address
+(`scripts/page-files.mjs`), because what shows a preview of a link reads the
+page without running it. Cloudflare serves them; Vercel answers these
+addresses with `index.html`. `index.html` also holds a short page for
 readers without JavaScript inside `#root`. That page is hidden by a style
 unless scripts are off, so it never shows while the app loads, and React
 replaces it when it mounts. On each navigation `src/pageMeta.ts` sets the
