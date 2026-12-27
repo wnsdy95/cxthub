@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
+	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/inbound"
 )
 
@@ -73,6 +75,20 @@ func TestSetupEndsAsReadingOnlyWhenTheServerRefusesTheAccount(t *testing.T) {
 		if accountRefused(err) {
 			t.Fatalf("%s is no refusal of the account", name)
 		}
+	}
+	// A firewall in front of the server answers with a page of its own.
+	onTheWay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, "<!DOCTYPE html><title>Blocked</title>")
+	}))
+	defer onTheWay.Close()
+	client := backendclient.NewBackendClient(func() string { return onTheWay.URL }, func() string { return "synthetic-token" })
+	_, err := client.RegisterRepo(context.Background(), domain.Repo{})
+	if err == nil || accountRefused(err) {
+		t.Fatalf("a refusal on the way is none of the account's: %v", err)
+	}
+	if failure := ClassifyCommandFailure(fmt.Errorf("connect: %w", err)); failure.Code != domain.RefusedOnTheWay || failure.ExitCode != 1 {
+		t.Fatalf("a refusal on the way ends a command as %+v", failure)
 	}
 	if ending := setupEnding(true); strings.Contains(ending, "Complete") || !strings.Contains(ending, "reading only") {
 		t.Fatalf("refused: %s", ending)

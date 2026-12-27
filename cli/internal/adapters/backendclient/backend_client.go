@@ -2,6 +2,7 @@ package backendclient
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -156,19 +157,70 @@ func (c *BackendClient) request(ctx context.Context, method, path string, body, 
 	if endpoint == "" {
 		return ErrNoServer
 	}
-	var rdr io.Reader
+	var payload []byte
 	if body != nil {
-		var b []byte
 		var err error
 		if frozen, ok := body.(uploadJSON); ok {
-			b = frozen
+			payload = frozen
 		} else {
-			b, err = json.Marshal(body)
+			payload, err = json.Marshal(body)
 		}
 		if err != nil {
 			return err
 		}
-		rdr = bytes.NewReader(b)
+	}
+	refused := c.send(ctx, endpoint, token, method, path, payload, false, out, max, headers)
+	if len(payload) == 0 || !refusedOnTheWay(refused) {
+		return refused
+	}
+	// A firewall in front of the server refused the request for its text: the
+	// title of a commit or the summary of a session about code can hold an
+	// example that looks like an attack. The server never saw the request, so
+	// it goes once more, packed, which such a firewall does not read as text.
+	packed, err := packBody(payload)
+	if err != nil {
+		return refused
+	}
+	err = c.send(ctx, endpoint, token, method, path, packed, true, out, max, headers)
+	if refusedOnTheWay(err) || readPackedAsJSON(err) {
+		return refused
+	}
+	return err
+}
+
+// refusedOnTheWay reports whether something between this computer and the
+// server refused the request.
+func refusedOnTheWay(err error) bool {
+	var refusal *HTTPError
+	return errors.As(err, &refusal) && refusal.RefusedOnTheWay()
+}
+
+// readPackedAsJSON reports whether a server from before it unpacked bodies
+// answered: it reads the first byte of a packed one as JSON.
+func readPackedAsJSON(err error) bool {
+	var refusal *HTTPError
+	return errors.As(err, &refusal) && refusal.Status == http.StatusBadRequest && strings.Contains(refusal.Message, `'\x1f'`)
+}
+
+// packBody is a body as Content-Encoding: gzip sends it.
+func packBody(payload []byte) ([]byte, error) {
+	var packed bytes.Buffer
+	writer := gzip.NewWriter(&packed)
+	if _, err := writer.Write(payload); err != nil {
+		return nil, err
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	return packed.Bytes(), nil
+}
+
+// send sends one request and reads its answer. payload is the JSON body, or
+// what packBody made of it.
+func (c *BackendClient) send(ctx context.Context, endpoint, token, method, path string, payload []byte, packed bool, out any, max int64, headers map[string]string) error {
+	var rdr io.Reader
+	if payload != nil {
+		rdr = bytes.NewReader(payload)
 	}
 	var cancelACK context.CancelFunc
 	if out == nil {
@@ -179,8 +231,11 @@ func (c *BackendClient) request(ctx context.Context, method, path string, body, 
 	if err != nil {
 		return err
 	}
-	if body != nil {
+	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if packed {
+		req.Header.Set("Content-Encoding", "gzip")
 	}
 	// A protocol declaration only; the server still checks repository policy,
 	// current authorization and every referenced document's actual bytes.
@@ -295,6 +350,9 @@ type HTTPError struct {
 	verifyPath string
 	// raw is the original text (for debugging) when envelope parsing fails.
 	raw string
+	// onTheWay says that the refusal is not in the form of the server's: a
+	// firewall or a proxy between this computer and the server answered.
+	onTheWay bool
 }
 
 func (e *HTTPError) Error() string {
@@ -305,6 +363,8 @@ func (e *HTTPError) Error() string {
 	switch {
 	case e.Code != "":
 		message = fmt.Sprintf("%s (%d): %s", e.Code, e.Status, e.Message)
+	case e.onTheWay:
+		message = fmt.Sprintf("refused before it reached CXTHub (%d): a firewall or proxy on the way answered instead of the server", e.Status)
 	case e.Message != "":
 		message = fmt.Sprintf("(%d): %s", e.Status, e.Message)
 	default:
@@ -345,6 +405,11 @@ func (e *HTTPError) StatusCode() int { return e.Status }
 // ErrorCode is the server's code for the error, such as "content_not_held".
 func (e *HTTPError) ErrorCode() string { return e.Code }
 
+// RefusedOnTheWay reports whether something between this computer and the
+// server refused the request. It says nothing about the account or about what
+// the server would answer.
+func (e *HTTPError) RefusedOnTheWay() bool { return e.onTheWay }
+
 func newHTTPError(status int, method, path string, body []byte) *HTTPError {
 	he := &HTTPError{Status: status, raw: responseBodySummary(body)}
 	he.Operation = method
@@ -368,6 +433,7 @@ func newHTTPError(status int, method, path string, body []byte) *HTTPError {
 		}
 	} else {
 		he.Message = he.raw
+		he.onTheWay = status == http.StatusForbidden
 	}
 	return he
 }

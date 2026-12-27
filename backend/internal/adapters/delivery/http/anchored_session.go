@@ -1,9 +1,11 @@
 package http
 
 import (
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -79,8 +81,29 @@ func (s *Server) searchAnchored(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer cancel()
-	result, err := service.SearchAnchored(r.Context(), s.repoID(r), r.URL.Query().Get("q"))
+	query, err := searchQuery(r.URL.Query())
+	if err != nil {
+		s.respond(w, nil, err)
+		return
+	}
+	result, err := service.SearchAnchored(r.Context(), s.repoID(r), query)
 	s.respond(w, result, err)
+}
+
+// searchQuery is what to look for: q, or q64 in its place, the same text in
+// base64url without padding. The website sends q64 when a host in front of
+// this server refused the address for what is looked for: a path or a line of
+// code can look like an attack.
+func searchQuery(values url.Values) (string, error) {
+	encoded := values.Get("q64")
+	if encoded == "" {
+		return values.Get("q"), nil
+	}
+	query, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return "", fmt.Errorf("%w: q64 is not base64url without padding", domain.ErrValidation)
+	}
+	return string(query), nil
 }
 
 func (s *Server) anchoredSummaries(w http.ResponseWriter) (inbound.AnchoredSummaries, bool) {

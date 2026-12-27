@@ -39,6 +39,40 @@ func TestPausedByRefusalOnlyForARefusalAnotherUploadMeetsAgain(t *testing.T) {
 	}
 }
 
+// A report refused on the way is held back for an hour, and nothing says that
+// the server refused it, or that another upload meets the same.
+func TestARefusalOnTheWayIsNotTheServersWord(t *testing.T) {
+	refused := SessionUploadLogEntry{At: "2031-01-02T03:00:00Z", Automatic: true, Report: SegmentPushRefused, Reason: "synthetic firewall", Refusal: RefusedOnTheWay, Cxt: "1.2.3"}
+	at := time.Date(2031, 1, 2, 3, 0, 0, 0, time.UTC)
+	entry, until, paused := PausedByRefusal([]SessionUploadLogEntry{refused}, at.Add(time.Minute), "1.2.3")
+	if !paused || !until.Equal(at.Add(OnTheWayRetryAfter)) {
+		t.Fatalf("paused: %v until %v", paused, until)
+	}
+	if _, _, paused := PausedByRefusal([]SessionUploadLogEntry{refused}, until, "1.2.3"); paused {
+		t.Fatal("paused after the hour")
+	}
+	reason := PausedReason(SessionUploadKey{Provider: ProviderClaude, SessionID: "s1"}, entry, until)
+	if !strings.Contains(reason, "did not reach the server") || strings.Contains(reason, "the server refused") {
+		t.Fatalf("reason: %s", reason)
+	}
+	for _, now := range []time.Time{at.Add(time.Minute), until} {
+		in := diagnosisHealthy()
+		in.Now = now
+		in.Server.Sessions = nil
+		in.Kept[0].Log = append(in.Kept[0].Log, refused)
+		absent := diagnosisFinding(t, DiagnoseSegments(in), "not-on-server")
+		if !strings.Contains(absent.Why, "did not reach the server: synthetic firewall") || strings.Contains(absent.Why, "the same refusal") || strings.Contains(absent.Why, "once the cause is fixed") || absent.Fix != "cxt segments push claude session-1" {
+			t.Fatalf("at %v: %+v", now, absent)
+		}
+	}
+	in := diagnosisHealthy()
+	in.Now = at.Add(time.Minute)
+	in.Kept[0].Log = append(in.Kept[0].Log, refused)
+	if held := diagnosisFinding(t, DiagnoseSegments(in), "upload-paused"); strings.Contains(held.What, "refused the last upload") || !strings.Contains(held.What, "did not reach it: synthetic firewall") {
+		t.Fatalf("an earlier report: %+v", held)
+	}
+}
+
 func TestDiagnosisSaysTheCollectorPausedARefusedSession(t *testing.T) {
 	refused := SessionUploadLogEntry{At: "2031-01-02T03:00:00Z", Automatic: true, Report: SegmentPushRefused, Reason: "synthetic too large", Refusal: "payload_too_large", Cxt: "1.2.3"}
 	// Not on the server at all.

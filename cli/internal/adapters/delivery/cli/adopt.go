@@ -412,7 +412,7 @@ func serverAdoption(ctx context.Context, safe, identity string) (origin, how str
 			cancel()
 			if err != nil {
 				var refused *backendclient.HTTPError
-				if !errors.As(err, &refused) || refused.Status != http.StatusForbidden && refused.Status != http.StatusNotFound {
+				if !errors.As(err, &refused) || refused.RefusedOnTheWay() || refused.Status != http.StatusForbidden && refused.Status != http.StatusNotFound {
 					failed = true
 				}
 				logAdopt("%s: %s did not answer: %v", safe, host, err)

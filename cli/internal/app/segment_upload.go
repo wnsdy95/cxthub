@@ -521,6 +521,14 @@ func refusedSessionReport(err error) bool {
 	return code == 409 || code == 413 || code == 422
 }
 
+// refusedOnTheWay reports whether a firewall or a proxy between this computer
+// and the server refused this one request, for its text as a rule: the server
+// never saw it. Reports of other sessions can still go up.
+func refusedOnTheWay(err error) bool {
+	var refused interface{ RefusedOnTheWay() bool }
+	return errors.As(err, &refused) && refused.RefusedOnTheWay()
+}
+
 // refusalCode names a refusal of a report for the session's log: the
 // server's code, or its HTTP status when it gave none.
 func refusalCode(err error) string {
@@ -867,7 +875,7 @@ func (s *SegmentUploadService) attachContent(ctx context.Context, repoID, repoRo
 			}
 			switch {
 			case err == nil:
-			case refusedSessionReport(err), errors.Is(err, domain.ErrInvalidCIR), errors.Is(err, domain.ErrConversationManifest), errors.Is(err, domain.ErrSessionContentNotAccepted):
+			case refusedSessionReport(err), refusedOnTheWay(err), errors.Is(err, domain.ErrInvalidCIR), errors.Is(err, domain.ErrConversationManifest), errors.Is(err, domain.ErrSessionContentNotAccepted):
 				// This one document was refused or cannot be built; others can be.
 				return notUploaded(err.Error())
 			default:
@@ -997,6 +1005,9 @@ func (s *SegmentUploadService) pushSummaries(ctx context.Context, repoID, folder
 // summaryNotTaken reports whether the server would not take the summary again
 // either: it has no such route, or refuses this one.
 func summaryNotTaken(err error) bool {
+	if refusedOnTheWay(err) {
+		return false
+	}
 	var status statusCodeError
 	if !errors.As(err, &status) {
 		return errors.Is(err, domain.ErrInvalidRef)
@@ -1196,7 +1207,7 @@ func (s *SegmentUploadService) resend(ctx context.Context, cwd string, key domai
 		// this session with one: it keeps that one, and nothing needs to be
 		// sent again.
 		session.State, session.Reason, result.Kept = domain.SegmentPushKept, "the server holds a report of this session with its conversation and keeps it; the copy, which has none, was not taken", 1
-	case refusedSessionReport(err):
+	case refusedSessionReport(err), refusedOnTheWay(err):
 		session.State, session.Reason, result.Refused = domain.SegmentPushRefused, err.Error(), 1
 	default:
 		return result, err

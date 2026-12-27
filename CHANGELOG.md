@@ -60,6 +60,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A last notice that has to be sent a second time, because the organization of a deleted
   repository was deleted and restored in between, reaches the owners. The mail provider
   could refuse it, and a new one was tried only a month later.
+- A commit title, a summary, a note or a search that holds an example from code, such
+  as `${env:NAME}`, is no longer refused by a firewall in front of the server that takes
+  it for an attack. cxt and the web send what was refused once more in a form that such
+  a firewall does not read as text. Until now cxt gave up that summary, or stopped before
+  the repository's other sessions, and said that the account was refused.
 
 ## [0.6.1] - 2026-12-27
 

@@ -747,7 +747,7 @@ func RunSegmentsResend(ctx context.Context, uploader inbound.SegmentUploader, cw
 			}
 			return fmt.Errorf("%s %s is removed from the server", key.Provider, key.SessionID)
 		case domain.SegmentPushRefused:
-			return fmt.Errorf("the server refused the copy of %s %s: %s", key.Provider, key.SessionID, sent.Reason)
+			return fmt.Errorf("the copy of %s %s was refused: %s", key.Provider, key.SessionID, sent.Reason)
 		case domain.SegmentPushKept:
 			if !asJSON {
 				fmt.Fprintf(w, "Nothing needs to be sent again: %s\n", sent.Reason)

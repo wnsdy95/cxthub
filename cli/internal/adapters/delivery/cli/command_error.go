@@ -32,7 +32,12 @@ func ClassifyCommandFailure(err error) CommandFailure {
 	var args argumentError
 	var status interface{ StatusCode() int }
 	var coded interface{ ErrorCode() string }
+	var onTheWay interface{ RefusedOnTheWay() bool }
 	switch {
+	case errors.As(err, &onTheWay) && onTheWay.RefusedOnTheWay():
+		// A firewall or a proxy answered, not the server: it says nothing
+		// about what this account may do.
+		out.Code = domain.RefusedOnTheWay
 	case errors.As(err, &coded) && coded.ErrorCode() == networkNotAllowedCode:
 		out.Code = "network_not_allowed"
 		out.ExitCode = 4

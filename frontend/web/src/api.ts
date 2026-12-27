@@ -111,6 +111,26 @@ async function call<T>(method: string, path: string, body?: unknown, idpToken?: 
   }
 }
 
+/** A text as UTF-8 in base64url without padding. */
+const base64url = (text: string): string =>
+  btoa(String.fromCharCode(...new TextEncoder().encode(text))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+
+/**
+ * Whether something in front of our server refused the request. A firewall there reads it, and can take an example in a text
+ * about code, such as ${env:HOME}, for an attack. Our server's own refusals are JSON.
+ */
+const refusedOnTheWay = (res: Response): boolean => res.status === 403 && !(res.headers.get('Content-Type') ?? '').toLowerCase().includes('json');
+
+/** The answer to a request refused on the way, sent once more with its body packed, which such a firewall does not read as text. */
+async function sendPacked(url: string, request: RequestInit & { body: string }, refused: Response): Promise<Response> {
+  if (typeof CompressionStream === 'undefined') return refused;
+  const body = await new Response(new Blob([request.body]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+  const answer = await fetch(url, { ...request, headers: { ...(request.headers as Record<string, string>), 'Content-Encoding': 'gzip' }, body });
+  // A server from before it unpacked bodies reads the first byte of one as JSON.
+  const unread = answer.status === 400 && (await answer.clone().text()).includes('\\x1f');
+  return unread || refusedOnTheWay(answer) ? refused : answer;
+}
+
 async function send<T>(method: string, path: string, body?: unknown, idpToken?: string, signal?: AbortSignal, maxBytes?: number, additionalHeaders?: Record<string, string>): Promise<T> {
   // Compatibility declaration only; cookies continue to carry authentication.
   // Every repository ID the web sends is one the server gave it: a repository
@@ -119,13 +139,17 @@ async function send<T>(method: string, path: string, body?: unknown, idpToken?: 
   if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') headers['X-Cxt-CSRF'] = '1';
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (idpToken) headers['Authorization'] = `Bearer ${idpToken}`; // Only used for exchangeSession
-  const res = await readTransport(() => fetch(BASE + path, {
-    method,
-    signal,
-    headers,
-    credentials: 'include', // HttpOnly session cookie exchange
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  }));
+  const res = await readTransport(async () => {
+    const request = {
+      method,
+      signal,
+      headers,
+      credentials: 'include' as const, // HttpOnly session cookie exchange
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    };
+    const answer = await fetch(BASE + path, request);
+    return request.body !== undefined && refusedOnTheWay(answer) ? sendPacked(BASE + path, { ...request, body: request.body }, answer) : answer;
+  });
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`;
     let code = '';
@@ -242,8 +266,23 @@ export const api = {
   anchoredCommitSummaries: (repoId: string, sha: string, signal?: AbortSignal) =>
     call<import('./types').AnchoredSummary[]>('GET', `/repos/${encodeURIComponent(repoId)}/anchored-commits/${encodeURIComponent(sha)}/summaries`, undefined, undefined, signal),
   /** Looks for a query in what the sessions tab shows, as far as the caller may read it. */
-  anchoredSearch: (repoId: string, query: string, signal?: AbortSignal) =>
-    call<import('./types').AnchoredSearchResult>('GET', `/repos/${encodeURIComponent(repoId)}/anchored-search?q=${encodeURIComponent(query)}`, undefined, undefined, signal),
+  anchoredSearch: async (repoId: string, query: string, signal?: AbortSignal) => {
+    const search = (asked: string) =>
+      call<import('./types').AnchoredSearchResult>('GET', `/repos/${encodeURIComponent(repoId)}/anchored-search?${asked}`, undefined, undefined, signal);
+    try {
+      return await search(`q=${encodeURIComponent(query)}`);
+    } catch (error) {
+      // Refused on the way for what is looked for (refusedOnTheWay).
+      const onTheWay = (failure: unknown) => failure instanceof ApiError && failure.status === 403 && failure.code === '';
+      if (!onTheWay(error)) throw error;
+      try {
+        return await search(`q64=${base64url(query)}`);
+      } catch (again) {
+        // A server from before q64 finds the query missing (422).
+        throw onTheWay(again) || again instanceof ApiError && again.status === 422 ? error : again;
+      }
+    }
+  },
   branchLifetimes: (repoId: string, signal?: AbortSignal) =>
     call<import('./types').BranchLifetime[]>('GET', `/repos/${encodeURIComponent(repoId)}/branch-lifetimes`, undefined, undefined, signal),
   /** A page of a session's conversation, read by the session: the server holds it to what the caller may read. */

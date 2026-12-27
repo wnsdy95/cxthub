@@ -545,10 +545,11 @@ func runRemote(ctx context.Context, c *Container, cwd string, rest []string) err
 
 // accountRefused says whether the server was reached and answered that this
 // account may not do what was asked, as opposed to a server that could not
-// be reached.
+// be reached. A refusal by something on the way to the server is none of the
+// account's.
 func accountRefused(err error) bool {
 	var he *backendclient.HTTPError
-	return errors.As(err, &he) && (he.Status == http.StatusUnauthorized || he.Status == http.StatusForbidden)
+	return errors.As(err, &he) && !he.RefusedOnTheWay() && (he.Status == http.StatusUnauthorized || he.Status == http.StatusForbidden)
 }
 
 // flagPresent checks if the name flag exists in args (a valueless boolean flag).

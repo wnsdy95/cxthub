@@ -1221,7 +1221,20 @@ refusal they meet starts the 7 days again. `cxt segments doctor` says the same
 (`not-on-server` or `upload-paused`). The other sessions
 are still uploaded, and the command then exits with a failure so that the gap
 is noticed. A caller the server does not accept, such as a missing login or no
-member access, stops the run at the first request. Records that could not be
+member access, stops the run at the first request.
+
+A firewall in front of a server can refuse a request for its text: the title of
+a commit or the summary of a session may hold an example that looks like an
+attack. cxt then sends the request once more, compressed, which such a firewall
+does not read as text. When a session's report is refused that way too, the
+session is `refused` with `refused before it reached CXTHub` as the reason. The
+collector tries it again after an hour, or after cxt is updated, and a push by a
+person at once. A conversation or a summary refused that way is sent by the next
+run, and the report goes up without it. In each case the other sessions are
+still uploaded. A command that ends that way reports `refused_on_the_way` in its
+`--json` error, not `permission_denied`.
+
+Records that could not be
 read are listed again here, because no report covers them, and so is the number
 of agent calls recorded by a session outside this repository, which are
 uploaded with no session.
@@ -1393,7 +1406,7 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `weak-link` | a commit is linked to a session by the fallback rule, not by a printed commit number | none: it is something to check |
 | `held-work-link` | a commit no session made is linked to a session because it changed every file that session wrote since its last commit | none: it is something to check |
 | `not-on-server` | a session of this computer is not on the server, and the refusal when the server refused its last upload from here; while the collector uploads nothing of it after that refusal, until when | `cxt segments push <tool> <session>` once the cause is fixed while the collector holds it; none when the refusal is one another upload meets again and the hold is over |
-| `upload-paused` | the server keeps an earlier report of a session and refused the last upload from here for a reason another upload meets again, so the collector uploads nothing of it until a date or a newer cxt | `cxt segments push <tool> <session>` once the cause (the session's owner, its size, the server's limit) is fixed |
+| `upload-paused` | the server keeps an earlier report of a session and refused the last upload from here for a reason another upload meets again, or a firewall on the way refused it, so the collector uploads nothing of it until a date or a newer cxt | `cxt segments push <tool> <session>` once the cause (the session's owner, its size, the server's limit) is fixed |
 | `server-behind` | the server holds fewer records of a session than this computer | `cxt segments push <tool> <session>` |
 | `conversation-not-uploaded` | the last upload of a session from this computer could not send its conversation, and why, as the log under `.cxt/sessions` says: the report went up without it, or the server kept its earlier report and conversation; such a session is not said `server-behind` or `summary-missing` besides | `cxt segments push <tool> <session>` once what stops it is put right |
 | `not-replaced` | the server's report of a session holds records the report built now leaves out, how many, from when to when and why, so no upload replaces it; for records that belong to a session the server did not take, what the log here last says of that session | `git worktree add <folder>` when a file of the session that worked in a removed worktree holds them all, `cxt segments push` when they belong to a session the run did not send, none when they belong to a session the server did not store for a reason the next upload or that session's own fix puts right (put that session right first), otherwise `cxt segments push <tool> <session> --drop-missing`, only to give those records up: so too when they belong to a session the server refused for a reason another upload meets again, or one removed from the server (allowing that one again also keeps them, and uploads it) |

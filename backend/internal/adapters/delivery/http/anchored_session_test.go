@@ -499,6 +499,9 @@ func TestAnchoredSearchHTTP(t *testing.T) {
 		{"viewer", "?q=parser", domain.RoleViewer, true, 200, nil},
 		{"member", "?q=the%20parser", domain.RoleMember, true, 200, nil},
 		{"too_short", "?q=p", domain.RoleMember, true, 422, domain.ErrValidation},
+		{"encoded", "?q64=JHtlbnY6SE9NRX0", domain.RoleViewer, true, 200, nil},
+		{"encoded_wins", "?q=other&q64=JHtlbnY6SE9NRX0", domain.RoleViewer, true, 200, nil},
+		{"not_encoded", "?q64=%24%7Benv", domain.RoleViewer, true, 422, nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			backend, handler, base := anchoredSessionHTTPFixture(t, test.role)
@@ -514,6 +517,15 @@ func TestAnchoredSearchHTTP(t *testing.T) {
 				return
 			}
 			want := strings.ReplaceAll(strings.TrimPrefix(test.query, "?q="), "%20", " ")
+			if strings.Contains(test.query, "q64=") {
+				want = "${env:HOME}"
+			}
+			if test.name == "not_encoded" {
+				if backend.calls != 0 {
+					t.Fatal("a query that cannot be read reached the service")
+				}
+				return
+			}
 			if backend.calls != 1 || backend.actor != "actor" || backend.session != want {
 				t.Fatalf("what reached the service: %+v", backend)
 			}
