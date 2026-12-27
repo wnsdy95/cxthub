@@ -166,7 +166,7 @@ func (s *IdentityService) pausedPlans(ctx context.Context, detail domain.Deletio
 		if plan.sub, err = store.GetBillingSubscription(ctx, pause.Provider, pause.SubscriptionID); err != nil {
 			return nil, err
 		}
-		if pause.Renews && pause.Provider == domain.BillingProviderPayPal && pause.InTimeToRenew(now) {
+		if pause.CanRenew(now) {
 			buyer := plan.sub.CreatedBy
 			accounts, err := deletions.DeletionAccounts(ctx, detail.ID, buyer)
 			if err != nil {
@@ -412,8 +412,8 @@ func (s *IdentityService) billingPauseMessage(pause domain.BillingPause, sub dom
 // deletionPlanValues are what the e-mail about a deletion says about paid
 // plans, and by them deletionMessage chooses the template. "plan" and
 // "paid_until" are there when what was deleted has a PayPal plan of its own
-// that a restore before the day its period ends lets go on; "inner" is there
-// when something in it has one, and says what kind of thing, not which.
+// that a restore before its period ends lets go on; "inner" is there when
+// something in it has one, and says what kind of thing, not which.
 func (s *IdentityService) deletionPlanValues(ctx context.Context, d domain.SpaceDeletion, now time.Time) (map[string]string, error) {
 	store, ok := s.repositories.(outbound.BillingStore)
 	if !ok {
@@ -426,7 +426,7 @@ func (s *IdentityService) deletionPlanValues(ctx context.Context, d domain.Space
 	values := map[string]string{}
 	inner := map[domain.SpaceKind]bool{}
 	for _, pause := range pauses {
-		if !pause.RenewsBeforeItsLastDay(now) {
+		if !pause.CanRenew(now) {
 			continue
 		}
 		if pause.Kind != d.Kind {
@@ -437,7 +437,7 @@ func (s *IdentityService) deletionPlanValues(ctx context.Context, d domain.Space
 		if err != nil {
 			return nil, err
 		}
-		values["plan"], values["paid_until"] = capitalized(string(sub.Tier)), emailDay(*pause.PeriodEnd)
+		values["plan"], values["paid_until"] = capitalized(string(sub.Tier)), emailTime(*pause.PeriodEnd)
 	}
 	switch {
 	case inner[domain.SpaceOrganization] && inner[domain.SpaceRepository]:

@@ -25,20 +25,26 @@ type deletionMailbox struct {
 	sent  []domain.EmailMessage
 	// ids are the provider's IDs of what was sent, by address.
 	ids map[string]string
+	// keys are the texts sent under each idempotency key.
+	keys map[string]string
 }
 
-func (m *deletionMailbox) Send(_ context.Context, _ string, message domain.EmailMessage) (string, error) {
+func (m *deletionMailbox) Send(_ context.Context, key string, message domain.EmailMessage) (string, error) {
 	if m.down {
 		return "", &outbound.EmailDeliveryError{Reason: "refused"}
 	}
 	if m.quota {
 		return "", &outbound.EmailDeliveryError{Reason: "daily_quota_exceeded", Retryable: true, Refused: true, Quota: true, RetryAfter: time.Hour}
 	}
+	if m.ids == nil {
+		m.ids, m.keys = map[string]string{}, map[string]string{}
+	}
+	if text, ok := m.keys[key]; ok && text != message.Text {
+		return "", &outbound.EmailDeliveryError{Reason: "idempotency_conflict"}
+	}
+	m.keys[key] = message.Text
 	m.sent = append(m.sent, message)
 	id := domain.NewID("mail_")
-	if m.ids == nil {
-		m.ids = map[string]string{}
-	}
 	m.ids[message.To[0]] = id
 	return id, nil
 }
@@ -107,7 +113,12 @@ func (f *deletionFlow) age(id string, months, days int) {
 
 func (f *deletionFlow) pass() {
 	f.t.Helper()
-	if err := f.worker.Process(f.ctx, time.Now().UTC()); err != nil {
+	f.passAt(time.Now())
+}
+
+func (f *deletionFlow) passAt(now time.Time) {
+	f.t.Helper()
+	if err := f.worker.Process(f.ctx, now.UTC()); err != nil {
 		f.t.Fatal(err)
 	}
 	for {
@@ -119,6 +130,23 @@ func (f *deletionFlow) pass() {
 			return
 		}
 	}
+}
+
+// noticeUntil is until when the last notice just sent says a restore is possible.
+func (f *deletionFlow) noticeUntil() time.Time {
+	f.t.Helper()
+	for _, m := range f.mail.sent {
+		if _, rest, ok := strings.Cut(m.Text, "You can still restore it until "); ok {
+			until, _, _ := strings.Cut(rest, ".")
+			at, err := time.Parse("January 2, 2006, 3:04 PM UTC", until)
+			if err != nil {
+				f.t.Fatal(err)
+			}
+			return at
+		}
+	}
+	f.t.Fatal("no last notice was sent")
+	return time.Time{}
 }
 
 func (f *deletionFlow) state(id string) string {
@@ -250,14 +278,20 @@ func TestPGDeletionAfterAYear(t *testing.T) {
 	f.mail.down = false
 	f.exec(`UPDATE deletion_emails SET queued_at=now()-interval '31 days' WHERE deletion_id=$1`, d.ID)
 	f.pass()
+	until := f.noticeUntil()
 	if got := f.mail.take(f.owner.Email); got != "Last notice: a deleted organization will be deleted for good" {
 		t.Fatalf("the notice after the provider came back: %q", got)
+	}
+	// The owner can restore it as long as the notice says, which is a month.
+	month := domain.DeletionEnds(d.DeletedAt.AddDate(-2, 0, 0), time.Now())
+	if ends := f.waiting().FinalBy; until.After(ends) || month.Sub(until) > 5*time.Minute || ends.Sub(until) > 5*time.Minute {
+		t.Fatalf("the notice says until %s, a month from now is %s, and it is deleted for good on %s", until, month, ends)
 	}
 	f.pass()
 	if got := f.state(d.ID); got != "waiting:" {
 		t.Fatalf("deleted for good right after the notice: %s", got)
 	}
-	f.exec(`UPDATE deletion_emails SET accepted_at=now()-interval '32 days' WHERE deletion_id=$1 AND kind='last'`, d.ID)
+	f.exec(`UPDATE deletion_emails SET queued_at=now()-interval '32 days', accepted_at=now()-interval '32 days' WHERE deletion_id=$1 AND kind='last'`, d.ID)
 	f.pass()
 	if got := f.state(d.ID); got != "finalizing:expired" {
 		t.Fatalf("a year and a month after the notice: %s", got)
@@ -339,7 +373,7 @@ func TestPGDeletionWaitsForANoticeThatArrives(t *testing.T) {
 	if got := f.state(d.ID); got != "waiting:" {
 		t.Fatalf("less than a month after the notice: %s", got)
 	}
-	f.exec(`UPDATE deletion_emails SET accepted_at=now()-interval '32 days' WHERE deletion_id=$1 AND kind='last'`, d.ID)
+	f.exec(`UPDATE deletion_emails SET queued_at=now()-interval '32 days', accepted_at=now()-interval '32 days' WHERE deletion_id=$1 AND kind='last'`, d.ID)
 	f.pass()
 	if got := f.state(d.ID); got != "finalizing:expired" {
 		t.Fatalf("a month after a notice that arrived: %s", got)
@@ -418,7 +452,8 @@ func TestPGDeletionInsideAnother(t *testing.T) {
 
 // While its organization waits, a repository deleted before it waits too,
 // even past its own year and with its last notice sent, and nobody is
-// written to about it. Its month begins when the organization is back.
+// written to about it. Its month begins when the organization is back, with a
+// new notice, also on the day of the first one.
 func TestPGDeletionWaitsWithTheSpaceAbove(t *testing.T) {
 	f := newDeletionFlow(t)
 	if err := f.s.DeleteRepository(f.ctx, f.owner.ID, f.repo.ID, f.org.Slug+"/"+f.repo.Slug); err != nil {
@@ -426,7 +461,7 @@ func TestPGDeletionWaitsWithTheSpaceAbove(t *testing.T) {
 	}
 	inner := f.waiting()
 	f.age(inner.ID, 11, 20)
-	f.pass()
+	f.passAt(time.Now().Add(-3 * time.Hour))
 	if got := f.mail.take(f.owner.Email); !strings.Contains(got, "Last notice: ") {
 		t.Fatalf("the last notice: %q", got)
 	}

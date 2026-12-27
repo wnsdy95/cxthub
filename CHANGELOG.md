@@ -34,6 +34,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   buttons that cancel a plan say whose plan it is to a screen reader.
 - The question before GitHub is disconnected says that sessions stop appearing under new
   commits, and speaks of team memberships only for an organization.
+- The e-mails about a deletion give the hour, in UTC, until when a restore lets a paid
+  plan go on, also when that is the same day, and the last notice the hour until when
+  what was deleted can be restored.
 
 ### Fixed
 
@@ -49,6 +52,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   seats or bundles: an enterprise reads that its settings are locked, and seats are asked
   for before the payment that really comes next.
 - The day `.cxtsecrets` were saved is shown in your language and time zone.
+- What was deleted is no longer deleted for good before the time its last notice gives.
+  The notice named a day more than the month that was really waited.
+- A last notice that has to be sent a second time, because the organization of a deleted
+  repository was deleted and restored in between, reaches the owners. The mail provider
+  could refuse it, and a new one was tried only a month later.
 
 ## [0.6.1] - 2026-12-27
 

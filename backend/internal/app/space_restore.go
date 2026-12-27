@@ -116,20 +116,17 @@ func (s *IdentityService) ListDeletions(ctx context.Context, actor string) ([]De
 }
 
 func (s *IdentityService) deletionView(ctx context.Context, detail domain.DeletionDetail, actor string, now time.Time) (DeletionView, error) {
-	view := DeletionView{DeletionDetail: detail, FinalFrom: domain.DeletionGraceEnds(detail.DeletedAt), FinalBy: domain.DeletionYearEnds(detail.DeletedAt)}
+	view := DeletionView{DeletionDetail: detail, FinalFrom: domain.DeletionGraceEnds(detail.DeletedAt)}
 	// A notice that went out late, after a legal hold for example, moves the
 	// end: nobody has less than a month.
 	notice, err := s.lastNotice(ctx, detail.ID)
 	if err != nil {
 		return view, err
 	}
-	told := now
-	if notice != nil {
-		told = *notice
+	if notice == nil {
+		notice = []time.Time{now}
 	}
-	if ends := domain.DeletionNoticeEnds(told); view.FinalBy.Before(ends) {
-		view.FinalBy = ends
-	}
+	view.FinalBy = domain.DeletionEnds(detail.DeletedAt, notice...)
 	if view.EmailRefused, err = s.deletionMailRefused(ctx, detail.ID, actor); err != nil {
 		return view, err
 	}
@@ -150,14 +147,14 @@ func (s *IdentityService) deletionView(ctx context.Context, detail domain.Deleti
 	return view, nil
 }
 
-// lastNotice is when the first last notice that arrived was accepted, or nil.
-func (s *IdentityService) lastNotice(ctx context.Context, id string) (*time.Time, error) {
+// lastNotice is domain.DeletionNotice of a deletion.
+func (s *IdentityService) lastNotice(ctx context.Context, id string) ([]time.Time, error) {
 	store, err := s.deletionStore()
 	if err != nil {
 		return nil, err
 	}
 	mails, err := store.DeletionMails(ctx, id, domain.DeletionMailLast)
-	return domain.DeletionNoticeAt(mails), err
+	return domain.DeletionNotice(mails), err
 }
 
 // deletionMailRefused says whether the address the account has now refused
@@ -668,8 +665,10 @@ func (s *IdentityService) queueDeletionMail(ctx context.Context, store outbound.
 	return len(emails), store.QueueDeletionEmails(ctx, emails, now)
 }
 
-// deletionMessage writes an e-mail about a deletion. ends is the day it is
-// deleted for good by itself, and plan what deletionPlanValues answered.
+// deletionMessage writes an e-mail about a deletion. ends is when it is
+// deleted for good by itself, and plan what deletionPlanValues answered. A
+// limit, until when the reader can do something, has the hour; what happens by
+// itself has the day.
 func (s *IdentityService) deletionMessage(d domain.SpaceDeletion, kind domain.DeletionMailKind, cause string, ends time.Time, plan map[string]string, to string) (domain.EmailMessage, error) {
 	values := map[string]string{"kind": string(d.Kind), "name": d.Name}
 	name := ""
@@ -693,7 +692,7 @@ func (s *IdentityService) deletionMessage(d domain.SpaceDeletion, kind domain.De
 		values["date"] = emailDay(ends)
 	case domain.DeletionMailLast:
 		name = "deletion-last-notice"
-		values["deleted"], values["date"] = emailDay(d.DeletedAt), emailDay(ends)
+		values["deleted"], values["date"], values["until"] = emailDay(d.DeletedAt), emailDay(ends), emailTime(ends)
 	case domain.DeletionMailFinal:
 		name = "deletion-final"
 		values["a_kind_capital"] = capitalized(spaceKindWords(string(d.Kind)))
@@ -826,24 +825,18 @@ func (w *DeletionWorker) lastMonth(ctx context.Context, d domain.WaitingDeletion
 		return err
 	}
 	owned := slices.ContainsFunc(accounts, func(a domain.DeletionAccount) bool { return a.Owns(d.Kind) })
-	ends := domain.DeletionYearEnds(d.DeletedAt)
+	var notice []time.Time
 	if owned {
 		mails, err := w.store.DeletionMails(ctx, d.ID, domain.DeletionMailLast)
 		if err != nil {
 			return err
 		}
-		notice := domain.DeletionNoticeAt(mails)
-		if notice == nil {
+		if notice = domain.DeletionNotice(mails); notice == nil {
 			if !slices.ContainsFunc(mails, func(m domain.DeletionMail) bool { return m.Open }) {
-				// The date they are told is never less than a month away.
-				told := domain.DeletionNoticeEnds(now.Add(24 * time.Hour))
-				if told.Before(ends) {
-					told = ends
-				}
 				queued := 0
 				if err := w.service.withIdentity(ctx, func(ctx context.Context) error {
 					var err error
-					queued, err = w.service.queueDeletionMail(ctx, w.store, d.SpaceDeletion, domain.DeletionMailLast, "", now, told)
+					queued, err = w.service.queueDeletionMail(ctx, w.store, d.SpaceDeletion, domain.DeletionMailLast, "", now, domain.DeletionEnds(d.DeletedAt, now))
 					return err
 				}); err != nil {
 					return err
@@ -852,16 +845,13 @@ func (w *DeletionWorker) lastMonth(ctx context.Context, d domain.WaitingDeletion
 					w.tell(d.ID, now, "its owners cannot be told by e-mail (no mail provider, no address, or the last notice did not arrive)")
 				}
 			}
-			if !now.Before(ends) {
+			if !now.Before(domain.DeletionYearEnds(d.DeletedAt)) {
 				w.tell(d.ID, now, "a year has passed, but no owner was told a month before")
 			}
 			return nil
 		}
-		if noticed := domain.DeletionNoticeEnds(*notice); ends.Before(noticed) {
-			ends = noticed
-		}
 	}
-	if now.Before(ends) {
+	if now.Before(domain.DeletionEnds(d.DeletedAt, notice...)) {
 		return nil
 	}
 	return w.finalize(ctx, d, domain.DeletionExpired, "deleted for good one year after the deletion", now)
@@ -908,7 +898,11 @@ func (w *DeletionWorker) Send(ctx context.Context) (bool, error) {
 			message.Priority = domain.EmailUrgent
 		}
 		sendCtx, cancel := context.WithTimeout(ctx, emailSendTimeout)
-		providerID, sendErr := w.service.invitationEmail.sender.Send(sendCtx, emailDeliveryKey("deletion/"+e.DeletionID+"/"+string(e.Kind)+"/"+domain.HashToken(e.RecipientID), attempt), message)
+		// The text is in the key: a last notice that was dropped (DeletionWorker.age)
+		// and written anew names another time, and the provider refuses another
+		// message under a key it knows.
+		own := "deletion/" + e.DeletionID + "/" + string(e.Kind) + "/" + domain.HashToken(e.RecipientID+"\n"+message.Text)
+		providerID, sendErr := w.service.invitationEmail.sender.Send(sendCtx, emailDeliveryKey(own, attempt), message)
 		cancel()
 		if err := finishEmailDelivery(&e.EmailDelivery, attempt, providerID, sendErr); err != nil {
 			return true, err

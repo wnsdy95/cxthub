@@ -217,16 +217,20 @@ func DeletionNoticeDue(before []DeletionMail, recipientID, address string, now t
 	return true
 }
 
-// DeletionNoticeAt is when the first notice that arrived, as far as we know,
-// was accepted, or nil.
-func DeletionNoticeAt(mails []DeletionMail) *time.Time {
-	var first *time.Time
-	for _, m := range mails {
-		if m.AcceptedAt != nil && !m.Outcome.NotArrived() && (first == nil || m.AcceptedAt.Before(*first)) {
-			first = m.AcceptedAt
+// DeletionNotice are the moments DeletionEnds counts from: when the first
+// notice that arrived, as far as we know, was queued and accepted. Without one
+// there are none.
+func DeletionNotice(mails []DeletionMail) []time.Time {
+	var first *DeletionMail
+	for i, m := range mails {
+		if m.AcceptedAt != nil && !m.Outcome.NotArrived() && (first == nil || m.AcceptedAt.Before(*first.AcceptedAt)) {
+			first = &mails[i]
 		}
 	}
-	return first
+	if first == nil {
+		return nil
+	}
+	return []time.Time{first.QueuedAt, *first.AcceptedAt}
 }
 
 // ErrDeletionTooEarly is a final deletion before the grace ends.

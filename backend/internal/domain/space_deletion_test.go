@@ -1,6 +1,10 @@
 package domain
 
-import "testing"
+import (
+	"slices"
+	"testing"
+	"time"
+)
 
 // Who may delete a repository: every organization role, enterprise role and
 // repository standing, alone and together.
@@ -111,5 +115,38 @@ func TestConfirmsDeletion(t *testing.T) {
 	}
 	if slug := DeletedSlug("ns_0123456789abcdef0123456789abcdef"); ValidNamespaceSlug(slug) {
 		t.Fatalf("a deleted slug %q can be chosen", slug)
+	}
+}
+
+// The notice that counts is the first that arrived: not one nobody accepted,
+// and not one that bounced.
+func TestDeletionNotice(t *testing.T) {
+	at := time.Date(2027, time.November, 17, 10, 0, 0, 0, time.UTC)
+	mail := func(queued, accepted int, outcome EmailOutcomeKind) DeletionMail {
+		m := DeletionMail{QueuedAt: at.Add(time.Duration(queued) * time.Hour), Outcome: outcome}
+		if accepted > 0 {
+			then := at.Add(time.Duration(accepted) * time.Hour)
+			m.AcceptedAt = &then
+		}
+		return m
+	}
+	for _, c := range []struct {
+		name  string
+		mails []DeletionMail
+		want  []int
+	}{
+		{"none", nil, nil},
+		{"not accepted", []DeletionMail{mail(0, 0, "")}, nil},
+		{"bounced", []DeletionMail{mail(0, 1, EmailBounced)}, nil},
+		{"the first of three that arrived", []DeletionMail{mail(3, 5, ""), mail(1, 2, EmailDelivered), mail(1, 4, "")}, []int{1, 2}},
+		{"after one that bounced", []DeletionMail{mail(0, 1, EmailBounced), mail(3, 5, "")}, []int{3, 5}},
+	} {
+		var want []time.Time
+		for _, hours := range c.want {
+			want = append(want, at.Add(time.Duration(hours)*time.Hour))
+		}
+		if got := DeletionNotice(c.mails); !slices.EqualFunc(got, want, time.Time.Equal) || (got == nil) != (want == nil) {
+			t.Errorf("%s: %v, want %v", c.name, got, want)
+		}
 	}
 }
