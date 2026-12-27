@@ -3765,15 +3765,15 @@ paths:
           in: query
           required: false
           description: >-
-            What to look for, 2 to 256 characters. Letter case and surrounding space are ignored. Required without `q64`.
+            What to look for, 2 to 256 characters. Letter case and surrounding space are ignored. Required without `q_hex`.
           schema: { type: string, minLength: 2, maxLength: 256 }
-        - name: q64
+        - name: q_hex
           in: query
           required: false
           description: >-
-            The same text as `q` would hold, UTF-8 in base64url without padding; it is used in place of `q`. For a text, such as a path
+            The same text as `q` would hold, UTF-8 in hexadecimal; it is used in place of `q`. For a text, such as a path
             or a line of code, that a firewall in front of the server takes for an attack.
-          schema: { type: string, maxLength: 1366 }
+          schema: { type: string, maxLength: 2048 }
       responses:
         '200':
           description: What the query was found in

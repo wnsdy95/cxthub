@@ -1,7 +1,7 @@
 package http
 
 import (
-	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -90,18 +90,19 @@ func (s *Server) searchAnchored(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, result, err)
 }
 
-// searchQuery is what to look for: q, or q64 in its place, the same text in
-// base64url without padding. The website sends q64 when a host in front of
-// this server refused the address for what is looked for: a path or a line of
-// code can look like an attack.
+// searchQuery is what to look for: q, or q_hex in its place, the same text in
+// hexadecimal. The website sends q_hex when a host in front of this server
+// refused the address for what is looked for: a path or a line of code can
+// look like an attack. Such a host reads base64 as well, so base64 is no way
+// past it.
 func searchQuery(values url.Values) (string, error) {
-	encoded := values.Get("q64")
+	encoded := values.Get("q_hex")
 	if encoded == "" {
 		return values.Get("q"), nil
 	}
-	query, err := base64.RawURLEncoding.DecodeString(encoded)
+	query, err := hex.DecodeString(encoded)
 	if err != nil {
-		return "", fmt.Errorf("%w: q64 is not base64url without padding", domain.ErrValidation)
+		return "", fmt.Errorf("%w: q_hex is not hexadecimal", domain.ErrValidation)
 	}
 	return string(query), nil
 }

@@ -56,16 +56,16 @@ test('what our server answers is final, and a refusal of both forms is the first
 
 test('a search refused for its words is asked in an encoded form', async () => {
   const words = '${env:HOME} caf\u00e9 \uc694';
-  const { requests, result } = await behind((url) => (url.includes('q64=') ? json(200, { hits: [] }) : blocked()), () => api.anchoredSearch(repo, words));
+  const { requests, result } = await behind((url) => (url.includes('q_hex=') ? json(200, { hits: [] }) : blocked()), () => api.anchoredSearch(repo, words));
   assert.deepEqual(result, { hits: [] });
   assert.equal(requests.length, 2);
-  const encoded = new URL(requests[1]![0], 'https://cxthub.io').searchParams.get('q64')!;
-  assert.match(encoded, /^[A-Za-z0-9_-]+$/);
-  assert.equal(Buffer.from(encoded, 'base64url').toString('utf8'), words);
+  const encoded = new URL(requests[1]![0], 'https://cxthub.io').searchParams.get('q_hex')!;
+  assert.match(encoded, /^[0-9a-f]+$/);
+  assert.equal(Buffer.from(encoded, 'hex').toString('utf8'), words);
 
-  const old = await behind((url) => (url.includes('q64=') ? json(422, { error: { code: 'validation', message: 'synthetic' } }) : blocked()), () => api.anchoredSearch(repo, words));
+  const old = await behind((url) => (url.includes('q_hex=') ? json(422, { error: { code: 'validation', message: 'synthetic' } }) : blocked()), () => api.anchoredSearch(repo, words));
   assert.equal((old.error as ApiError).status, 403);
-  const busy = await behind((url) => (url.includes('q64=') ? json(503, { error: { code: 'resource_overloaded', message: 'synthetic' } }) : blocked()), () => api.anchoredSearch(repo, words));
+  const busy = await behind((url) => (url.includes('q_hex=') ? json(503, { error: { code: 'resource_overloaded', message: 'synthetic' } }) : blocked()), () => api.anchoredSearch(repo, words));
   assert.equal((busy.error as ApiError).code, 'resource_overloaded');
   const own = await behind(() => json(403, { error: { code: 'forbidden', message: 'synthetic' } }), () => api.anchoredSearch(repo, words));
   assert.equal(own.requests.length, 1);
