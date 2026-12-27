@@ -744,9 +744,10 @@ test.describe('on a phone', () => {
     const base = fixture('member', [], true);
     const first = remotePages[''] as { branches: { name: string }[]; commits: { sha: string }[] };
     const picks = ['1', '2', '3', '4'];
+    // The branch quiet goes on above d with a commit main does not have: it still holds d.
     const picked = { ...first,
-      branches: [{ name: 'main', sha: sha('4') }, ...first.branches.filter(branch => branch.name !== 'main')],
-      commits: [...picks.map((letter, at) => ({ ...remoteCommit(letter, 41 + at, 'Quiet change', at ? picks[at - 1] : 'e'), copies: [sha('d')] })),
+      branches: [{ name: 'main', sha: sha('4') }, { name: 'quiet', sha: sha('5') }, ...first.branches.filter(branch => !['main', 'quiet'].includes(branch.name))],
+      commits: [remoteCommit('5', 46, 'Quieter change', 'd'), ...picks.map((letter, at) => ({ ...remoteCommit(letter, 41 + at, 'Quiet change', at ? picks[at - 1] : 'e'), copies: [sha('d')] })),
         ...first.commits.map(commit => (commit.sha === sha('d') ? { ...commit, copies: picks.map(sha) } : commit))] };
     await installApiFixture(page, request => (
       !request.searchParams.has('before') && decodeURIComponent(request.pathname) === '/api/v1/repos/repo/remote-git' ? { body: picked } : base(request)));
@@ -796,6 +797,47 @@ test('a pull request merged by squash is drawn merged into the commit it became;
   await expect(row('e').locator('path')).toHaveCSS('stroke-dasharray', 'none');
   await expect(row('e').locator('[data-merge]')).toHaveCount(0);
   await expect(row('e').locator('.ds-cg-rel')).toHaveText('#7');
+
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('a branch whose work went on in another pull request is drawn into it, and what a force-push replaced into what came after it', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const base = fixture('member', [], true);
+  // The branch quiet (d) is still there. Its commit was rebased onto e as 1, which pull request 8 merged by squash as f.
+  // Pull request 9 was force-pushed from 2 to 3 and then closed.
+  const first = remotePages[''] as { branches: unknown[]; pulls: unknown[]; commits: { sha: string }[] };
+  const moved = { ...first, complete: true,
+    branches: [{ name: 'main', sha: sha('f') }, ...first.branches.slice(1)],
+    pulls: [{ number: 9, title: 'Try it', state: 'closed', head_ref: 'try', head_sha: sha('3'), base_ref: 'main', commits: [sha('3')], updated_at: at(58) },
+      { number: 8, title: 'Quiet change', state: 'merged', head_ref: 'quiet-2', head_sha: sha('1'), base_ref: 'main', merge_sha: sha('f'), commits: [sha('1')], updated_at: at(58) }, ...first.pulls],
+    commits: [remoteCommit('3', 49, 'Try it harder', 'e'), remoteCommit('2', 48, 'Try it', 'e'), remoteCommit('f', 45, 'Quiet change (#8)', 'e'),
+      { ...remoteCommit('1', 42, 'Quiet change', 'e'), copies: [sha('d')] }, ...first.commits.map(commit => (commit.sha === sha('d') ? { ...commit, copies: [sha('1')] } : commit))] };
+  const pushes = { collectors: [], pushes: [{ branch: 'try', sha: sha('3'), at: at(49), state: 'no_cxt' }, { branch: 'try', sha: sha('2'), at: at(48), state: 'no_cxt' }] };
+  const unexpected = await installApiFixture(page, request => {
+    const path = decodeURIComponent(request.pathname);
+    if (path === '/api/v1/repos/repo/remote-git' && !request.searchParams.has('before')) return { body: moved };
+    if (path === '/api/v1/repos/repo/push-origins') return { body: pushes };
+    return base(request);
+  });
+
+  await page.goto('/alice/app?tab=sessions');
+  const row = (letter: string) => page.locator('.anchor-commit-row', { has: page.locator(`[data-commit="${sha(letter)}"]`) });
+  // quiet keeps its name on d, and d says what it was rebased as: nothing reads as cherry-picked.
+  await expect(row('d').locator('.ds-cg-branch')).toContainText('quiet');
+  await expect(row('d').locator('[data-relation]')).toHaveText(`Rebased as ${'1'.repeat(10)}`);
+  await expect(page.locator('[data-relation="picked-as"], [data-relation="picked-from"]')).toHaveCount(0);
+  // One dotted line leaves the copy for d, and the copy meets the squash on a solid one.
+  await expect(row('1').locator('path[data-joined]')).toHaveCount(1);
+  await expect(row('f').locator('path[data-merged]')).toHaveCount(1);
+  // The version a force-push replaced leads to the one after it, which says that its pull request was closed.
+  await expect(row('2').locator('[data-relation]')).toHaveText(`Newer version: ${'3'.repeat(10)}`);
+  await expect(row('3').locator('path[data-joined]')).toHaveCount(1);
+  await expect(row('3').locator('[data-pull]')).toContainText('#9 closed, not merged');
+  await row('2').locator('[data-relation] a').click();
+  await expect(page).toHaveURL(new URL(`/alice/app?tab=sessions&commit=${sha('3')}`, origin).href);
+  await expect(page.getByRole('region', { name: 'Selected item' }).locator('[data-relation="earlier"]')).toHaveText(`Earlier version: ${'2'.repeat(10)}`);
 
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);

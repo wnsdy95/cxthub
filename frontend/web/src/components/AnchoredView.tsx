@@ -81,8 +81,9 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   const remote = useMemo<AnchoredRemote | undefined>(() => {
     const pages = remoteQ.data?.pages;
     if (!pages?.length) return undefined;
-    return { read: Boolean(pages[0].synced_at), defaultBranch: pages[0].default_branch ?? '', branches: pages[0].branches ?? [], pulls: pages[0].pulls ?? [], commits: pages.flatMap(page => page.commits) };
-  }, [remoteQ.data]);
+    return { read: Boolean(pages[0].synced_at), defaultBranch: pages[0].default_branch ?? '', branches: pages[0].branches ?? [], pulls: pages[0].pulls ?? [], commits: pages.flatMap(page => page.commits),
+      complete: pages[0].complete, pushes: originsQ.data?.pushes };
+  }, [remoteQ.data, originsQ.data]);
   // The time the list of work before a push is classed at. A part counts once its last record is an hour old, also
   // while the page stays open and nothing new is read: the clock moves on when time alone changes the list, at most
   // once a minute.

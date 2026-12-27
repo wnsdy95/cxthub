@@ -51,6 +51,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The commit graph of the Sessions tab joins the work of a branch that was rebased into
+  another pull request, also while the old branch still exists: its commits read "Rebased
+  as" and its line ends at the version that came next. Before, they read as cherry-picked,
+  each with a dotted line of its own, and so did every rebased commit until the whole
+  history was opened (`complete` in `GET /repos/{id}/remote-git`). A version a force-push
+  replaced with a changed subject or author time leads to the one that took its place, and
+  the last commit of a pull request that is not merged says that it is open or was closed.
 - The operator is told when PayPal reports a payment of a subscription that had already
   ended, or that a deletion is stopping at that moment, so that it can be refunded.
 - A checkout is recorded with its PayPal environment from the moment it is opened, not

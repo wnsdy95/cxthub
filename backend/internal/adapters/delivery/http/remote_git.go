@@ -48,6 +48,7 @@ type remoteGitCommitsView struct {
 type remoteGitView struct {
 	DefaultBranch string                `json:"default_branch,omitempty"`
 	SyncedAt      *time.Time            `json:"synced_at,omitempty"`
+	Complete      bool                  `json:"complete,omitempty"`
 	Branches      []domain.RemoteBranch `json:"branches"`
 	Pulls         []domain.RemotePull   `json:"pulls"`
 	remoteGitCommitsView
@@ -94,7 +95,7 @@ func (s *Server) getRemoteGit(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, commits, nil)
 		return
 	}
-	view := remoteGitView{DefaultBranch: page.DefaultBranch, SyncedAt: page.SyncedAt, Branches: append([]domain.RemoteBranch{}, page.Branches...),
+	view := remoteGitView{DefaultBranch: page.DefaultBranch, SyncedAt: page.SyncedAt, Complete: page.Complete, Branches: append([]domain.RemoteBranch{}, page.Branches...),
 		Pulls: make([]domain.RemotePull, 0, len(page.Pulls)), remoteGitCommitsView: commits}
 	for _, pull := range page.Pulls {
 		pull.Commits = append([]string{}, pull.Commits...)

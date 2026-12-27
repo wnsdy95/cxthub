@@ -89,6 +89,7 @@ export function CopyRelations({ commit, href, detail = false }: { commit: Anchor
   const link = (sha: string) => <AppLink href={href({ kind: 'commit', sha })} data-relation-to={sha}><code>{anchoredShortSha(sha)}</code></AppLink>;
   const parts: [string, string, string[]][] = [];
   if (commit.rebasedAs) parts.push(['rebased', t('anchored.rebasedAs'), [commit.rebasedAs]]);
+  if (commit.replacedBy) parts.push(['replaced', t('anchored.replacedBy'), [commit.replacedBy]]);
   if (commit.pickedAs?.length) parts.push(['picked-as', t('anchored.pickedAs'), commit.pickedAs]);
   if (commit.pickedFrom) parts.push(['picked-from', t('anchored.pickedFrom'), [commit.pickedFrom]]);
   // The commit that stands for earlier versions says so where it is opened.
@@ -135,8 +136,8 @@ function CommitRow({ row, index, origins, selected, base, highlighted, marked, h
   const named = only && others.length === 0 && worked.kinds.includes('cloud') ? sessionTitle(index, index.sessions.get(only), t) : undefined;
   const cloudTitle = named === commit.subject ? undefined : named;
   const providers = worked.kinds.length ? [] : [...new Set(commit.links.map(link => link.provider))];
-  const related = Boolean(commit.rebasedAs || commit.pickedAs?.length || commit.pickedFrom);
-  const tags = commit.heads.length > 0 || commit.merged !== undefined || commit.sha === base || missing || highlighted;
+  const related = Boolean(commit.rebasedAs || commit.replacedBy || commit.pickedAs?.length || commit.pickedFrom);
+  const tags = commit.heads.length > 0 || commit.merged !== undefined || commit.pullHead !== undefined || commit.sha === base || missing || highlighted;
   return (
     <li className={`anchor-commit-row${selected ? ' on' : ''}${highlighted ? ' hl' : ''}${marked ? ' in' : ''}${pending ? ' pending' : ''}${pending === 'last' ? ' last-pending' : ''}`} style={{ '--lanes': `${width}px` } as CSSProperties}>
       <Lanes row={row} lanes={lanes} width={width} missing={missing} />
@@ -154,6 +155,8 @@ function CommitRow({ row, index, origins, selected, base, highlighted, marked, h
               ? <span className="ds-cg-rel" data-merge={commit.mergeKind}>{t(commit.mergeKind === 'rebase' ? 'anchored.mergedRebase' : 'anchored.mergedSquash', { number: commit.merged, count: commit.mergedCommits ?? 0 })}</span>
               : <span className="ds-cg-rel">#{commit.merged}</span>)}
             {commit.merged !== undefined && <Comma />}
+            {/* A branch that is not merged says why: its pull request is open, or was closed. */}
+            {commit.pullHead && <span className="ds-cg-rel" data-pull={commit.pullHead.state}>{t(`anchored.pullHead_${commit.pullHead.state}`, { number: commit.pullHead.number })}<Comma /></span>}
             {missing && <span className="ds-b ds-b-warn ds-b-dash anchor-none">{t('anchored.notPushed')}<Comma /></span>}
             {commit.sha === base && <span className="ds-b ds-b-mark">{t('anchored.compareBase')}</span>}{commit.sha === base && <Comma />}
             {highlighted && <span className="ds-b">{t('anchored.sameSegment')}<Comma /></span>}

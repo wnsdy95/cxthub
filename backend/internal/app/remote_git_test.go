@@ -1059,6 +1059,60 @@ func TestRemoteGitReadAndRefresh(t *testing.T) {
 	}
 }
 
+// The page from the top says when the store holds everything that leads to the
+// branches: a commit it does not list is then on a page further down.
+func TestRemoteGitReadSaysWhenEverythingIsStored(t *testing.T) {
+	fixture := newRemoteGitTestFixture(t, 2)
+	provider := fixture.provider
+	provider.heads["main"] = provider.chain(6, "")
+	member := anchoredActor("member-a")
+	complete := func(before domain.RemoteCommitCursor) bool {
+		t.Helper()
+		page, err := fixture.service.ReadRemoteGit(member, fixture.repo, before, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page.Complete
+	}
+	if complete(domain.RemoteCommitCursor{}) {
+		t.Fatal("a repository never read")
+	}
+	// The first pass ends in the middle of the history.
+	fixture.sync.budget = 4
+	if _, err := fixture.pass(t); err != nil {
+		t.Fatal(err)
+	}
+	if state := fixture.state(t); !state.Remaining || complete(domain.RemoteCommitCursor{}) {
+		t.Fatalf("a part of the history is still to be read: %+v", state)
+	}
+	fixture.sync.budget = remoteGitPassBudget
+	fixture.nextPass(t)
+	if !complete(domain.RemoteCommitCursor{}) {
+		t.Fatal("everything was read")
+	}
+	if stored := fixture.stored(t); complete(domain.RemoteCommitCursorAt(stored[1])) {
+		t.Fatal("a page further down says nothing of it")
+	}
+	// A pass stores the branches before it reads what was pushed to them.
+	pushed := provider.commit(provider.heads["main"])
+	if err := fixture.storage.ReplaceRemoteBranches(systemTestContext(), fixture.repo, []domain.RemoteBranch{{Name: "main", SHA: pushed}}); err != nil {
+		t.Fatal(err)
+	}
+	if complete(domain.RemoteCommitCursor{}) {
+		t.Fatal("the newest commit of a branch is still to be read")
+	}
+	provider.heads["main"] = pushed
+	fixture.nextPass(t)
+	if !complete(domain.RemoteCommitCursor{}) {
+		t.Fatal("what was pushed was read")
+	}
+	// What was read from an earlier origin says nothing of the one now.
+	fixture.setOrigin("https://github.com/example/moved")
+	if complete(domain.RemoteCommitCursor{}) {
+		t.Fatal("another origin")
+	}
+}
+
 // A push the hosting provider delivers asks for a fresh read in the
 // transaction that stores its observation.
 func TestRemoteGitReadIsAskedForByPushObservations(t *testing.T) {

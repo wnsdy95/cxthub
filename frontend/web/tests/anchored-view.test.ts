@@ -937,13 +937,16 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
 {
   const copy = (letter: string, minute: number, subject: string, authored: number, parents: string[], copies: string[] = []): RemoteCommit =>
     ({ sha: sha(letter), parents: parents.map(sha), author_name: 'Dev', authored_at: at(authored), committed_at: at(minute), subject, ...(copies.length ? { copies: copies.map(sha) } : {}) });
-  // main: a - f (squash of pull request 8: b, c) - 4 (cherry-pick of p, which fix holds). topic: rebased from 1 onto f as 3.
+  // main: a - f (squash of pull request 8: b, c) - 4 (cherry-pick of 9, which fix holds under 5). topic: rebased from 1
+  // onto f as 3. Pull request 10 (6, then 7 by a force-push) was closed.
   const page: RemoteGitView = {
     default_branch: 'main', synced_at: at(58),
-    branches: [{ name: 'main', sha: sha('4') }, { name: 'topic', sha: sha('3') }, { name: 'fix', sha: sha('9') }],
-    pulls: [{ number: 8, title: 'Parser', state: 'merged', head_ref: 'parser', head_sha: sha('c'), base_ref: 'main', merge_sha: sha('f'), commits: [sha('b'), sha('c')], updated_at: at(57) }],
+    branches: [{ name: 'main', sha: sha('4') }, { name: 'topic', sha: sha('3') }, { name: 'fix', sha: sha('5') }],
+    pulls: [{ number: 10, title: 'Try it', state: 'closed', head_ref: 'try', head_sha: sha('7'), base_ref: 'main', commits: [sha('7')], updated_at: at(57) },
+      { number: 8, title: 'Parser', state: 'merged', head_ref: 'parser', head_sha: sha('c'), base_ref: 'main', merge_sha: sha('f'), commits: [sha('b'), sha('c')], updated_at: at(57) }],
     commits: [copy('a', 1, 'Start', 1, []), copy('b', 2, 'Parse', 2, ['a']), copy('c', 3, 'Parse more', 3, ['b']), copy('1', 4, 'Topic work', 4, ['a'], ['3']),
-      copy('9', 5, 'Fix it', 5, ['a'], ['4']), copy('f', 6, 'Parser (#8)', 6, ['a']), copy('3', 7, 'Topic work', 4, ['f'], ['1']), copy('4', 8, 'Fix it', 5, ['f'], ['9'])],
+      copy('9', 5, 'Fix it', 5, ['a'], ['4']), copy('f', 6, 'Parser (#8)', 6, ['a']), copy('3', 7, 'Topic work', 4, ['f'], ['1']), copy('4', 8, 'Fix it', 5, ['f'], ['9']),
+      copy('5', 9, 'Fix more', 9, ['9']), copy('6', 10, 'Try', 10, ['a']), copy('7', 11, 'Try harder', 11, ['a'])],
   };
   const show = (selection?: AnchoredSelection) => {
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
@@ -953,6 +956,7 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
     client.setQueryData(['me'], { id: 'alice-id', username: 'alice' });
     client.setQueryData(['anchored-sessions', repo.id], []);
     client.setQueryData(['branch-lifetimes', repo.id], []);
+    client.setQueryData(['push-origins', repo.id], { collectors: [], pushes: [{ branch: 'try', sha: sha('7'), at: at(12), state: 'no_cxt' }, { branch: 'try', sha: sha('6'), at: at(10), state: 'no_cxt' }] });
     return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
       createElement(AnchoredView, { repo, selection, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
   };
@@ -971,6 +975,10 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   assert.match(row('9'), /data-relation="picked-as"><span>Cherry-picked as<\/span> <span><a [^>]*><code>4{10}<\/code><\/a>/);
   assert.match(row('4'), /data-relation="picked-from"><span>Cherry-picked from<\/span> <span><a [^>]*><code>9{10}<\/code><\/a>/);
   assert.match(row('a'), /<circle class="ds-cg-node" cx="[^"]+" cy="25" r="[^"]+"><\/circle>/, 'a commit with one parent keeps the plain dot');
+  assert.match(row('6'), /data-relation="replaced"><span>Newer version:<\/span> <span><a [^>]*><code>7{10}<\/code><\/a>/, 'what a force-push replaced names what came after it');
+  assert.match(row('7'), /data-joined="true"/);
+  assert.match(row('7'), /<span class="ds-cg-rel" data-pull="closed">#10 closed, not merged</, 'a line that ends unmerged says why');
+  assert.doesNotMatch(row('c'), /data-pull/, 'a merged pull request is said at the commit it became');
   // Opened, the copy names its earlier version.
   assert.match(show({ kind: 'commit', sha: sha('3') }), /data-relation="earlier"><span>Earlier version:?<\/span> <span><a [^>]*><code>1{10}<\/code><\/a><\/span><\/span><\/p>/);
   assert.match(show({ kind: 'commit', sha: sha('f') }), /<p class="anchor-meta-row">(?:(?!<\/p>).)*<span class="ds-cg-rel" data-merge="squash">Squash-merged #8 · 2 commits<\/span>/s);

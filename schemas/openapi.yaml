@@ -756,6 +756,7 @@ components:
       properties:
         default_branch: { type: string }
         synced_at: { type: string, format: date-time, description: The start of the last read that finished without error. }
+        complete: { type: boolean, description: 'True when every commit that leads to a branch was read, so that a commit this page does not hold is on a page further down. Absent while a part of the history is still to be read.' }
         branches:
           type: array
           description: Ordered by name.
