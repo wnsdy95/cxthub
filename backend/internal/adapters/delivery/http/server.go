@@ -157,7 +157,7 @@ func splitCSV(s string) []string {
 // Handler returns an http.Handler with all routes registered (go 1.22+ method-pattern routing).
 func (s *Server) Handler() http.Handler {
 	mux := s.routes()
-	return s.withSecurityHeaders(s.withCORS(s.withCSRF(s.withCorrelation(s.clientAddresses.Middleware(s.withDocumentIdentityPeer(withRepoIDSource(s.withUploadToken(trackErrors(mux)))))))))
+	return s.withSecurityHeaders(s.withCORS(s.withCSRF(s.withCorrelation(s.clientAddresses.Middleware(s.withDocumentIdentityPeer(withRepoIDSource(withPackedBody(s.withUploadToken(trackErrors(mux))))))))))
 }
 
 // routes registers every route on a new mux.
@@ -771,11 +771,6 @@ func (s *Server) decodeLimited(w http.ResponseWriter, r *http.Request, v any, ma
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, max)
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			s.writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds transport limit")
-			return false
-		}
 		s.writeDecodeError(w, err)
 		return false
 	}
@@ -794,11 +789,6 @@ func (s *Server) decodeKnownFields(w http.ResponseWriter, r *http.Request, limit
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(v); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			s.writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds transport limit")
-			return nil, false
-		}
 		s.writeDecodeError(w, err)
 		return nil, false
 	}
@@ -820,6 +810,11 @@ func (s *Server) decodeSingleJSON(w http.ResponseWriter, r *http.Request, limit 
 }
 
 func (s *Server) writeDecodeError(w http.ResponseWriter, err error) {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		s.writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds transport limit")
+		return
+	}
 	if errors.Is(err, domain.ErrUnsupportedDocumentIdentity) {
 		code, status := mapError(err)
 		s.writeError(w, status, code, err.Error())
@@ -1090,7 +1085,7 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 			h.Set("Access-Control-Expose-Headers", "Retry-After")
 			h.Add("Vary", "Origin")
 			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Cxt-CSRF, X-Cxt-Doc-Identities, X-Cxt-Repo-Id-Source, X-Cxt-Repo-Origin")
+			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Encoding, Content-Type, X-Cxt-CSRF, X-Cxt-Doc-Identities, X-Cxt-Repo-Id-Source, X-Cxt-Repo-Origin")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

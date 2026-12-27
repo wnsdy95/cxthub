@@ -29,7 +29,9 @@ type SessionUploadLogEntry struct {
 	// Refusal is set when the server refused the report for a reason
 	// another upload of the session meets again until a person acts: the
 	// server's code for it (such as validation or conflict), or its HTTP
-	// status when it gave none. Cxt is the version of cxt that met it. While
+	// status when it gave none. It is RefusedOnTheWay when a firewall or a
+	// proxy answered instead of the server. Cxt is the version of cxt that met
+	// it. While
 	// the line is the session's newest report line, the collector uploads
 	// nothing of the session (PausedByRefusal), so that no conversation
 	// document goes up that no report names.
@@ -94,11 +96,27 @@ func LastHeldBack(log []SessionUploadLogEntry) (SessionUploadLogEntry, bool) {
 // owner may have changed without this computer knowing.
 const RefusalRetryAfter = 7 * 24 * time.Hour
 
+// RefusedOnTheWay is the Refusal of a report that a firewall or a proxy
+// between this computer and the server refused: the server never saw it.
+const RefusedOnTheWay = "refused_on_the_way"
+
+// OnTheWayRetryAfter is RefusalRetryAfter for a report refused on the way.
+// That is not the server's word on the session, and may be over soon.
+const OnTheWayRetryAfter = time.Hour
+
+func (e SessionUploadLogEntry) retryAfter() time.Duration {
+	if e.Refusal == RefusedOnTheWay {
+		return OnTheWayRetryAfter
+	}
+	return RefusalRetryAfter
+}
+
 // PausedByRefusal gives the newest line of a session's log that says what
 // happened to its report, and until when the collector uploads nothing of the
 // session, when that line says the server refused the report for a reason
 // another upload meets again (Refusal), the refusal is less than
-// RefusalRetryAfter old, and it was met by this version of cxt. A run a
+// RefusalRetryAfter old (OnTheWayRetryAfter for one met on the way), and it
+// was met by this version of cxt. A run a
 // person asks for is not paused; it tries again, and its own line starts the
 // pause again when it is refused again.
 func PausedByRefusal(log []SessionUploadLogEntry, now time.Time, version string) (SessionUploadLogEntry, time.Time, bool) {
@@ -117,16 +135,20 @@ func RefusalPause(log []SessionUploadLogEntry, now time.Time) (SessionUploadLogE
 	if err != nil {
 		return entry, time.Time{}, false
 	}
-	until := at.Add(RefusalRetryAfter)
+	until := at.Add(entry.retryAfter())
 	return entry, until, now.Before(until)
 }
 
 // PausedReason says why the collector did not upload a session whose report
 // the server refused, and what uploads it again.
 func PausedReason(key SessionUploadKey, entry SessionUploadLogEntry, until time.Time) string {
-	return "the server refused this session's report on " + entry.At + ": " + entry.Reason +
+	what, push := "the server refused this session's report on ", " once the cause is fixed"
+	if entry.Refusal == RefusedOnTheWay {
+		what, push = "this session's report did not reach the server on ", ""
+	}
+	return what + entry.At + ": " + entry.Reason +
 		"; the collector uploads nothing of it, so that no conversation document goes up without a report, until " + until.UTC().Format(time.RFC3339) +
-		", a newer cxt, or cxt segments push " + string(key.Provider) + " " + key.SessionID + " once the cause is fixed"
+		", a newer cxt, or cxt segments push " + string(key.Provider) + " " + key.SessionID + push
 }
 
 // LastWithoutConversation gives the newest line of a session's log that says

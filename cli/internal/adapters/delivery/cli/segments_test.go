@@ -728,7 +728,7 @@ func TestSegmentsRefreshArchiveAndResendSayWhatWasDone(t *testing.T) {
 		t.Fatalf("a removed session: %v %s", err, out.String())
 	}
 	uploader.result = domain.SegmentPushResult{Version: 1, Refused: 1, Sessions: []domain.SegmentPushSession{{Provider: key.Provider, ID: key.SessionID, State: domain.SegmentPushRefused, Reason: "synthetic refusal"}}}
-	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, false, &out); err == nil || !strings.Contains(err.Error(), "the server refused the copy of codex thread-1: synthetic refusal") {
+	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, false, &out); err == nil || !strings.Contains(err.Error(), "the copy of codex thread-1 was refused: synthetic refusal") {
 		t.Fatalf("a refused copy: %v", err)
 	}
 	// A copy rewritten to name the documents that were sent says so; one that

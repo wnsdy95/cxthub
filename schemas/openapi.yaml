@@ -9,6 +9,9 @@ info:
     The CLI and backend do not share a Go module, so this schema defines their
     interoperable HTTP surface.
     CIR object schema: schemas/cir.schema.json.
+    Any request body may be sent with `Content-Encoding: gzip`; every limit then holds for what it unpacks to,
+    which is at most 8 MiB. cxt and the website do so for a body that a firewall in front of the server refused.
+    The MCP server, which answers `/oauth/requests/{requestID}`, takes a body only as it is.
   contact:
     name: cxthub maintainers
     url: https://github.com/wnsdy95/cxthub
@@ -3760,9 +3763,17 @@ paths:
       parameters:
         - name: q
           in: query
-          required: true
-          description: What to look for, 2 to 256 characters. Letter case and surrounding space are ignored.
+          required: false
+          description: >-
+            What to look for, 2 to 256 characters. Letter case and surrounding space are ignored. Required without `q64`.
           schema: { type: string, minLength: 2, maxLength: 256 }
+        - name: q64
+          in: query
+          required: false
+          description: >-
+            The same text as `q` would hold, UTF-8 in base64url without padding; it is used in place of `q`. For a text, such as a path
+            or a line of code, that a firewall in front of the server takes for an attack.
+          schema: { type: string, maxLength: 1366 }
       responses:
         '200':
           description: What the query was found in

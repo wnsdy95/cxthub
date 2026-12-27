@@ -2,6 +2,9 @@ package cli
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +18,7 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
 	"github.com/wnsdy95/cxthub-cli/internal/app"
+	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/inbound"
 )
 
@@ -321,6 +325,32 @@ func TestAdoptLeavesWhatItCannotBeSureOf(t *testing.T) {
 	}
 	if w.asked != 0 {
 		t.Fatalf("a local-folder remote was asked of the server: %d", w.asked)
+	}
+}
+
+// What a firewall in front of a server answers is not that server's word that
+// it has nothing for this account: the checkout is tried again after the
+// backoff, not after a day.
+func TestAdoptDoesNotTakeAFirewallForTheServer(t *testing.T) {
+	blocked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, "<!DOCTYPE html><title>Blocked</title>")
+	}))
+	defer blocked.Close()
+	_, onTheWay := backendclient.NewBackendClient(func() string { return blocked.URL }, func() string { return "synthetic-token" }).RegisterRepo(context.Background(), domain.Repo{})
+	for _, test := range []struct {
+		fail error
+		soon bool
+	}{{onTheWay, true}, {&backendclient.HTTPError{Status: http.StatusForbidden}, false}} {
+		w := newAdoptWorld(t)
+		w.fail = test.fail
+		dir := w.clone("solo", "https://github.com/acme/solo.git")
+		if err := runAdopt(context.Background(), w.c, dir); err != nil || connectedTo(t, dir) != "" {
+			t.Fatalf("%v connected: %v", test.fail, err)
+		}
+		if mark := readAdoptMark(adoptKey("origin", "github.com/acme/solo")); (time.Until(mark.NextAt) < 2*time.Hour) != test.soon {
+			t.Fatalf("%v: mark %+v", test.fail, mark)
+		}
 	}
 }
 

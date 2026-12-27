@@ -682,12 +682,14 @@ func (d *segmentDoctor) absentOnServer() {
 				// Another upload meets the same refusal, but for a part the
 				// server no longer holds, which the next upload sends again.
 				why = "the server refused its last upload from this computer: " + line.Reason
-				if !strings.Contains(line.Reason, "content_not_held") {
+				if line.Refusal == RefusedOnTheWay {
+					why = "its last upload from this computer did not reach the server: " + line.Reason
+				} else if !strings.Contains(line.Reason, "content_not_held") {
 					why, fix = why+"; another upload meets the same refusal", ""
 				}
 			}
-			if _, until, paused := RefusalPause(d.kept[key].Log, d.in.Now); paused {
-				why, fix = why+"; "+pausedWhy(until), "cxt segments push "+sessionKeyName(key)
+			if line, until, paused := RefusalPause(d.kept[key].Log, d.in.Now); paused {
+				why, fix = why+"; "+pausedWhy(line, until), "cxt segments push "+sessionKeyName(key)
 			}
 			d.add(SegmentFinding{Code: "not-on-server", Problem: true, Session: ptrKey(key), What: sessionKeyName(key) + " is not on the server", Why: why, Fix: fix})
 		}
@@ -702,9 +704,13 @@ func (d *segmentDoctor) pausedUploads() {
 			continue
 		}
 		if line, until, paused := RefusalPause(d.kept[key].Log, d.in.Now); paused {
+			refused := " and refused the last upload from this computer: "
+			if line.Refusal == RefusedOnTheWay {
+				refused = "; the last upload from this computer did not reach it: "
+			}
 			d.add(SegmentFinding{Code: "upload-paused", Problem: true, Session: ptrKey(key),
-				What: "the server keeps an earlier report of " + sessionKeyName(key) + " and refused the last upload from this computer: " + line.Reason,
-				Why:  pausedWhy(until), Fix: "cxt segments push " + sessionKeyName(key)})
+				What: "the server keeps an earlier report of " + sessionKeyName(key) + refused + line.Reason,
+				Why:  pausedWhy(line, until), Fix: "cxt segments push " + sessionKeyName(key)})
 		}
 	}
 }
@@ -735,11 +741,15 @@ func (d *segmentDoctor) onlyInCopy() {
 	}
 }
 
-// pausedWhy says what the collector does with a session after the server
-// refused its report for a reason another upload meets again.
-func pausedWhy(until time.Time) string {
+// pausedWhy says what the collector does with a session after its report was
+// refused for a reason another upload meets again.
+func pausedWhy(line SessionUploadLogEntry, until time.Time) string {
+	push := "once the cause is fixed (the session's owner, its size, or the server's limit), a push by hand sends it at once"
+	if line.Refusal == RefusedOnTheWay {
+		push = "a push by hand tries again at once"
+	}
 	return "the collector uploads nothing more of it, so that no conversation document goes up that no report names, until " + until.UTC().Format(time.RFC3339) +
-		" or a newer cxt; once the cause is fixed (the session's owner, its size, or the server's limit), a push by hand sends it at once"
+		" or a newer cxt; " + push
 }
 
 func ptrKey(key SessionUploadKey) *SessionUploadKey { return &key }

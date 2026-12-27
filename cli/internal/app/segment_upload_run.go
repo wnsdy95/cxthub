@@ -69,7 +69,7 @@ type uploadRun struct {
 	// refusedForGood names the sessions whose report the server refused in
 	// this run for a reason another upload meets again: all but a report
 	// naming a part the server no longer holds, which the next run uploads
-	// again.
+	// again, and one refused on the way.
 	refusedForGood map[string]bool
 	// again names the sessions the server asked for once more
 	// (AnchoredSessionReceipt.SendAgain): they go up after the one it said so
@@ -532,7 +532,7 @@ func (r *uploadRun) paused(ctx context.Context, u *sessionUpload) bool {
 	u.session.State, u.session.Reason = domain.SegmentPushRefused, domain.PausedReason(u.id, entry, until)
 	r.result.Refused++
 	r.result.Paused++
-	r.refusedForGood[u.key] = true
+	r.refusedForGood[u.key] = entry.Refusal != domain.RefusedOnTheWay
 	r.result.Sessions = append(r.result.Sessions, u.session)
 	return true
 }
@@ -629,6 +629,16 @@ func (r *uploadRun) settle(u *sessionUpload, known bool, receipt domain.Anchored
 			u.session.Reason = "the server does not take a commit linked by the files the session wrote yet (holds-written-files); the next automatic runs send the report without such links"
 			r.auto.state.HeldWorkRefusedAt = r.service.timeNow().UTC().Format(time.RFC3339Nano)
 		}
+		if u.session.Content == domain.SegmentContentNotUploaded {
+			r.result.ContentNotUploaded--
+		}
+	case refusedOnTheWay(err):
+		// It is not the server's word on this session, and the others can
+		// still go up. This one is held back for a while
+		// (domain.OnTheWayRetryAfter).
+		u.session.State, u.session.Reason = domain.SegmentPushRefused, err.Error()
+		refusal = domain.RefusedOnTheWay
+		r.result.Refused++
 		if u.session.Content == domain.SegmentContentNotUploaded {
 			r.result.ContentNotUploaded--
 		}

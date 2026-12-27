@@ -147,6 +147,85 @@ func TestCollectorIsNotPausedByARefusalTheNextUploadPutsRight(t *testing.T) {
 	}
 }
 
+type onTheWayRefusal struct{ codedRefusal }
+
+func (onTheWayRefusal) RefusedOnTheWay() bool { return true }
+
+// A firewall in front of the server can refuse one session's report for its
+// text. The other sessions still go up. That one is held back for an hour, not
+// for days, as it is not the server's word on it: meanwhile its new turns leave
+// no conversation documents that no report names.
+func TestCollectorGoesOnAfterAReportRefusedOnTheWay(t *testing.T) {
+	f := newCollectorFixture(t)
+	f.began(time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC))
+	records := &refusalLogFake{}
+	f.service.WithUploadRecords(records, func() time.Time { return f.now })
+	refused := true
+	f.remote.answer = func(upload domain.AnchoredSessionUpload) (domain.AnchoredSessionReceipt, error) {
+		if upload.SessionID == "with-commit" && refused {
+			return domain.AnchoredSessionReceipt{}, onTheWayRefusal{codedRefusal{status: 403}}
+		}
+		return domain.AnchoredSessionReceipt{Revision: 1, Changed: true}, nil
+	}
+	first := f.run(t)
+	if first.Refused != 1 || first.Stored == 0 {
+		t.Fatalf("first run: %+v", first)
+	}
+	key := domain.SessionUploadKey{Provider: domain.ProviderClaude, SessionID: "with-commit"}
+	if line := records.logs[key][0]; line.Report != domain.SegmentPushRefused || line.Refusal != domain.RefusedOnTheWay || line.Reason == "" {
+		t.Fatalf("what the log says: %+v", line)
+	}
+	refused = false
+	f.grow("ga", 20)
+	held := f.run(t)
+	if held.Paused != 1 || held.Stored != 0 || len(f.content.docs) != 0 || !strings.Contains(held.Sessions[0].Reason, "did not reach the server") {
+		t.Fatalf("within the hour: %+v docs=%d", held, len(f.content.docs))
+	}
+	f.now = f.now.Add(domain.OnTheWayRetryAfter)
+	if later := f.run(t); later.Paused != 0 || later.Stored != 1 || len(f.content.docs) == 0 {
+		t.Fatalf("after the hour: %+v", later)
+	}
+}
+
+// Nor does a conversation refused on the way stop the run or stay away: the
+// report goes up without it, and the next run sends both.
+func TestCollectorGoesOnAfterAConversationRefusedOnTheWay(t *testing.T) {
+	f := newCollectorFixture(t)
+	f.began(time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC))
+	f.content.answer = func(domain.CIRDocument) (domain.DocumentRef, error) {
+		return domain.DocumentRef{}, onTheWayRefusal{codedRefusal{status: 403}}
+	}
+	first := f.run(t)
+	if first.Stored != 2 || first.ContentNotUploaded != 2 || first.Refused != 0 {
+		t.Fatalf("first run: %+v", first)
+	}
+	f.content.answer = nil
+	if second := f.run(t); second.Stored != 2 || second.ContentNotUploaded != 0 {
+		t.Fatalf("the next run: %+v", second)
+	}
+}
+
+// A summary refused on the way is sent by the next run too. One the server
+// itself does not take is not.
+func TestCollectorSendsASummaryRefusedOnTheWayAgain(t *testing.T) {
+	for _, test := range []struct {
+		refusal error
+		again   int
+	}{{onTheWayRefusal{codedRefusal{status: 403}}, 1}, {codedRefusal{403, "forbidden"}, 0}} {
+		f := newCollectorFixture(t)
+		f.began(time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC))
+		summaries := &segmentSummaryRemoteFake{err: test.refusal}
+		f.service.WithSummaries(summaries, &segmentSummarizerFake{})
+		if first := f.run(t); first.Stored != 2 || first.Summaries != 0 {
+			t.Fatalf("%v: first run: %+v", test.refusal, first)
+		}
+		summaries.err = nil
+		if second := f.run(t); second.Summaries != test.again || len(summaries.stored) != test.again {
+			t.Fatalf("%v: the next run: %+v", test.refusal, second)
+		}
+	}
+}
+
 // An interrupted run leaves on the server the documents it uploaded before
 // the report. The run after it builds the same documents from the same
 // records and names them in its report, so that they are no longer left
