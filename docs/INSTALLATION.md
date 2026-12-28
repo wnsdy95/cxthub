@@ -516,18 +516,37 @@ Contributor verification commands are documented in
 
 ## Run `cxtd` locally
 
-The release installer does not publish or install `cxtd`. Build it from source,
-then bind development authentication only to loopback:
+The release installer does not publish or install `cxtd`. Build it from source
+with `make build`, then start it with development authentication, on loopback
+only, and with the address the web application will have:
 
 ```bash
-./bin/cxtd serve --addr 127.0.0.1:8907 --data ./cxt-data
+CXT_PUBLIC_URL=http://localhost:5173 ./bin/cxtd serve --addr 127.0.0.1:8907 --data ./cxt-data
 ```
 
-Connect a test Git repository with a repository-shaped URL:
+In a second terminal, start the web application. It sends `/api` to `cxtd`:
 
 ```bash
-cxt setup http://127.0.0.1:8907/<owner>/<repository> --no-login
+(cd frontend/web && npm ci)
+make dev-web
 ```
+
+`cxtd` has no pages of its own, and `CXT_PUBLIC_URL` is where it sends people:
+without it, the sign-in link `cxt` prints leads to `cxtd` itself, which answers
+404.
+
+Open `http://localhost:5173`, sign in with any email address and a name, and
+create a repository. `cxt setup` connects to a repository that exists; for one
+that does not, it stops with `not_found (404)`. Then, in the clone of a test Git
+repository:
+
+```bash
+cxt setup http://localhost:5173/<owner>/<repository>
+```
+
+It prints a sign-in link and a code. Approve the code in the browser you signed
+in with. The remote MCP server needs PostgreSQL, also locally; see
+[local verification](../deploy/RENDER.md#local-verification).
 
 Development authentication and the filesystem store are for trusted local
 testing. `cxtd` refuses an externally bound development-auth server unless the
