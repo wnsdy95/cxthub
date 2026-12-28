@@ -1,14 +1,16 @@
 // The commits of a repository with the graph beside them: one row and one link for each commit, its branches, how it
 // was merged and what a rebase or a cherry-pick made of it in words, and what explains it.
-import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
 import type { AnchoredSelection } from '../route';
-import { anchoredCommitWorkedIn, anchoredKey, anchoredShortSha, type AnchoredCommitRow, type AnchoredIndex } from '../anchoredSessions';
-import { layoutGitGraph, rowLanes, type GitRow } from '../anchoredGraph';
-import { GRAPH_STYLE, laneColor, laneX, lanesWidth } from '../anchoredGraphStyle';
+import { anchoredCommitWorkedIn, anchoredEarlier, anchoredKey, anchoredShortSha, type AnchoredCommitRow, type AnchoredIndex } from '../anchoredSessions';
+import type { GitRow, layoutGitGraph } from '../anchoredGraph';
+import { laneColor, lanesWidth } from '../anchoredGraphStyle';
+import { foldLanes, isOldVersion, leftByPush, oldLanes, type BranchFold } from '../branchFolds';
 import { commitOrigin, originNoteState, type CommitOrigin } from '../pushOrigins';
 import { when } from '../timeFormat';
 import { useLocale, useT } from '../i18n';
 import { AppLink } from './AppLink';
+import { FoldLanesBeside, Glyph, Lanes, type RowFolds } from './CommitLanes';
 import { Count, Word } from './Skeleton';
 import { sessionTitle } from './AnchoredParts';
 import { ProviderMark } from './ProviderMark';
@@ -17,78 +19,12 @@ import { WorkedIn } from './WorkedIn';
 type AnchoredHref = (selection?: AnchoredSelection) => string;
 export type AnchoredGraphLayout = ReturnType<typeof layoutGitGraph<AnchoredCommitRow>>;
 
-/** The node of a commit: a dot; a ring around a dot where lines merge, with a small mark for a squash or rebase merge; hollow where the remote lacks it. */
-function CommitNode({ x, missing, merge, squash }: { x: number; missing: boolean; merge: boolean; squash: boolean }) {
-  const { nodeY: y, node, squashMark } = GRAPH_STYLE;
-  const ring = (radius: number) => <circle className="ds-cg-ring" cx={x} cy={y} r={radius + node.ringOffset} />;
-  if (missing) return <g><circle className="ds-cg-pending" cx={x} cy={y} r={node.radius} />{ring(node.radius)}</g>;
-  if (!merge) return <g><circle className="ds-cg-node" cx={x} cy={y} r={node.radius} />{ring(node.radius)}</g>;
-  const mx = x + squashMark.offset, my = y - squashMark.offset, size = squashMark.size;
-  return (
-    <g data-node={squash ? 'squash' : 'merge'}>
-      <circle className="ds-cg-merge" cx={x} cy={y} r={node.mergeRadius - node.mergeRing / 2} />
-      <circle className="ds-cg-dot" cx={x} cy={y} r={node.mergeDot} />
-      {squash && <path className="ds-cg-squash" d={`M ${mx} ${my - size} L ${mx + size} ${my} L ${mx} ${my + size} L ${mx - size} ${my} Z`} />}
-      {ring(node.mergeRadius)}
-    </g>
-  );
-}
-
-/**
- * The lanes of one row: the lines passing by, those meeting at the commit, and those leaving it. They are as tall as the
- * row, whatever its text takes. A pull request merged by squash or rebase leaves on a solid line, as a merged branch
- * does. A dotted line is no Git parent: it leads from a commit to an earlier version of it, which a rebase or a
- * force-push left, or to the commit it was cherry-picked from. The row's text says each of these.
- */
-export function Lanes({ row, lanes, width, missing }: { row: GitRow<AnchoredCommitRow>; lanes: number; width: number; missing: boolean }) {
-  const { nodeY, corner, joinY } = GRAPH_STYLE;
-  const at = (lane: number) => laneX(lane, lanes);
-  const color = (lane: number) => ({ '--c': laneColor(lane) }) as CSSProperties;
-  const kind = (soft: boolean | undefined) => (soft ? 'ds-cg-line ds-cg-link' : 'ds-cg-line');
-  const x = at(row.lane);
-  const bend = (other: number) => ({ side: Math.sign(x - other), turn: Math.min(corner, Math.abs(x - other) / 2) });
-  const lines: ReactNode[] = [];
-  const line = (key: string, lane: number, from: number, to: number | '100%', soft: boolean | undefined) =>
-    <line key={key} className={kind(soft)} style={color(lane)} x1={at(lane)} y1={from} x2={at(lane)} y2={to} />;
-  row.incoming.forEach((waiting, lane) => {
-    if (waiting === null) return;
-    const top = row.incomingSoft[lane];
-    if (waiting !== row.node.sha) {
-      // A line passing by can turn solid here, where a commit of this row reaches the same commit by a parent of its own.
-      const bottom = row.outgoingSoft[lane] ?? top;
-      if (top === bottom) lines.push(line(`pass${lane}`, lane, 0, '100%', top));
-      else lines.push(line(`pass${lane}`, lane, 0, nodeY, top), line(`pass${lane}b`, lane, nodeY, '100%', bottom));
-    } else if (lane === row.lane) lines.push(line('in', lane, 0, nodeY, top));
-    else {
-      const from = at(lane), { side, turn } = bend(from);
-      lines.push(<path key={`join${lane}`} className={kind(top)} style={color(lane)}
-        d={`M ${from} 0 V ${joinY - turn} Q ${from} ${joinY} ${from + side * turn} ${joinY} H ${x - side * turn} Q ${x} ${joinY} ${x} ${joinY + turn}`} />);
-    }
-  });
-  if (row.outgoing[row.lane] != null) lines.push(line('out', row.lane, nodeY, '100%', row.outgoingSoft[row.lane]));
-  else if (row.cut) lines.push(<line key="cut" className="ds-cg-line ds-cg-cut" style={color(row.lane)} x1={x} y1={nodeY} x2={x} y2="100%" />);
-  for (const lane of row.branchesOut) {
-    const soft = row.softOut.includes(lane);
-    const to = at(lane), { side, turn } = bend(to);
-    lines.push(<path key={`fork${lane}`} className={kind(soft)} style={color(lane)} d={`M ${x} ${nodeY} H ${to + side * turn} Q ${to} ${nodeY} ${to} ${nodeY + turn}`}
-      data-joined={soft || undefined} data-merged={(!soft && row.mergedOut.includes(lane)) || undefined} />, line(`fork${lane}b`, lane, nodeY + turn, '100%', soft));
-  }
-  const commit = row.node;
-  const squash = Boolean(commit.mergedFrom?.length);
-  return (
-    <svg className="anchor-lanes" width={width} aria-hidden="true" style={color(row.lane)}>
-      {lines}
-      <CommitNode x={x} missing={missing} merge={squash || commit.parents.length > 1} squash={squash} />
-    </svg>
-  );
-}
-
-/** What a rebase, a force-push or a cherry-pick made of a commit, in words, each other commit linked. */
-export function CopyRelations({ commit, href, detail = false }: { commit: AnchoredCommitRow; href: AnchoredHref; detail?: boolean }) {
+/** What a rebase, a force-push or a cherry-pick made of a commit, in words, each other commit linked. `pushed` says that the branch moved nowhere, so its copy is a newer version and not a rebase. */
+export function CopyRelations({ commit, href, pushed, detail = false }: { commit: AnchoredCommitRow; href: AnchoredHref; pushed: boolean; detail?: boolean }) {
   const t = useT();
   const link = (sha: string) => <AppLink href={href({ kind: 'commit', sha })} data-relation-to={sha}><code>{anchoredShortSha(sha)}</code></AppLink>;
   const parts: [string, string, string[]][] = [];
-  if (commit.rebasedAs) parts.push(['rebased', t('anchored.rebasedAs'), [commit.rebasedAs]]);
+  if (commit.rebasedAs) parts.push(pushed ? ['replaced', t('anchored.replacedBy'), [commit.rebasedAs]] : ['rebased', t('anchored.rebasedAs'), [commit.rebasedAs]]);
   if (commit.replacedBy) parts.push(['replaced', t('anchored.replacedBy'), [commit.replacedBy]]);
   if (commit.pickedAs?.length) parts.push(['picked-as', t('anchored.pickedAs'), commit.pickedAs]);
   if (commit.pickedFrom) parts.push(['picked-from', t('anchored.pickedFrom'), [commit.pickedFrom]]);
@@ -96,8 +32,10 @@ export function CopyRelations({ commit, href, detail = false }: { commit: Anchor
   if (detail && commit.earlier?.length) parts.push(['earlier', t('anchored.earlierVersion'), commit.earlier]);
   return (
     <>
+      {/* A box with a dotted edge is a cherry-pick's, as its line is dotted. The way to a newer version stands without one. */}
       {parts.map(([kind, label, shas]) => (
-        <span key={kind} className="ds-cg-rel ds-cg-rel-link anchor-relation" data-relation={kind}>
+        <span key={kind} className={`${kind.startsWith('picked') ? 'ds-cg-rel ds-cg-rel-link' : 'ds-cg-newer'} anchor-relation`} data-relation={kind}>
+          {(kind === 'rebased' || kind === 'replaced') && <Glyph of="newer" />}
           {/* The box goes on in a new line where it is wider than the page. A comma stays with the commit before it. */}
           <span>{label}</span>{' '}{shas.map((sha, index) => <span key={sha}>{link(sha)}{index < shas.length - 1 && ', '}</span>)}
         </span>
@@ -109,22 +47,30 @@ export function CopyRelations({ commit, href, detail = false }: { commit: Anchor
 /** A comma no one sees, so that a screen reader pauses between the parts of a row. */
 const Comma = () => <span className="ds-vh">, </span>;
 
-function CommitRow({ row, index, origins, selected, base, highlighted, marked, href, lanes, sessionsRead, sessionsPending, pending }: {
+/** What the rows of the list have in common. */
+interface RowContext {
+  index: AnchoredIndex; origins: Map<string, CommitOrigin>; selected: string; base?: string; highlighted: string[]; marked: string[]; href: AnchoredHref;
+  sessionsRead: boolean; sessionsPending: boolean;
+}
+
+function CommitRow({ commit, rail, width, lane, pending, of }: {
+  commit: AnchoredCommitRow; of: RowContext;
+  /** The commit's lanes, how wide they are, and the one it stands on; a commit in a fold stands on none. */
+  rail: ReactNode; width: number; lane?: number;
   /** One of the commits at the top that are not pushed yet, and whether it is the last of them. */
   pending?: 'more' | 'last';
-  row: GitRow<AnchoredCommitRow>; index: AnchoredIndex; origins: Map<string, CommitOrigin>; selected: boolean; base?: string; highlighted: boolean; marked: boolean;
-  href: AnchoredHref; lanes: number; sessionsRead: boolean; sessionsPending: boolean;
 }) {
+  const { index, origins, base, href, sessionsRead, sessionsPending } = of;
+  const selected = commit.sha === of.selected, highlighted = of.highlighted.includes(commit.sha), marked = of.marked.includes(commit.sha);
   const t = useT();
   const locale = useLocale();
-  const commit = row.node;
-  // The text starts beside the lanes this row draws, so a busy stretch of the history does not push every other row away.
-  const width = lanesWidth(rowLanes(row), lanes);
   // Only once the remote was read can a commit be said to be missing there.
   const missing = index.remoteRead && !commit.remote;
   // A commit a pull request was merged as is named with the other sessions of that pull request's commits, after its own.
   const through = commit.mergedSessions?.length ?? 0;
-  const none = commit.links.length === 0 && through === 0;
+  // A commit without a session of its own names those of the versions a rebase or a force-push left.
+  const earlier = commit.links.length === 0 && through === 0 ? commit.earlierSessions?.length ?? 0 : 0;
+  const none = commit.links.length === 0 && through === 0 && earlier === 0;
   const pull = <span className="anchor-through-pull">{t('anchored.throughPull', { number: commit.merged ?? 0 })}</span>;
   // A commit without a session says where it was pushed from, when that is known.
   const origin = none && sessionsRead ? commitOrigin(origins, commit.pushHead) : undefined;
@@ -138,25 +84,30 @@ function CommitRow({ row, index, origins, selected, base, highlighted, marked, h
   const providers = worked.kinds.length ? [] : [...new Set(commit.links.map(link => link.provider))];
   const related = Boolean(commit.rebasedAs || commit.replacedBy || commit.pickedAs?.length || commit.pickedFrom);
   const tags = commit.heads.length > 0 || commit.merged !== undefined || commit.pullHead !== undefined || commit.sha === base || missing || highlighted;
+  const state = `${selected ? ' on' : ''}${highlighted ? ' hl' : ''}${marked ? ' in' : ''}`;
+  // The title of a commit that was merged as another one, or that has a newer version, stands back behind the others.
+  const quiet = isOldVersion(commit) ? ' old' : commit.partOf !== undefined && lane !== 0 ? ' part' : '';
   return (
-    <li className={`anchor-commit-row${selected ? ' on' : ''}${highlighted ? ' hl' : ''}${marked ? ' in' : ''}${pending ? ' pending' : ''}${pending === 'last' ? ' last-pending' : ''}`} style={{ '--lanes': `${width}px` } as CSSProperties}>
-      <Lanes row={row} lanes={lanes} width={width} missing={missing} />
-      <AppLink className={`anchor-commit${selected ? ' on' : ''}${highlighted ? ' hl' : ''}${marked ? ' in' : ''}`}
-        href={href({ kind: 'commit', sha: commit.sha, ...(base ? { base } : {}) })} aria-current={selected ? 'true' : undefined} data-commit={commit.sha} data-lane={row.lane}>
+    <div className={`anchor-commit-row${state}${quiet}${pending ? ' pending' : ''}${pending === 'last' ? ' last-pending' : ''}`} style={{ '--lanes': `${width}px` } as CSSProperties}>
+      {rail}
+      <AppLink className={`anchor-commit${state}`}
+        href={href({ kind: 'commit', sha: commit.sha, ...(base ? { base } : {}) })} aria-current={selected ? 'true' : undefined} data-commit={commit.sha} data-lane={lane}>
         <span className="anchor-commit-top">
           <span className="anchor-commit-subject">{commit.subject || t('anchored.noSubject')}</span><Comma />
           <code>{anchoredShortSha(commit.sha)}</code><Comma />
         </span>
         {tags && (
           <span className="anchor-commit-tags">
-            {commit.heads.map(name => <span key={name} className="ds-cg-branch" style={{ '--c': laneColor(row.lane) } as CSSProperties}><span className="ds-vh">{t('anchored.branchTitle')} </span>{name}<Comma /></span>)}
+            {commit.heads.map(name => (
+              <span key={name} className={`ds-cg-branch${index.before.left.has(name) ? ' left' : ''}`} style={lane === undefined ? undefined : { '--c': laneColor(lane) } as CSSProperties}><span className="ds-vh">{t('anchored.branchTitle')} </span>{name}<Comma /></span>
+            ))}
             {/* A pull request merged by squash or rebase says so in words where the graph draws it merged. */}
             {commit.merged !== undefined && (commit.mergeKind
-              ? <span className="ds-cg-rel" data-merge={commit.mergeKind}>{t(commit.mergeKind === 'rebase' ? 'anchored.mergedRebase' : 'anchored.mergedSquash', { number: commit.merged, count: commit.mergedCommits ?? 0 })}</span>
+              ? <span className="ds-cg-rel" data-merge={commit.mergeKind}><Glyph of="merged" />{t(commit.mergeKind === 'rebase' ? 'anchored.mergedRebase' : 'anchored.mergedSquash', { number: commit.merged, count: commit.mergedCommits ?? 0 })}</span>
               : <span className="ds-cg-rel">#{commit.merged}</span>)}
             {commit.merged !== undefined && <Comma />}
             {/* A branch that is not merged says why: its pull request is open, or was closed. */}
-            {commit.pullHead && <span className="ds-cg-rel" data-pull={commit.pullHead.state}>{t(`anchored.pullHead_${commit.pullHead.state}`, { number: commit.pullHead.number })}<Comma /></span>}
+            {commit.pullHead && <span className="ds-cg-rel" data-pull={commit.pullHead.state}><Glyph of={commit.pullHead.state} />{t(`anchored.pullHead_${commit.pullHead.state}`, { number: commit.pullHead.number })}<Comma /></span>}
             {missing && <span className="ds-b ds-b-warn ds-b-dash anchor-none">{t('anchored.notPushed')}<Comma /></span>}
             {commit.sha === base && <span className="ds-b ds-b-mark">{t('anchored.compareBase')}</span>}{commit.sha === base && <Comma />}
             {highlighted && <span className="ds-b">{t('anchored.sameSegment')}<Comma /></span>}
@@ -166,6 +117,7 @@ function CommitRow({ row, index, origins, selected, base, highlighted, marked, h
           <span>
             {commit.author}{commit.author && commit.at && ' · '}
             {commit.at && <time dateTime={commit.at}>{when(commit.at, true)}</time>}
+            {commit.partOf !== undefined && <>{(commit.author || commit.at) && ' · '}<span data-part-of={commit.partOf}>{t('anchored.partOfPull', { number: commit.partOf })}</span></>}
           </span><Comma />
           <span className="anchor-commit-held">
             {commit.links.length > 0 && <span>{t('anchored.segmentCount', { count: commit.links.length })}</span>}
@@ -180,6 +132,7 @@ function CommitRow({ row, index, origins, selected, base, highlighted, marked, h
                 {locale !== 'ko' && <>{' '}{pull}</>}
               </span>
             )}
+            {earlier > 0 && <span className="anchor-through" data-earlier={earlier}>{t(leftByPush(index, anchoredEarlier(index, commit)) ? 'anchored.earlierSessionsPush' : 'anchored.earlierSessions', { count: earlier })}</span>}
             {none && sessionsPending && <Word>{t('anchored.segmentCount', { count: 1 })}</Word>}
             {none && sessionsRead && <span className="anchor-none">{t('anchored.noContext')}</span>}
             {origin && <span className="anchor-none" data-origin={originNoteState(origin)}>{t(`anchored.origin_${originNoteState(origin)}`)}</span>}
@@ -187,13 +140,69 @@ function CommitRow({ row, index, origins, selected, base, highlighted, marked, h
         </span>
       </AppLink>
       {/* Below the row's text, but beside the row's own link in the markup: a link holds no other link. */}
-      {related && <p className="anchor-commit-rel"><CopyRelations commit={commit} href={href} /></p>}
-    </li>
+      {related && <p className="anchor-commit-rel"><CopyRelations commit={commit} href={href} pushed={leftByPush(index, [commit.sha])} /></p>}
+    </div>
   );
 }
 
-export function AnchoredCommits({ index, layout, origins, selected, base, highlighted, marked, pill, shape, read = false, readNote, onRefresh, refreshing = false, more, moreLabel, href, sessionsRead = true, sessionsPending = false, loading = false, counted = true }: {
+/**
+ * The versions of a branch that a rebase or a force-push left, under the commit the new version begins with: one line
+ * while closed. Open, they stand newest first, each with the commit it started from and its commits as rows.
+ */
+function OldBranch({ fold, row, folds, lanes, open, onToggle, of }: {
+  fold: BranchFold; row: GitRow<AnchoredCommitRow>; folds: RowFolds; lanes: number; open: boolean; onToggle: (open: boolean) => void; of: RowContext;
+}) {
+  const t = useT();
+  const { index, href } = of;
+  const width = lanesWidth(folds.place.used, lanes), inside = lanesWidth(folds.place.used + 1, lanes);
+  const beside = (part: Parameters<typeof FoldLanesBeside>[0]['part'], room = inside) => <FoldLanesBeside row={row} lanes={lanes} width={room} folds={folds} part={part} />;
+  const versions = fold.versions.length;
+  const says = [
+    t(fold.pushed ? 'anchored.foldPush' : 'anchored.foldRebase'),
+    ...(versions > 1 ? [t('anchored.foldVersions', { count: versions })] : []),
+    t('anchored.compareCount', { count: fold.shas.length }),
+    ...(fold.sessions.length > 0 ? [t('anchored.throughCount', { count: fold.sessions.length })] : []),
+    ...fold.closed.map(number => t('anchored.pullHead_closed', { number })),
+  ];
+  const mark = (shas: string[], name: string) => (fold.shas.some(sha => shas.includes(sha)) ? name : '');
+  return (
+    <details className="anchor-old-branch" open={open} onToggle={event => onToggle(event.currentTarget.open)} style={{ '--lanes': `${width}px` } as CSSProperties}>
+      <summary data-fold={fold.at} className={`${mark(of.highlighted, 'hl')} ${mark(of.marked, 'in')}`.trim() || undefined}>
+        {beside(open ? 'above' : 'closed', width)}
+        <span className="ds-vh">{row.node.subject || t('anchored.noSubject')}: </span>{says.join(' · ')}
+        {fold.heads.map(name => <span key={name}>{' · '}<span className="ds-vh">{t('anchored.branchTitle')} </span><span className="anchor-old-name">{name}</span></span>)}
+      </summary>
+      {/* Its rows are drawn once they are asked for. */}
+      {open && fold.versions.map(({ shas, start }, at) => {
+        const last = at === versions - 1;
+        return (
+          <section key={shas[0]} aria-label={versions > 1 ? t('anchored.versionNo', { no: versions - at }) : undefined}>
+            <p className="anchor-old-start" style={{ '--lanes': `${inside}px` } as CSSProperties}>
+              {beside('above')}
+              {versions > 1 && <span>{t('anchored.versionNo', { no: versions - at })}{start && ' · '}</span>}
+              {start && <span>{t(versions > 1 ? 'anchored.versionStart' : 'anchored.startedFrom')}{' '}
+                {index.commitBySha.has(start) ? <AppLink href={href({ kind: 'commit', sha: start })}><code>{anchoredShortSha(start)}</code></AppLink> : <code>{anchoredShortSha(start)}</code>}</span>}
+            </p>
+            <ol>
+              {shas.map((sha, place) => {
+                const commit = index.commitBySha.get(sha)!;
+                const goesOn = place < shas.length - 1 || (last && Boolean(folds.place.goesOn));
+                return <li key={sha}><CommitRow commit={commit} width={inside} of={of} rail={beside({ commit, first: place === 0, goesOn })} /></li>;
+              })}
+            </ol>
+          </section>
+        );
+      })}
+    </details>
+  );
+}
+
+const NO_FOLDS: ReadonlySet<string> = new Set();
+
+export function AnchoredCommits({ index, layout, openFolds = NO_FOLDS, onFold, origins, selected, base, highlighted, marked, pill, shape, read = false, readNote, onRefresh, refreshing = false, more, moreLabel, href, sessionsRead = true, sessionsPending = false, loading = false, counted = true }: {
   index: AnchoredIndex; layout: AnchoredGraphLayout; selected: string; highlighted: string[]; marked: string[]; href: AnchoredHref;
+  /** The folds that are open, by the commit they stand under, and what opens and closes one. */
+  openFolds?: ReadonlySet<string>; onFold?: (fold: BranchFold, open: boolean) => void;
   /** Shows more commits: those not drawn yet, or the next page of the remote's. */
   more?: () => void; moreLabel?: string; loading?: boolean;
   /** The branch, worktree or pull request whose commits are marked, and the address without it. */
@@ -215,23 +224,35 @@ export function AnchoredCommits({ index, layout, origins, selected, base, highli
   base?: string;
 }) {
   const t = useT();
-  const { rows, laneCount } = layout;
+  const { rows } = layout;
+  const placed = useMemo(() => foldLanes(rows, index.folds, openFolds), [rows, index.folds, openFolds]);
+  const old = useMemo(() => oldLanes(rows), [rows]);
+  // A fold says what left it, and the count of the list says it in the same words.
+  const foldedBy = (pushed: boolean) => [...index.folds.values()].reduce((count, fold) => count + (fold.pushed === pushed ? fold.shas.length : 0), 0);
+  const before = [foldedBy(false), foldedBy(true)].flatMap((count, pushed) => (counted && count > 0 ? [t(pushed ? 'anchored.beforePush' : 'anchored.beforeRebase', { count })] : []));
+  const of: RowContext = { index, origins, selected, base, highlighted, marked, href, sessionsRead, sessionsPending };
   // The newest commits no push took to the remote yet stand together at the top.
   const pending = index.remoteRead ? rows.findIndex(row => row.node.remote) : 0;
   const pendingCount = pending < 0 ? rows.length : pending;
-  // The first row a press of the button added takes the focus the button may lose.
+  // The first row a press of the button added takes the focus the button loses, unless the reader went on elsewhere. What
+  // was read can also take the last row that was drawn into a fold, or bring rows in above; and nothing may come at all.
+  // A commit only a session names stands under all that were read: what comes next stands between the two.
   const list = useRef<HTMLOListElement>(null);
-  const from = useRef<number>();
+  const drawn = useRef<ReadonlyMap<string, boolean>>();
   useEffect(() => {
-    const row = from.current === undefined ? undefined : list.current?.children[from.current];
-    if (!row) return;
-    row.querySelector('a')?.focus();
-    from.current = undefined;
-  }, [rows.length]);
+    if (!drawn.current) return;
+    const was = drawn.current, read = [...was.values()].includes(true);
+    const last = rows.length - 1 - [...rows].reverse().findIndex(({ node }) => (read ? was.get(node.sha) : was.has(node.sha)));
+    const added = rows.findIndex(({ node }, at) => at > last && !was.has(node.sha));
+    const free = document.activeElement === document.body || document.activeElement?.closest('.anchor-commits-more');
+    if (added >= 0 && free) list.current?.children[added].querySelector('a')?.focus();
+    if (added >= 0 || !loading) drawn.current = undefined;
+  }, [rows, loading]);
   return (
     <section className="anchor-commits" aria-labelledby="anchor-commits-title">
       <header className="anchor-commits-head">
-        <h2 id="anchor-commits-title" className="ds-lbl">{t('anchored.commits')} <Count of={counted ? index.commits.length : undefined} /></h2>
+        <h2 id="anchor-commits-title" className="ds-lbl">{t('anchored.commits')} <Count of={counted ? index.listed.length : undefined} />
+          {before.length > 0 && <span className="anchor-old-count"> · {before.join(' · ')}</span>}</h2>
         {pill && <span className="anchor-pill">{pill.label}<AppLink href={pill.clear} aria-label={t('anchored.clearFilter', { name: pill.label })}>×</AppLink></span>}
         {readNote && <span className="ds-meta">{readNote}</span>}
         {onRefresh && <button type="button" className="ds-btn ds-btn-s" onClick={onRefresh} disabled={refreshing}>{t(refreshing ? 'anchored.refreshing' : 'anchored.refresh')}</button>}
@@ -239,12 +260,20 @@ export function AnchoredCommits({ index, layout, origins, selected, base, highli
       {index.commits.length === 0 && (shape ?? <p className="anchor-empty">{t(read ? 'anchored.noCommits' : 'anchored.commitsNotRead')}</p>)}
       {pendingCount > 0 && <p className="anchor-unpushed">{t('anchored.unpushedBand')} <span className="ds-b">{t('anchored.heldOnlyYou')}</span></p>}
       <ol className="anchor-commit-list" ref={list}>
-        {rows.map((row, at) => (
-          <CommitRow pending={at >= pendingCount ? undefined : at === pendingCount - 1 ? 'last' : 'more'} key={row.node.sha} row={row} index={index} origins={origins} selected={row.node.sha === selected} base={base} highlighted={highlighted.includes(row.node.sha)}
-            marked={marked.includes(row.node.sha)} href={href} lanes={laneCount} sessionsRead={sessionsRead} sessionsPending={sessionsPending} />
-        ))}
+        {rows.map((row, at) => {
+          const { sha } = row.node, fold = index.folds.get(sha), folds: RowFolds = { place: placed.rows[at], old: old[at] };
+          // The text starts beside the lanes this row draws, so a busy stretch of the history does not push every other row away.
+          const width = lanesWidth(folds.place.used, placed.lanes);
+          return (
+            <li key={sha}>
+              <CommitRow commit={row.node} lane={row.lane} width={width} of={of} pending={at >= pendingCount ? undefined : at === pendingCount - 1 ? 'last' : 'more'}
+                rail={<Lanes row={row} lanes={placed.lanes} width={width} missing={index.remoteRead && !row.node.remote} folds={folds} />} />
+              {fold && <OldBranch fold={fold} row={row} folds={folds} lanes={placed.lanes} open={openFolds.has(sha)} onToggle={open => onFold?.(fold, open)} of={of} />}
+            </li>
+          );
+        })}
       </ol>
-      {more && <p className="anchor-commits-more"><button type="button" className="ds-btn ds-btn-s" disabled={loading} onClick={() => { from.current = rows.length; more(); }}>{moreLabel}</button></p>}
+      {more && <p className="anchor-commits-more"><button type="button" className="ds-btn ds-btn-s" disabled={loading} onClick={() => { drawn.current = new Map(rows.map(({ node }) => [node.sha, node.remote])); more(); }}>{moreLabel}</button></p>}
     </section>
   );
 }

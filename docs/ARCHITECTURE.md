@@ -447,6 +447,23 @@ worktrees, notes, a search, a comparison of two commits and the list of
 archived sessions. The selection is part of the address. A conversation is
 read through the session routes, page by page.
 
+A branch squashed into the default branch meets it at one node with the number
+of its commits. The commits a rebase or a force-push left are taken out of the
+list and folded under the commit the new version begins with
+(`src/branchFolds.ts`), one fold for each branch however often it was moved. Of
+which branch an old commit is, the pull request of the commit that took its
+place says: pull requests made on one another, or into a branch other than the
+default one, keep a fold each. A commit is folded when it was left itself or
+only folded commits lead to it, and never while an open pull request or a branch
+with work of its own holds it. What was merged into an old version is folded
+with it, and a commit picked onto another branch stays with its own. A version
+that starts from the commit the new one starts from was left by a force-push,
+not a rebase, and is named and counted so. A line of commits without a pull
+request can be months of work, so each fold stands where its new version begins;
+two are joined when a version of one went on in the other or starts from it.
+While the server reads a push, folds stay as they were. A commit in a fold keeps
+its address, its page and its sessions, and opening its address opens the fold.
+
 ### Language and search
 
 The web app follows the browser's language: it is in Korean when the

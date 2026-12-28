@@ -4,7 +4,7 @@ import { useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardE
 import { navigate, replacePath, type AnchoredSegmentRef } from '../route';
 import type { AnchoredNote, AnchoredSessionSummary, AnchoredSummary, Repo } from '../types';
 import { useAnchoredCommit, useAnchoredCommitSummaries, useAnchoredSession } from '../hooks';
-import { anchoredCompare, anchoredKey, anchoredPartIndex, anchoredParts, anchoredSegmentCommits, anchoredShortId, anchoredShortSha, type AnchoredCommitRow, type AnchoredIndex, type AnchoredPart } from '../anchoredSessions';
+import { anchoredCompare, anchoredEarlier, anchoredKey, anchoredPartIndex, anchoredParts, anchoredSegmentCommits, anchoredShortId, anchoredShortSha, type AnchoredCommitRow, type AnchoredIndex, type AnchoredPart } from '../anchoredSessions';
 import { laneColor } from '../anchoredGraphStyle';
 import { computerText } from '../computerName';
 import { DEFAULT_CONVERSATION_MODE, viewOf, type ConversationMode } from '../conversationView';
@@ -18,6 +18,8 @@ import { useT } from '../i18n';
 import { AppLink } from './AppLink';
 import { CopyCommand } from './CopyCommand';
 import { CopyRelations } from './AnchoredGraph';
+import { leftByPush } from '../branchFolds';
+import { Glyph } from './CommitLanes';
 import { ProviderMark } from './ProviderMark';
 import { AnchoredEvents } from './AnchoredEvents';
 import { CommitRefs, Notes, OriginNote, PullLink, Reading, SessionsKnown, sessionTitle, SessionLinks, type AnchoredHref } from './AnchoredParts';
@@ -50,9 +52,15 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
   const reading = useContext(Reading);
   const commit: AnchoredCommitRow | undefined = index.commitBySha.get(sha);
   const unread = !commit && (reading.sessions || reading.remote);
+  // Which commits it stands for comes with the commits: until they are read nothing is said to be missing.
+  const waiting = reading.sessions || reading.remote;
   const links = (commit?.links ?? []).filter(link => index.sessions.has(anchoredKey(link.provider, link.session_id)));
   const chosen = links.find(link => segment && link.provider === segment.provider && link.session_id === segment.id && link.segment_no === segment.no) ?? links[0];
   const merged = commit?.merged !== undefined ? index.pulls.find(pull => pull.number === commit.merged) : undefined;
+  // The commits a newer version stands for now, here or among those of the pull request, that a session ends at.
+  const earlier = commit ? anchoredEarlier(index, commit) : [];
+  const where = merged?.commits.some(part => index.commitBySha.get(part)?.links.length) ? 'anchored.mergeSessionsBelow'
+    : earlier.length > 0 ? merged ? 'anchored.mergeEarlierSessionsBelow' : 'anchored.earlierSessionsBelow' : 'anchored.noContext';
   const panel = useId();
   // Commits that share the segment under the pointer or the focus are marked together; none once the pane is left.
   useEffect(() => () => onHighlight([]), [onHighlight]);
@@ -66,18 +74,18 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
           {unread && <Word>Alex · 2026-12-20 12:30</Word>}
           {commit && (commit.author || commit.at) && <span>{commit.author}{commit.author && commit.at && ' · '}{commit.at && <time dateTime={commit.at}>{when(commit.at)}</time>}</span>}
           {commit?.heads.map(name => (
-            <AppLink key={name} className="ds-cg-branch" style={lane === undefined ? undefined : { '--c': laneColor(lane) } as React.CSSProperties} href={href({ kind: 'branch', name })}>
+            <AppLink key={name} className={`ds-cg-branch${index.before.left.has(name) ? ' left' : ''}`} style={lane === undefined ? undefined : { '--c': laneColor(lane) } as React.CSSProperties} href={href({ kind: 'branch', name })}>
               <span className="ds-vh">{t('anchored.branchTitle')} </span>{name}
             </AppLink>
           ))}
           {commit?.pulls.map(number => index.pulls.find(pull => pull.number === number)).map(pull => pull && <PullLink key={pull.number} pull={pull} href={href} />)}
           {commit?.mergeKind && commit.merged !== undefined && (
             <span className="ds-cg-rel" data-merge={commit.mergeKind}>
-              {t(commit.mergeKind === 'rebase' ? 'anchored.mergedRebase' : 'anchored.mergedSquash', { number: commit.merged, count: commit.mergedCommits ?? 0 })}
+              <Glyph of="merged" />{t(commit.mergeKind === 'rebase' ? 'anchored.mergedRebase' : 'anchored.mergedSquash', { number: commit.merged, count: commit.mergedCommits ?? 0 })}
             </span>
           )}
           {commit && index.remoteRead && !commit.remote && <span className="ds-b ds-b-warn ds-b-dash">{t('anchored.notPushed')}</span>}
-          {commit && <CopyRelations commit={commit} href={href} detail />}
+          {commit && <CopyRelations commit={commit} href={href} pushed={leftByPush(index, [sha])} detail />}
         </p>
         <div className="anchor-actions">
           <ForkBox sha={sha} sessions={links.map(link => ({ provider: link.provider, id: link.session_id, at: link.copyOf ?? sha }))}>
@@ -92,12 +100,12 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
         <CommitSegments repo={repo} index={index} sha={sha} links={links} chosen={chosen} href={href} onSelect={select} onHighlight={onHighlight} panel={panel}
           mode={view ?? DEFAULT_CONVERSATION_MODE} setMode={next => replacePath(href({ kind: 'commit', sha, ...(base ? { base } : {}),
             ...(segment ? { segment } : {}), ...viewOf(next) }))} />
-      ) : reading.sessions && !merged ? <Part shape={<SegmentShape />} /> : (reading.sessions || known || (!merged && origin)) && (
+      ) : reading.sessions && !merged ? <Part shape={<SegmentShape />} /> : (waiting || known || (!merged && origin)) && (
         <section className="anchor-block">
-          {/* What explains it comes with the sessions. */}
-          {reading.sessions && <Part shape={<p className="anchor-empty"><Line>{t('anchored.mergeSessionsBelow')}</Line></p>} />}
-          {known && <p className="anchor-empty">{t(merged ? 'anchored.mergeSessionsBelow' : 'anchored.noContext')}</p>}
-          {!reading.sessions && !merged && origin && <OriginNote origin={origin} />}
+          {/* What explains it comes with the sessions and the commits. */}
+          {waiting && <Part shape={<p className="anchor-empty"><Line>{t('anchored.mergeSessionsBelow')}</Line></p>} />}
+          {known && !waiting && <p className="anchor-empty">{t(where)}</p>}
+          {!waiting && !merged && earlier.length === 0 && origin && <OriginNote origin={origin} />}
         </section>
       )}
       {merged && (
@@ -106,8 +114,14 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
           <CommitRefs shas={[...merged.commits].reverse()} index={index} href={href} />
         </section>
       )}
-      {/* A merge commit is explained by the commits it merged. */}
-      <Notes repo={repo} notes={notes} target={{ kind: 'commit', commit: sha }} canAdd={links.length === 0 && !merged} />
+      {/* A commit is also explained by what it was before a rebase or a force-push, and a merge by what its commits were. */}
+      {earlier.length > 0 && (
+        <section className="anchor-block anchor-use" data-earlier-commits>
+          <h3 className="ds-h3">{t(leftByPush(index, earlier) ? 'anchored.earlierCommitsPush' : 'anchored.earlierCommits')}</h3>
+          <CommitRefs shas={earlier} index={index} href={href} />
+        </section>
+      )}
+      <Notes repo={repo} notes={notes} target={{ kind: 'commit', commit: sha }} canAdd={links.length === 0 && !merged && earlier.length === 0 && !reading.remote} />
     </article>
   );
 }

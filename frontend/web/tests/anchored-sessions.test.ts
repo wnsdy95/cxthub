@@ -737,18 +737,21 @@ test('a rebase merge is told from a squash by what the commit kept of the branch
   const compared = buildAnchoredIndex([], [], { remote });
   assert.deepEqual([row(compared, 'e').mergeKind, row(compared, 'e').mergedCommits, row(compared, 'e').mergedFrom], ['rebase', 2, [sha('2')]]);
   assert.deepEqual([row(compared, 'f').mergeKind, row(compared, 'f').mergedFrom], ['squash', [sha('d')]]);
-  for (const letter of ['1', '2', 'c', 'e']) assert.equal(row(compared, letter).rebasedAs ?? row(compared, letter).pickedFrom ?? row(compared, letter).joined, undefined,
-    'without the server\'s copies nothing is said of copies');
+  // Each commit of the rebased pull request is named with its copy, in the pull request's order, also without the server's copies.
+  const pairs = (index: AnchoredIndex) => ['1', '2', 'c', 'e'].map(letter => {
+    const { rebasedAs, earlier, partOf, pickedAs, pickedFrom, joined } = row(index, letter);
+    return [rebasedAs, earlier, partOf, pickedAs ?? pickedFrom ?? joined];
+  });
+  const paired = [[sha('c'), undefined, 1, undefined], [sha('e'), undefined, 1, undefined], [undefined, [sha('1')], 1, undefined], [undefined, [sha('2')], undefined, undefined]];
+  assert.deepEqual(pairs(compared), paired, 'the copy it was merged as says so itself, the others that they are a part of it');
   // The branch's newest commit is not listed: the server's copies tell.
   const told = buildAnchoredIndex([], [], { remote: { ...remote, commits: commits.filter(entry => entry.sha !== sha('2')).map(entry => entry.sha === sha('e') ? { ...entry, copies: [sha('2')] } : entry) } as unknown as AnchoredRemote });
   assert.equal(row(told, 'e').mergeKind, 'rebase');
-  // With the copies the server sends, the commits of the merged pull request are not said to be rebased: the merge stands for them.
+  assert.equal(row(told, '1').rebasedAs, undefined, 'where one of its commits is not listed none is paired');
+  // With the copies the server sends it is the same: nothing is said to be cherry-picked.
   const withCopies = buildAnchoredIndex([], [], { remote: { ...remote, commits: commits.map(entry => ({ ...entry,
     copies: ({ [sha('1')]: [sha('c')], [sha('c')]: [sha('1')], [sha('2')]: [sha('e')], [sha('e')]: [sha('2')] } as Record<string, string[]>)[entry.sha] })) } as unknown as AnchoredRemote });
-  for (const letter of ['1', '2', 'c', 'e']) {
-    const entry = row(withCopies, letter);
-    assert.deepEqual([entry.rebasedAs, entry.pickedAs, entry.pickedFrom, entry.earlier, entry.joined], [undefined, undefined, undefined, undefined, undefined], letter);
-  }
+  assert.deepEqual(pairs(withCopies), paired);
 });
 
 test('copies the server names are told apart: an earlier version a rebase left, or a cherry-pick from a commit a branch still holds', () => {

@@ -22,7 +22,7 @@ export function CommitsShape() {
   const { nodeY, node } = GRAPH_STYLE;
   const x = laneX(0, 1), width = lanesWidth(1, 1);
   return <ol className="anchor-commit-list">{times(8, (at) => (
-    <li key={at} className="anchor-commit-row" style={{ '--lanes': `${width}px` } as CSSProperties}>
+    <li key={at}><div className="anchor-commit-row" style={{ '--lanes': `${width}px` } as CSSProperties}>
       <svg className="anchor-lanes" width={width} style={{ '--c': 'var(--color-hairline)' } as CSSProperties}>
         <line className="ds-cg-line" x1={x} x2={x} y1={at ? 0 : nodeY} y2="100%" />
         <circle className="ds-cg-node" cx={x} cy={nodeY} r={node.radius} />
@@ -32,7 +32,7 @@ export function CommitsShape() {
         {at === 0 && <span className="anchor-commit-tags"><span className="ds-cg-branch ds-sk-box">main</span></span>}
         <span className="anchor-commit-meta"><span><Line>{`Alex · ${TIME}`}</Line></span><span className="anchor-commit-held"><Line>{t('anchored.segmentCount', { count: 1 })}</Line></span></span>
       </span>
-    </li>
+    </div></li>
   ))}</ol>;
 }
 

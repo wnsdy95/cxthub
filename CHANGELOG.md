@@ -48,6 +48,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An open Sessions page that nobody uses asks for news less often: every 15 seconds
   after five minutes, and once a minute after half an hour. Whoever comes back to it
   sees what is new at once.
+- The commit graph of the Sessions tab shows what a rebase left as one line under the new
+  version: "Branch before the rebase · 2 commits · 3 sessions". It opens to the old
+  commits, with a thin line down to the commit the old branch started from. The list
+  counts them apart ("Commits 210 · 190 before a rebase"), and a branch rebased several
+  times has one such line for all its versions. What a force-push left is named and
+  counted as that. A pull request merged by squash meets main
+  in a large dot with the number of its commits; its own commits say "part of #42". An
+  empty ring ends a pull request that is open, a cross one that was closed.
 
 ### Fixed
 
@@ -56,11 +64,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   between them in italics. A search result reads a message the same way.
 - The commit graph of the Sessions tab joins the work of a branch that was rebased into
   another pull request, also while the old branch still exists: its commits read "Rebased
-  as" and its line ends at the version that came next. Before, they read as cherry-picked,
-  each with a dotted line of its own, and so did every rebased commit until the whole
-  history was opened (`complete` in `GET /repos/{id}/remote-git`). A version a force-push
-  replaced with a changed subject or author time leads to the one that took its place, and
-  the last commit of a pull request that is not merged says that it is open or was closed.
+  as". Before, they read as cherry-picked, each with a dotted line of its own, and so did
+  every rebased commit until the whole history was opened (`complete` in
+  `GET /repos/{id}/remote-git`). A version a force-push replaced with a changed subject or
+  author time leads to the one that took its place, and the last commit of a pull request
+  that is not merged says that it is open or was closed.
 - The operator is told when PayPal reports a payment of a subscription that had already
   ended, or that a deletion is stopping at that moment, so that it can be refunded.
 - A checkout is recorded with its PayPal environment from the moment it is opened, not

@@ -51,8 +51,15 @@ body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-
 .ds-cg-line { fill: none; stroke: var(--c, var(--lane-main)); stroke-width: var(--graph-line-width); stroke-linecap: round; stroke-linejoin: round; }
 .ds-cg-link { stroke-dasharray: var(--graph-link-dasharray); stroke-linecap: butt; }
 .ds-cg-cut { stroke-dasharray: var(--graph-cut-dasharray); stroke-linecap: butt; }
-/* A commit is a dot. A merge, squash and rebase merges included, is a ring around a dot. */
-.ds-cg-node, .ds-cg-dot, .ds-cg-squash { fill: var(--c, var(--lane-main)); stroke: none; }
+/* An old version of a branch, which a rebase or a force-push left: thin and gray, on whatever lane it stands. */
+.ds-cg-line.ds-cg-old { stroke: var(--row-old, var(--color-ink-muted)); stroke-width: var(--border-width-hairline); }
+/* A commit is a dot: a large one with a number where commits were squashed into it, a small gray one for an old version.
+   A merge is a ring around a dot. An arrowhead stands where a line ends at a commit it became. */
+.ds-cg-node, .ds-cg-dot, .ds-cg-arrow { fill: var(--c, var(--lane-main)); stroke: none; }
+/* A number stands on this one, and not every lane's color has the contrast that text needs. */
+.ds-cg-sum { fill: var(--lane-main); }
+.ds-cg-old-node { fill: var(--row-old, var(--color-ink-muted)); stroke: none; }
+.ds-cg-count { fill: var(--row-ground, var(--graph-ground)); font-family: var(--font-mono); font-size: var(--font-size-11); font-weight: var(--font-weight-bold); text-anchor: middle; dominant-baseline: central; }
 .ds-cg-merge { fill: var(--row-ground, var(--graph-ground)); stroke: var(--c, var(--lane-main)); stroke-width: var(--graph-node-merge-ring-width); }
 .ds-cg-pending { fill: var(--row-ground, var(--graph-ground)); stroke: var(--c, var(--lane-main)); stroke-width: var(--graph-line-width); stroke-dasharray: var(--graph-pending-dasharray); }
 .ds-cg-ring { fill: none; stroke: none; stroke-width: var(--graph-ring-width); }
@@ -61,8 +68,16 @@ body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-
 /* Labels: a branch name, and the relation a line stands for, written out. A dotted relation has a dotted edge. */
 .ds-cg-branch { display: inline-flex; align-items: center; gap: var(--graph-label-gap); padding: var(--graph-label-padding-y) var(--graph-label-padding-x); border: var(--graph-label-border-width) solid var(--color-ink); background: var(--color-paper); color: var(--color-ink); font-family: var(--font-mono); font-size: var(--graph-label-font-size); line-height: var(--line-height-label); font-weight: var(--font-weight-bold); white-space: nowrap; }
 .ds-cg-branch::before { content: ""; width: var(--graph-label-swatch-size); height: var(--graph-label-swatch-size); background: var(--c, var(--lane-main)); }
-.ds-cg-rel { display: inline-flex; align-items: center; padding: var(--graph-label-padding-y) var(--graph-label-padding-x); border: var(--graph-label-border-width) solid var(--color-ink); background: var(--color-paper); color: var(--color-ink); font-family: var(--font-mono); font-size: var(--graph-label-font-size); line-height: var(--line-height-label); white-space: nowrap; }
+.ds-cg-rel { display: inline-flex; align-items: center; gap: var(--graph-label-gap); padding: var(--graph-label-padding-y) var(--graph-label-padding-x); border: var(--graph-label-border-width) solid var(--color-ink); background: var(--color-paper); color: var(--color-ink); font-family: var(--font-mono); font-size: var(--graph-label-font-size); line-height: var(--line-height-label); white-space: nowrap; }
 .ds-cg-rel.ds-cg-rel-link { border-style: var(--graph-label-link-border-style); }
+/* The way to a newer version is no box, so that it is not taken for a cherry-pick. */
+.ds-cg-newer { display: inline-flex; align-items: center; gap: var(--graph-label-gap); color: var(--color-ink); font-family: var(--font-mono); font-size: var(--graph-label-font-size); line-height: var(--line-height-label); }
+/* A branch that was left behind: what it brought has landed another way. */
+.ds-cg-branch.left { border-color: var(--color-ink-muted); color: var(--color-ink-soft); font-weight: var(--font-weight-regular); }
+.ds-cg-branch.left::before { background: none; box-shadow: inset 0 0 0 var(--border-width-hairline) var(--color-ink-muted); }
+.ds-cg-glyph { flex: none; width: var(--font-size-11); height: var(--font-size-11); fill: none; stroke: currentColor; stroke-width: var(--graph-line-width); overflow: visible; }
+.ds-cg-glyph-fill { fill: currentColor; stroke: none; }
+.ds-cg-glyph-thin { stroke-width: var(--border-width-hairline); stroke-dasharray: var(--graph-link-dasharray); }
 /* ---- Segment switcher. The rows are tabs; the details below are the tab panel. ---- */
 .ds-segsw-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
 .ds-segsw-title { font-family: var(--font-mono); font-size: var(--font-size-11); line-height: var(--line-height-label); font-weight: var(--font-weight-bold); letter-spacing: var(--letter-spacing-label); text-transform: uppercase; color: var(--color-ink); }
