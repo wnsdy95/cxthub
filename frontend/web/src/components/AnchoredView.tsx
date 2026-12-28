@@ -171,18 +171,19 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   const opened = asked?.kind === 'commit' ? asked.sha : undefined;
   const listOnly = narrow && !asked;
   // The folds a reader opened, by the commits in them, so that one stays open when a new push gives it another place or
-  // more versions. The commit that is open is seen in the list: its fold opens. Only the reader closes one.
+  // more versions. The commit that is open is seen in the list: its fold opens. Only the reader closes one, and what had
+  // left the fold by then does not open it when it comes back.
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const pickedInFold = shown?.kind === 'commit' && index.foldOf.has(shown.sha) ? shown.sha : undefined;
   const [lastInFold, setLastInFold] = useState<string>();
   if (lastInFold !== pickedInFold) {
     setLastInFold(pickedInFold);
-    if (pickedInFold) setUnfolded(new Set([...unfolded, pickedInFold]));
+    if (pickedInFold) setUnfolded(new Set([...unfolded, ...index.folds.get(index.foldOf.get(pickedInFold)!)!.shas]));
   }
   const openFolds = useMemo(() => new Set([...index.folds.values()].filter(fold => fold.shas.some(sha => unfolded.has(sha))).map(fold => fold.at)), [index.folds, unfolded]);
   const setFold = (fold: BranchFold, open: boolean) => setUnfolded(before => {
     if (fold.shas.some(sha => before.has(sha)) === open) return before;
-    return new Set(open ? [...before, ...fold.shas] : [...before].filter(sha => !fold.shas.includes(sha)));
+    return new Set(open ? [...before, ...fold.shas] : [...before].filter(sha => index.foldOf.has(sha) && !fold.shas.includes(sha)));
   });
   useEffect(() => {
     if (opened) lastCommit.current = opened;
@@ -202,14 +203,16 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   };
   const hidden = index.listed.length - limit;
   // A page of older commits that all went into folds adds no row: the next one is read until a row comes.
-  // Two reads of the list end each other, so it waits for one that is running.
+  // Two reads of the list end each other, so it waits for one that is running. A row counts when it stands under all that
+  // were listed: a push that was read in between brings its rows in above.
   const { hasNextPage, isFetching, fetchNextPage, errorUpdateCount: failures } = remoteQ;
   const pages = remoteQ.data?.pages.length ?? 0;
-  const [wanted, setWanted] = useState<{ rows: number; pages: number; failures: number }>();
-  const readOlder = () => setWanted({ rows: index.listed.length, pages, failures });
+  const [wanted, setWanted] = useState<{ rows: ReadonlySet<string>; pages: number; failures: number }>();
+  const readOlder = () => setWanted({ rows: new Set(index.listed.map(commit => commit.sha)), pages, failures });
   useEffect(() => {
     if (!wanted || isFetching) return;
-    if ((pages > wanted.pages && index.listed.length > wanted.rows) || !hasNextPage || failures > wanted.failures) setWanted(undefined);
+    const older = !wanted.rows.has(index.listed.at(-1)?.sha ?? '');
+    if ((pages > wanted.pages && older) || !hasNextPage || failures > wanted.failures) setWanted(undefined);
     else void fetchNextPage({ cancelRefetch: false });
   }, [wanted, index.listed, pages, isFetching, hasNextPage, fetchNextPage, failures]);
   const pill = shown?.kind === 'branch' ? shown.name : shown?.kind === 'pull' ? t('anchored.pullTitle', { number: shown.number }) : shown?.kind === 'worktree' ? shown.name : undefined;

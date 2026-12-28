@@ -975,7 +975,7 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   assert.match(row('3'), /<details class="anchor-old-branch"[^>]*><summary data-fold="3{40}"><svg.*?<\/svg><span class="ds-vh">Topic work: <\/span>Branch before the rebase · 1 commit<\/summary><\/details>/s);
   assert.match(row('3'), /<g data-old-line="starts"><path class="ds-cg-line ds-cg-link ds-cg-old"/, 'a thin dotted line leads to it from the copy');
   assert.doesNotMatch(row('3'), /data-joined/);
-  assert.match(html, /anchor-commits-title" class="ds-lbl">Commits <span class="ds-count">9<\/span><span class="anchor-old-count"> · 2 before a rebase<\/span>/, 'both are counted');
+  assert.match(html, /anchor-commits-title" class="ds-lbl">Commits <span class="ds-count">9<\/span><span class="anchor-old-count"> · 1 before a rebase · 1 before a force-push<\/span>/, 'both are counted, each by what left it');
   // Asked for, it is unfolded and says what it was rebased as, with a link beside the row's own link.
   const unfolded = show({ kind: 'commit', sha: sha('1') });
   const earlier = unfolded.match(/<li><div class="anchor-commit-row on old"[^>]*>(?:(?!<\/li>).)*data-commit="1{40}".*?<\/li>/s)?.[0] ?? '';
@@ -1036,4 +1036,9 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   assert.match(pushed.html, /1 session before the force-push/);
   assert.match(pushed.pane, /<h3 class="ds-h3">Before the force-push<\/h3>/);
   assert.doesNotMatch(pushed.html, /rebase/i);
+  // The server tells the two apart as copies: that is a newer version too, and no rebase.
+  const told = show({ ...rebased, branches: [{ name: 'main', sha: sha('a') }, { name: 'topic', sha: sha('2') }], commits: [copy('2', 4, ['a'], ['1']), copy('1', 2, ['a'], ['2']), copy('a', 1, [])] }, '1');
+  assert.match(told.html, / · 1 before a force-push</);
+  assert.match(told.pane, /data-relation="replaced"><svg.*?<\/svg><span>Newer version:<\/span>/);
+  assert.doesNotMatch(told.html, /rebase/i);
 }

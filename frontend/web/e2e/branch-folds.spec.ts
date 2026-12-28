@@ -247,11 +247,42 @@ test('the focus stays with the commits it was on when their fold moves', async (
   await expect(fold(page, 'b1')).toHaveCount(0);
 });
 
-test('older commits come in although the list is read again meanwhile, and take the focus', async ({ page }) => {
+test('an old commit the reader has open stays where it is on the screen when its fold moves', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  // Main has 30 commits above the one the branch stood on; the branch is rebased onto the newest of them.
+  const name = (index: number) => `${String.fromCharCode(103 + Math.floor(index / 10))}${index % 10}`;
+  const main = Array.from({ length: 30 }, (_, index) => commit(name(index), 20 + index, 'mina', `Work ${index}`, [index ? name(index - 1) : '20']));
+  const top = name(29);
+  const commits = [...main].reverse().concat(earlier.commits);
+  let answer: unknown = { ...earlier, branches: [{ name: 'main', sha: sha(top) }, { name: 'webhooks', sha: sha('b2') }], commits };
+  await repository(page, () => answer);
+  await page.goto(`/alice/app?tab=sessions&commit=${sha('a1')}`);
+  const old = row(page, 'a1').locator('a').first();
+  await old.focus();
+  await expect(old).toBeInViewport();
+  const place = (await old.boundingBox())!.y;
+  answer = { ...earlier, branches: [{ name: 'main', sha: sha(top) }, { name: 'webhooks', sha: sha('b6') }],
+    commits: [commit('b6', 53, 'priya', REJECT, ['b5'], ['b2', 'a2']), commit('b5', 52, 'priya', CHECK, [top], ['b1', 'a1']), ...commits] };
+  await page.getByRole('button', { name: 'Refresh' }).dispatchEvent('click');
+  await expect(fold(page, 'b5')).toBeAttached();
+  await expect(fold(page, 'b1')).toHaveCount(0);
+  await expect(old).toBeFocused();
+  await expect(old).toBeInViewport();
+  expect(Math.abs((await old.boundingBox())!.y - place)).toBeLessThan(200);
+  // The focus on a link beside an old commit is not lost either.
+  const link = row(page, 'b2').locator('[data-relation] a');
+  await link.focus();
+  answer = { ...(answer as typeof earlier), synced_at: at(59), commits: [commit('9a', 55, 'mina', 'Build on the first version', ['b2']), ...(answer as typeof earlier).commits], branches: [...(answer as typeof earlier).branches, { name: 'other', sha: sha('9a') }] };
+  await page.getByRole('button', { name: 'Refresh' }).dispatchEvent('click');
+  await expect(row(page, '9a')).toBeAttached();
+  await expect(row(page, 'b2').locator('a:focus')).toHaveCount(1);
+});
+
+test('older commits come in although something is pushed meanwhile, and take the focus', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 2400 });
   // The second page begins with old commits, which get no row.
   const cut = remote.commits.findIndex((each) => each.sha === sha('b2'));
-  const pages: Record<string, unknown> = { '': { ...remote, branches: remote.branches.slice(0, 3), commits: remote.commits.slice(0, cut), next: 'older' }, older: { ...remote, commits: remote.commits.slice(cut) } };
+  const pages: Record<string, { branches: unknown[]; commits: unknown[]; next?: string }> = { '': { ...remote, branches: remote.branches.slice(0, 3), commits: remote.commits.slice(0, cut), next: 'older' }, older: { ...remote, commits: remote.commits.slice(cut) } };
   const asked: string[] = [];
   let release = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -268,11 +299,12 @@ test('older commits come in although the list is read again meanwhile, and take 
   await expect(row(page, '10')).toHaveCount(0);
   await page.getByRole('button', { name: 'Show older commits' }).click();
   await expect.poll(() => asked.includes('older')).toBe(true);
-  // A push is told while they come: the list is read from the top again, and the press is not forgotten.
+  // A push is told while they come: the list is read from the top again, with a new row, and the press is not forgotten.
+  pages[''] = { ...pages[''], branches: [{ name: 'main', sha: sha('99') }, ...pages[''].branches.slice(1)], commits: [commit('99', 57, 'mina', 'Log retries', ['50']), ...pages[''].commits] };
   await page.getByRole('button', { name: 'Refresh' }).dispatchEvent('click');
   release();
   await expect(row(page, '10')).toBeVisible();
-  expect(await listed(page)).toEqual(ROWS);
+  expect(await listed(page)).toEqual(['99', ...ROWS]);
   await expect(row(page, '10').locator('a').first()).toBeFocused();
 });
 

@@ -52,7 +52,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   version: "Branch before the rebase · 2 commits · 3 sessions". It opens to the old
   commits, with a thin line down to the commit the old branch started from. The list
   counts them apart ("Commits 210 · 190 before a rebase"), and a branch rebased several
-  times has one such line for all its versions. A pull request merged by squash meets main
+  times has one such line for all its versions. What a force-push left is named and
+  counted as that. A pull request merged by squash meets main
   in a large dot with the number of its commits; its own commits say "part of #42". An
   empty ring ends a pull request that is open, a cross one that was closed.
 

@@ -41,8 +41,12 @@ interface Known {
   main?: string;
   /** The branches whose work all went on elsewhere: they hold nothing. */
   left: ReadonlyMap<string, string>;
-  /** While a branch is at a commit that is not listed yet: what was folded before. Nothing else is then said to be held by nobody. */
+  /**
+   * While the server reads a push: what was folded before, and the newest time of a commit that a branch may hold beyond
+   * those read so far. Nothing up to that time is newly said to be held by nobody.
+   */
   settled?: ReadonlySet<string>;
+  unknownFrom?: number;
 }
 
 /** Whether a rebase or a force-push left the commit behind. */
@@ -59,7 +63,7 @@ export const leftByPush = ({ folds, foldOf, commitBySha }: FoldedCommits & { com
  * open pull request has it, and when it is a merge of work that would then have nothing above it. The commits of a pull
  * request merged by rebase are folded all together or not at all: their copies on the default branch stand for them.
  */
-export function foldOldVersions(commits: AnchoredCommitRow[], commitBySha: Map<string, AnchoredCommitRow>, pulls: RemotePull[], { main, left, settled }: Known): FoldedCommits {
+export function foldOldVersions(commits: AnchoredCommitRow[], commitBySha: Map<string, AnchoredCommitRow>, pulls: RemotePull[], { main, left, settled, unknownFrom = -Infinity }: Known): FoldedCommits {
   const folds = new Map<string, BranchFold>(), foldOf = new Map<string, string>();
   if (!main || !commitBySha.has(main) || !commits.some(isOldVersion)) return { folds, foldOf };
   const below = (commit?: AnchoredCommitRow) => commitBySha.get(commit?.parents[0] ?? '');
@@ -67,8 +71,8 @@ export function foldOldVersions(commits: AnchoredCommitRow[], commitBySha: Map<s
   const ordered = byMerges.length === commits.length ? byMerges : orderGitNodes(commits);
   const rank = new Map(ordered.map((commit, at) => [commit.sha, at]));
   const newestFirst = (a: string, b: string) => (Date.parse(commitBySha.get(b)!.at) || 0) - (Date.parse(commitBySha.get(a)!.at) || 0) || rank.get(a)! - rank.get(b)!;
-  const onMain = new Set<string>(), mainLine = new Set<string>();
-  for (let commit = commitBySha.get(main); commit && !mainLine.has(commit.sha); commit = below(commit)) mainLine.add(commit.sha);
+  const onMain = new Set<string>(), mainLine = new Map<string, number>();
+  for (let commit = commitBySha.get(main); commit && !mainLine.has(commit.sha); commit = below(commit)) mainLine.set(commit.sha, mainLine.size);
   for (const walk = [main]; walk.length > 0;) {
     const sha = walk.pop()!;
     if (onMain.has(sha) || !commitBySha.has(sha)) continue;
@@ -81,7 +85,8 @@ export function foldOldVersions(commits: AnchoredCommitRow[], commitBySha: Map<s
     for (const sha of [...commit.parents, ...(commit.mergeKind === 'rebase' ? [] : commit.mergedFrom ?? [])]) above.set(sha, [...(above.get(sha) ?? []), commit.sha]);
   }
   const open = new Set(pulls.filter(pull => pull.state === 'open').flatMap(pull => [pull.head_sha, ...pull.commits]));
-  const merged = new Set(pulls.filter(pull => pull.state === 'merged').flatMap(pull => pull.commits));
+  const mergedInto = new Map<string, string[]>();
+  for (const pull of pulls) if (pull.state === 'merged') for (const sha of pull.commits) mergedInto.set(sha, [...(mergedInto.get(sha) ?? []), pull.merge_sha ?? '']);
   const live = (commit: AnchoredCommitRow) => commit.heads.some(name => !left.has(name));
 
   // The pull requests merged by rebase whose commits each have their copy.
@@ -96,8 +101,8 @@ export function foldOldVersions(commits: AnchoredCommitRow[], commitBySha: Map<s
     for (const commit of ordered) {
       const { sha } = commit, held = above.get(sha) ?? [];
       if (!commit.remote || onMain.has(sha) || open.has(sha) || stays.has(sha) || !held.every(child => folded.has(child))) continue;
-      if (isOldVersion(commit) ? merged.has(sha) && !copiedIn.has(sha)
-        : held.length === 0 || live(commit) || commit.pickedAs?.length || (settled && !settled.has(sha))) continue;
+      if (isOldVersion(commit) ? !copiedIn.has(sha) && mergedInto.get(sha)?.some(merge => !folded.has(merge))
+        : held.length === 0 || live(commit) || commit.pickedAs?.length || (settled && !settled.has(sha) && !(Date.parse(commit.at) > unknownFrom))) continue;
       folded.add(sha);
     }
     const cut = copied.findIndex(pull => !pull.commits.every(sha => folded.has(sha)));
@@ -108,74 +113,86 @@ export function foldOldVersions(commits: AnchoredCommitRow[], commitBySha: Map<s
     }
     for (const sha of folded) for (const parent of settled?.has(sha) ? [] : commitBySha.get(sha)!.parents.slice(1)) {
       const work = commitBySha.get(parent);
-      if (!work || folded.has(parent) || onMain.has(parent) || merged.has(parent) || work.heads.length > 0 || work.pullHead || above.get(parent)!.some(child => !folded.has(child))) continue;
+      if (!work || folded.has(parent) || onMain.has(parent) || mergedInto.has(parent) || work.heads.length > 0 || work.pullHead || above.get(parent)!.some(child => !folded.has(child))) continue;
       stays.add(sha);
       again = true;
     }
   }
 
   // The commit that stands for an old one now, the end of its chain of versions. It can itself be in a fold.
+  const nows = new Map<string, string>();
   const nowOf = (sha: string) => {
-    let commit = commitBySha.get(sha)!;
-    for (const seen = new Set<string>(); folded.has(commit.sha) && !seen.has(commit.sha);) {
-      seen.add(commit.sha);
-      commit = commitBySha.get(commit.rebasedAs ?? commit.replacedBy ?? '') ?? commit;
+    const chain = new Set<string>();
+    let now = sha;
+    while (folded.has(now) && !nows.has(now) && !chain.has(now)) {
+      chain.add(now);
+      const { rebasedAs, replacedBy } = commitBySha.get(now)!, next = rebasedAs ?? replacedBy ?? now;
+      if (commitBySha.has(next)) now = next;
     }
-    return commit.sha;
+    now = nows.get(now) ?? now;
+    for (const each of chain) nows.set(each, now);
+    return now;
   };
   // The commits of a new version, from one of them down: the copies one pull request was merged as, or a branch down to
-  // where it left the default branch or another branch ends.
+  // where it left the default branch or another branch ends. A commit that came to the default branch in no pull request
+  // is loose: nothing tells where what it came with begins.
+  const ends = new Set(pulls.filter(pull => pull.state !== 'closed').map(pull => pull.head_sha));
   const pullsOf = new Map<string, number[]>();
   for (const pull of pulls) if (pull.state !== 'closed') for (const sha of pull.commits) pullsOf.set(sha, [...(pullsOf.get(sha) ?? []), pull.number]);
-  const ends = new Set(pulls.filter(pull => pull.state !== 'closed').map(pull => pull.head_sha));
-  const mergedAs = (commit?: AnchoredCommitRow) => commit?.partOf ?? commit?.merged;
+  const mergedAs = (sha: string) => commitBySha.get(sha)?.partOf ?? commitBySha.get(sha)?.merged;
+  const loose = (sha: string) => mainLine.has(sha) && mergedAs(sha) === undefined;
   const lines = new Map<string, Set<string>>();
   const lineOf = (sha: string) => {
     let line = lines.get(sha);
     if (line) return line;
     lines.set(sha, line = new Set([sha]));
-    const top = commitBySha.get(sha);
-    for (let commit = below(top); commit && !line.has(commit.sha); commit = below(commit)) {
-      if (mainLine.has(sha) ? mergedAs(commit) !== mergedAs(top) : mainLine.has(commit.sha) || ends.has(commit.sha) || live(commit)) break;
+    if (loose(sha)) return line;
+    for (let commit = below(commitBySha.get(sha)); commit && !line.has(commit.sha); commit = below(commit)) {
+      if (mainLine.has(sha) ? mergedAs(commit.sha) !== mergedAs(sha) : mainLine.has(commit.sha) || ends.has(commit.sha) || live(commit)) break;
       line.add(commit.sha);
     }
     return line;
   };
+  /** Whether the second commit is the first one or lies under it in the same new version. */
+  const leads = (sha: string, other: string) => (loose(sha) && loose(other) ? mainLine.get(other)! >= mainLine.get(sha)! : lineOf(sha).has(other));
 
   // The old versions, oldest first: a commit two of them have is the older one's, and the newer one starts from it. What
   // was merged into one comes after them all. Where the commits below went on in another branch, or are those of a pull
-  // request merged by rebase, another version ends.
+  // request merged by rebase, another version ends. One that is loose on the default branch only landed there early.
   interface Part extends OldVersion { at?: string; top?: string }
   const partOf = new Map<string, Part>();
   let parts: Part[] = [];
   const tips = ordered.map(commit => commit.sha).filter(sha => folded.has(sha)
     && !above.get(sha)?.some(child => folded.has(child) && commitBySha.get(child)!.parents[0] === sha && copiedIn.get(child) === copiedIn.get(sha)));
   const joined = (tip: string) => Boolean(above.get(tip)?.some(child => commitBySha.get(child)!.parents[0] !== tip));
-  for (const tip of tips.sort((a, b) => Number(joined(a)) - Number(joined(b)) || newestFirst(b, a))) {
+  const turn = (tip: string) => (joined(tip) ? 2 : copiedIn.has(tip) ? 1 : 0);
+  for (const tip of tips.sort((a, b) => turn(a) - turn(b) || newestFirst(b, a))) {
     let part: Part | undefined;
     for (let commit = commitBySha.get(tip); commit && folded.has(commit.sha) && !partOf.has(commit.sha); commit = below(commit)) {
       const now = nowOf(commit.sha), stands = folded.has(now) ? undefined : now;
-      if (!part || copiedIn.get(commit.sha) !== copiedIn.get(part.shas[0]) || (stands && part.top && !lineOf(part.top).has(stands) && !lineOf(stands).has(part.top))) parts.push(part = { shas: [], pushed: false });
-      if (stands) {
-        if (!part.top || lineOf(stands).has(part.top)) part.top = stands;
-        if (!part.at || lineOf(part.at).has(stands)) part.at = stands;
+      if (!part || copiedIn.get(commit.sha) !== copiedIn.get(part.shas[0])
+        || (stands && part.top && !loose(stands) && !loose(part.top) && !leads(part.top, stands) && !leads(stands, part.top))) parts.push(part = { shas: [], pushed: false });
+      if (stands && (!part.at || !part.top || (loose(part.at) && !loose(stands)))) part.at = part.top = stands;
+      else if (stands && !(loose(stands) && !loose(part.at!))) {
+        if (leads(stands, part.top!)) part.top = stands;
+        if (leads(part.at!, stands)) part.at = stands;
       }
       part.shas.push(commit.sha);
       part.start = commit.parents[0];
       partOf.set(commit.sha, part);
     }
   }
-  // A version whose own commits became nothing goes where the version it became went. What was merged into a version
-  // goes with it, unless it went on in another branch.
+  // What was merged into a version goes with it, unless it went on in another branch. A version whose own commits became
+  // nothing goes where the version it became went.
   for (let count = -1, open = parts; open.length !== count; open = open.filter(part => !part.at && part.shas.length > 0)) {
     count = open.length;
     for (const part of open) {
-      const became = part.at ? undefined : part.shas.map(sha => partOf.get(nowOf(sha))).find(other => other !== part && other?.at);
-      const into = became ? undefined : above.get(part.shas[0])?.map(child => partOf.get(child)).find(other => other !== part && other?.at
-        && (!part.at || (joined(part.shas[0]) && (lineOf(other.at).has(part.at) || lineOf(part.at).has(other.at)))));
+      const merged = joined(part.shas[0]), over = above.get(part.shas[0])?.map(child => partOf.get(child)).filter(other => other && other !== part) ?? [];
+      const became = part.at || (merged && over.length > 0) ? undefined : part.shas.map(sha => partOf.get(nowOf(sha))).find(other => other !== part && other?.at);
+      const into = became ? undefined : over.find(other => (part.at ? merged && other!.at && (leads(other!.at, part.at) || leads(part.at, other!.at)) : merged || other!.at));
       if (became) part.at = became.at;
       if (!into) continue;
-      if (part.at && lineOf(into.at!).has(part.at)) into.at = part.at;
+      if (part.at && leads(into.at!, part.at)) into.at = part.at;
       if (part.shas.includes(into.start ?? '')) into.start = part.start;
       into.shas.push(...part.shas);
       for (const sha of part.shas) partOf.set(sha, into);
@@ -185,26 +202,29 @@ export function foldOldVersions(commits: AnchoredCommitRow[], commitBySha: Map<s
   parts = parts.filter(part => part.at && part.shas.length > 0);
   for (const part of parts) {
     part.shas.sort((a, b) => rank.get(a)! - rank.get(b)!);
-    // Only a force-push: as many commits down as the old version had, or fewer, the new one starts from the same commit.
-    const host = commitBySha.get(part.at!)!;
-    if (mainLine.has(host.sha) && mergedAs(host)) continue;
-    let start = commitBySha.get(part.shas.filter(sha => nowOf(sha) === part.at).at(-1) ?? part.shas[0])!.parents[0], room = 0;
-    for (; folded.has(start); start = commitBySha.get(start)!.parents[0]) room++;
-    for (let commit: AnchoredCommitRow | undefined = host; commit && room >= 0 && !part.pushed; commit = below(commit), room--) part.pushed = commit.parents[0] === start;
+    // Only a force-push: the branch still stands on the commit the old version was made on.
+    let start = part.start ?? '';
+    while (folded.has(start)) start = commitBySha.get(start)!.parents[0] ?? '';
+    part.pushed = start !== '' && (loose(part.at!) || !mainLine.has(part.at!)) && [...lineOf(part.at!)].some(sha => commitBySha.get(sha)!.parents[0] === start);
   }
 
   // A branch has one fold, under the oldest commit that came of any of its versions. Two folds are of one branch when a
-  // pull request has the commits of both, or when a version of one went on in the other.
-  const hosts = new Map<string, Part[]>();
+  // pull request has the commits of both, when a version of one went on in the other, or when it starts from it. A line
+  // without a pull request can be months of work: a fold stays where its new version begins, and so does one that is
+  // loose on the default branch, where one branch was made on another.
+  const hosts = new Map<string, Part[]>(), wentTo = new Map<string, Set<string>>();
   for (const part of parts) hosts.set(part.at!, [...(hosts.get(part.at!) ?? []), part]);
-  const went = (group: Part[]) => new Set(group.flatMap(part => part.shas.flatMap(sha => [sha, nowOf(sha), commitBySha.get(sha)!.rebasedAs ?? commitBySha.get(sha)!.replacedBy ?? sha])));
+  const went = (group: Part[]) => group.flatMap(part => part.shas.flatMap(sha => [sha, nowOf(sha), commitBySha.get(sha)!.rebasedAs ?? commitBySha.get(sha)!.replacedBy ?? sha]));
+  for (const [at, group] of hosts) for (const sha of went(group)) wentTo.set(sha, (wentTo.get(sha) ?? new Set()).add(at));
   for (const at of [...hosts.keys()].sort((a, b) => rank.get(a)! - rank.get(b)!)) {
-    const group = hosts.get(at)!, here = went(group);
-    const lower = [...lineOf(at)].find(sha => sha !== at && hosts.has(sha) && (mainLine.has(at) || pullsOf.get(at)?.some(number => pullsOf.get(sha)?.includes(number))
-      || group.some(part => partOf.get(part.start ?? '')?.at === sha) || [...went(hosts.get(sha)!)].some(each => here.has(each))));
+    const group = hosts.get(at)!;
+    const starts = group.map(part => part.start ?? '').filter(sha => folded.has(sha) || !loose(at));
+    const near = [...lineOf(at)].filter(sha => mainLine.has(sha) || pullsOf.get(at)?.some(number => pullsOf.get(sha)?.includes(number)));
+    const lower = [...near, ...[...went(group), ...starts].flatMap(sha => [...(wentTo.get(sha) ?? [])])].find(sha => sha !== at && hosts.has(sha) && leads(at, sha));
     if (!lower) continue;
     hosts.set(lower, [...hosts.get(lower)!, ...group]);
     hosts.delete(at);
+    for (const sha of went(group)) wentTo.get(sha)!.add(lower);
   }
   for (const [at, group] of hosts) {
     const versions = group.sort((a, b) => newestFirst(a.shas[0], b.shas[0])).map(({ shas, start, pushed }) => ({ shas, ...(start ? { start } : {}), pushed }));

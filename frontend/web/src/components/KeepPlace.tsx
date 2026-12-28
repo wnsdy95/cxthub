@@ -7,7 +7,8 @@ const LISTS = [
   { items: '.app-side a.app-side-item', head: undefined, picks: false },
 ] as const;
 
-interface Place { scroller: Element; items: { item: HTMLElement; top: number }[]; focused?: HTMLElement }
+/** `follow` is what the reader chose: it is held where it was also when it is a new element in another part of the list. `focused` is the item with the focus on it or on a link beside it, `active`. */
+interface Place { scroller: Element; items: { item: HTMLElement; top: number; follow: boolean }[]; focused?: HTMLElement; active?: HTMLElement }
 
 /** What scrolls the element: a pane of its own on a wide screen, the page on a narrow one. */
 function scrollerOf(element: Element): Element {
@@ -27,14 +28,16 @@ function placesIn(page: Element, chosen?: string): Place[] {
     const covered = head ? page.querySelector(head)?.getBoundingClientRect().bottom ?? 0 : 0;
     const top = Math.max(whole ? 0 : box.top, covered), bottom = whole ? window.innerHeight : box.bottom;
     const seen = all.map((item) => ({ item, at: item.getBoundingClientRect() })).filter(({ at }) => at.height > 0 && at.bottom > top && at.top < bottom);
-    const focused = all.find((item) => item === document.activeElement);
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    const item = active?.closest('.anchor-commit-row')?.querySelector('a.anchor-commit') ?? active?.closest('.anchor-old-branch')?.querySelector('summary') ?? active;
+    const focused = all.find((each) => each === item);
+    const picked = [seen.find((each) => each.item === focused), picks && chosen ? seen.find((each) => each.item.dataset.commit === chosen) : undefined];
     const first = [
-      seen.find(({ item }) => item === focused),
-      picks && chosen ? seen.find(({ item }) => item.dataset.commit === chosen) : undefined,
+      ...picked,
       // At the top nothing was scrolled to: what is new there is seen. Whole items stand before one that is cut off.
       ...(scroller.scrollTop > 0 ? [...seen.filter(({ at }) => at.top >= top), ...seen] : []),
     ].filter((each) => each !== undefined);
-    return first.length > 0 ? [{ scroller, items: first.map(({ item, at }) => ({ item, top: at.top })), focused }] : [];
+    return first.length > 0 || focused ? [{ scroller, items: first.map((each) => ({ item: each.item, top: each.at.top, follow: picked.includes(each) })), focused, active: focused && active }] : [];
   });
 }
 
@@ -49,20 +52,25 @@ export class KeepPlace extends Component<{ within: RefObject<HTMLElement>; of: u
   }
 
   componentDidUpdate(before: Readonly<KeepPlace['props']>, _state: unknown, places: Place[] | null) {
-    for (const { scroller, items, focused } of places ?? []) {
+    // A commit that was put in a closed fold is now the line that says so, and a fold that stands under another commit, or
+    // is gone, the one that holds its commits or a commit of it.
+    const now = (item: HTMLElement) => {
+      if (item.isConnected) return item;
+      const { commit, fold } = item.dataset;
+      const sha = commit ?? [...before.folded ?? []].find(([, at]) => at === fold)?.[0] ?? '';
+      const find = (name: string, value = '') => this.props.within.current?.querySelector<HTMLElement>(`[data-${name}="${CSS.escape(value)}"]`) ?? undefined;
+      const line = () => find('fold', this.props.folded?.get(sha));
+      return commit ? find('commit', sha) ?? line() : line() ?? find('commit', sha);
+    };
+    for (const { scroller, items, focused, active } of places ?? []) {
       // A row that moved past others in the list loses the focus on the way.
-      if (focused?.isConnected && document.activeElement === document.body) focused.focus({ preventScroll: true });
-      // A commit that was put in a closed fold hands the focus to the line that says so, and a fold that stands under
-      // another commit now, or is gone, to the one that holds its commits or to a commit of it.
-      if (focused && !focused.isConnected && document.activeElement === document.body) {
-        const { commit, fold } = focused.dataset;
-        const sha = commit ?? [...before.folded ?? []].find(([, at]) => at === fold)?.[0] ?? '';
-        const find = (name: string, value = '') => this.props.within.current?.querySelector<HTMLElement>(`[data-${name}="${CSS.escape(value)}"]`);
-        const line = () => find('fold', this.props.folded?.get(sha));
-        (commit ? find('commit', sha) ?? line() : line() ?? find('commit', sha))?.focus({ preventScroll: true });
+      if (focused && document.activeElement === document.body) {
+        const row = now(focused), link = active?.dataset.relationTo;
+        const beside = link && row?.closest('.anchor-commit-row')?.querySelector<HTMLElement>(`[data-relation-to="${CSS.escape(link)}"]`);
+        (active?.isConnected ? active : beside || row)?.focus({ preventScroll: true });
       }
-      const kept = items.find(({ item }) => item.isConnected);
-      const moved = kept ? kept.item.getBoundingClientRect().top - kept.top : 0;
+      const kept = items.map(({ item, top, follow }) => ({ item: item.isConnected ? item : follow ? now(item) : undefined, top })).find(({ item }) => item);
+      const moved = kept?.item ? kept.item.getBoundingClientRect().top - kept.top : 0;
       if (Math.abs(moved) >= 1) scroller.scrollTop += moved;
     }
   }

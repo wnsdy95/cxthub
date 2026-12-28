@@ -19,12 +19,12 @@ import { WorkedIn } from './WorkedIn';
 type AnchoredHref = (selection?: AnchoredSelection) => string;
 export type AnchoredGraphLayout = ReturnType<typeof layoutGitGraph<AnchoredCommitRow>>;
 
-/** What a rebase, a force-push or a cherry-pick made of a commit, in words, each other commit linked. */
-export function CopyRelations({ commit, href, detail = false }: { commit: AnchoredCommitRow; href: AnchoredHref; detail?: boolean }) {
+/** What a rebase, a force-push or a cherry-pick made of a commit, in words, each other commit linked. `pushed` says that the branch moved nowhere, so its copy is a newer version and not a rebase. */
+export function CopyRelations({ commit, href, pushed, detail = false }: { commit: AnchoredCommitRow; href: AnchoredHref; pushed: boolean; detail?: boolean }) {
   const t = useT();
   const link = (sha: string) => <AppLink href={href({ kind: 'commit', sha })} data-relation-to={sha}><code>{anchoredShortSha(sha)}</code></AppLink>;
   const parts: [string, string, string[]][] = [];
-  if (commit.rebasedAs) parts.push(['rebased', t('anchored.rebasedAs'), [commit.rebasedAs]]);
+  if (commit.rebasedAs) parts.push(pushed ? ['replaced', t('anchored.replacedBy'), [commit.rebasedAs]] : ['rebased', t('anchored.rebasedAs'), [commit.rebasedAs]]);
   if (commit.replacedBy) parts.push(['replaced', t('anchored.replacedBy'), [commit.replacedBy]]);
   if (commit.pickedAs?.length) parts.push(['picked-as', t('anchored.pickedAs'), commit.pickedAs]);
   if (commit.pickedFrom) parts.push(['picked-from', t('anchored.pickedFrom'), [commit.pickedFrom]]);
@@ -140,7 +140,7 @@ function CommitRow({ commit, rail, width, lane, pending, of }: {
         </span>
       </AppLink>
       {/* Below the row's text, but beside the row's own link in the markup: a link holds no other link. */}
-      {related && <p className="anchor-commit-rel"><CopyRelations commit={commit} href={href} /></p>}
+      {related && <p className="anchor-commit-rel"><CopyRelations commit={commit} href={href} pushed={leftByPush(index, [commit.sha])} /></p>}
     </div>
   );
 }
@@ -227,6 +227,9 @@ export function AnchoredCommits({ index, layout, openFolds = NO_FOLDS, onFold, o
   const { rows } = layout;
   const placed = useMemo(() => foldLanes(rows, index.folds, openFolds), [rows, index.folds, openFolds]);
   const old = useMemo(() => oldLanes(rows), [rows]);
+  // A fold says what left it, and the count of the list says it in the same words.
+  const foldedBy = (pushed: boolean) => [...index.folds.values()].reduce((count, fold) => count + (fold.pushed === pushed ? fold.shas.length : 0), 0);
+  const before = [foldedBy(false), foldedBy(true)].flatMap((count, pushed) => (counted && count > 0 ? [t(pushed ? 'anchored.beforePush' : 'anchored.beforeRebase', { count })] : []));
   const of: RowContext = { index, origins, selected, base, highlighted, marked, href, sessionsRead, sessionsPending };
   // The newest commits no push took to the remote yet stand together at the top.
   const pending = index.remoteRead ? rows.findIndex(row => row.node.remote) : 0;
@@ -246,7 +249,7 @@ export function AnchoredCommits({ index, layout, openFolds = NO_FOLDS, onFold, o
     <section className="anchor-commits" aria-labelledby="anchor-commits-title">
       <header className="anchor-commits-head">
         <h2 id="anchor-commits-title" className="ds-lbl">{t('anchored.commits')} <Count of={counted ? index.listed.length : undefined} />
-          {counted && index.foldOf.size > 0 && <span className="anchor-old-count"> · {t([...index.folds.values()].every(fold => fold.pushed) ? 'anchored.beforePush' : 'anchored.beforeRebase', { count: index.foldOf.size })}</span>}</h2>
+          {before.length > 0 && <span className="anchor-old-count"> · {before.join(' · ')}</span>}</h2>
         {pill && <span className="anchor-pill">{pill.label}<AppLink href={pill.clear} aria-label={t('anchored.clearFilter', { name: pill.label })}>×</AppLink></span>}
         {readNote && <span className="ds-meta">{readNote}</span>}
         {onRefresh && <button type="button" className="ds-btn ds-btn-s" onClick={onRefresh} disabled={refreshing}>{t(refreshing ? 'anchored.refreshing' : 'anchored.refresh')}</button>}
