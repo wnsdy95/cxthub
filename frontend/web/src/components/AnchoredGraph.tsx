@@ -236,14 +236,17 @@ export function AnchoredCommits({ index, layout, openFolds = NO_FOLDS, onFold, o
   const pendingCount = pending < 0 ? rows.length : pending;
   // The first row a press of the button added takes the focus the button loses, unless the reader went on elsewhere. What
   // was read can also take the last row that was drawn into a fold, or bring rows in above; and nothing may come at all.
+  // A commit only a session names stands under all that were read: what comes next stands between the two.
   const list = useRef<HTMLOListElement>(null);
-  const drawn = useRef<ReadonlySet<string>>();
+  const drawn = useRef<ReadonlyMap<string, boolean>>();
   useEffect(() => {
     if (!drawn.current) return;
-    const added = rows.length - [...rows].reverse().findIndex(({ node }) => drawn.current!.has(node.sha));
+    const was = drawn.current, read = [...was.values()].includes(true);
+    const last = rows.length - 1 - [...rows].reverse().findIndex(({ node }) => (read ? was.get(node.sha) : was.has(node.sha)));
+    const added = rows.findIndex(({ node }, at) => at > last && !was.has(node.sha));
     const free = document.activeElement === document.body || document.activeElement?.closest('.anchor-commits-more');
-    if (added < rows.length && free) list.current?.children[added].querySelector('a')?.focus();
-    if (added < rows.length || !loading) drawn.current = undefined;
+    if (added >= 0 && free) list.current?.children[added].querySelector('a')?.focus();
+    if (added >= 0 || !loading) drawn.current = undefined;
   }, [rows, loading]);
   return (
     <section className="anchor-commits" aria-labelledby="anchor-commits-title">
@@ -270,7 +273,7 @@ export function AnchoredCommits({ index, layout, openFolds = NO_FOLDS, onFold, o
           );
         })}
       </ol>
-      {more && <p className="anchor-commits-more"><button type="button" className="ds-btn ds-btn-s" disabled={loading} onClick={() => { drawn.current = new Set(rows.map(({ node }) => node.sha)); more(); }}>{moreLabel}</button></p>}
+      {more && <p className="anchor-commits-more"><button type="button" className="ds-btn ds-btn-s" disabled={loading} onClick={() => { drawn.current = new Map(rows.map(({ node }) => [node.sha, node.remote])); more(); }}>{moreLabel}</button></p>}
     </section>
   );
 }

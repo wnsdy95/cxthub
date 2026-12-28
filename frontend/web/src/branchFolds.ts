@@ -137,38 +137,64 @@ export function foldOldVersions(commits: AnchoredCommitRow[], commitBySha: Map<s
   };
   // The work a commit of a new version belongs to. The first is the pull request that was merged as it, or as copies it
   // is one of. A commit of none on the default branch is loose, '': nothing tells where what it came with begins. Then
-  // it is the smallest pull request that has it, as those of a stack can each list what lies under them. Any other is of
-  // a branch, down to where that left the default branch, a pull request or the end of another branch.
-  const works = new Map<string, string>();
+  // it is the smallest pull request that has it on its own line, as those of a stack can each list what lies under them;
+  // what was merged in from the side is work of its own. Any other is of a branch, down to where that left the default
+  // branch, a pull request or the end of another branch.
+  const works = new Map<string, string>(), merges = new Set(pulls.flatMap(pull => (pull.state === 'merged' && pull.merge_sha ? [pull.merge_sha] : [])));
   for (const pull of pulls) if (pull.state === 'merged') {
-    let commit = commitBySha.get(pull.merge_sha ?? '');
+    const merge = commitBySha.get(pull.merge_sha ?? '');
     // The default branch was moved to the pull request's own commits.
     if (mainLine.has(pull.merge_sha ?? '')) for (const sha of pull.commits) if (mainLine.has(sha) && !works.has(sha)) works.set(sha, `pull ${pull.number}`);
-    for (let left = commit?.mergeKind === 'rebase' ? pull.commits.length : 1; commit && left > 0; left--, commit = below(commit)) if (!works.has(commit.sha)) works.set(commit.sha, `merged ${pull.number}`);
+    // A merge commit in the branch has no copy, so the copies can be fewer than the commits.
+    let left = merge?.mergeKind === 'rebase' ? pull.commits.filter(sha => (commitBySha.get(sha)?.parents.length ?? 1) < 2).length : 1;
+    for (let commit = merge; commit && left > 0 && (commit === merge || !merges.has(commit.sha)); left--, commit = below(commit)) if (!works.has(commit.sha)) works.set(commit.sha, `merged ${pull.number}`);
   }
   for (const sha of mainLine.keys()) if (!works.has(sha)) works.set(sha, '');
   const standing = pulls.filter(({ state }) => state !== 'closed').sort((a, b) => a.commits.length - b.commits.length);
-  // The pull request of the branch a commit was the newest one of. Its list has the commit no more after a force-push,
-  // but while another branch stands on the commit it keeps its row.
-  const pushedFor = (sha: string) => {
-    const at = pushedTo?.get(sha), found = at ? standing.filter(pull => !pull.fork && at.includes(pull.head_ref)) : [];
+  // The pull request a commit was left by: the commit was the newest one of its branch, and is no more in its list after
+  // a force-push, but keeps its row while another branch stands on it. A name can be used again for other work: what the
+  // branch of the pull request still has, what came after its merge and what was in one that was closed is not of it.
+  const shut = new Set(pulls.flatMap(pull => (pull.state === 'closed' ? pull.commits : []))), reached = new Map<RemotePull, Set<string>>();
+  const reach = (pull: RemotePull) => {
+    let seen = reached.get(pull);
+    if (!seen) {
+      reached.set(pull, seen = new Set());
+      for (const walk = [pull.head_sha, ...pull.commits]; walk.length > 0;) {
+        const sha = walk.pop()!;
+        if (seen.has(sha) || onMain.has(sha) || !commitBySha.has(sha)) continue;
+        seen.add(sha);
+        walk.push(...commitBySha.get(sha)!.parents);
+      }
+    }
+    return seen;
+  };
+  const leftIn = (sha: string) => {
+    const names = pushedTo?.get(sha), time = Date.parse(commitBySha.get(sha)?.at ?? '');
+    if (!names || onMain.has(sha) || shut.has(sha)) return undefined;
+    const found = standing.filter(pull => !pull.fork && names.includes(pull.head_ref) && !(time > Date.parse(commitBySha.get(pull.merge_sha ?? '')?.at ?? '')) && !reach(pull).has(sha));
     return found.length === 1 ? found[0] : undefined;
   };
   for (const pull of standing) {
+    const listed = new Set(pull.commits);
+    // While a push is read, a commit of the line can be missing: the one listed before it comes next.
+    const down = (sha = '') => {
+      let known = commitBySha.get(sha);
+      for (let at = pull.commits.lastIndexOf(sha) - 1; !known && at >= 0; at--) known = commitBySha.get(pull.commits[at]);
+      return known;
+    };
     let owner = pull;
-    for (const sha of [...pull.commits].reverse()) {
-      if (!pushedTo?.get(sha)?.includes(pull.head_ref)) owner = pushedFor(sha) ?? owner;
-      if (!works.has(sha)) works.set(sha, `pull ${owner.number}`);
+    for (let commit = down(pull.head_sha); commit && (listed.has(commit.sha) || (pull.truncated && !mainLine.has(commit.sha))); commit = down(commit.parents[0])) {
+      owner = pushedTo?.get(commit.sha)?.includes(pull.head_ref) ? pull : leftIn(commit.sha) ?? owner;
+      if (!works.has(commit.sha)) works.set(commit.sha, `pull ${owner.number}`);
     }
   }
   const workOf = (sha: string) => {
     const line = new Set<string>();
-    let at = sha, owner: RemotePull | undefined;
+    let at = sha;
     while (!works.has(at)) {
       line.add(at);
-      owner ??= pushedFor(at);
-      const next = below(commitBySha.get(at));
-      if (next && !line.has(next.sha) && !live(next) && (works.get(next.sha)?.startsWith('branch') ?? true)) at = next.sha;
+      const owner = leftIn(at), next = below(commitBySha.get(at));
+      if (!owner && next && !line.has(next.sha) && !live(next) && !leftIn(next.sha) && (works.get(next.sha)?.startsWith('branch') ?? true)) at = next.sha;
       else works.set(at, owner ? `pull ${owner.number}` : `branch ${at}`);
     }
     const work = works.get(at)!;
@@ -250,7 +276,7 @@ export function foldOldVersions(commits: AnchoredCommitRow[], commitBySha: Map<s
     const own = new Set(part.shas.flatMap(names));
     if (start === '' || work.startsWith('merged')) continue;
     for (let commit = commitBySha.get(part.at!); commit && !part.pushed;) {
-      part.pushed = commit.parents[0] === start;
+      part.pushed = commit.parents[0] === start || commit.parents[0] === part.start;
       const next = below(commit), others = next && work.startsWith('branch') ? names(next.sha) : [];
       if (!next || work === '' || workOf(next.sha) !== work || (work.startsWith('branch') && holders.get(next.sha)! > holders.get(commit.sha)!)
         || (own.size > 0 && others.length > 0 && !others.some(name => own.has(name)))) break;

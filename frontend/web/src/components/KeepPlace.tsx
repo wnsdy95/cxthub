@@ -7,8 +7,12 @@ const LISTS = [
   { items: '.app-side a.app-side-item', head: undefined, picks: false },
 ] as const;
 
-/** `follow` is what the reader chose: it is held where it was also when it is a new element in another part of the list. `focused` is the item with the focus on it or on a link beside it, `active`. */
-interface Place { scroller: Element; items: { item: HTMLElement; top: number; follow: boolean }[]; focused?: HTMLElement; active?: HTMLElement }
+/**
+ * `follow` is what the reader chose: it is held where it was also when it is a new element in another part of the list.
+ * `focused` is the item with the focus on it or on a link beside it, `active`. `before` are the items over the first one
+ * that was seen, the nearest first, and `top` is where that one stood.
+ */
+interface Place { selector: string; scroller: Element; items: { item: HTMLElement; top: number; follow: boolean }[]; focused?: HTMLElement; active?: HTMLElement; before: HTMLElement[]; top: number }
 
 /** What scrolls the element: a pane of its own on a wide screen, the page on a narrow one. */
 function scrollerOf(element: Element): Element {
@@ -35,9 +39,8 @@ function placesIn(page: Element, chosen?: string): Place[] {
     // At the top nothing was scrolled to: what is new there is seen. Whole items stand before one that is cut off.
     const scrolled = scroller.scrollTop > 0 ? [...seen.filter(({ at }) => at.top >= top), ...seen] : [];
     const items = [...picked, ...scrolled].filter((each) => each !== undefined).map((each) => ({ item: each.item, top: each.at.top, follow: picked.includes(each) }));
-    // When all that was seen is gone, as when a branch goes into a fold, what came after it takes its place.
-    if (scrolled.length > 0) items.push(...all.slice(all.indexOf(seen[seen.length - 1].item) + 1).map((item) => ({ item, top: scrolled[0].at.top, follow: false })));
-    return items.length > 0 || focused ? [{ scroller, items, focused, active: focused && active }] : [];
+    const before = scrolled.length > 0 ? all.slice(0, all.indexOf(seen[0].item)).reverse() : [];
+    return items.length > 0 || focused ? [{ selector, scroller, items, focused, active: focused && active, before, top: scrolled[0]?.at.top ?? 0 }] : [];
   });
 }
 
@@ -62,15 +65,22 @@ export class KeepPlace extends Component<{ within: RefObject<HTMLElement>; of: u
       const line = () => find('fold', this.props.folded?.get(sha));
       return commit ? find('commit', sha) ?? line() : line() ?? find('commit', sha);
     };
-    for (const { scroller, items, focused, active } of places ?? []) {
+    // When all that was seen is gone, as when a branch is rebased and what was seen goes into a fold, its place is taken by
+    // what now follows the last item before it: the new version, or what comes after the branch.
+    const follower = (selector: string, before: HTMLElement[]) => {
+      const last = before.find((item) => item.isConnected);
+      const all = last ? [...this.props.within.current?.closest('.app-body')?.querySelectorAll<HTMLElement>(selector) ?? []] : [];
+      return last && all[all.indexOf(last) + 1];
+    };
+    for (const { selector, scroller, items, focused, active, before: over, top: first } of places ?? []) {
       // A row that moved past others in the list loses the focus on the way.
       if (focused && document.activeElement === document.body) {
         const row = now(focused), link = active?.dataset.relationTo;
         const beside = link && row?.closest('.anchor-commit-row')?.querySelector<HTMLElement>(`[data-relation-to="${CSS.escape(link)}"]`);
         (active?.isConnected ? active : beside || row)?.focus({ preventScroll: true });
       }
-      const kept = items.map(({ item, top, follow }) => ({ item: item.isConnected ? item : follow ? now(item) : undefined, top })).find(({ item }) => item);
-      const moved = kept?.item ? kept.item.getBoundingClientRect().top - kept.top : 0;
+      const kept = items.map(({ item, top, follow }) => ({ item: item.isConnected ? item : follow ? now(item) : undefined, top })).find(({ item }) => item) ?? { item: follower(selector, over), top: first };
+      const moved = kept.item ? kept.item.getBoundingClientRect().top - kept.top : 0;
       if (Math.abs(moved) >= 1) scroller.scrollTop += moved;
     }
   }

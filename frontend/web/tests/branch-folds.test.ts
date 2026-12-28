@@ -207,6 +207,47 @@ test('a commit of a branch that also went elsewhere leaves the branch its fold',
   assert.deepEqual(folds(split), ['4: 321<a']);
 });
 
+test('a branch name that is used again for other work brings no version to the pull request that had it', () => {
+  // dev was amended from 1 to 2 and squashed as s by pull request 1. It began anew there, with 3, amended to 4.
+  const again = build({ branches: { main: 's', dev: '4' }, pushes: ['dev 1', 'dev 2', 'dev 3', 'dev 4'], pulls: [{ ...pull(1, 'merged', '2', 's'), head_ref: 'dev' }],
+    commits: [commit('4', 9, 's', '3'), commit('3', 8, 's', '4'), commit('s', 7, 'a'), commit('2', 3, 'a', '1'), commit('1', 2, 'a', '2'), commit('a', 1, '')] }, [session('one', '1'), session('two', '3')]);
+  assert.deepEqual([folds(again), again.commitBySha.get(sha('s'))!.mergedSessions], [['2: 1<a', '4: 3<s'], ['claude:one']]);
+  // Pull request 1 of a bot was closed, and 2 opened from the same name later.
+  const closed = build({ branches: { main: 'b', bot: '4' }, pushes: ['bot 1', 'bot 2', 'bot 3', 'bot 4'], pulls: [{ ...pull(2, 'open', '4'), head_ref: 'bot' }, { ...pull(1, 'closed', '2'), head_ref: 'bot' }],
+    commits: [commit('4', 9, 'b', '3'), commit('b', 8, 'a'), commit('3', 7, 'a', '4'), commit('2', 3, 'a', '1'), commit('1', 2, 'a', '2'), commit('a', 1, '')] });
+  assert.equal(folds(closed).filter(each => each.startsWith('4: 3<')).length, 1);
+});
+
+test('branches merged by hand keep one fold each, also where what they were merged into has a pull request', () => {
+  // x was rebased from 1 to 2 and y from 3 to 4, each onto develop, and merged there as m and n. Pull request 9 releases develop.
+  const commits = [commit('n', 12, 'm4'), commit('4', 11, 'm', '3'), commit('m', 9, 'd2'), commit('2', 8, 'd', '1'), commit('d', 7, 'c'), commit('3', 4, 'c', '4'), commit('1', 3, 'c', '2'), commit('c', 2, 'a'), commit('a', 1, '')];
+  const release = { ...pull(9, 'open', 'c12d34mn'), head_ref: 'develop', head_sha: sha('n'), commits: ['c', 'd', '2', 'm', '4', 'n'].map(sha) };
+  for (const pulls of [[], [release]]) {
+    const index = build({ branches: { main: 'a', develop: 'n' }, pushes: ['x 1', 'x 2', 'y 3', 'y 4'], pulls, commits });
+    assert.deepEqual([folds(index), [...index.folds.values()].map(fold => fold.pushed)], [['2: 1<c', '4: 3<c'], [false, false]]);
+  }
+});
+
+test('a stack keeps the sessions of each branch with it when the lower one is reworded, rebased or has the only pull request', () => {
+  // b1 was reworded from 1 to 2, which nothing but the push tells, and b2 put on it: 3 became 4. s and t are the squashes.
+  const reworded = build({ branches: { main: 't' }, pushes: ['b1 1', 'b2 3', 'b1 2', 'b2 4'], pulls: [pull(1, 'merged', '2', 's'), pull(2, 'merged', '4', 't')],
+    commits: [commit('t', 9, 's'), commit('s', 8, 'a'), commit('4', 7, '2', '3'), commit('2', 6, 'a'), commit('3', 3, '1', '4'), commit('1', 2, 'a'), commit('a', 1, '')] }, [session('lower', '1'), session('upper', '3')]);
+  assert.deepEqual([folds(reworded), ['s', 't'].map(name => reworded.commitBySha.get(sha(name))!.mergedSessions)], [['2: 1<a', '4: 3<1'], [['claude:lower'], ['claude:upper']]]);
+  // b1 was amended from 1 to 2 and rebased as 5. b2, still on 2 and without a pull request, was amended from 3 to 4.
+  const above = build({ branches: { main: 'b', b1: '5', b2: '4' }, pushes: ['b1 1', 'b1 2', 'b2 3', 'b1 5', 'b2 4'], pulls: [pull(1, 'open', '5')],
+    commits: [commit('4', 9, '2', '3'), commit('5', 8, 'b', '12'), commit('b', 7, 'a'), commit('3', 4, '2', '4'), commit('2', 3, 'a', '15'), commit('1', 2, 'a', '25'), commit('a', 1, '')] });
+  assert.deepEqual([folds(above), above.folds.get(sha('4'))!.pushed], [['4: 3<2', '5: 1<a'], true]);
+});
+
+test('a pull request merged by rebase takes nothing of those merged before it', () => {
+  // 3 and 4 were merged by rebase as c and d. 5 - u - v - 6 had main merged in after each, and became e - f.
+  const index = build({ branches: { main: 'f' }, pulls: [pull(3, 'merged', '3', 'c'), pull(4, 'merged', '4', 'd'), { ...pull(5, 'merged', '5uv6', 'f') }],
+    commits: [commit('f', 14, 'e', '6'), commit('e', 13, 'd', '5'), commit('6', 12, 'v', 'f'), commit('v', 11, 'ud'), commit('d', 10, 'c', '4'), commit('u', 9, '5c'), commit('c', 8, 'a', '3'), commit('5', 4, 'a', 'e'), commit('4', 3, 'a', 'd'), commit('3', 2, 'a', 'c'), commit('a', 1, '')] },
+  [session('three', '3'), session('four', '4')]);
+  assert.deepEqual(['c: 3<a', 'd: 4<a'].map(each => folds(index).includes(each)), [true, true]);
+  assert.deepEqual(['c', 'd'].map(name => index.commitBySha.get(sha(name))!.mergedSessions), [['claude:three'], ['claude:four']]);
+});
+
 test('a pull request that was merged into a branch before its rebase cuts no version in two', () => {
   // 7 - 8, made on 1, went into topic by a rebase as 2 - 3. Then 1 - 2 - 3 was rebased onto b as 4 - 5 - 6.
   const rebased = build({ branches: { main: 'b', topic: '6' }, pulls: [{ ...pull(5, 'merged', '78', '3'), base_ref: 'topic' }],
@@ -268,6 +309,11 @@ test('while a push is read no fold moves and no commit of a live branch is folde
   const before = build(twice), unread = build({ ...twice, branches: { ...twice.branches, topic: '6' }, complete: false }, [], before.before);
   assert.deepEqual([folds(before), folds(unread), rows(unread)], [['5: 1<a'], ['5: 1<a'], rows(before)]);
   assert.deepEqual(folds(build({ ...twice, branches: { ...twice.branches, topic: '6' }, commits: [commit('6', 14, '5'), ...twice.commits] }, [], unread.before)), ['5: 1<a']);
+  // 1 - 2 was amended to 3 - 4. The pull request already lists 5, which is not read yet.
+  const grown: Given = { branches: { main: 'a', b7: '4' }, pushes: ['b7 2', 'b7 4'], pulls: [pull(7, 'open', '34')],
+    commits: [commit('4', 7, '3', '2'), commit('3', 6, 'a'), commit('2', 3, '1', '4'), commit('1', 2, 'a'), commit('a', 1, '')] };
+  const known7 = build(grown), more: Given = { ...grown, branches: { main: 'a', b7: '5' }, pushes: [...grown.pushes!, 'b7 5'], pulls: [pull(7, 'open', '345')], complete: false };
+  assert.deepEqual([folds(known7), folds(build(more, [], known7.before))], [['4: 21<a'], ['4: 21<a']]);
   // 3 on 2 was dropped by a force-push. While a push on 2 is read, 1 and 2 belong to a branch still.
   const live: Given = { branches: { main: 'a', live: '2', other: '4' }, pushes: ['live 2', 'other 3', 'other 4'],
     commits: [commit('4', 7, 'a'), commit('3', 5, '2'), commit('2', 3, '1'), commit('1', 2, 'a'), commit('a', 1, '')] };

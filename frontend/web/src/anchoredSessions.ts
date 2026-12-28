@@ -563,9 +563,10 @@ function copyRelations(commitBySha: Map<string, AnchoredCommitRow>, remote: Anch
   };
   const mergedAway = new Set(pulls.filter(pull => pull.state === 'merged' && !pull.fork && !mergeLeft(pull)).flatMap(pull => pull.commits));
   // A commit some listed commit names as a parent, or merged from, is not the newest of its lane.
-  const hasChild = new Set<string>(), next = new Map<string, AnchoredCommitRow[]>();
+  const hasChild = new Set<string>(), broughtIn = new Set<string>(), next = new Map<string, AnchoredCommitRow[]>();
   for (const entry of commitBySha.values()) {
     for (const sha of [...entry.parents, ...(entry.mergedFrom ?? [])]) hasChild.add(sha);
+    for (const sha of [...entry.parents.slice(1), ...(entry.mergedFrom ?? [])]) broughtIn.add(sha);
     if (entry.parents[0]) next.set(entry.parents[0], [...(next.get(entry.parents[0]) ?? []), entry]);
   }
   const mainLine = new Set<string>();
@@ -585,16 +586,18 @@ function copyRelations(commitBySha: Map<string, AnchoredCommitRow>, remote: Anch
   // The names of the branches a commit was on: those a commit above it on its line is or was the newest of.
   const pushedTo = pushedBranches(remote.pushes), pullsOf = new Map<string, RemotePull[]>();
   for (const pull of pulls) if (pull.state !== 'closed') for (const sha of pull.commits) pullsOf.set(sha, [...(pullsOf.get(sha) ?? []), pull]);
-  const namesOf = (commit: AnchoredCommitRow) => {
-    const names = new Set(pullsOf.get(commit.sha)?.map(pull => pull.head_ref)), seen = new Set<AnchoredCommitRow>();
-    for (const walk = names.size > 0 || mainLine.has(commit.sha) ? [] : [commit]; walk.length > 0;) {
-      const at = walk.pop()!;
-      if (seen.has(at) || mainLine.has(at.sha)) continue;
-      seen.add(at);
-      for (const name of [...at.heads, ...(pushedTo.get(at.sha) ?? [])]) names.add(name);
-      walk.push(...(next.get(at.sha) ?? []));
+  const pushedAbove = new Map<string, ReadonlySet<string>>(), begun = new Set<string>();
+  const namesOf = (commit: AnchoredCommitRow): ReadonlySet<string> => {
+    if (pullsOf.has(commit.sha)) return new Set(pullsOf.get(commit.sha)!.map(pull => pull.head_ref));
+    if (mainLine.has(commit.sha)) return new Set();
+    for (const walk = [commit]; walk.length > 0;) {
+      const at = walk[walk.length - 1], children = (next.get(at.sha) ?? []).filter(child => !mainLine.has(child.sha));
+      const first = begun.has(at.sha) ? [] : children.filter(child => !pushedAbove.has(child.sha));
+      begun.add(at.sha);
+      if (first.length > 0) walk.push(...first);
+      else pushedAbove.set(walk.pop()!.sha, new Set([...at.heads, ...(pushedTo.get(at.sha) ?? []), ...children.flatMap(child => [...(pushedAbove.get(child.sha) ?? [])])]));
     }
-    return names;
+    return pushedAbove.get(commit.sha)!;
   };
   // Of several copies that stand, the newer version is the one on a branch of the same name. Then it is the one that
   // moved together with copies of the commits beside the original: a rebase moves a whole branch, a cherry-pick takes one
@@ -657,23 +660,36 @@ function copyRelations(commitBySha: Map<string, AnchoredCommitRow>, remote: Anch
     && !pulls.some(pull => !pull.fork && pull.head_ref === name && pull.commits.includes(sha));
   const byBranch = new Map<string, AnchoredPush[]>();
   for (const push of remote.pushes ?? []) byBranch.set(push.branch, [...(byBranch.get(push.branch) ?? []), push]);
+  // What another branch had on top of the commit holds it no more once a newer version of that took its place too.
+  const held = (old: AnchoredCommitRow, name: string) => hasChild.has(old.sha)
+    && (broughtIn.has(old.sha) || !next.get(old.sha)!.every(child => isOldVersion(child) && !namesOf(child).has(name)));
+  let waiting: (() => boolean)[] = [];
   for (const [name, pushes] of byBranch) {
     pushes.sort((a, b) => oldestFirst(a.at, b.at));
     const closed = lifetimes.filter(lifetime => lifetime.name === name && lifetime.closed_at).map(lifetime => time(lifetime.closed_at));
     pushes.forEach((push, at) => {
       const old = row(push.sha);
-      if (!old || hasChild.has(old.sha) || ended.has(old.sha) || mergedAway.has(old.sha) || old.rebasedAs || old.pickedAs || mayBeOnBranch(old)) return;
-      const next = pushes.slice(at + 1).find(other => {
-        const brought = row(other.sha);
-        return brought && (startsOver(name, other.sha) || (time(brought.at) > time(old.at) && !leadsTo(row, old, brought)));
+      if (!old || ended.has(old.sha) || mergedAway.has(old.sha) || old.rebasedAs || old.pickedAs || mayBeOnBranch(old)) return;
+      waiting.push(() => {
+        if (held(old, name)) return false;
+        const newer = pushes.slice(at + 1).find(other => {
+          const brought = row(other.sha);
+          return brought && (startsOver(name, other.sha) || (time(brought.at) > time(old.at) && !leadsTo(row, old, brought)));
+        });
+        // A branch that was closed in between is another one of the same name.
+        if (!newer || startsOver(name, newer.sha) || closed.some(moment => moment >= time(push.at) && moment <= time(newer.at))) return true;
+        const now = row(newer.sha)!;
+        old.replacedBy = now.sha;
+        pushUnique(now.earlier ??= [], old.sha);
+        if (!hasChild.has(old.sha)) pushUnique(now.joined ??= [], old.sha);
+        return true;
       });
-      // A branch that was closed in between is another one of the same name.
-      if (!next || startsOver(name, next.sha) || closed.some(moment => moment >= time(push.at) && moment <= time(next.at))) return;
-      const now = row(next.sha)!;
-      old.replacedBy = now.sha;
-      pushUnique(now.earlier ??= [], old.sha);
-      pushUnique(now.joined ??= [], old.sha);
     });
+  }
+  // The commits of a stack are replaced from the top down.
+  for (let count = -1; waiting.length !== count;) {
+    count = waiting.length;
+    waiting = waiting.filter(replaced => !replaced());
   }
   return { ...(remote.complete ? {} : { unknownFrom }), now: { ...(main ? { main } : {}), old: new Map([...commitBySha.values()].filter(isOldVersion).map(entry => [entry.sha, entry.rebasedAs ?? entry.replacedBy!])),
     left: new Map(remote.branches.filter(branch => left.has(branch.name)).map(branch => [branch.name, branch.sha])) } };
