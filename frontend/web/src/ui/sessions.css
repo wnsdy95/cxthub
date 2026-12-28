@@ -28,7 +28,8 @@
 .anchor-commit-row.pending:not(.last-pending) { border-bottom-color: transparent; }
 .anchor-commit-row.last-pending { border-bottom-color: var(--color-ink); }
 .anchor-lanes { position: absolute; top: 0; left: 0; height: calc(100% + var(--border-width-hairline)); overflow: visible; pointer-events: none; }
-.anchor-commit { display: block; padding: var(--space-4) var(--space-5) var(--space-4) calc(var(--lanes) + var(--space-3)); text-decoration: none; }
+/* The node stands level with the middle of the first line. */
+.anchor-commit { display: block; padding: calc(var(--graph-node-offset-y) - var(--line-height-14) / 2) var(--space-5) var(--space-4) calc(var(--lanes) + var(--space-3)); text-decoration: none; }
 .anchor-commit:has(+ .anchor-commit-rel) { padding-bottom: 0; }
 .anchor-commit-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
 .anchor-commit-subject { min-width: 0; font-size: var(--font-size-14); line-height: var(--line-height-14); font-weight: var(--font-weight-bold); letter-spacing: var(--letter-spacing-ui); overflow-wrap: anywhere; }
@@ -37,7 +38,9 @@
 .anchor-commit-row:is(.part, .old) .anchor-commit-subject { font-weight: var(--font-weight-regular); }
 .anchor-commit-row.old .anchor-commit-subject { color: var(--color-ink-muted); }
 a.anchor-commit:hover .anchor-commit-subject { text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
-.anchor-commit:focus-visible { outline: var(--focus-width) solid var(--color-focus); outline-offset: var(--focus-offset-inset); }
+/* What a commit became is a part of its row, below the link: the frame of the focus goes around both. */
+.anchor-commit:focus-visible { outline: none; }
+.anchor-commit-row:has(> .anchor-commit:focus-visible) { outline: var(--focus-width) solid var(--color-focus); outline-offset: var(--focus-offset-inset); }
 .anchor-commit-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin-top: var(--space-2); }
 .anchor-commit-tags > * { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 .anchor-commit-tags .ds-b, .anchor-meta-row .ds-b { padding: var(--graph-label-padding-y) var(--graph-label-padding-x); font-size: var(--font-size-11); line-height: var(--line-height-label); }
@@ -51,6 +54,8 @@ a.anchor-commit:hover .anchor-commit-subject { text-decoration: underline; text-
 .anchor-commit-held .anchor-origin { display: inline-block; max-width: var(--layout-name-max-width); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .anchor-commit-held .anchor-none { color: var(--color-ink-soft); }
 .anchor-commit-rel { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-2) var(--space-5) var(--space-4) calc(var(--lanes) + var(--space-3)); }
+/* The way to a newer version adds one line of text; the box of a cherry-pick takes a little more. */
+.anchor-commit-rel:not(:has(> .ds-cg-rel)) { padding-top: 0; padding-bottom: var(--space-2); }
 .anchor-relation { flex-wrap: wrap; gap: 0 var(--space-1); max-width: 100%; }
 .anchor-relation a { display: inline-block; min-height: var(--layout-target-min); line-height: var(--layout-target-min); }
 .anchor-relation code { font-size: inherit; }
@@ -59,34 +64,53 @@ a.anchor-commit:hover .anchor-commit-subject { text-decoration: underline; text-
 .anchor-old-count { color: var(--color-ink-soft); font-weight: var(--font-weight-regular); text-transform: none; }
 .anchor-commit-list > li:has(> .anchor-old-branch) > .anchor-commit-row:not(.on) { border-bottom-color: transparent; }
 .anchor-commit-list > li:has(> .anchor-old-branch) > .anchor-commit-row > :last-child { padding-bottom: var(--space-1); }
-.anchor-old-branch > summary, .anchor-old-start { --row-ground: var(--color-paper); position: relative; padding: 0 var(--space-5) var(--space-2) calc(var(--lanes) + var(--space-3)); font-size: var(--font-size-12); line-height: var(--layout-target-min); overflow-wrap: anywhere; }
-.anchor-old-branch > summary { min-height: var(--layout-target-min); padding-top: calc((var(--layout-target-min) - var(--line-height-12)) / 2); line-height: var(--line-height-12); border-bottom: var(--border-width-hairline) solid var(--color-hairline); color: var(--color-ink); cursor: pointer; }
-.anchor-old-branch > summary:hover { text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
+.anchor-old-branch > summary, .anchor-old-start, .anchor-old-end { --row-ground: var(--color-paper); position: relative; padding: 0 var(--space-5) 0 calc(var(--lanes) + var(--space-3)); }
+/* The head of the list stays at the top: a line that takes the focus stops below it. */
+.anchor-old-branch > summary { scroll-margin-top: var(--space-10); display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; min-height: var(--graph-fold-height); padding-top: var(--space-1); padding-bottom: var(--space-2); border-bottom: var(--border-width-hairline) solid var(--color-hairline); font-size: var(--font-size-12); line-height: var(--line-height-12); color: var(--color-ink); cursor: pointer; }
+.anchor-old-branch > summary::before { margin-top: calc((var(--line-height-12) - var(--size-mark)) / 2); }
+/* Each part has its own line: an underline of the whole does not reach into a block. */
+.anchor-old-branch > summary:hover .anchor-old-says > :not(.ds-vh) { text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
 .anchor-old-branch > summary:focus-visible { outline: var(--focus-width) solid var(--color-focus); outline-offset: var(--focus-offset-inset); }
-.anchor-old-branch > summary:is(.hl, .in) { --row-old: var(--color-ink-soft); background: var(--color-mark-tint); }
-/* A name goes to the next line whole where it fits there. */
-.anchor-old-name { display: inline-block; max-width: 100%; font-family: var(--font-mono); font-size: var(--font-size-11); overflow-wrap: anywhere; }
-.anchor-old-start { padding-bottom: 0; font-family: var(--font-mono); font-size: var(--font-size-11); color: var(--color-ink-soft); }
+.anchor-old-branch > summary:is(.hl, .in) { --row-ground: var(--color-mark-tint); --row-old: var(--graph-old-on-mark); background: var(--color-mark-tint); }
+/* Each part goes to the next line whole, with the dot after it. Only the name of a branch may break. */
+.anchor-old-says > :not(.ds-vh) { display: inline-block; max-width: 100%; }
+.anchor-old-name { font-family: var(--font-mono); font-size: var(--font-size-11); overflow-wrap: anywhere; }
+.anchor-old-start { min-height: var(--graph-fold-start-height); font-family: var(--font-mono); font-size: var(--font-size-11); line-height: var(--graph-fold-start-height); color: var(--color-ink-soft); overflow-wrap: anywhere; }
 .anchor-old-start a { display: inline-block; min-height: var(--layout-target-min); }
 .anchor-old-start code { font-size: inherit; }
 .anchor-old-start > .anchor-lanes { height: 100%; }
+/* After a long fold: a way to close it from its end. */
+.anchor-old-end { padding-top: var(--space-2); padding-bottom: var(--space-3); border-bottom: var(--border-width-hairline) solid var(--color-hairline); }
+.anchor-old-end > .ds-quiet { font-size: var(--font-size-12); }
 
 /* Under the pointer or the focus in the switcher: every commit the same segment ends at. In a range: a commit of the
-   chosen branch or pull request, or between two compared ones. Both are pale yellow; the open commit is an ink fill. */
-.anchor-commit-row:is(.hl, .in) { --row-ground: var(--color-mark-tint); --row-old: var(--color-ink-soft); background: var(--color-mark-tint); }
+   chosen branch or pull request, or between two compared ones. Both are pale yellow, with a bar at the edge and a ring
+   around the node; the open commit is an ink fill. */
+.anchor-commit-row:is(.hl, .in) { --row-ground: var(--color-mark-tint); --row-old: var(--graph-old-on-mark); background: var(--color-mark-tint); box-shadow: inset var(--border-width-edge) 0 0 var(--color-ink); }
 .anchor-commit-row:is(.hl, .in) :is(.anchor-commit-subject, .anchor-commit-meta, .anchor-commit-top > code, .anchor-none) { color: var(--color-ink); }
-.anchor-commit-row.hl .ds-cg-ring { stroke: var(--color-ink); stroke-width: var(--graph-highlight-ring-width); }
-.anchor-commit-row:has(.anchor-commit:focus-visible) .ds-cg-ring { stroke: var(--color-focus); }
-.anchor-commit-row.on { --row-ground: var(--color-ink); --row-old: var(--color-on-ink-soft); background: var(--color-ink); color: var(--color-paper); border-bottom-color: var(--color-ink); --lane-main: var(--lane-main-on-ink); --lane-1: var(--lane-1-on-ink); --lane-2: var(--lane-2-on-ink); --lane-3: var(--lane-3-on-ink); --lane-4: var(--lane-4-on-ink); --lane-5: var(--lane-5-on-ink); --lane-6: var(--lane-6-on-ink); --lane-7: var(--lane-7-on-ink); }
+.anchor-commit-row:is(.hl, .in) .ds-cg-ring { stroke: var(--color-ink); stroke-width: var(--graph-highlight-ring-width); }
+.anchor-commit-row:not(.on):has(.anchor-commit:focus-visible) .ds-cg-ring { stroke: var(--color-focus); stroke-width: var(--graph-ring-width); }
+.anchor-commit-row.on { --row-ground: var(--color-ink); --row-old: var(--graph-old-on-ink); background: var(--color-ink); color: var(--color-paper); border-bottom-color: var(--color-ink); --lane-main: var(--lane-main-on-ink); --lane-1: var(--lane-1-on-ink); --lane-2: var(--lane-2-on-ink); --lane-3: var(--lane-3-on-ink); --lane-4: var(--lane-4-on-ink); --lane-5: var(--lane-5-on-ink); --lane-6: var(--lane-6-on-ink); --lane-7: var(--lane-7-on-ink); }
 .anchor-commit-row.on :is(.anchor-commit-subject, .anchor-commit-meta, .anchor-commit-held, .anchor-commit-top > code, .anchor-none) { color: var(--color-paper); }
 .anchor-commit-row.on :is(.ds-cg-branch, .ds-cg-rel, .ds-cg-newer, .ds-b:not(.ds-b-mark)) { border-color: var(--color-paper); background: transparent; color: var(--color-paper); }
 .anchor-commit-row.on .ds-ag::before { box-shadow: 0 0 0 var(--border-width-hairline) var(--color-paper); }
 .anchor-commit-row.on .ds-sk { --sk-color: var(--color-ink-muted); }
 .anchor-commit-row.on .ds-sk-line { opacity: 0.4; }
-.anchor-commit-row.on .ds-cg-ring { stroke: var(--color-paper); }
+.anchor-commit-row.on .ds-cg-ring { stroke: var(--color-paper); stroke-width: var(--graph-ring-width); }
 /* The ring takes the place of an arrowhead. */
-.anchor-commit-row:is(.on, .hl, :has(.anchor-commit:focus-visible)) .ds-cg-arrow { display: none; }
+.anchor-commit-row:is(.on, .hl, .in, :has(.anchor-commit:focus-visible)) .ds-cg-arrow { display: none; }
+/* The frame of the open commit stands inside its fill: at the edge it would run into the rows around it. */
+.anchor-commit-row.on:has(> .anchor-commit:focus-visible) { outline-color: var(--color-paper); outline-offset: calc(var(--focus-width) * -2); }
 .anchor-commit-row.on :focus-visible { outline-color: var(--color-paper); }
+@media (forced-colors: active) {
+  .anchor-commit-row:is(.hl, .in) .ds-cg-ring { stroke: CanvasText; }
+  .anchor-commit-row.on .ds-cg-ring { stroke: Highlight; }
+  /* A border without a color shows in this mode. */
+  .anchor-commit-list > li:has(> .anchor-old-branch) > .anchor-commit-row:not(.on), .anchor-commit-row.pending:not(.last-pending) { border-bottom-color: Canvas; }
+  .anchor-commit-row.on { outline: var(--focus-width) solid Highlight; outline-offset: var(--focus-offset-inset); }
+  /* It has a frame already: with the focus, a thicker one. */
+  .anchor-commit-row.on:has(> .anchor-commit:focus-visible) { outline-width: calc(var(--focus-width) * 2); }
+}
 .anchor-commits-more { padding: var(--space-4) var(--space-5) var(--space-6); }
 
 @media (max-width: 600px) {
@@ -225,9 +249,9 @@ a.ds-tag:hover, a.ds-b:hover { text-decoration: underline; text-underline-offset
 
 @media (max-width: 960px) {
   .anchor-commits-head { position: static; padding: var(--space-3) var(--space-4); }
-  .anchor-commit { padding: var(--space-3) var(--space-4) var(--space-3) calc(var(--lanes) + var(--space-2)); }
+  .anchor-commit { padding-right: var(--space-4); padding-bottom: var(--space-3); padding-left: calc(var(--lanes) + var(--space-2)); }
   .anchor-commit-rel { padding: var(--space-2) var(--space-4) var(--space-3) calc(var(--lanes) + var(--space-2)); }
-  .anchor-old-branch > summary, .anchor-old-start { padding-right: var(--space-4); padding-left: calc(var(--lanes) + var(--space-2)); }
+  .anchor-old-branch > summary, .anchor-old-start, .anchor-old-end { padding-right: var(--space-4); padding-left: calc(var(--lanes) + var(--space-2)); }
   .anchor-block { padding: var(--space-3) var(--space-4); }
   .anchor-commit-pane > .anchor-notes { padding: var(--space-4); }
   .anchor-actions { margin-top: var(--space-3); }

@@ -84,6 +84,10 @@ test('what a rebase left is one line under the new version, and a squash is a la
   await expect(row(page, 'e1').locator('.anchor-commit-held')).toHaveText('1 session before the rebase');
   await expect(page.locator('summary[data-fold]')).toHaveCount(2);
   await expect(page.locator('summary[data-fold] a')).toHaveCount(0);
+  // Under the pointer the words are underlined, each part of the line for itself.
+  await fold(page, 'e1').hover();
+  await expect(fold(page, 'e1').getByText('2 commits')).toHaveCSS('text-decoration-line', 'underline');
+  await page.mouse.move(0, 0);
 
   // The squash: one line with an arrowhead, two commits in the dot, and the sessions of every version.
   await expect(row(page, '30').locator('g[data-node="squash"] text')).toHaveText('2');
@@ -95,6 +99,9 @@ test('what a rebase left is one line under the new version, and a squash is a la
   await expect(row(page, 'f1').locator('g[data-node="open"]')).toHaveCount(1);
   await expect(row(page, 'c5').locator('g[data-node="closed"]')).toHaveCount(1);
   await expect(row(page, '50').locator('[data-relation="picked-from"]')).toHaveText('Cherry-picked from c1c1c1c1c1');
+  // The way there is a line of round dots, which nothing of a rebase is.
+  await expect(row(page, '50').locator('path[data-joined]')).toHaveCSS('stroke-dasharray', '0px, 5px');
+  await expect(row(page, '50').locator('path[data-joined]')).toHaveCSS('stroke-linecap', 'round');
 
   for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
@@ -142,6 +149,24 @@ test('an open fold shows the old commits, joined down to the commit they started
   expect(errors).toEqual([]);
 });
 
+test('a fold moves no text while it is closed, and its commits are in line with the rows beside its line', async ({ page }) => {
+  await repository(page);
+  await page.setViewportSize({ width: 1440, height: 2400 });
+  await page.goto('/alice/app?tab=sessions');
+  await expect(fold(page, 'b5')).toBeVisible();
+  const left = async (name: string) => (await row(page, name).locator('.anchor-commit-subject').boundingBox())!.x;
+  // b6 and b5 stand on the same lanes, and only b5 has a fold under it.
+  const start = await left('b6');
+  expect(await left('b5')).toBe(start);
+  expect((await fold(page, 'b5').locator('.anchor-old-says').boundingBox())!.x).toBeGreaterThan(start);
+  await fold(page, 'b5').click();
+  await expect(row(page, 'a1')).toBeVisible();
+  expect(await left('b5')).toBe(start);
+  for (const name of ['b2', 'b1', 'a2', 'a1']) expect(await left(name), name).toBe(await left('20'));
+  // Every commit in the fold stands back, whether it has a copy or not.
+  await expect(row(page, 'a1').locator('.anchor-commit-subject')).toHaveCSS('font-weight', '400');
+});
+
 test('opening an old commit opens its fold, which stays open until the reader closes it', async ({ page }) => {
   const errors = capturePageErrors(page);
   await repository(page);
@@ -173,8 +198,16 @@ test('a branch or a pull request picked in the menu marks the fold that holds a 
   await expect(page.locator('[data-view="pull"], .anchor-commit-list').first()).toBeVisible();
   await expect(fold(page, 'e1')).toHaveClass(/\bin\b/);
   await expect(fold(page, 'b5')).not.toHaveClass(/\bin\b/);
+  // Not by the color alone: the line says what it holds.
+  await expect(fold(page, 'e1')).toHaveText('Log each delivery: Branch before the rebase · 2 commits · 1 session · Pull request #43');
+  await expect(fold(page, 'e1').locator('b')).toHaveText('Pull request #43');
   await fold(page, 'e1').click();
   await expect(row(page, 'd1')).toHaveClass(/\bin\b/);
+  // A branch that was left at an old commit is in the line already: its name is bold there and not said twice.
+  await page.goto('/alice/app?tab=sessions&branch=webhooks-first');
+  await expect(fold(page, 'b5')).toHaveClass(/\bin\b/);
+  await expect(fold(page, 'b5')).toHaveText(`${CHECK}: Branch before the rebase · 2 versions · 4 commits · 2 sessions · Branch webhooks-first`);
+  await expect(fold(page, 'b5').locator('b')).toHaveText('webhooks-first');
 });
 
 test('on a phone an old commit opens its page, and going back finds the fold open', async ({ page }) => {
@@ -395,6 +428,92 @@ test('older commits come in although something is pushed meanwhile, and take the
   await expect(row(page, '10')).toBeVisible();
   expect(await listed(page)).toEqual(['99', ...ROWS]);
   await expect(row(page, '10').locator('a').first()).toBeFocused();
+});
+
+test('a long fold can be closed from its end, and the focus goes to its line', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  await page.setViewportSize({ width: 1440, height: 700 });
+  const base = commit('20', 19, 'jonas', 'Mask secrets in the delivery log', []);
+  await repository(page, () => ({ ...remote, pulls: [], branches: [{ name: 'main', sha: sha(work(2)) }, { name: 'steps', sha: sha('zd') }],
+    commits: [...branch('z', 40, work(2), 'y'), ...onMain(3), ...branch('y', 20, '20', 'z'), base] }));
+  await page.route((url) => decodeURIComponent(url.pathname).endsWith('/repos/repo/anchored-sessions'), (route) => route.fulfill({ json: [] }));
+  await page.goto('/alice/app?tab=sessions');
+  await fold(page, 'z0').click();
+  await expect(row(page, 'y0')).toBeAttached();
+  const line = page.locator('.anchor-old-end');
+  // The line of the old branch goes on beside it, down to the commit the branch started from.
+  await expect(line.locator('.ds-cg-old')).toHaveCount(1);
+  const hide = line.getByRole('button', { name: 'Hide these 14 commits' });
+  await hide.focus();
+  await expect(fold(page, 'z0')).not.toBeInViewport();
+  await page.keyboard.press('Enter');
+  await expect(row(page, 'y0')).toHaveCount(0);
+  await expect(line).toHaveCount(0);
+  await expect(fold(page, 'z0')).toBeFocused();
+  // It is seen, and not under the head of the list, which stays at the top.
+  await expect(fold(page, 'z0')).toBeInViewport({ ratio: 1 });
+  const head = (await page.locator('.anchor-commits-head').boundingBox())!;
+  expect((await fold(page, 'z0').boundingBox())!.y).toBeGreaterThanOrEqual(head.y + head.height);
+  await page.keyboard.press('Enter');
+  await expect(row(page, 'y0')).toBeAttached();
+  // In a tall window the line can be inside the list and yet behind its head: nothing is scrolled for that by itself.
+  await page.setViewportSize({ width: 1440, height: 1700 });
+  await page.locator('.app-pane-list').evaluate((list, name) => { list.scrollTop += document.querySelector(`summary[data-fold="${name}"]`)!.getBoundingClientRect().top - list.getBoundingClientRect().top - 8; }, sha('z0'));
+  await expect(hide).toBeInViewport();
+  await hide.click();
+  await expect(row(page, 'y0')).toHaveCount(0);
+  await expect(fold(page, 'z0')).toBeFocused();
+  expect((await fold(page, 'z0').boundingBox())!.y).toBeGreaterThanOrEqual(head.y + head.height);
+  expect(errors).toEqual([]);
+});
+
+test('a fold says why it is marked, and a short one has nothing at its end', async ({ page }) => {
+  await repository(page);
+  await page.setViewportSize({ width: 1440, height: 2400 });
+  // One segment ends at a commit and at the copy a rebase left of the same work.
+  const both = { ...report('both', 'b6', 'b2'), segments: 1 };
+  await page.route((url) => decodeURIComponent(url.pathname).endsWith('/repos/repo/anchored-sessions'), (route) => route.fulfill({
+    json: [{ ...both, commits: both.commits.map((each) => ({ ...each, segment_no: 1 })) }] }));
+  await page.goto(`/alice/app?tab=sessions&commit=${sha('b6')}`);
+  await expect(fold(page, 'b5')).toBeVisible();
+  await page.locator('[data-segment]').first().hover();
+  await expect(row(page, 'b6')).toHaveClass(/\bhl\b/);
+  // The open commit keeps its own ring.
+  await expect(row(page, 'b6').locator('.ds-cg-ring')).toHaveCSS('stroke-width', '2px');
+  await expect(fold(page, 'b5')).toHaveClass('hl');
+  await expect(fold(page, 'b5')).toHaveText(`${CHECK}: Branch before the rebase · 2 versions · 4 commits · 1 session · Branch webhooks-first · same segment`);
+  await expect(fold(page, 'e1')).not.toHaveClass(/./);
+  await expect(page.locator('.anchor-old-branch[open]')).toHaveCount(0);
+  await page.mouse.move(0, 0);
+  await expect(fold(page, 'b5')).not.toHaveText(/same segment/);
+  await fold(page, 'b5').click();
+  await expect(row(page, 'a1')).toBeVisible();
+  await expect(page.locator('.anchor-old-end')).toHaveCount(0);
+});
+
+test('the frame of the focus goes around the whole row, and high contrast shows the open commit', async ({ page }) => {
+  await repository(page);
+  await page.setViewportSize({ width: 1440, height: 2400 });
+  await page.goto(`/alice/app?tab=sessions&commit=${sha('b2')}`);
+  await expect(row(page, 'b2')).toHaveClass(/\bon\b/);
+  await expect(row(page, 'b2')).toHaveCSS('outline-style', 'none');
+  await row(page, 'b1').locator('a').first().focus();
+  await expect(row(page, 'b1')).toHaveCSS('outline-style', 'solid');
+  // The link to the newer version is in the same frame until it has the focus itself.
+  await row(page, 'b1').locator('[data-relation] a').focus();
+  await expect(row(page, 'b1')).toHaveCSS('outline-style', 'none');
+  await page.emulateMedia({ forcedColors: 'active' });
+  await expect(row(page, 'b2')).toHaveCSS('outline-style', 'solid');
+  await expect(row(page, 'b1')).toHaveCSS('outline-style', 'none');
+  // The focus on the commit that is open is more than another color of the same frame.
+  const frame = () => row(page, 'b2').evaluate((each) => parseFloat(getComputedStyle(each).outlineWidth));
+  const thin = await frame();
+  await row(page, 'b2').locator('a').first().focus();
+  expect(await frame()).toBeGreaterThan(thin);
+  // The number is not lost in its dot, though every ground is alike.
+  const colors = await row(page, '30').locator('g[data-node="squash"]').evaluate((node) => [...node.querySelectorAll('.ds-cg-sum, .ds-cg-count')].map((each) => getComputedStyle(each).fill));
+  expect(colors).toHaveLength(2);
+  expect(colors[0]).not.toBe(colors[1]);
 });
 
 test.describe('in Korean', () => {

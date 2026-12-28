@@ -28,7 +28,7 @@ export const GRAPH_STYLE = {
     ringOffset: 4,
   },
   /** The arrowhead of a line that ends at a commit: its length, half its width, and the space between it and the node. */
-  arrow: { length: 5, half: 3.5, gap: 1.5 },
+  arrow: { length: 5, half: 3.5, gap: 2 },
   /** How far down the line that says what is folded the gray dot beside it stands: the middle of its first line. */
   foldY: 12,
   /** The width the lanes have at most; more lanes than fit stand closer together. */

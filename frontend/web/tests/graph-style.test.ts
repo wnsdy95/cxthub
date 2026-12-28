@@ -13,7 +13,7 @@ function pixels(name: string): number {
   const inner = value.match(/^var\((--[a-z0-9-]+)\)$/)?.[1];
   return inner ? pixels(inner) : Number(value.replace(/px$/, ''));
 }
-const { node } = GRAPH_STYLE;
+const { node, arrow } = GRAPH_STYLE;
 assert.equal(GRAPH_STYLE.lane, pixels('--graph-lane-width'));
 assert.equal(GRAPH_STYLE.nodeY, pixels('--graph-node-offset-y'));
 assert.equal(GRAPH_STYLE.near.pitch, pixels('--graph-lane-min-width'));
@@ -24,7 +24,12 @@ assert.equal(node.mergeRadius * 2, pixels('--graph-node-merge-size'));
 assert.equal(node.mergeRing, pixels('--graph-node-merge-ring-width'));
 assert.equal(node.mergeDot * 2, pixels('--graph-node-merge-dot-size'));
 assert.equal(node.ringOffset, pixels('--graph-ring-offset'));
-assert.equal(node.oldRadius * 2, pixels('--size-mark-small'));
+assert.equal(node.squashRadius * 2, pixels('--graph-node-squash-size'));
+assert.equal(node.oldRadius * 2, pixels('--graph-node-old-size'));
+assert.equal(node.openRadius * 2, pixels('--graph-node-open-size'));
+assert.equal(node.crossReach * 2, pixels('--graph-node-closed-size'));
+assert.deepEqual([arrow.length, arrow.half * 2, arrow.gap], ['length', 'width', 'gap'].map(name => pixels(`--graph-arrow-${name}`)));
+assert.equal(GRAPH_STYLE.foldY, pixels('--graph-fold-node-offset-y'));
 const wide = 1180;
 assert.equal(splitLimits(wide).min, Math.ceil((pixels('--graph-column-min-width') / wide) * 100));
 assert.equal(splitLimits(wide).max, Math.floor(((wide - pixels('--layout-pane-min-width') - 1) / wide) * 100));

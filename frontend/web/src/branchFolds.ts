@@ -337,7 +337,7 @@ export function withoutFolded(commits: AnchoredCommitRow[], foldOf: ReadonlyMap<
 /** A thin line down from an open fold, in one row under it: the lane it comes in on, the lane it goes on in, and whether it ends at the row's commit. */
 export interface FoldLine { from: number; lane: number; ends: boolean }
 export interface FoldLanes {
-  /** For each row the lines that pass it or end there, the lane its own fold stands on, whether a line goes on below that fold, and how many lanes the row draws in all. */
+  /** For each row the lines that pass it or end there, the lane its own fold stands on, whether a line goes on below that fold, and how many lanes the row draws. The dot of a closed fold is not one of them: it stands in the room before the words. */
   rows: { lines: FoldLine[]; fold?: number; goesOn?: boolean; used: number }[];
   /** How many lanes the whole graph has room for. */
   lanes: number;
@@ -354,7 +354,6 @@ export function foldLanes(rows: GitRow<AnchoredCommitRow>[], folds: Map<string, 
   rows.forEach((row, at) => {
     const here = placed[at];
     if (here.fold === undefined) return;
-    here.used = Math.max(here.used, here.fold + 1);
     const start = open.has(row.node.sha) ? place.get(folds.get(row.node.sha)!.versions.at(-1)!.start ?? '') : undefined;
     if (start === undefined || start <= at) return;
     here.goesOn = true;

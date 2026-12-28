@@ -103,7 +103,7 @@
   --ref-size-16: 16px;        --ref-size-18: 18px;        --ref-size-20: 20px;        --ref-size-21: 21px;        --ref-size-22: 22px;
   --ref-size-24: 24px;        --ref-size-25: 25px;        --ref-size-26: 26px;        --ref-size-28: 28px;        --ref-size-30: 30px;
   --ref-size-32: 32px;        --ref-size-36: 36px;        --ref-size-40: 40px;        --ref-size-43: 43px;        --ref-size-44: 44px;
-  --ref-size-46: 46px;        --ref-size-48: 48px;        --ref-size-50: 50px;        --ref-size-52: 52px;        --ref-size-64: 64px;
+  --ref-size-46: 46px;        --ref-size-48: 48px;        --ref-size-52: 52px;        --ref-size-64: 64px;
   --ref-size-72: 72px;        --ref-size-76: 76px;        --ref-size-96: 96px;        --ref-size-200: 200px;      --ref-size-240: 240px;      --ref-size-260: 260px;
   --ref-size-300: 300px;      --ref-size-320: 320px;      --ref-size-360: 360px;      --ref-size-400: 400px;      --ref-size-560: 560px;
   --ref-size-720: 720px;      --ref-size-1240: 1240px;    --ref-size-1440: 1440px;    --ref-size-1680: 1680px;
@@ -154,8 +154,9 @@
   --ref-dash-1:                  2 3;  /* SVG stroke-dasharray */
   --ref-dash-2:                  4 3;
   --ref-dash-3:                  2.4 2;
+  --ref-dash-4:                  0 5;  /* with round caps: a row of dots */
   --ref-shape-circle:            circle(50%);  /* clip-path basic shapes over a square box */
-  --ref-shape-diamond:           polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  --ref-shape-cross:             polygon(18% 0, 50% 32%, 82% 0, 100% 18%, 68% 50%, 100% 82%, 82% 100%, 50% 68%, 18% 100%, 0 82%, 32% 50%, 0 18%);
 
   /* ====================================================================================================
      2. SEMANTIC TOKENS. What a value is for. Every v1 name is here. Theme switching happens here only.
@@ -238,8 +239,16 @@
   --graph-lane-width:            var(--ref-size-20);  /* from one lane's centre to the next; the first sits at one lane width */
   --graph-lane-min-width:        var(--ref-size-12);  /* the least distance of the first eight lanes, however many there are */
   --graph-lanes-max-width:       var(--ref-size-200);  /* the most room the lanes take together */
-  --graph-line-width:            var(--ref-size-2);  /* every line, solid or dotted */
-  --graph-link-dasharray:        var(--ref-dash-2);  /* a line that is no Git parent: to an earlier version, or to a cherry-pick source */
+  --graph-line-width:            var(--ref-size-2);  /* every line but those of old commits, solid or dotted */
+  --graph-link-dasharray:        var(--ref-dash-2);  /* from commits before a rebase or a force-push up to the commit that took their place; as thin and gray as they are */
+  --graph-pick-dasharray:        var(--ref-dash-4);  /* to the commit a cherry-pick came from: round dots, with round line caps */
+  --graph-old-color:             var(--color-ink-muted);  /* lines and dots of old commits: what a rebase or a force-push left */
+  --graph-old-on-mark:           var(--color-ink-soft);  /* the same on a highlighted row */
+  --graph-old-on-ink:            var(--color-on-ink-soft);  /* the same on the selected row */
+  --graph-old-line-width:        var(--ref-size-1);
+  --graph-arrow-length:          var(--ref-size-5);  /* the arrowhead where work goes into a commit */
+  --graph-arrow-width:           var(--ref-size-7);
+  --graph-arrow-gap:             var(--ref-size-2);  /* from its tip to the node */
   --graph-cut-dasharray:         var(--ref-dash-1);  /* a lane that goes on below the last commit shown */
   --graph-pending-dasharray:     var(--ref-dash-3);  /* the outline of a commit the remote lacks */
   --graph-node-commit-shape:     var(--ref-shape-circle);  /* a dot, filled with its lane */
@@ -248,23 +257,29 @@
   --graph-node-merge-size:       var(--ref-size-13);  /* across the ring */
   --graph-node-merge-ring-width: var(--ref-size-2);
   --graph-node-merge-dot-size:   var(--ref-size-5);  /* the dot inside the ring */
-  --graph-node-squash-shape:     var(--graph-node-merge-shape);  /* merged by squash or rebase: the merge node, with the squash mark */
-  --graph-node-squash-size:      var(--graph-node-merge-size);
-  --graph-squash-mark-shape:     var(--ref-shape-diamond);  /* a small mark at the upper right of the node */
-  --graph-squash-mark-size:      var(--ref-size-5);
-  --graph-squash-mark-offset:    var(--ref-size-7);  /* right of and above the node's centre */
+  --graph-node-squash-shape:     var(--ref-shape-circle);  /* merged by squash: a large dot in lane-main, with the number of commits from two up */
+  --graph-node-squash-size:      var(--ref-size-18);
+  --graph-count-font-size:       var(--font-size-11);  /* that number, in font-mono bold, in the color of the row's ground */
+  --graph-node-old-shape:        var(--ref-shape-circle);  /* a commit before a rebase or a force-push, and a closed fold of them */
+  --graph-node-old-size:         var(--ref-size-6);
+  --graph-node-open-shape:       var(--ref-shape-circle);  /* the end of an open pull request: a ring, as wide as graph-node-merge-ring-width */
+  --graph-node-open-size:        var(--ref-size-11);  /* across the ring */
+  --graph-node-closed-shape:     var(--ref-shape-cross);  /* the end of a pull request closed without a merge, in graph-line-width */
+  --graph-node-closed-size:      var(--ref-size-8);
   --graph-node-head-shape:       var(--graph-node-commit-shape);  /* the newest commit of a branch is a plain commit; its label says it is the head */
   --graph-node-head-size:        var(--graph-node-commit-size);
   --graph-node-pending-shape:    var(--ref-shape-circle);  /* hollow, outline dashed with graph-pending-dasharray */
   --graph-node-pending-size:     var(--ref-size-9);
-  --graph-node-selected-grow:    var(--ref-size-2);  /* a selected node is this much larger */
-  --graph-ring-offset:           var(--ref-size-4);  /* from a node's edge to its focus or highlight ring */
-  --graph-ring-width:            var(--ref-size-2);  /* the focus ring */
+  --graph-ring-offset:           var(--ref-size-4);  /* from a node's edge to its ring: selected, focused or highlighted */
+  --graph-ring-width:            var(--ref-size-2);  /* the ring of the selected and of the focused commit */
   --graph-highlight-ring-width:  var(--ref-size-1);  /* the highlight ring (ink) */
   --graph-node-offset-y:         var(--ref-size-25);  /* a node's centre from the top of its row: the middle of the first line */
-  --graph-row-height:            var(--ref-size-50);  /* a one-line row */
-  --graph-row-height-two-line:   var(--ref-size-72);  /* subject, then sha, time and sessions */
-  --graph-relation-line-height:  var(--ref-size-18);  /* added to a row that says what a rebase or a cherry-pick made of it */
+  --graph-row-height:            var(--ref-size-52);  /* a one-line row */
+  --graph-row-height-two-line:   var(--ref-size-76);  /* subject, then author, time and sessions */
+  --graph-relation-line-height:  var(--ref-size-16);  /* added to a row that names the newer version; the box of a cherry-pick takes more */
+  --graph-fold-height:           var(--ref-size-28);  /* the line of a fold, while it fits on one line */
+  --graph-fold-node-offset-y:    var(--ref-size-12);  /* the small dot of a closed fold from the top of that line: the middle of its first line */
+  --graph-fold-start-height:     var(--ref-size-24);  /* the line in an open fold that says where the old branch started */
   --graph-column-min-width:      var(--ref-size-360);  /* the narrowest the graph column may be */
   --graph-label-font-size:       var(--font-size-11);  /* branch names and relation labels, in font-mono */
   --graph-label-line-height:     var(--ref-size-15);
@@ -273,7 +288,7 @@
   --graph-label-gap:             var(--ref-size-5);
   --graph-label-swatch-size:     var(--ref-size-7);  /* the lane square before a branch name */
   --graph-label-border-width:    var(--border-width-hairline);
-  --graph-label-link-border-style: var(--border-style-link);  /* a relation label whose line is dotted */
+  --graph-label-link-border-style: var(--border-style-link);  /* the label of a cherry-pick, whose line is dotted */
 
   /* ---- Type: Arimo for what is read, Roboto Mono for what Git or a terminal prints (shas, branch names,
      commands, paths, counts in a transcript, section labels). Two weights. Each size has its line height ---- */
