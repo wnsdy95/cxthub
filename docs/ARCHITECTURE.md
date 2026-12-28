@@ -510,12 +510,18 @@ pointed at or focused, and, for the workspace (repositories, profiles,
 settings and organizations), when the browser is idle after the first page,
 unless the reader saves data.
 
-A deployment takes the files of the build before it away. When a file cannot
-be read, `src/reload.ts` asks the web host which build it serves. If it is
-another one, the page is loaded again by itself, once for each build and
-never over unsaved changes. Otherwise the page says so, with a button. When
-the app itself cannot begin, `public/start-watch.js` does the same: it has no
-build in its name, and its words are in both languages.
+A deployment takes the files of the build before it away, and for some seconds
+one server of the web host has the new page and another not yet its files. When a
+file cannot be read, `src/reload.ts` asks the web host which build it serves. If
+it is another one, the page is loaded again by itself. If it is the same, the
+page asks for its files, each second for five, and is loaded again when all are
+there. This happens twice for each build at most, and never over unsaved changes.
+Otherwise, or while the network fails, the page says so, with a button. When the
+app itself cannot begin, `public/start-watch.js` does the same: it has no build
+in its name, and its words are in both languages. A page that lacks only its
+stylesheet has an app that works, perhaps in the middle of a confirmation, and is
+not loaded again: `start-watch.js` puts the stylesheet in when it is there, or
+the one of the build that is served now.
 
 ## Continuous checks
 

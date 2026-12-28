@@ -1,5 +1,5 @@
 // The pages that are read when they are opened: nothing moves while they are read, a link reads them early, and a page
-// that began before a deployment recovers by itself, once.
+// that began before a deployment, or in the middle of one, recovers by itself.
 import { expect, test, type Page } from '@playwright/test';
 import { capturePageErrors, installApiFixture } from './api-fixture';
 import { NOW, spacePagesAnswer } from './space-pages-fixture';
@@ -11,6 +11,9 @@ async function open(page: Page) {
   await page.clock.setFixedTime(new Date(NOW));
   await installApiFixture(page, (request) => spacePagesAnswer(request));
 }
+
+/** As open(), without its clock: that one keeps no record of what the page asked for. */
+const openLive = (page: Page) => installApiFixture(page, (request) => spacePagesAnswer(request));
 
 /** How often the browser loaded a page of the app. */
 function loads(page: Page): () => number {
@@ -88,7 +91,7 @@ test('a tab left open over a deployment loads the page again by itself and shows
   expect(count()).toBe(1);
 });
 
-test('a file that stays gone after a deployment loads the page again once, then leaves it to the reader', async ({ page }) => {
+test('a file that stays gone after a deployment loads the page again twice, then leaves it to the reader', async ({ page }) => {
   await open(page);
   await page.route(FILE, (route) => route.fulfill({ status: 404, body: '' }));
   await deployed(page);
@@ -97,15 +100,25 @@ test('a file that stays gone after a deployment loads the page again once, then 
   const reload = page.getByRole('alert').getByRole('button', { name: 'Reload the page' });
   await expect(reload).toBeVisible();
   await page.waitForLoadState('networkidle');
-  expect(count()).toBe(2);
+  expect(count()).toBe(3);
   await page.unroute(FILE);
   await reload.click();
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  expect(count()).toBe(3);
+  expect(count()).toBe(4);
+});
+
+test('the file of a page comes some seconds after a deployment: the page waits, and opens by itself', async ({ page }) => {
+  await openLive(page);
+  let asked = 0;
+  await page.route(FILE, (route) => (++asked > 3 ? route.continue() : route.fulfill({ status: 404, body: '' })));
+  const count = loads(page);
+  await page.goto(ENTERPRISE);
+  await expect(page.getByRole('heading', { level: 1, name: 'Acme Group' })).toBeVisible();
+  expect(count()).toBe(2);
 });
 
 test('a file that the network lost does not load the page again by itself', async ({ page }) => {
-  await open(page);
+  await openLive(page);
   await page.route(FILE, (route) => route.abort());
   const count = loads(page);
   await page.goto(ENTERPRISE);
