@@ -32,12 +32,12 @@ function placesIn(page: Element, chosen?: string): Place[] {
     const item = active?.closest('.anchor-commit-row')?.querySelector('a.anchor-commit') ?? active?.closest('.anchor-old-branch')?.querySelector('summary') ?? active;
     const focused = all.find((each) => each === item);
     const picked = [seen.find((each) => each.item === focused), picks && chosen ? seen.find((each) => each.item.dataset.commit === chosen) : undefined];
-    const first = [
-      ...picked,
-      // At the top nothing was scrolled to: what is new there is seen. Whole items stand before one that is cut off.
-      ...(scroller.scrollTop > 0 ? [...seen.filter(({ at }) => at.top >= top), ...seen] : []),
-    ].filter((each) => each !== undefined);
-    return first.length > 0 || focused ? [{ scroller, items: first.map((each) => ({ item: each.item, top: each.at.top, follow: picked.includes(each) })), focused, active: focused && active }] : [];
+    // At the top nothing was scrolled to: what is new there is seen. Whole items stand before one that is cut off.
+    const scrolled = scroller.scrollTop > 0 ? [...seen.filter(({ at }) => at.top >= top), ...seen] : [];
+    const items = [...picked, ...scrolled].filter((each) => each !== undefined).map((each) => ({ item: each.item, top: each.at.top, follow: picked.includes(each) }));
+    // When all that was seen is gone, as when a branch goes into a fold, what came after it takes its place.
+    if (scrolled.length > 0) items.push(...all.slice(all.indexOf(seen[seen.length - 1].item) + 1).map((item) => ({ item, top: scrolled[0].at.top, follow: false })));
+    return items.length > 0 || focused ? [{ scroller, items, focused, active: focused && active }] : [];
   });
 }
 

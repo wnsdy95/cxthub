@@ -247,13 +247,14 @@ test('the focus stays with the commits it was on when their fold moves', async (
   await expect(fold(page, 'b1')).toHaveCount(0);
 });
 
+/** Commits on main above 20, the newest first. */
+const work = (index: number) => `${String.fromCharCode(103 + Math.floor(index / 10))}${index % 10}`;
+const onMain = (count: number) => Array.from({ length: count }, (_, index) => ({ ...commit(work(index), 20, 'mina', `Work ${index}`, [index ? work(index - 1) : '20']), committed_at: new Date(Date.parse(at(20)) + (index + 1) * 10_000).toISOString() })).reverse();
+
 test('an old commit the reader has open stays where it is on the screen when its fold moves', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 700 });
   // Main has 30 commits above the one the branch stood on; the branch is rebased onto the newest of them.
-  const name = (index: number) => `${String.fromCharCode(103 + Math.floor(index / 10))}${index % 10}`;
-  const main = Array.from({ length: 30 }, (_, index) => commit(name(index), 20 + index, 'mina', `Work ${index}`, [index ? name(index - 1) : '20']));
-  const top = name(29);
-  const commits = [...main].reverse().concat(earlier.commits);
+  const top = work(29), commits = [...onMain(30), ...earlier.commits];
   let answer: unknown = { ...earlier, branches: [{ name: 'main', sha: sha(top) }, { name: 'webhooks', sha: sha('b2') }], commits };
   await repository(page, () => answer);
   await page.goto(`/alice/app?tab=sessions&commit=${sha('a1')}`);
@@ -276,6 +277,74 @@ test('an old commit the reader has open stays where it is on the screen when its
   await page.getByRole('button', { name: 'Refresh' }).dispatchEvent('click');
   await expect(row(page, '9a')).toBeAttached();
   await expect(row(page, 'b2').locator('a:focus')).toHaveCount(1);
+});
+
+test('the list stays where it was when all that was seen goes into a closed fold', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 500 });
+  // The branch has 14 commits, more than the window shows, and is rebased onto the newest commit of main.
+  const top = work(29), names = Array.from({ length: 14 }, (_, index) => `${index.toString(16)}`);
+  const branch = (kind: string, minute: number, on: string, other?: string) => names.map((each, index) => (
+    { ...commit(`${kind}${each}`, minute, 'priya', `Step ${index}`, [index ? `${kind}${names[index - 1]}` : on], other ? [`${other}${each}`] : []), committed_at: new Date(Date.parse(at(minute)) + index * 1000).toISOString() })).reverse();
+  const heads = (tip: string) => [{ name: 'main', sha: sha(top) }, { name: 'steps', sha: sha(tip) }];
+  const base = commit('20', 19, 'jonas', 'Mask secrets in the delivery log', []);
+  let answer: unknown = { ...remote, pulls: [], branches: heads('yd'), commits: [...onMain(30), ...branch('y', 20, '20'), base] };
+  await repository(page, () => answer);
+  await page.route((url) => decodeURIComponent(url.pathname).endsWith('/repos/repo/anchored-sessions'), (route) => route.fulfill({ json: [] }));
+  await page.goto('/alice/app?tab=sessions');
+  await expect(row(page, 'y7')).toBeAttached();
+  await row(page, 'y7').evaluate((each) => each.scrollIntoView({ block: 'center' }));
+  await expect(row(page, 'y7')).toBeInViewport();
+  answer = { ...remote, pulls: [], branches: heads('zd'), commits: [...branch('z', 40, top, 'y'), ...onMain(30), ...branch('y', 20, '20', 'z'), base] };
+  await page.getByRole('button', { name: 'Refresh' }).dispatchEvent('click');
+  await expect(fold(page, 'z0')).toBeAttached();
+  await expect(row(page, 'y7')).toHaveCount(0);
+  await expect(row(page, '20')).toBeInViewport();
+});
+
+test('the open commit of a fold is still in the list when somebody goes on with the old version', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // More than one hundred commits stand between the new version and the old one: the list ends above the old one's place.
+  const top = work(149), heads = (tip: string) => [{ name: 'main', sha: sha(top) }, { name: 'webhooks', sha: sha(tip) }];
+  const commits = [commit('b6', 53, 'priya', REJECT, ['b5'], ['b2']), commit('b5', 52, 'priya', CHECK, [top], ['b1']), ...onMain(150),
+    ...earlier.commits.filter((each) => ![sha('a1'), sha('a2')].includes(each.sha))];
+  let answer: unknown = { ...earlier, branches: heads('b6'), commits };
+  await repository(page, () => answer);
+  await page.route((url) => decodeURIComponent(url.pathname).endsWith('/repos/repo/anchored-sessions'), (route) => route.fulfill({ json: [] }));
+  await page.goto('/alice/app?tab=sessions');
+  await fold(page, 'b5').click();
+  await row(page, 'b1').locator('a').first().click();
+  await expect(row(page, 'b1')).toHaveClass(/\bon\b/);
+  // A teammate who still had the old version merges both and pushes that: nothing is folded any more.
+  answer = { ...earlier, branches: heads('9b'), commits: [commit('9b', 55, 'jonas', 'Merge the branch', ['b2', 'b6']), ...commits] };
+  await page.getByRole('button', { name: 'Refresh' }).dispatchEvent('click');
+  await expect(row(page, '9b')).toBeAttached();
+  await expect(fold(page, 'b5')).toHaveCount(0);
+  await expect(row(page, 'b1')).toHaveClass(/\bon\b/);
+  await expect(row(page, 'b1').locator('a').first()).toBeFocused();
+});
+
+test('one press on "Show older commits" reads one page, also when a session names a commit further down', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 2400 });
+  // 150 commits in five pages. A session made the first of them, so that one is in the list from the start.
+  const all = onMain(150).map((each, index, { length }) => (index === length - 1 ? { ...each, parents: [] } : each));
+  const pages = Object.fromEntries(Array.from({ length: 5 }, (_, index) => [index ? String(index) : '', { ...remote, pulls: [], branches: [{ name: 'main', sha: sha(work(149)) }], commits: all.slice(index * 30, index * 30 + 30), ...(index < 4 ? { next: String(index + 1) } : {}) }]));
+  const asked: string[] = [];
+  await repository(page);
+  await page.route((url) => decodeURIComponent(url.pathname).endsWith('/repos/repo/anchored-sessions'), (route) => route.fulfill({ json: [
+    { ...report('fourth', '20'), commits: [{ sha: sha(work(0)), segment_no: 1, rule: 'printed-number', subject: 'Work 0', created_at: at(20) }] }] }));
+  await page.route((url) => decodeURIComponent(url.pathname).endsWith('/repos/repo/remote-git'), async (route) => {
+    const before = new URL(route.request().url()).searchParams.get('before') ?? '';
+    asked.push(before);
+    await route.fulfill({ json: pages[before] });
+  });
+  await page.goto('/alice/app?tab=sessions');
+  await expect(row(page, work(149))).toBeVisible();
+  await expect(row(page, work(0))).toBeAttached();
+  await page.getByRole('button', { name: 'Show older commits' }).click();
+  await expect(row(page, work(90))).toBeAttached();
+  await expect(page.getByRole('button', { name: 'Show older commits' })).toBeEnabled();
+  expect(new Set(asked)).toEqual(new Set(['', '1']));
+  await expect(row(page, work(89))).toHaveCount(0);
 });
 
 test('older commits come in although something is pushed meanwhile, and take the focus', async ({ page }) => {

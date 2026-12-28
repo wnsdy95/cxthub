@@ -519,7 +519,8 @@ function mergeKind(merged: AnchoredCommitRow, head: AnchoredCommitRow | undefine
  * a dotted line while both lanes go on. So it is where the listed commits cannot tell: a branch that leaves them above
  * the original may still hold it. Otherwise the original is an earlier version that a rebase or a force-push left:
  * it is said to be rebased as the copy that stands for it now. Of several that landed or that a branch holds this is the
- * one that moved together with the commits beside the original (see `versionOf`), and with none it is the newest copy.
+ * one on the branch of the original, or that moved together with the commits beside it (see `versionOf`), and with none
+ * it is the newest copy.
  * In the graph the lane of an earlier version ends at the next one: a dotted line joins its newest
  * commit to the copy that came right after it, so a branch rebased many times is one chain of versions. The commits of
  * a merged pull request are left out: the merge stands for them.
@@ -581,13 +582,31 @@ function copyRelations(commitBySha: Map<string, AnchoredCommitRow>, remote: Anch
       }
       return false;
     }));
-  // Of several copies that stand, the newer version is the one that moved together with copies of the commits beside the
-  // original: a rebase moves a whole branch, a cherry-pick takes one commit. Then one that landed, then the newest.
+  // The names of the branches a commit was on: those a commit above it on its line is or was the newest of.
+  const pushedTo = pushedBranches(remote.pushes), pullsOf = new Map<string, RemotePull[]>();
+  for (const pull of pulls) if (pull.state !== 'closed') for (const sha of pull.commits) pullsOf.set(sha, [...(pullsOf.get(sha) ?? []), pull]);
+  const namesOf = (commit: AnchoredCommitRow) => {
+    const names = new Set(pullsOf.get(commit.sha)?.map(pull => pull.head_ref)), seen = new Set<AnchoredCommitRow>();
+    for (const walk = names.size > 0 || mainLine.has(commit.sha) ? [] : [commit]; walk.length > 0;) {
+      const at = walk.pop()!;
+      if (seen.has(at) || mainLine.has(at.sha)) continue;
+      seen.add(at);
+      for (const name of [...at.heads, ...(pushedTo.get(at.sha) ?? [])]) names.add(name);
+      walk.push(...(next.get(at.sha) ?? []));
+    }
+    return names;
+  };
+  // Of several copies that stand, the newer version is the one on a branch of the same name. Then it is the one that
+  // moved together with copies of the commits beside the original: a rebase moves a whole branch, a cherry-pick takes one
+  // commit. Then one that is on its way to the default branch or there, then one that landed elsewhere, then the newest.
   const versionOf = (original: AnchoredCommitRow, standing: AnchoredCommitRow[]) => {
     if (standing.length < 2) return standing[0];
+    const names = namesOf(original);
     const beside = [row(original.parents[0] ?? ''), ...(next.get(original.sha) ?? [])].map(entry => (entry?.remote ? standingOf(entry) : []));
-    const moved = new Map(standing.map(copy => [copy, beside.filter(copies => copies.some(other => together(copy, other))).length]));
-    return standing.reduce((best, copy) => ((moved.get(copy)! - moved.get(best)! || Number(landed.has(copy.sha)) - Number(landed.has(best.sha)) || Number(later(copy, best))) > 0 ? copy : best));
+    const signs = (copy: AnchoredCommitRow) => [Number([...namesOf(copy)].some(name => names.has(name))), beside.filter(copies => copies.some(other => together(copy, other))).length,
+      Number(mainLine.has(copy.sha) || Boolean(pullsOf.get(copy.sha)?.some(pull => pull.base_ref === remote.defaultBranch))), Number(landed.has(copy.sha))];
+    return standing.map(copy => ({ copy, signs: signs(copy) })).reduce((best, other) =>
+      ((other.signs.map((sign, at) => sign - best.signs[at]).find(difference => difference !== 0) ?? Number(later(other.copy, best.copy))) > 0 ? other : best)).copy;
   };
   for (const original of [...commitBySha.values()].sort((a, b) => a.sha.localeCompare(b.sha))) {
     if (!original.remote || !original.copies || mergedAway.has(original.sha)) continue;
@@ -658,6 +677,13 @@ function copyRelations(commitBySha: Map<string, AnchoredCommitRow>, remote: Anch
   }
   return { ...(remote.complete ? {} : { unknownFrom }), now: { ...(main ? { main } : {}), old: new Map([...commitBySha.values()].filter(isOldVersion).map(entry => [entry.sha, entry.rebasedAs ?? entry.replacedBy!])),
     left: new Map(remote.branches.filter(branch => left.has(branch.name)).map(branch => [branch.name, branch.sha])) } };
+}
+
+/** The branches each commit was pushed to as their newest one. */
+function pushedBranches(pushes: AnchoredPush[] = []): Map<string, string[]> {
+  const branches = new Map<string, string[]>();
+  for (const { branch, sha } of pushes) branches.set(sha, [...(branches.get(sha) ?? []), branch]);
+  return branches;
 }
 
 /** Whether the commit comes after the other one, as far as the listed commits tell. */
@@ -822,7 +848,7 @@ export function buildAnchoredIndex(
     if (part && part.merged !== pull.number) part.partOf ??= pull.number;
   }
   const commits = [...commitBySha.values()].sort((a, b) => newestFirst(a.at, b.at) || a.sha.localeCompare(b.sha));
-  const folded = foldOldVersions(commits, commitBySha, pulls, { ...before, ...(unknownFrom === undefined ? {} : { settled: extra.before?.folded ?? new Set(), unknownFrom }) });
+  const folded = foldOldVersions(commits, commitBySha, pulls, { ...before, pushedTo: pushedBranches(remote?.pushes), ...(unknownFrom === undefined ? {} : { settled: extra.before?.folded ?? new Set(), unknownFrom }) });
   before.folded = new Set(folded.foldOf.keys());
   // An old version's sessions explain the version that stands for it now.
   const sessionsOf = (shas: string[], own: ReadonlySet<string>) => [...new Set(shas.flatMap(sha => (commitBySha.get(sha)?.links ?? []).map(link => anchoredKey(link.provider, link.session_id))))].filter(key => !own.has(key));

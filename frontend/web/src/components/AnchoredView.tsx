@@ -135,13 +135,15 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   // The list of work before a push is a member's own; anyone else is shown every session instead.
   const asked: AnchoredSelection | undefined = selection?.kind === 'held' && !member ? { kind: 'all' } : selection;
   const [limit, setLimit] = useState(COMMIT_STEP);
-  // Commits that come in between the drawn ones push none of these out of the list.
-  const [listed, setListed] = useState(index.listed);
-  if (listed !== index.listed) {
+  // Commits that come in between the drawn ones push none of these out of the list, nor the open one of a fold that is gone.
+  const [before, setBefore] = useState(index);
+  if (before !== index) {
     const place = new Map(index.listed.map((commit, at) => [commit.sha, at]));
-    const at = listed.slice(0, limit).reverse().map(commit => place.get(commit.sha)).find(row => row !== undefined) ?? -1;
+    const drawn = before.listed.slice(0, limit), inFold = asked?.kind === 'commit' ? before.foldOf.get(asked.sha) : undefined;
+    const at = Math.max(drawn.reverse().map(commit => place.get(commit.sha)).find(row => row !== undefined) ?? -1,
+      asked?.kind === 'commit' && drawn.some(commit => commit.sha === inFold) ? place.get(asked.sha) ?? -1 : -1);
     if (at >= limit) setLimit(at + 1);
-    setListed(index.listed);
+    setBefore(index);
   }
   const head = index.branches.find(branch => branch.name === index.defaultBranch)?.head;
   const layout = useMemo(() => layoutGitGraph(index.listed.slice(0, limit), head), [index.listed, limit, head]);
@@ -204,14 +206,14 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   const hidden = index.listed.length - limit;
   // A page of older commits that all went into folds adds no row: the next one is read until a row comes.
   // Two reads of the list end each other, so it waits for one that is running. A row counts when it stands under all that
-  // were listed: a push that was read in between brings its rows in above.
+  // were read before: a push in between brings its rows in above. A commit only a session names tells nothing.
   const { hasNextPage, isFetching, fetchNextPage, errorUpdateCount: failures } = remoteQ;
   const pages = remoteQ.data?.pages.length ?? 0;
   const [wanted, setWanted] = useState<{ rows: ReadonlySet<string>; pages: number; failures: number }>();
-  const readOlder = () => setWanted({ rows: new Set(index.listed.map(commit => commit.sha)), pages, failures });
+  const readOlder = () => setWanted({ rows: new Set(index.listed.filter(commit => commit.remote).map(commit => commit.sha)), pages, failures });
   useEffect(() => {
     if (!wanted || isFetching) return;
-    const older = !wanted.rows.has(index.listed.at(-1)?.sha ?? '');
+    const older = !wanted.rows.has(index.listed.filter(commit => commit.remote).at(-1)?.sha ?? '');
     if ((pages > wanted.pages && older) || !hasNextPage || failures > wanted.failures) setWanted(undefined);
     else void fetchNextPage({ cancelRefetch: false });
   }, [wanted, index.listed, pages, isFetching, hasNextPage, fetchNextPage, failures]);

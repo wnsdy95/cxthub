@@ -166,6 +166,47 @@ test('without pull requests a branch still has one fold, and two branches have o
   assert.deepEqual(folds(build({ ...long, pulls: [pull(7, 'open', '234578')] })), ['2: 6<5 1<a']);
 });
 
+test('pull requests into another branch than the default one keep one fold each', () => {
+  // Three pull requests, each merged by rebase into develop.
+  const into = (number: number, commits: string, merged: string) => ({ ...pull(number, 'merged', commits, merged), base_ref: 'develop' });
+  const develop = build({ branches: { main: 'a', develop: '6' }, pulls: [into(1, '1', '2'), into(2, '3', '4'), into(3, '5', '6')],
+    commits: [commit('6', 7, '4', '5'), commit('5', 6, '4', '6'), commit('4', 5, '2', '3'), commit('3', 4, '2', '4'), commit('2', 3, 'a', '1'), commit('1', 2, 'a', '2'), commit('a', 1, '')] },
+  [session('one', '1'), session('two', '3'), session('three', '5')]);
+  assert.deepEqual(folds(develop), ['2: 1<a', '4: 3<2', '6: 5<4']);
+  assert.deepEqual(['2', '4', '6'].map(name => develop.commitBySha.get(sha(name))!.mergedSessions), [['claude:one'], ['claude:two'], ['claude:three']]);
+  // 1 was rebased onto develop, at d. That develop went on makes it no force-push, with a pull request or without.
+  const rebased = [commit('e', 6, 'd'), commit('2', 5, 'd', '1'), commit('d', 4, 'a'), commit('1', 2, 'a', '2'), commit('a', 1, '')];
+  for (const pulls of [[], [{ ...pull(1, 'open', '2'), base_ref: 'develop' }]]) for (const tip of ['d', 'e']) {
+    const index = build({ branches: { main: 'a', develop: tip, b1: '2' }, pulls, pushes: ['b1 1', 'b1 2'], commits: rebased.slice(tip === 'd' ? 1 : 0) });
+    assert.deepEqual([folds(index), index.folds.get(sha('2'))!.pushed], [['2: 1<a'], false]);
+  }
+});
+
+test('pull requests made on one another keep one fold each, also before the upper one is put on the new commits', () => {
+  // b1 was amended from 1 to 2, and b2, made on 2, from 3 to 4.
+  const upper = { ...pull(2, 'open', '4'), base_ref: 'b1' }, pushes = ['b1 1', 'b1 2', 'b2 3', 'b2 4'];
+  const commits = [commit('4', 5, '2'), commit('3', 4, '2'), commit('2', 3, 'a'), commit('1', 2, 'a'), commit('a', 1, '')];
+  assert.deepEqual(folds(build({ branches: { main: 'a', b1: '2', b2: '4' }, pushes, pulls: [pull(1, 'open', '2'), upper], commits })), ['2: 1<a', '4: 3<2']);
+  assert.deepEqual(folds(build({ branches: { main: 'a', b1: '5', b2: '4' }, pushes: [...pushes, 'b1 5'], pulls: [pull(1, 'open', '25'), upper], commits: [commit('5', 6, '2'), ...commits] })), ['2: 1<a', '4: 3<2']);
+  // b1 was amended once more, to 5. Until b2 is rebased its pull request also lists 2, which is still a version of b1.
+  const amended = build({ branches: { main: 'a', b1: '5', b2: '4' }, pushes: [...pushes, 'b1 5'], pulls: [pull(1, 'open', '5'), { ...upper, commits: ['2', '4'].map(sha) }], commits: [commit('5', 6, 'a'), ...commits] });
+  assert.deepEqual([folds(amended), rows(amended)], [['2: 1<a', '4: 3<2'], '542a']);
+});
+
+test('a commit of a branch that also went elsewhere leaves the branch its fold', () => {
+  // Pull request 7 (2, for 1) was merged by m. Pull request 9 then brought the same change to a release branch as p.
+  const merged = [commit('m', 6, 'b2'), commit('2', 5, 'b', '1p'), commit('b', 4, 'a'), commit('1', 2, 'a', '2p'), commit('a', 1, '')];
+  const pushes = ['b7 1', 'b7 2', 'b9 p'], back = (state: 'open' | 'merged', into = '') => ({ ...pull(9, state, 'p', into), base_ref: 'release' });
+  for (const [branches, second, above] of [[{ release: 'a', b9: 'p' }, back('open'), []], [{ release: 'r' }, back('merged', 'r'), [commit('r', 9, 'ap')]]] as const) {
+    const index = build({ branches: { main: 'm', ...branches }, pushes, pulls: [pull(7, 'merged', '2', 'm'), second], commits: [...above, commit('p', 8, 'a', '12'), ...merged] }, [session('one', '1')]);
+    assert.deepEqual([folds(index), index.commitBySha.get(sha('m'))!.mergedSessions], [['2: 1<a'], ['claude:one']]);
+  }
+  // 2, the middle one of 1 - 2 - 3, became a pull request of its own, p, squashed as s. The rest was rebased onto that as 4 - 5.
+  const split = build({ branches: { main: 's', b7: '5' }, pushes: ['b7 3', 'b8 p', 'b7 5'], pulls: [pull(7, 'open', '45'), pull(8, 'merged', 'p', 's')],
+    commits: [commit('5', 9, '4', '3'), commit('4', 8, 's', '1'), commit('s', 7, 'a'), commit('p', 6, 'a', '2'), commit('3', 4, '2', '5'), commit('2', 3, '1', 'p'), commit('1', 2, 'a', '4'), commit('a', 1, '')] });
+  assert.deepEqual(folds(split), ['4: 321<a']);
+});
+
 test('a pull request that was merged into a branch before its rebase cuts no version in two', () => {
   // 7 - 8, made on 1, went into topic by a rebase as 2 - 3. Then 1 - 2 - 3 was rebased onto b as 4 - 5 - 6.
   const rebased = build({ branches: { main: 'b', topic: '6' }, pulls: [{ ...pull(5, 'merged', '78', '3'), base_ref: 'topic' }],
