@@ -40,9 +40,9 @@ function placesIn(page: Element, chosen?: string): Place[] {
 
 /**
  * Keeps what the reader has focused, picked or scrolled to where it is on the screen when `of` becomes something else
- * and rows come in above it. A browser with scroll anchoring does a part of this itself; Safari does none of it.
+ * and rows come in above it. `folded` names, for each commit in a fold, the commit the fold stands under. A browser with scroll anchoring does a part of this itself; Safari does none of it.
  */
-export class KeepPlace extends Component<{ within: RefObject<HTMLElement>; of: unknown; chosen?: string }> {
+export class KeepPlace extends Component<{ within: RefObject<HTMLElement>; of: unknown; chosen?: string; folded?: ReadonlyMap<string, string> }> {
   getSnapshotBeforeUpdate(before: Readonly<KeepPlace['props']>): Place[] | null {
     const page = before.of === this.props.of ? null : this.props.within.current?.closest('.app-body');
     return page ? placesIn(page, before.chosen) : null;
@@ -52,6 +52,9 @@ export class KeepPlace extends Component<{ within: RefObject<HTMLElement>; of: u
     for (const { scroller, items, focused } of places ?? []) {
       // A row that moved past others in the list loses the focus on the way.
       if (focused?.isConnected && document.activeElement === document.body) focused.focus({ preventScroll: true });
+      // A commit that was put in a fold hands the focus to the line that says so.
+      const fold = focused && !focused.isConnected ? this.props.folded?.get(focused.dataset.commit ?? '') : undefined;
+      if (fold && document.activeElement === document.body) this.props.within.current?.querySelector<HTMLElement>(`[data-fold="${CSS.escape(fold)}"]`)?.focus({ preventScroll: true });
       const kept = items.find(({ item }) => item.isConnected);
       const moved = kept ? kept.item.getBoundingClientRect().top - kept.top : 0;
       if (Math.abs(moved) >= 1) scroller.scrollTop += moved;

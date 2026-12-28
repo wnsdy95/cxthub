@@ -234,8 +234,8 @@ assert.doesNotMatch(overview, /not on the remote/, 'before the remote was read n
 // A commit of a report that the remote does not list is marked, once the remote was read.
 const unpushed = render(undefined, true, [{ ...summaries[0], segments: 3, commits: [...summaries[0].commits, { sha: sha('f'), segment_no: 3, rule: 'printed-number', subject: 'Local only', created_at: at(45) }] }]);
 assert.match(unpushed, /data-commit="f{40}".*?Local only<\/span>.*?1 segment.*?not on the remote/s);
-assert.equal(count(unpushed, /<li class="anchor-commit-row[^>]*>(?:(?!<\/li>).)*not on the remote/gs), 1);
-assert.match(unpushed, /<li class="anchor-commit-row[^"]* pending last-pending"[^>]*>(?:(?!<\/li>).)*Local only/s, 'the commits not pushed yet stand together at the top');
+assert.equal(count(unpushed, /<li><div class="anchor-commit-row[^>]*>(?:(?!<\/li>).)*not on the remote/gs), 1);
+assert.match(unpushed, /<li><div class="anchor-commit-row[^"]* pending last-pending"[^>]*>(?:(?!<\/li>).)*Local only/s, 'the commits not pushed yet stand together at the top');
 assert.match(unpushed, /class="anchor-unpushed"/);
 assert.doesNotMatch(graph, /class="anchor-unpushed"/);
 assert.match(graph, /Pull requests<\/h2>.*?href="\/alice\/app\?tab=sessions&amp;pull=7".*?<code>#7<\/code>.*?Fix the parser.*?merged/s);
@@ -931,9 +931,9 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   assert.doesNotMatch(page, /child-00-session/, 'the smallest without a commit waits');
 }
 
-// Merged work reads as merged: a squash merge meets main on a solid line at a merge node with a mark, and its row says
-// how it was merged. A rebased branch keeps its earlier version, joined to its copy by a dotted line; a cherry-pick is
-// joined to its original. Each relation is said in words, never by the line alone.
+// Merged work reads as merged: a squashed branch meets main on a solid line at a large node with the number of its
+// commits, and its row says how it was merged. What a rebase or a force-push left is folded under the commit that took
+// its place; a cherry-pick is joined to its original. Each relation is said in words, never by the line alone.
 {
   const copy = (letter: string, minute: number, subject: string, authored: number, parents: string[], copies: string[] = []): RemoteCommit =>
     ({ sha: sha(letter), parents: parents.map(sha), author_name: 'Dev', authored_at: at(authored), committed_at: at(minute), subject, ...(copies.length ? { copies: copies.map(sha) } : {}) });
@@ -961,27 +961,38 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
       createElement(AnchoredView, { repo, selection, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
   };
   const html = show();
-  const row = (letter: string) => html.match(new RegExp(`<li class="anchor-commit-row[^>]*>(?:(?!</li>).)*data-commit="${letter}{40}".*?</li>`, 's'))?.[0] ?? '';
+  const row = (letter: string) => html.match(new RegExp(`<li><div class="anchor-commit-row[^>]*>(?:(?!</li>).)*data-commit="${letter}{40}".*?</li>`, 's'))?.[0] ?? '';
   const squash = row('f');
-  assert.match(squash, /<span class="anchor-commit-subject">Parser \(#8\)<\/span>.*?<span class="ds-cg-rel" data-merge="squash">Squash-merged #8 · 2 commits</s);
-  assert.match(squash, /<g data-node="squash"><circle class="ds-cg-merge"[^>]*><\/circle><circle class="ds-cg-dot"[^>]*><\/circle><path class="ds-cg-squash" d="M [^"]+ Z"><\/path>/, 'a merge node with the squash mark');
+  assert.match(squash, /<span class="anchor-commit-subject">Parser \(#8\)<\/span>.*?<span class="ds-cg-rel" data-merge="squash"><svg class="ds-cg-glyph"[^>]*>.*?<\/svg>Squash-merged #8 · 2 commits</s);
+  assert.match(squash, /<g data-node="squash"><circle class="ds-cg-node"[^>]*><\/circle><text class="ds-cg-count"[^>]*>2<\/text>/, 'a large node with the number of commits');
+  assert.match(squash, /<path class="ds-cg-arrow"/, 'and an arrowhead where the branch ends at it');
   assert.match(squash, /<path class="ds-cg-line"[^>]* d="M [^"]+" data-merged="true"><\/path>/, 'the branch leaves the squash commit on a solid line');
   assert.doesNotMatch(squash, /data-joined/);
   assert.doesNotMatch(row('c'), /ds-cg-link/, 'the branch\'s lane is solid down from where it was merged');
-  const earlier = row('1');
-  assert.match(earlier, /<\/a><p class="anchor-commit-rel"><span class="[^"]*anchor-relation" data-relation="rebased"><span>Rebased as<\/span> <span><a [^>]*commit=3{40}"[^>]*><code>3{10}<\/code><\/a><\/span><\/span><\/p><\/li>/,
-    'the earlier version says what it was rebased as, with a link beside the row\'s own link');
-  assert.match(row('3'), /<path class="ds-cg-line ds-cg-link"[^>]*data-joined="true"/, 'the copy is joined to the earlier version by a dotted line');
+  assert.match(row('c'), /<div class="anchor-commit-row part"[^>]*>.*?<span data-part-of="8">part of #8<\/span>/s, 'a commit of the branch says what it became a part of');
+  // The earlier version is one line under the copy, with a link in none of its words; its commit has no row until then.
+  assert.equal(row('1'), '');
+  assert.match(row('3'), /<details class="anchor-old-branch"[^>]*><summary data-fold="3{40}"><svg.*?<\/svg><span class="ds-vh">Topic work: <\/span>Branch before the rebase · 1 commit<\/summary><\/details>/s);
+  assert.match(row('3'), /<g data-old-line="starts"><path class="ds-cg-line ds-cg-link ds-cg-old"/, 'a thin dotted line leads to it from the copy');
+  assert.doesNotMatch(row('3'), /data-joined/);
+  assert.match(html, /anchor-commits-title" class="ds-lbl">Commits <span class="ds-count">9<\/span><span class="anchor-old-count"> · 2 before a rebase<\/span>/, 'both are counted');
+  // Asked for, it is unfolded and says what it was rebased as, with a link beside the row's own link.
+  const unfolded = show({ kind: 'commit', sha: sha('1') });
+  const earlier = unfolded.match(/<li><div class="anchor-commit-row on old"[^>]*>(?:(?!<\/li>).)*data-commit="1{40}".*?<\/li>/s)?.[0] ?? '';
+  assert.match(earlier, /<\/a><p class="anchor-commit-rel"><span class="ds-cg-newer anchor-relation" data-relation="rebased"><svg.*?<\/svg><span>Rebased as<\/span> <span><a [^>]*commit=3{40}"[^>]*><code>3{10}<\/code><\/a><\/span><\/span><\/p><\/div><\/li>/s);
+  assert.match(unfolded, /<p class="anchor-old-start"[^>]*><svg.*?<\/svg><span>Started from <a [^>]*commit=a{40}"[^>]*><code>a{10}<\/code><\/a><\/span><\/p>/s, 'and where its branch started');
+  assert.match(unfolded, /<g data-old-line="ends"><path class="ds-cg-line ds-cg-old"/, 'its line goes on down to that commit');
   assert.match(row('9'), /data-relation="picked-as"><span>Cherry-picked as<\/span> <span><a [^>]*><code>4{10}<\/code><\/a>/);
   assert.match(row('4'), /data-relation="picked-from"><span>Cherry-picked from<\/span> <span><a [^>]*><code>9{10}<\/code><\/a>/);
   assert.match(row('a'), /<circle class="ds-cg-node" cx="[^"]+" cy="25" r="[^"]+"><\/circle>/, 'a commit with one parent keeps the plain dot');
-  assert.match(row('6'), /data-relation="replaced"><span>Newer version:<\/span> <span><a [^>]*><code>7{10}<\/code><\/a>/, 'what a force-push replaced names what came after it');
-  assert.match(row('7'), /data-joined="true"/);
-  assert.match(row('7'), /<span class="ds-cg-rel" data-pull="closed">#10 closed, not merged</, 'a line that ends unmerged says why');
+  assert.equal(row('6'), '');
+  assert.match(row('7'), /<\/span>Branch before the force-push · 1 commit<\/summary>/, 'what a force-push replaced is folded under what came after it');
+  assert.match(show({ kind: 'commit', sha: sha('6') }), /data-relation="replaced"><svg.*?<\/svg><span>Newer version:<\/span> <span><a [^>]*><code>7{10}<\/code><\/a>/s);
+  assert.match(row('7'), /<g data-node="closed">.*?<span class="ds-cg-rel" data-pull="closed"><svg class="ds-cg-glyph".*?<\/svg>#10 closed, not merged</s, 'a line that ends unmerged says why');
   assert.doesNotMatch(row('c'), /data-pull/, 'a merged pull request is said at the commit it became');
   // Opened, the copy names its earlier version.
   assert.match(show({ kind: 'commit', sha: sha('3') }), /data-relation="earlier"><span>Earlier version:?<\/span> <span><a [^>]*><code>1{10}<\/code><\/a><\/span><\/span><\/p>/);
-  assert.match(show({ kind: 'commit', sha: sha('f') }), /<p class="anchor-meta-row">(?:(?!<\/p>).)*<span class="ds-cg-rel" data-merge="squash">Squash-merged #8 · 2 commits<\/span>/s);
+  assert.match(show({ kind: 'commit', sha: sha('f') }), /<p class="anchor-meta-row">(?:(?!<\/p>).)*<span class="ds-cg-rel" data-merge="squash"><svg.*?<\/svg>Squash-merged #8 · 2 commits<\/span>/s);
   assert.match(earlier, /<line [^>]*y2="100%"/, 'the lanes go on down the whole row, however tall its text makes it');
   assert.doesNotMatch(html, /anchor-lanes"[^>]* height=/, 'no height is fixed: a row takes what its text needs');
   // In Korean too.

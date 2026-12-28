@@ -5,7 +5,7 @@ import type { AnchoredCommitRow } from '../anchoredSessions';
 import { layoutGitGraph, type GitRow } from '../anchoredGraph';
 import { laneColor, laneX, lanesWidth } from '../anchoredGraphStyle';
 import { useLocale, useT } from '../i18n';
-import { Lanes } from './AnchoredGraph';
+import { Glyph, Lanes } from './CommitLanes';
 import { ProviderMark } from './ProviderMark';
 
 interface SampleCommit extends AnchoredCommitRow { day: string; held: 'claude' | 'codex'; through?: number }
@@ -18,7 +18,7 @@ const COMMITS: SampleCommit[] = [
   sample('b7d20f6e91', ['93ab5c1f7e'], '2026-12-17T14:41:00Z', '12-17 14:41', 'alex', 'Skip duplicate events in the retry queue', { heads: ['retry-queue'] }),
   sample('93ab5c1f7e', ['6f3a9c2e17'], '2026-12-17T13:58:00Z', '12-17 13:58', 'alex', 'Log each retry with its event id'),
   sample('6f3a9c2e17', ['0b1e44c6d2'], '2026-12-16T18:22:00Z', '12-16 18:22', 'sam', 'Add a retry queue for failed deliveries (#40)', { merged: 40, mergeKind: 'squash', mergedCommits: 2, mergedFrom: ['d41c7b9e02'], held: 'codex', through: 2 }),
-  sample('d41c7b9e02', ['e05a7719bc'], '2026-12-16T17:45:00Z', '12-16 17:45', 'sam', 'Back off between retries', { heads: ['retry-backoff'], held: 'codex' }),
+  sample('d41c7b9e02', ['e05a7719bc'], '2026-12-16T17:45:00Z', '12-16 17:45', 'sam', 'Back off between retries', { heads: ['retry-backoff'], partOf: 40, held: 'codex' }),
 ];
 /** The commit shown with its conversation. */
 const OPEN = 'b7d20f6e91';
@@ -34,18 +34,18 @@ function Row({ row, open }: { row: GitRow<SampleCommit>; open: boolean }) {
   const through = (pull: string, sessions: string) => (korean ? `${pull} ${sessions}` : `${sessions} ${pull}`);
   const commit = row.node;
   return (
-    <div className={`anchor-commit-row${open ? ' on' : ''}`}>
+    <div className={`anchor-commit-row${open ? ' on' : ''}${commit.partOf === undefined ? '' : ' part'}`}>
       <Lanes row={row} lanes={laneCount} width={WIDTH} missing={false} />
       <div className="anchor-commit">
         <span className="anchor-commit-top"><span className="anchor-commit-subject">{commit.subject}</span><Comma /><code>{commit.sha}</code><Comma /></span>
         {(commit.heads.length > 0 || commit.merged !== undefined) && (
           <span className="anchor-commit-tags">
             {commit.heads.map((name) => <span key={name} className="ds-cg-branch" style={{ '--c': laneColor(row.lane) } as CSSProperties}><span className="ds-vh">{t('anchored.branchTitle')} </span>{name}<Comma /></span>)}
-            {commit.merged !== undefined && <span className="ds-cg-rel">{t('anchored.mergedSquash', { number: commit.merged, count: commit.mergedCommits ?? 0 })}</span>}
+            {commit.merged !== undefined && <span className="ds-cg-rel"><Glyph of="merged" />{t('anchored.mergedSquash', { number: commit.merged, count: commit.mergedCommits ?? 0 })}</span>}
           </span>
         )}
         <span className="anchor-commit-meta">
-          <span>{commit.author} · {commit.day}</span><Comma />
+          <span>{commit.author} · {commit.day}{commit.partOf !== undefined && ` · ${t('anchored.partOfPull', { number: commit.partOf })}`}</span><Comma />
           <span className="anchor-commit-held">
             <ProviderMark provider={commit.held} />
             <span>{commit.through ? through(t('anchored.throughPull', { number: commit.merged ?? 0 }), t('anchored.throughCount', { count: commit.through })) : t('anchored.segmentCount', { count: 1 })}</span>

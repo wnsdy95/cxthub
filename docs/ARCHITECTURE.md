@@ -447,6 +447,14 @@ worktrees, notes, a search, a comparison of two commits and the list of
 archived sessions. The selection is part of the address. A conversation is
 read through the session routes, page by page.
 
+A branch squashed into the default branch meets it at one node with the number
+of its commits. The commits a rebase or a force-push left are taken out of the
+list and folded under the commit the new version begins with
+(`src/branchFolds.ts`): a commit is folded only when everything above it is,
+and never while an open pull request or a branch with work of its own holds it.
+A commit in a fold keeps its address, its page and its sessions, and opening
+its address opens the fold.
+
 ### Language and search
 
 The web app follows the browser's language: it is in Korean when the

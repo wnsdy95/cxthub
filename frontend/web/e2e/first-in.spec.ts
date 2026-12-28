@@ -358,7 +358,7 @@ const room = (page: Page) => page.evaluate(() => {
   const box = (selector: string) => [...document.querySelectorAll(selector)].find((each) => !each.closest('.is-done') && each.getClientRects().length > 0)?.getBoundingClientRect();
   const top = (selector: string) => Math.round(box(selector)?.top ?? -1);
   return {
-    list: top('.anchor-commit-list'), row: [2, 3, 4].map((n) => Math.round(box(`.anchor-commit-row:nth-child(${n})`)?.height ?? -1)),
+    list: top('.anchor-commit-list'), row: [2, 3, 4].map((n) => Math.round(box(`.anchor-commit-list > li:nth-child(${n}) > .anchor-commit-row`)?.height ?? -1)),
     commit: top('.anchor-commit-title'), actions: top('.anchor-actions'), bar: top('.anchor-conversation-bar'), stream: top('.anchor-stream'),
     menu: [...document.querySelectorAll<HTMLElement>('.app-side h2')].filter((each) => each.offsetParent).map((each) => Math.round(each.getBoundingClientRect().top)),
   };

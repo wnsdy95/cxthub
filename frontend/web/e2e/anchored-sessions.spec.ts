@@ -787,6 +787,8 @@ test('a pull request merged by squash is drawn merged into the commit it became;
   const squash = row('f');
   await expect(squash.locator('[data-merge="squash"]')).toHaveText('Squash-merged #8 · 1 commit');
   await expect(squash.locator('g[data-node="squash"]')).toHaveCount(1);
+  // One commit needs no number in the node.
+  await expect(squash.locator('g[data-node="squash"] text')).toHaveCount(0);
   // The branch meets f on a solid line, as a merged branch does, and ends there.
   await expect(squash.locator('path[data-merged]')).toHaveCount(1);
   await expect(squash.locator('path[data-merged]')).toHaveCSS('stroke-dasharray', 'none');
@@ -802,7 +804,7 @@ test('a pull request merged by squash is drawn merged into the commit it became;
   expect(unexpected).toEqual([]);
 });
 
-test('a branch whose work went on in another pull request is drawn into it, and what a force-push replaced into what came after it', async ({ page }) => {
+test('a branch whose work went on in another pull request is folded under it, and what a force-push replaced under what came after it', async ({ page }) => {
   const errors = capturePageErrors(page);
   const base = fixture('member', [], true);
   // The branch quiet (d) is still there. Its commit was rebased onto e as 1, which pull request 8 merged by squash as f.
@@ -824,17 +826,22 @@ test('a branch whose work went on in another pull request is drawn into it, and 
 
   await page.goto('/alice/app?tab=sessions');
   const row = (letter: string) => page.locator('.anchor-commit-row', { has: page.locator(`[data-commit="${sha(letter)}"]`) });
-  // quiet keeps its name on d, and d says what it was rebased as: nothing reads as cherry-picked.
+  const fold = (letter: string) => page.locator(`summary[data-fold="${sha(letter)}"]`);
+  // d has no row of its own: it is folded under its copy, with the name of the branch that is still there.
+  await expect(row('d')).toHaveCount(0);
+  await expect(fold('1')).toHaveText('Quiet change: Branch before the rebase · 1 commit · Branch quiet');
+  await expect(row('1').locator('[data-old-line="starts"]')).toHaveCount(1);
+  await expect(row('f').locator('path[data-merged]')).toHaveCount(1);
+  // Opened, d keeps its name and says what it was rebased as: nothing reads as cherry-picked.
+  await fold('1').click();
   await expect(row('d').locator('.ds-cg-branch')).toContainText('quiet');
   await expect(row('d').locator('[data-relation]')).toHaveText(`Rebased as ${'1'.repeat(10)}`);
   await expect(page.locator('[data-relation="picked-as"], [data-relation="picked-from"]')).toHaveCount(0);
-  // One dotted line leaves the copy for d, and the copy meets the squash on a solid one.
-  await expect(row('1').locator('path[data-joined]')).toHaveCount(1);
-  await expect(row('f').locator('path[data-merged]')).toHaveCount(1);
-  // The version a force-push replaced leads to the one after it, which says that its pull request was closed.
-  await expect(row('2').locator('[data-relation]')).toHaveText(`Newer version: ${'3'.repeat(10)}`);
-  await expect(row('3').locator('path[data-joined]')).toHaveCount(1);
+  // The version a force-push replaced is under the one after it, which says that its pull request was closed.
   await expect(row('3').locator('[data-pull]')).toContainText('#9 closed, not merged');
+  await expect(fold('3')).toHaveText('Try it harder: Branch before the force-push · 1 commit');
+  await fold('3').click();
+  await expect(row('2').locator('[data-relation]')).toHaveText(`Newer version: ${'3'.repeat(10)}`);
   await row('2').locator('[data-relation] a').click();
   await expect(page).toHaveURL(new URL(`/alice/app?tab=sessions&commit=${sha('3')}`, origin).href);
   await expect(page.getByRole('region', { name: 'Selected item' }).locator('[data-relation="earlier"]')).toHaveText(`Earlier version: ${'2'.repeat(10)}`);

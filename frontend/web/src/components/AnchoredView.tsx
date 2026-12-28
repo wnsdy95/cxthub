@@ -15,9 +15,10 @@ import {
 } from '../hooks';
 import {
   ANCHORED_PROVIDERS, anchoredBranchCommits, anchoredCompare, anchoredHeldClock, anchoredKey, anchoredNotesFor, anchoredShortId, anchoredShortSha, anchoredSnippet, buildAnchoredIndex,
-  type AnchoredBranchUse, type AnchoredHeldEntry, type AnchoredHeldGroup, type AnchoredIndex, type AnchoredRemote,
+  type AnchoredBefore, type AnchoredBranchUse, type AnchoredHeldEntry, type AnchoredHeldGroup, type AnchoredIndex, type AnchoredRemote,
 } from '../anchoredSessions';
 import { layoutGitGraph } from '../anchoredGraph';
+import type { BranchFold } from '../branchFolds';
 import { computerText, hiddenComputerText } from '../computerName';
 import { collectorLabel, commitOrigin, ownFailingCollectors, pushOriginsByHead, waitingPushes, type CommitOrigin } from '../pushOrigins';
 import { showsPage } from '../onDemand';
@@ -88,8 +89,11 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   // while the page stays open and nothing new is read: the clock moves on when time alone changes the list, at most
   // once a minute.
   const [heldNow, setHeldNow] = useState(() => Date.now());
-  const index = useMemo(() => buildAnchoredIndex(sessionsQ.data ?? [], lifetimesQ.data ?? [], { worktrees: worktreesQ.data, remote, now: heldNow }),
+  // What was known when the server had read everything: a push it is still reading takes none of it back.
+  const settledIndex = useRef<AnchoredBefore>();
+  const index = useMemo(() => buildAnchoredIndex(sessionsQ.data ?? [], lifetimesQ.data ?? [], { worktrees: worktreesQ.data, remote, now: heldNow, before: settledIndex.current }),
     [sessionsQ.data, lifetimesQ.data, worktreesQ.data, remote, heldNow]);
+  useEffect(() => { if (remote?.complete) settledIndex.current = index.before; }, [remote, index]);
   // A collector in a cloud session is named by its session's title, as the list of sessions shows it.
   const naming = useMemo<CollectorContext>(() => ({
     repoId: repoId ?? '', title: (provider, sessionId) => sessionTitle(index, index.sessions.get(anchoredKey(provider, sessionId)), t),
@@ -132,15 +136,15 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   const asked: AnchoredSelection | undefined = selection?.kind === 'held' && !member ? { kind: 'all' } : selection;
   const [limit, setLimit] = useState(COMMIT_STEP);
   // Commits that come in between the drawn ones push none of these out of the list.
-  const [listed, setListed] = useState(index.commits);
-  if (listed !== index.commits) {
+  const [listed, setListed] = useState(index.listed);
+  if (listed !== index.listed) {
     const last = listed[Math.min(limit, listed.length) - 1]?.sha;
-    const at = last === undefined ? -1 : index.commits.findIndex(commit => commit.sha === last);
+    const at = last === undefined ? -1 : index.listed.findIndex(commit => commit.sha === (index.foldOf.get(last) ?? last));
     if (at >= limit) setLimit(at + 1);
-    setListed(index.commits);
+    setListed(index.listed);
   }
   const head = index.branches.find(branch => branch.name === index.defaultBranch)?.head;
-  const layout = useMemo(() => layoutGitGraph(index.commits.slice(0, limit), head), [index.commits, limit, head]);
+  const layout = useMemo(() => layoutGitGraph(index.listed.slice(0, limit), head), [index.listed, limit, head]);
   const lanes = useMemo(() => new Map(layout.rows.map(row => [row.node.sha, row.lane])), [layout]);
   const narrow = useMediaQuery(NARROW_REPOSITORY);
   // Without a selection the newest commit is open beside the list; on a narrow screen there is only the list. A
@@ -151,7 +155,7 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   // Reading a failed answer again does not take back what was decided.
   const kept = first !== undefined && index.commitBySha.has(first);
   const settled = kept || (!sessionsQ.isPending && !remoteQ.isPending);
-  const newest = kept ? first : index.commits[0]?.sha;
+  const newest = kept ? first : index.listed[0]?.sha;
   const decided = asked || !settled ? undefined : newest;
   if (first !== decided) setFirst(decided);
   // Whether the sessions are known: until then no commit is said to have none.
@@ -166,6 +170,20 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   const stage = useRef<HTMLDivElement>(null);
   const opened = asked?.kind === 'commit' ? asked.sha : undefined;
   const listOnly = narrow && !asked;
+  // The folds a reader opened, by the commits in them, so that one stays open when a new push gives it another place or
+  // more versions. Opening a commit that is in a fold opens that fold; only the reader closes it.
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  const pickedInFold = opened !== undefined && index.foldOf.has(opened) ? opened : undefined;
+  const [lastInFold, setLastInFold] = useState<string>();
+  if (lastInFold !== pickedInFold) {
+    setLastInFold(pickedInFold);
+    if (pickedInFold) setUnfolded(new Set([...unfolded, pickedInFold]));
+  }
+  const openFolds = useMemo(() => new Set([...index.folds.values()].filter(fold => fold.shas.some(sha => unfolded.has(sha))).map(fold => fold.at)), [index.folds, unfolded]);
+  const setFold = (fold: BranchFold, open: boolean) => setUnfolded(before => {
+    if (fold.shas.some(sha => before.has(sha)) === open) return before;
+    return new Set(open ? [...before, fold.shas[0]] : [...before].filter(sha => !fold.shas.includes(sha)));
+  });
   useEffect(() => {
     if (opened) lastCommit.current = opened;
     else if (listOnly && lastCommit.current) stage.current?.querySelector(`[data-commit="${CSS.escape(lastCommit.current)}"]`)?.scrollIntoView({ block: 'center' });
@@ -182,7 +200,16 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   const refresh = () => {
     void sessionsQ.refetch(); void lifetimesQ.refetch(); void worktreesQ.refetch(); void notesQ.refetch(); void remoteQ.refetch(); void originsQ.refetch();
   };
-  const hidden = index.commits.length - limit;
+  const hidden = index.listed.length - limit;
+  // A page of older commits that all went into folds adds no row: the next one is read until a row comes.
+  const wanted = useRef<number>();
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = remoteQ;
+  const readOlder = () => { wanted.current = index.listed.length; void fetchNextPage(); };
+  useEffect(() => {
+    if (wanted.current === undefined || isFetchingNextPage) return;
+    if (index.listed.length > wanted.current || !hasNextPage || remoteQ.error) wanted.current = undefined;
+    else void fetchNextPage();
+  }, [index.listed, isFetchingNextPage, hasNextPage, fetchNextPage, remoteQ.error]);
   const pill = shown?.kind === 'branch' ? shown.name : shown?.kind === 'pull' ? t('anchored.pullTitle', { number: shown.number }) : shown?.kind === 'worktree' ? shown.name : undefined;
   const setup = nothing && (member ? (
     <div className="ds-stack anchor-setup">
@@ -262,7 +289,7 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
     )}>
       <main className="app-stage" ref={stage}>
         <h1 className="ds-vh">{t('anchored.pageTitle', { name: title })}</h1>
-        <KeepPlace within={stage} of={index} chosen={opened} />
+        <KeepPlace within={stage} of={index} chosen={opened} folded={index.foldOf} />
         {page ? <div className="app-page anchor-page" key={pageKey} data-view={shown?.kind}>{page}</div>
           : nothing && index.commits.length === 0 && !reading.remote && !shown ? (
             <div className="app-page anchor-page">
@@ -274,10 +301,10 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
               <>
               {/* Nothing was uploaded yet: how to begin stands beside the commits, or above them where there is one column. */}
               {narrow && !asked && setup && <div className="anchor-detail">{setup}</div>}
-              <AnchoredCommits index={index} layout={layout} origins={origins} selected={shown?.kind === 'commit' ? shown.sha : ''} base={base} highlighted={highlighted} marked={marked} href={href}
+              <AnchoredCommits index={index} layout={layout} openFolds={openFolds} onFold={setFold} origins={origins} selected={shown?.kind === 'commit' ? shown.sha : ''} base={base} highlighted={highlighted} marked={marked} href={href}
                 pill={pill === undefined ? undefined : { label: pill, clear: href() }}
-                more={hidden > 0 || remoteQ.hasNextPage ? () => { setLimit(limit + COMMIT_STEP); if (hidden <= COMMIT_STEP && remoteQ.hasNextPage) void remoteQ.fetchNextPage(); } : undefined}
-                moreLabel={hidden > 0 ? t('anchored.showMore', { count: hidden }) : t('anchored.showOlder')} loading={remoteQ.isFetchingNextPage} shape={reading.sessions || reading.remote ? <Part shape={<CommitsShape />} /> : undefined} read={Boolean(synced)} counted={!reading.sessions && !reading.remote}
+                more={hidden > 0 || hasNextPage ? () => { setLimit(limit + COMMIT_STEP); if (hidden <= COMMIT_STEP && hasNextPage) readOlder(); } : undefined}
+                moreLabel={hidden > 0 ? t('anchored.showMore', { count: hidden }) : t('anchored.showOlder')} loading={isFetchingNextPage} shape={reading.sessions || reading.remote ? <Part shape={<CommitsShape />} /> : undefined} read={Boolean(synced)} counted={!reading.sessions && !reading.remote}
                 readNote={remoteQ.error ? t('anchored.remoteError') : synced ? <>{t('anchored.remoteReadAt')} <time dateTime={synced}>{when(synced, true)}</time></> : reading.remote ? <ReadNoteShape /> : t('anchored.remoteNotRead')}
                 onRefresh={refresh} refreshing={sessionsQ.isFetching || reading.sessions} sessionsRead={known} sessionsPending={reading.sessions} />
               </>
