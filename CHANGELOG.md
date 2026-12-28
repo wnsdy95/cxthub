@@ -59,6 +59,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A page opened in the seconds in which a new version of the web reaches the web host's
+  servers no longer stays without its styles, and no longer says that CXTHub could not be
+  loaded: it asks for the files that are not there yet, puts the styles in when they
+  come, and is loaded again by itself when the app could not begin without them.
 - A message keeps the stars of a product, a power or a file pattern: `n*n is 4*k*(k+1)`
   read as "nn is 4k*(k+1)", and `logs-*.txt, web-*.md` lost its stars too, with the words
   between them in italics. A search result reads a message the same way.

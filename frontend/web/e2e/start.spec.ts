@@ -13,6 +13,8 @@ const APP = /\/assets\/app-[^/]+\.js$/;
 const ENGLISH = /\/assets\/en-[^/]+\.js$/;
 const KOREAN = /\/assets\/ko-[^/]+\.js$/;
 
+const STYLES = /\/assets\/index-[^/]+\.css$/;
+
 const signedOut = (page: Page) => installApiFixture(page, ({ method, pathname }) =>
   method === 'GET' && pathname === '/api/v1/me' ? { status: 401, body: { error: { message: 'signed out' } } } : undefined);
 
@@ -29,7 +31,7 @@ async function deployed(page: Page) {
 }
 
 for (const [name, file] of [['start script', START], ['app', APP], ['texts', ENGLISH]] as const) {
-  test(`the ${name} is gone after a deployment: one reload, then a line in both languages with a button`, async ({ page }) => {
+  test(`the ${name} is gone after a deployment: two reloads, then a line in both languages with a button`, async ({ page }) => {
     await signedOut(page);
     await deployed(page);
     await page.route(file, (route) => route.fulfill({ status: 404, body: '' }));
@@ -39,11 +41,11 @@ for (const [name, file] of [['start script', START], ['app', APP], ['texts', ENG
     await expect(alert).toContainText('CXTHub could not be loaded.');
     await expect(alert).toContainText('\uBD88\uB7EC\uC624\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4');
     await page.waitForLoadState('networkidle');
-    expect(count()).toBe(2);
+    expect(count()).toBe(3);
     await page.unroute(file);
     await alert.getByRole('button', { name: 'Reload the page' }).click();
     await expect(page.getByRole('heading', { level: 1 })).toContainText(en.pricing.title);
-    expect(count()).toBe(3);
+    expect(count()).toBe(4);
   });
 
   test(`the ${name} is lost by the network: the line at once, no reload`, async ({ page }) => {
@@ -65,6 +67,108 @@ test('a file that is gone once: the page comes by itself', async ({ page }) => {
   await page.goto('/pricing');
   await expect(page.getByRole('heading', { level: 1 })).toContainText(en.pricing.title);
   expect(count()).toBe(2);
+});
+
+// A deployment reaches the servers of the web host one after the other: this one has the new page and not yet a file of it.
+for (const [name, file, status] of [['start script', START, 404], ['app', APP, 503], ['texts', ENGLISH, 404]] as const) {
+  test(`the ${name} comes some seconds after the page: the page is loaded again by itself, and no line says otherwise`, async ({ page }) => {
+    await signedOut(page);
+    await page.addInitScript(() => {
+      new MutationObserver(() => { if (document.querySelector('#root [role="alert"]')) sessionStorage.setItem('said', 'yes'); }).observe(document, { subtree: true, childList: true });
+    });
+    const count = loads(page);
+    let there = false;
+    await page.route(file, (route) => (there ? route.continue() : route.fulfill({ status, body: '' })));
+    const twice = new Promise<void>((resolve) => {
+      let answers = 0;
+      page.on('response', (response) => { if (file.test(response.url()) && ++answers === 3) resolve(); });
+    });
+    await page.goto('/pricing');
+    await twice;
+    expect(count()).toBe(1);
+    there = true;
+    const title = page.getByRole('heading', { level: 1 });
+    await expect.poll(count).toBe(2);
+    await expect(title).toContainText(en.pricing.title);
+    await page.waitForLoadState('networkidle');
+    expect(await page.evaluate(() => sessionStorage.getItem('said'))).toBeNull();
+    expect(count()).toBe(2);
+  });
+}
+
+test('the start script comes while the page looks for it: the page is loaded again at once', async ({ page }) => {
+  await signedOut(page);
+  let answers = 0;
+  await page.route(START, (route) => (answers++ ? route.continue() : route.fulfill({ status: 404, body: '' })));
+  const count = loads(page);
+  await page.goto('/pricing');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText(en.pricing.title);
+  await page.waitForLoadState('networkidle');
+  expect(count()).toBe(2);
+});
+
+// Its app works, and may be confirming an address or a payment, or hold what the reader has typed.
+for (const [name, comes] of [['comes some seconds after the page', true], ['is gone after a deployment', false]] as const) {
+  test(`the stylesheet ${name}: the page gets ${comes ? 'it' : 'the one that is served now'}, and is not loaded again`, async ({ page }) => {
+    await signedOut(page);
+    let answers = 0;
+    let own = '';
+    await page.route(STYLES, async (route) => {
+      own ||= route.request().url();
+      if (comes && ++answers > 3) await route.continue();
+      else await route.fulfill({ status: 404, body: '' });
+    });
+    if (!comes) {
+      // The page served now names a stylesheet of its own.
+      await page.route((url) => url.pathname === '/', async (route) => {
+        const answer = await route.fetch();
+        await route.fulfill({ response: answer, body: (await answer.text()).replace(/index-[^/]+\.css/, 'styles-later.css') });
+      });
+      await page.route('**/assets/styles-later.css', async (route) => { await route.fulfill({ response: await route.fetch({ url: own }) }); });
+    }
+    const count = loads(page);
+    await page.goto('/pricing');
+    const title = page.getByRole('heading', { level: 1 });
+    await expect(title).toContainText(en.pricing.title);
+    await expect.poll(() => title.evaluate((node) => getComputedStyle(node).fontFamily), { timeout: 15_000 }).toContain('Arimo');
+    await expect(page.locator('link[rel="stylesheet"]:not([href*="/hangul-"])')).toHaveCount(1);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(count()).toBe(1);
+  });
+}
+
+test('a file that never comes: after some seconds the line, without a reload', async ({ page }) => {
+  await signedOut(page);
+  await page.route(APP, (route) => route.fulfill({ status: 404, body: '' }));
+  const count = loads(page);
+  await page.goto('/pricing');
+  await expect(page.getByRole('alert')).toContainText('CXTHub could not be loaded.', { timeout: 15_000 });
+  expect(count()).toBe(1);
+});
+
+test('the network loses the stylesheet: the page gets it when the network is back, without a reload', async ({ page }) => {
+  await signedOut(page);
+  await page.route(STYLES, (route) => route.abort());
+  const count = loads(page);
+  await page.goto('/pricing');
+  const title = page.getByRole('heading', { level: 1 });
+  await expect(title).toContainText(en.pricing.title);
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.unroute(STYLES);
+  await expect.poll(() => title.evaluate((node) => getComputedStyle(node).fontFamily)).toContain('Arimo');
+  expect(count()).toBe(1);
+});
+
+test('a page that has all its files asks for none of them again', async ({ page }) => {
+  await signedOut(page);
+  const asked: string[] = [];
+  page.on('request', (request) => { asked.push(new URL(request.url()).pathname); });
+  await page.goto('/pricing');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText(en.pricing.title);
+  await page.waitForLoadState('networkidle');
+  expect(asked).not.toContain('/');
+  for (const file of [START, APP, STYLES]) expect(asked.filter((path) => file.test(path)), String(file)).toHaveLength(1);
 });
 
 test('no script comes at all: the page itself says so after a while', async ({ page }) => {
@@ -275,7 +379,7 @@ test('signing in and the maintenance page do without the workspace', async ({ pa
 // The web host's rule for /assets/ covers a missing file too, so the browser keeps the 404. Playwright's own routes turn
 // the browser's cache off: a small server stands in front of the build here instead.
 for (const [name, file, path, title] of [['app', APP, '/pricing', en.pricing.title], ['workspace', WORKSPACE, '/alice', 'Alice']] as const) {
-  test(`the ${name} was missing and the browser keeps that for a year: the button gets it once it is there`, async ({ page, baseURL }) => {
+  for (const button of [true, false]) test(`the ${name} was missing and the browser keeps that for a year: ${button ? 'the button gets it' : 'the page opened anew comes by itself'} once it is there`, async ({ page, baseURL }) => {
     let gone = true;
     const server = createServer((request, response) => {
       void (async () => {
@@ -299,12 +403,13 @@ for (const [name, file, path, title] of [['app', APP, '/pricing', en.pricing.tit
     try {
       const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`;
       await page.goto(address);
-      await expect(page.getByRole('alert')).toBeVisible();
+      await expect(page.getByRole('alert')).toBeVisible({ timeout: 15_000 });
       gone = false;
-      // Opening the page anew does not help: the browser does not ask.
-      await page.goto(address);
-      await page.getByRole('alert').getByRole('button', { name: 'Reload the page' }).click();
+      const count = loads(page);
+      if (button) await page.getByRole('alert').getByRole('button', { name: 'Reload the page' }).click();
+      else await page.goto(address); // The browser does not ask for the file, only the page does.
       await expect(page.getByRole('heading', { level: 1 })).toContainText(title);
+      expect(count()).toBe(button ? 1 : 2);
     } finally {
       server.closeAllConnections();
       server.close();
