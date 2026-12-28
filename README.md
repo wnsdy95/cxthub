@@ -354,12 +354,14 @@ For local development, after `make build`:
 
 ```bash
 (cd frontend/web && npm ci)
-bin/cxtd serve --addr 127.0.0.1:8907 --data ./cxt-data
+CXT_PUBLIC_URL=http://localhost:5173 bin/cxtd serve --addr 127.0.0.1:8907 --data ./cxt-data
 ```
 
 In a second terminal, `make dev-web` starts the web application beside it on
-port 5173. The filesystem store and development authentication mode are for
-trusted local use; MCP needs PostgreSQL even locally.
+port 5173. Create a repository there before you run `cxt setup`; see
+[running `cxtd` locally](docs/INSTALLATION.md#run-cxtd-locally). The filesystem
+store and development authentication mode are for trusted local use; MCP needs
+PostgreSQL even locally.
 
 Internet-facing installations need servers built with `-tags postgres`, as
 the images in `deploy/` are (the `cxtd` that `make build` makes is not);

@@ -873,7 +873,7 @@ Use a disposable PostgreSQL database and build both binaries with `postgres`:
 go build -C backend -tags postgres -o ../bin/cxtd ./cmd/cxtd
 go build -C backend -tags postgres -o ../bin/cxt-mcp ./cmd/cxt-mcp
 export CXT_POSTGRES_DSN='<disposable local database DSN>'
-export CXT_AUTH=dev CXT_PUBLIC_URL=http://127.0.0.1:5173
+export CXT_AUTH=dev CXT_PUBLIC_URL=http://localhost:5173
 export CXT_MIGRATIONS_DIR="$PWD/schemas/db/migrations"
 bin/cxtd serve --addr 127.0.0.1:8907
 # In a second terminal with the same variables:

@@ -713,8 +713,9 @@ The conversation is uploaded in documents, one or more per session:
   documents it has. The documents a rebuild replaces are deleted on the
   server, but the chunks they were stored in still count toward the
   workspace's storage use until chunks no document uses are removed: with
-  the file store, run `cxtd repack` after the rebuild; the PostgreSQL store
-  has no such step yet.
+  the file store, run `cxtd repack` after the rebuild; with PostgreSQL, a
+  background cleanup removes them where the operator has turned it on
+  (`CXT_CHUNK_CLEANUP=delete`; it only reports otherwise).
 - The records are read back from where the tool keeps them, converted to one
   format for both tools, and masked in three steps: the values listed
   in `.cxtsecrets`, then the local paths (see Local paths below), then the
@@ -1362,8 +1363,9 @@ repository.
 - Manual notes are not removed.
 - On the server the conversation can no longer be read through any route. The
   pieces it was stored in stay in the server's storage until the operator
-  removes pieces no document uses; with the file store that is `cxtd repack`,
-  and the PostgreSQL store has no such step yet.
+  removes pieces no document uses: with the file store that is `cxtd repack`,
+  and with PostgreSQL a background cleanup, which removes them only where the
+  operator has set `CXT_CHUNK_CLEANUP=delete` and otherwise reports them.
 
 `allow` takes back the removal of one session and uploads it again at once,
 from the tool's records. A session that was removed together with the one that
