@@ -225,6 +225,10 @@ func TestBoundedExecutionProcessPGChild(test *testing.T) {
 					case <-hold.stop:
 					case <-bound.Done():
 					}
+					if process.Err() != nil {
+						// The loop above stops the holds as soon as the process ends, which can be before the work hears of it.
+						<-bound.Done()
+					}
 					if bound.Err() != nil {
 						state = "canceled"
 					}
