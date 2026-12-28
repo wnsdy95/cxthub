@@ -2,10 +2,10 @@
 // was merged and what a rebase or a cherry-pick made of it in words, and what explains it.
 import { useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
 import type { AnchoredSelection } from '../route';
-import { anchoredCommitWorkedIn, anchoredKey, anchoredShortSha, type AnchoredCommitRow, type AnchoredIndex } from '../anchoredSessions';
+import { anchoredCommitWorkedIn, anchoredEarlier, anchoredKey, anchoredShortSha, type AnchoredCommitRow, type AnchoredIndex } from '../anchoredSessions';
 import type { GitRow, layoutGitGraph } from '../anchoredGraph';
 import { laneColor, lanesWidth } from '../anchoredGraphStyle';
-import { foldLanes, isOldVersion, oldLanes, type BranchFold } from '../branchFolds';
+import { foldLanes, isOldVersion, leftByPush, oldLanes, type BranchFold } from '../branchFolds';
 import { commitOrigin, originNoteState, type CommitOrigin } from '../pushOrigins';
 import { when } from '../timeFormat';
 import { useLocale, useT } from '../i18n';
@@ -132,7 +132,7 @@ function CommitRow({ commit, rail, width, lane, pending, of }: {
                 {locale !== 'ko' && <>{' '}{pull}</>}
               </span>
             )}
-            {earlier > 0 && <span className="anchor-through" data-earlier={earlier}>{t(leftByPush(index, commit) ? 'anchored.earlierSessionsPush' : 'anchored.earlierSessions', { count: earlier })}</span>}
+            {earlier > 0 && <span className="anchor-through" data-earlier={earlier}>{t(leftByPush(index, anchoredEarlier(index, commit)) ? 'anchored.earlierSessionsPush' : 'anchored.earlierSessions', { count: earlier })}</span>}
             {none && sessionsPending && <Word>{t('anchored.segmentCount', { count: 1 })}</Word>}
             {none && sessionsRead && <span className="anchor-none">{t('anchored.noContext')}</span>}
             {origin && <span className="anchor-none" data-origin={originNoteState(origin)}>{t(`anchored.origin_${originNoteState(origin)}`)}</span>}
@@ -144,9 +144,6 @@ function CommitRow({ commit, rail, width, lane, pending, of }: {
     </div>
   );
 }
-
-/** Whether only force-pushes that changed the commit left its earlier versions, and no rebase. */
-export const leftByPush = (index: AnchoredIndex, commit: AnchoredCommitRow) => commit.earlier?.every(sha => index.commitBySha.get(sha)?.replacedBy) ?? false;
 
 /**
  * The versions of a branch that a rebase or a force-push left, under the commit the new version begins with: one line
@@ -234,23 +231,22 @@ export function AnchoredCommits({ index, layout, openFolds = NO_FOLDS, onFold, o
   // The newest commits no push took to the remote yet stand together at the top.
   const pending = index.remoteRead ? rows.findIndex(row => row.node.remote) : 0;
   const pendingCount = pending < 0 ? rows.length : pending;
-  // The first row a press of the button added takes the focus the button may lose.
+  // The first row a press of the button added takes the focus the button loses, unless the reader went on elsewhere. What
+  // was read can also take the last row that was drawn into a fold, or bring rows in above; and nothing may come at all.
   const list = useRef<HTMLOListElement>(null);
-  const from = useRef<string>();
+  const drawn = useRef<ReadonlySet<string>>();
   useEffect(() => {
-    if (from.current === undefined) return;
-    // What was read can also take the last row into a fold.
-    const last = index.foldOf.get(from.current) ?? from.current;
-    const row = list.current?.children[rows.findIndex(({ node }) => node.sha === last) + 1];
-    if (!row) return;
-    row.querySelector('a')?.focus();
-    from.current = undefined;
-  }, [rows, index.foldOf]);
+    if (!drawn.current) return;
+    const added = rows.length - [...rows].reverse().findIndex(({ node }) => drawn.current!.has(node.sha));
+    const free = document.activeElement === document.body || document.activeElement?.closest('.anchor-commits-more');
+    if (added < rows.length && free) list.current?.children[added].querySelector('a')?.focus();
+    if (added < rows.length || !loading) drawn.current = undefined;
+  }, [rows, loading]);
   return (
     <section className="anchor-commits" aria-labelledby="anchor-commits-title">
       <header className="anchor-commits-head">
         <h2 id="anchor-commits-title" className="ds-lbl">{t('anchored.commits')} <Count of={counted ? index.listed.length : undefined} />
-          {counted && index.foldOf.size > 0 && <span className="anchor-old-count"> · {t('anchored.beforeRebase', { count: index.foldOf.size })}</span>}</h2>
+          {counted && index.foldOf.size > 0 && <span className="anchor-old-count"> · {t([...index.folds.values()].every(fold => fold.pushed) ? 'anchored.beforePush' : 'anchored.beforeRebase', { count: index.foldOf.size })}</span>}</h2>
         {pill && <span className="anchor-pill">{pill.label}<AppLink href={pill.clear} aria-label={t('anchored.clearFilter', { name: pill.label })}>×</AppLink></span>}
         {readNote && <span className="ds-meta">{readNote}</span>}
         {onRefresh && <button type="button" className="ds-btn ds-btn-s" onClick={onRefresh} disabled={refreshing}>{t(refreshing ? 'anchored.refreshing' : 'anchored.refresh')}</button>}
@@ -271,7 +267,7 @@ export function AnchoredCommits({ index, layout, openFolds = NO_FOLDS, onFold, o
           );
         })}
       </ol>
-      {more && <p className="anchor-commits-more"><button type="button" className="ds-btn ds-btn-s" disabled={loading} onClick={() => { from.current = rows[rows.length - 1]?.node.sha; more(); }}>{moreLabel}</button></p>}
+      {more && <p className="anchor-commits-more"><button type="button" className="ds-btn ds-btn-s" disabled={loading} onClick={() => { drawn.current = new Set(rows.map(({ node }) => node.sha)); more(); }}>{moreLabel}</button></p>}
     </section>
   );
 }

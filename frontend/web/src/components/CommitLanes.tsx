@@ -63,7 +63,7 @@ function CommitNode({ commit, x, missing }: { commit: AnchoredCommitRow; x: numb
   }
   if (commit.mergeKind === 'squash') {
     // Three digits do not fit; the label says the number too.
-    return <g data-node="squash"><circle className="ds-cg-node" cx={x} cy={y} r={size} />{many > 1 && many < 100 && <text className="ds-cg-count" x={x} y={y}>{many}</text>}{ring}</g>;
+    return <g data-node="squash"><circle className="ds-cg-node ds-cg-sum" cx={x} cy={y} r={size} />{many > 1 && many < 100 && <text className="ds-cg-count" x={x} y={y}>{many}</text>}{ring}</g>;
   }
   if (isOldVersion(commit)) return <g data-node="old"><circle className="ds-cg-old-node" cx={x} cy={y} r={size} />{ring}</g>;
   if (commit.pullHead?.state === 'open') return <g data-node="open"><circle className="ds-cg-merge" cx={x} cy={y} r={node.openRadius - node.mergeRing / 2} />{ring}</g>;

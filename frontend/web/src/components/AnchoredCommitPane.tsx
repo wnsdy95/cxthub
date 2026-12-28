@@ -17,7 +17,8 @@ import { summaryParts } from '../summaryDigest';
 import { useT } from '../i18n';
 import { AppLink } from './AppLink';
 import { CopyCommand } from './CopyCommand';
-import { CopyRelations, leftByPush } from './AnchoredGraph';
+import { CopyRelations } from './AnchoredGraph';
+import { leftByPush } from '../branchFolds';
 import { Glyph } from './CommitLanes';
 import { ProviderMark } from './ProviderMark';
 import { AnchoredEvents } from './AnchoredEvents';
@@ -56,6 +57,8 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
   const merged = commit?.merged !== undefined ? index.pulls.find(pull => pull.number === commit.merged) : undefined;
   // The commits a newer version stands for now, here or among those of the pull request, that a session ends at.
   const earlier = commit ? anchoredEarlier(index, commit) : [];
+  const where = merged?.commits.some(part => index.commitBySha.get(part)?.links.length) ? 'anchored.mergeSessionsBelow'
+    : earlier.length > 0 ? merged ? 'anchored.mergeEarlierSessionsBelow' : 'anchored.earlierSessionsBelow' : 'anchored.noContext';
   const panel = useId();
   // Commits that share the segment under the pointer or the focus are marked together; none once the pane is left.
   useEffect(() => () => onHighlight([]), [onHighlight]);
@@ -99,7 +102,7 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
         <section className="anchor-block">
           {/* What explains it comes with the sessions. */}
           {reading.sessions && <Part shape={<p className="anchor-empty"><Line>{t('anchored.mergeSessionsBelow')}</Line></p>} />}
-          {known && <p className="anchor-empty">{t(merged ? 'anchored.mergeSessionsBelow' : earlier.length > 0 ? 'anchored.earlierSessionsBelow' : 'anchored.noContext')}</p>}
+          {known && <p className="anchor-empty">{t(where)}</p>}
           {!reading.sessions && !merged && earlier.length === 0 && origin && <OriginNote origin={origin} />}
         </section>
       )}
@@ -112,11 +115,11 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
       {/* A commit is also explained by what it was before a rebase or a force-push, and a merge by what its commits were. */}
       {earlier.length > 0 && (
         <section className="anchor-block anchor-use" data-earlier-commits>
-          <h3 className="ds-h3">{t(commit && leftByPush(index, commit) ? 'anchored.earlierCommitsPush' : 'anchored.earlierCommits')}</h3>
+          <h3 className="ds-h3">{t(leftByPush(index, earlier) ? 'anchored.earlierCommitsPush' : 'anchored.earlierCommits')}</h3>
           <CommitRefs shas={earlier} index={index} href={href} />
         </section>
       )}
-      <Notes repo={repo} notes={notes} target={{ kind: 'commit', commit: sha }} canAdd={links.length === 0 && !merged} />
+      <Notes repo={repo} notes={notes} target={{ kind: 'commit', commit: sha }} canAdd={links.length === 0 && !merged && earlier.length === 0} />
     </article>
   );
 }

@@ -12,7 +12,7 @@ import { DocumentEventReaderContext } from '../src/documentEventReader';
 import { DocumentReadScope } from '../src/documentReadScope';
 import { anchoredPath, type AnchoredSelection } from '../src/route';
 import { ApiError } from '../src/api';
-import type { AnchoredCommitSegment, AnchoredNote, AnchoredSession, AnchoredSearchResult, AnchoredSessionSummary, AnchoredSummary, BranchLifetime, RemoteCommit, RemoteGitView, Repo, ReportedWorktree } from '../src/types';
+import type { AnchoredCommitSegment, AnchoredNote, AnchoredSession, AnchoredSearchResult, AnchoredSessionSummary, AnchoredSummary, BranchLifetime, PushOrigin, RemoteCommit, RemoteGitView, Repo, ReportedWorktree } from '../src/types';
 
 const repo = { id: `sha256:${'9'.repeat(64)}`, remote_url: 'https://example.test/alice/app', default_branch: 'main' } as Repo;
 const repository = { id: 'repository-1', owner_username: 'alice', slug: 'app' };
@@ -964,7 +964,7 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   const row = (letter: string) => html.match(new RegExp(`<li><div class="anchor-commit-row[^>]*>(?:(?!</li>).)*data-commit="${letter}{40}".*?</li>`, 's'))?.[0] ?? '';
   const squash = row('f');
   assert.match(squash, /<span class="anchor-commit-subject">Parser \(#8\)<\/span>.*?<span class="ds-cg-rel" data-merge="squash"><svg class="ds-cg-glyph"[^>]*>.*?<\/svg>Squash-merged #8 · 2 commits</s);
-  assert.match(squash, /<g data-node="squash"><circle class="ds-cg-node"[^>]*><\/circle><text class="ds-cg-count"[^>]*>2<\/text>/, 'a large node with the number of commits');
+  assert.match(squash, /<g data-node="squash"><circle class="ds-cg-node ds-cg-sum"[^>]*><\/circle><text class="ds-cg-count"[^>]*>2<\/text>/, 'a large node with the number of commits');
   assert.match(squash, /<path class="ds-cg-arrow"/, 'and an arrowhead where the branch ends at it');
   assert.match(squash, /<path class="ds-cg-line"[^>]* d="M [^"]+" data-merged="true"><\/path>/, 'the branch leaves the squash commit on a solid line');
   assert.doesNotMatch(squash, /data-joined/);
@@ -997,4 +997,43 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   assert.doesNotMatch(html, /anchor-lanes"[^>]* height=/, 'no height is fixed: a row takes what its text needs');
   // In Korean too.
   assert.equal(translate('ko', 'anchored.mergedRebase', { number: 40, count: 5 }), ko.anchored.mergedRebase.replace('{number}', '40').replace('{count}', '5'));
+}
+
+// What explains a commit is said where it is: a session before a rebase or a force-push, also below the merge the commit
+// went into. Nobody is asked for a note then.
+{
+  const copy = (letter: string, minute: number, parents: string[], copies: string[] = []): RemoteCommit =>
+    ({ sha: sha(letter), parents: parents.map(sha), author_name: 'Dev', authored_at: at(minute), committed_at: at(minute), subject: `Change ${letter}`, ...(copies.length ? { copies: copies.map(sha) } : {}) });
+  const made = (id: string, letter: string): AnchoredSessionSummary => ({ ...summaries[1], session_id: id, sub: false, parent: undefined, spawned_in: undefined, uncommitted: undefined, segments: 1,
+    commits: [{ sha: sha(letter), segment_no: 1, rule: 'printed-number', subject: `Change ${letter}` }] });
+  const show = (page: RemoteGitView, letter: string, pushes: PushOrigin[] = []) => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    client.setQueryData(['remote-git', repo.id], { pageParams: [''], pages: [page] });
+    client.setQueryData(['me'], { id: 'alice-id', username: 'alice' });
+    client.setQueryData(['anchored-sessions', repo.id], [made('early', '1')]);
+    client.setQueryData(['push-origins', repo.id], { collectors: [], pushes });
+    for (const none of ['reported-worktrees', 'anchored-notes', 'branch-lifetimes']) client.setQueryData([none, repo.id], []);
+    const html = renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
+      createElement(AnchoredView, { repo, selection: { kind: 'commit', sha: sha(letter) }, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
+    return { html, pane: html.slice(html.indexOf('<article')) };
+  };
+  const NOTE = /Write a note/;
+  // topic: 1 on a, rebased onto b as 2, and squash-merged as s.
+  const topic = [copy('2', 4, ['b'], ['1']), copy('b', 3, ['a']), copy('1', 2, ['a'], ['2']), copy('a', 1, [])];
+  const rebased: RemoteGitView = { default_branch: 'main', synced_at: at(58), branches: [{ name: 'main', sha: sha('b') }, { name: 'topic', sha: sha('2') }], pulls: [], commits: topic };
+  const kept = show(rebased, '2');
+  assert.match(kept.html, / · 1 before a rebase</);
+  assert.match(kept.pane, /This commit has no session of its own\. The sessions are on its earlier version below\..*<h3 class="ds-h3">Before the rebase<\/h3>/s);
+  assert.doesNotMatch(kept.pane, NOTE);
+  assert.match(show(rebased, 'b').pane, NOTE, 'a commit nothing explains is offered one');
+  const merged = show({ ...rebased, branches: [{ name: 'main', sha: sha('5') }], commits: [copy('5', 5, ['b']), ...topic],
+    pulls: [{ number: 8, title: 'Topic', state: 'merged', head_ref: 'topic', head_sha: sha('2'), base_ref: 'main', merge_sha: sha('5'), commits: [sha('2')], updated_at: at(57) }] }, '5');
+  assert.match(merged.pane, /The sessions are on earlier versions of the merged commits, below\..*Before the rebase/s);
+  // The same commit changed and pushed over the old one: no rebase is spoken of, in the list or beside it.
+  const pushed = show({ ...rebased, branches: [{ name: 'main', sha: sha('a') }, { name: 'topic', sha: sha('2') }], commits: [copy('2', 4, ['a']), copy('1', 2, ['a']), copy('a', 1, [])] }, '2',
+    [{ branch: 'topic', sha: sha('2'), at: at(4), state: 'no_cxt' }, { branch: 'topic', sha: sha('1'), at: at(2), state: 'no_cxt' }]);
+  assert.match(pushed.html, / · 1 before a force-push</);
+  assert.match(pushed.html, /1 session before the force-push/);
+  assert.match(pushed.pane, /<h3 class="ds-h3">Before the force-push<\/h3>/);
+  assert.doesNotMatch(pushed.html, /rebase/i);
 }

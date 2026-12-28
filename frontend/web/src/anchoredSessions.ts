@@ -198,8 +198,10 @@ export interface AnchoredRemote {
  * has not read yet. It cannot be told then what that branch holds, and what was said before is kept until it can.
  */
 export interface AnchoredBefore {
-  /** The default branch's newest commit that was listed, the commits a rebase or a force-push had left, and the branches that were left behind, with their commit. */
-  main?: string; old: ReadonlySet<string>; left: ReadonlyMap<string, string>;
+  /** The default branch's newest commit that was listed, the commits a rebase or a force-push had left, with the one that stood for them, and the branches that were left behind, with their commit. */
+  main?: string; old: ReadonlyMap<string, string>; left: ReadonlyMap<string, string>;
+  /** The commits that stood in a fold. */
+  folded?: ReadonlySet<string>;
 }
 /** A push: the branch, and the commit it was at after it. */
 type AnchoredPush = Pick<PushOrigin, 'branch' | 'sha' | 'at'>;
@@ -530,7 +532,7 @@ function mergeKind(merged: AnchoredCommitRow, head: AnchoredCommitRow | undefine
  * no newer version.
  */
 function copyRelations(commitBySha: Map<string, AnchoredCommitRow>, remote: AnchoredRemote | undefined, pulls: RemotePull[], lifetimes: BranchLifetime[], before?: AnchoredBefore): AnchoredBefore {
-  if (!remote) return { old: new Set(), left: new Map() };
+  if (!remote) return { old: new Map(), left: new Map() };
   const row = (sha: string) => {
     const found = commitBySha.get(sha);
     return found?.remote ? found : undefined;
@@ -569,7 +571,9 @@ function copyRelations(commitBySha: Map<string, AnchoredCommitRow>, remote: Anch
       continue;
     }
     const standing = copies.filter(copy => landed.has(copy.sha) || onBranch.has(copy.sha));
-    const now = newestOf(standing.length > 0 ? standing : copies);
+    // Until a push is read, a branch that was pushed to seems to hold nothing: what stood for the commit still does.
+    const stood = remote.complete ? undefined : copies.find(copy => copy.sha === before?.old.get(original.sha));
+    const now = stood ?? newestOf(standing.length > 0 ? standing : copies);
     original.rebasedAs = now.sha;
     pushUnique(now.earlier ??= [], original.sha);
     if (!hasChild.has(original.sha)) pushUnique(copies.reduce((first, copy) => (later(first, copy) ? copy : first)).joined ??= [], original.sha);
@@ -623,7 +627,7 @@ function copyRelations(commitBySha: Map<string, AnchoredCommitRow>, remote: Anch
       pushUnique(now.joined ??= [], old.sha);
     });
   }
-  return { ...(main ? { main } : {}), old: new Set([...commitBySha.values()].filter(isOldVersion).map(entry => entry.sha)),
+  return { ...(main ? { main } : {}), old: new Map([...commitBySha.values()].filter(isOldVersion).map(entry => [entry.sha, entry.rebasedAs ?? entry.replacedBy!])),
     left: new Map(remote.branches.filter(branch => left.has(branch.name)).map(branch => [branch.name, branch.sha])) };
 }
 
@@ -708,14 +712,19 @@ function earlierVersions(commitBySha: Map<string, AnchoredCommitRow>, sha: strin
   return [...seen];
 }
 
+/** For a commit a pull request was merged as: the earlier versions of the pull request's commits, with what lies in the folds under them, or under their copies. */
+function beforeParts({ commitBySha, folds, foldOf }: FoldedCommits & Pick<AnchoredIndex, 'commitBySha'>, commit: AnchoredCommitRow, parts: string[]): string[] {
+  return parts.flatMap(sha => [...earlierVersions(commitBySha, sha), ...(folds.get(commit.mergeKind === 'rebase' ? foldOf.get(sha) ?? sha : sha)?.shas ?? [])]);
+}
+
 /**
- * The commits with a session that this one stands for now: its own earlier versions, and for a commit a pull request was
- * merged as those of the pull request's commits, with what lies in the folds under them. The pull request's own commits
+ * The commits with a session that this one stands for now: its own earlier versions, what no other commit was made from
+ * in the fold under it, and for a commit a pull request was merged as what was before the pull request's commits. Those
  * are not among them.
  */
 export function anchoredEarlier(index: AnchoredIndex, commit: AnchoredCommitRow): string[] {
   const parts = index.pulls.find(pull => pull.number === commit.merged)?.commits ?? [];
-  const before = [commit.sha, ...[...parts].reverse()].flatMap(sha => [...earlierVersions(index.commitBySha, sha), ...(sha === commit.sha ? [] : index.folds.get(sha)?.shas ?? [])]);
+  const before = [...earlierVersions(index.commitBySha, commit.sha), ...(index.folds.get(commit.sha)?.rest ?? []), ...beforeParts(index, commit, [...parts].reverse())];
   return [...new Set(before)].filter(sha => sha !== commit.sha && !parts.includes(sha) && Boolean(index.commitBySha.get(sha)?.links.length));
 }
 
@@ -784,12 +793,14 @@ export function buildAnchoredIndex(
     if (part && part.merged !== pull.number) part.partOf ??= pull.number;
   }
   const commits = [...commitBySha.values()].sort((a, b) => newestFirst(a.at, b.at) || a.sha.localeCompare(b.sha));
-  const folded = foldOldVersions(commits, commitBySha, pulls, before.main);
+  const unread = remote && !remote.complete && remote.branches.some(branch => !before.left.has(branch.name) && !commitBySha.get(branch.sha)?.remote);
+  const folded = foldOldVersions(commits, commitBySha, pulls, { ...before, ...(unread ? { settled: extra.before?.folded ?? new Set() } : {}) });
+  before.folded = new Set(folded.foldOf.keys());
   // An old version's sessions explain the version that stands for it now.
   const sessionsOf = (shas: string[], own: ReadonlySet<string>) => [...new Set(shas.flatMap(sha => (commitBySha.get(sha)?.links ?? []).map(link => anchoredKey(link.provider, link.session_id))))].filter(key => !own.has(key));
   const ownSessions = (row: AnchoredCommitRow) => new Set(row.links.map(link => anchoredKey(link.provider, link.session_id)));
   for (const row of commits) {
-    const keys = sessionsOf(earlierVersions(commitBySha, row.sha), ownSessions(row));
+    const keys = sessionsOf([...earlierVersions(commitBySha, row.sha), ...(folded.folds.get(row.sha)?.rest ?? [])], ownSessions(row));
     if (keys.length > 0) row.earlierSessions = keys;
   }
   // A commit a pull request was merged as, also by a squash, stands for that pull request's commits: it is named with
@@ -800,7 +811,7 @@ export function buildAnchoredIndex(
     const pull = row.merged === undefined ? undefined : pullByNumber.get(row.merged);
     if (!pull) continue;
     const parts = [...pull.commits].reverse().filter(sha => sha !== row.sha);
-    const keys = sessionsOf([...parts, ...parts.flatMap(sha => [...earlierVersions(commitBySha, sha), ...(folded.folds.get(sha)?.shas ?? [])])], ownSessions(row));
+    const keys = sessionsOf([...parts, ...beforeParts({ ...folded, commitBySha }, row, parts)], ownSessions(row));
     if (keys.length > 0) row.mergedSessions = keys;
   }
 

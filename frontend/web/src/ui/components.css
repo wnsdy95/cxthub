@@ -56,6 +56,8 @@ body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-
 /* A commit is a dot: a large one with a number where commits were squashed into it, a small gray one for an old version.
    A merge is a ring around a dot. An arrowhead stands where a line ends at a commit it became. */
 .ds-cg-node, .ds-cg-dot, .ds-cg-arrow { fill: var(--c, var(--lane-main)); stroke: none; }
+/* A number stands on this one, and not every lane's color has the contrast that text needs. */
+.ds-cg-sum { fill: var(--lane-main); }
 .ds-cg-old-node { fill: var(--row-old, var(--color-ink-muted)); stroke: none; }
 .ds-cg-count { fill: var(--row-ground, var(--graph-ground)); font-family: var(--font-mono); font-size: var(--font-size-11); font-weight: var(--font-weight-bold); text-anchor: middle; dominant-baseline: central; }
 .ds-cg-merge { fill: var(--row-ground, var(--graph-ground)); stroke: var(--c, var(--lane-main)); stroke-width: var(--graph-node-merge-ring-width); }

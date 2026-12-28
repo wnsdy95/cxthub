@@ -97,7 +97,7 @@ test('what a rebase left is one line under the new version, and a squash is a la
   await expect(row(page, '50').locator('[data-relation="picked-from"]')).toHaveText('Cherry-picked from c1c1c1c1c1');
 
   for (const theme of ['light', 'dark'] as const) {
-    await page.emulateMedia({ colorScheme: theme });
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
     await expectNoAxeViolations(page, `the graph, its folds closed, ${theme}`);
   }
   expect(errors).toEqual([]);
@@ -130,7 +130,7 @@ test('an open fold shows the old commits, joined down to the commit they started
   await expect(row(page, '30').locator('[data-old-line="passes"]')).toHaveCount(1);
   expect(await drawn(page)).toEqual(before);
   for (const theme of ['light', 'dark'] as const) {
-    await page.emulateMedia({ colorScheme: theme });
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
     await expectNoAxeViolations(page, `the graph, its folds open, ${theme}`);
   }
 
@@ -211,6 +211,69 @@ test('a push the server is still reading unfolds nothing', async ({ page }) => {
   await page.getByRole('button', { name: 'Refresh' }).click();
   await expect(row(page, '99')).toBeVisible();
   expect((await listed(page)).filter((name) => name !== '99')).toEqual([...ROWS.slice(0, 4), 'd2', 'd1', ...ROWS.slice(4)]);
+});
+
+// Before pull request 42 was rebased for the second time: b2 is the newest commit of its branch.
+const later = ['b5', 'b6', '30', 'e1', 'e2', '50', 'f1'];
+const earlier = { ...remote, branches: [{ name: 'main', sha: sha('20') }, { name: 'webhooks', sha: sha('b2') }], pulls: [], commits: remote.commits.filter((each) => !later.some((name) => each.sha === sha(name))) };
+
+test('the commit that is open is seen in the list when a rebase puts it in a fold', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 2400 });
+  let answer: unknown = earlier;
+  await repository(page, () => answer);
+  await page.goto('/alice/app?tab=sessions');
+  await row(page, 'b2').locator('a').first().click();
+  await expect(row(page, 'b2')).toHaveClass(/\bon\b/);
+  answer = remote;
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(row(page, 'b6')).toBeVisible();
+  await expect(fold(page, 'b5')).toBeVisible();
+  await expect(row(page, 'b2')).toHaveClass(/\bon\b/);
+  await expect(row(page, 'd1')).toHaveCount(0);
+});
+
+test('the focus stays with the commits it was on when their fold moves', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 2400 });
+  // a1 and a2 are under b1 first, and under b5 after the second rebase.
+  let answer: unknown = earlier;
+  await repository(page, () => answer);
+  await page.goto('/alice/app?tab=sessions');
+  await fold(page, 'b1').focus();
+  await expect(fold(page, 'b1')).toBeFocused();
+  answer = remote;
+  // Asked for without the pointer or a key, as when the page itself hears of a push: the focus is still on the fold.
+  await page.getByRole('button', { name: 'Refresh' }).dispatchEvent('click');
+  await expect(fold(page, 'b5')).toBeFocused();
+  await expect(fold(page, 'b1')).toHaveCount(0);
+});
+
+test('older commits come in although the list is read again meanwhile, and take the focus', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 2400 });
+  // The second page begins with old commits, which get no row.
+  const cut = remote.commits.findIndex((each) => each.sha === sha('b2'));
+  const pages: Record<string, unknown> = { '': { ...remote, branches: remote.branches.slice(0, 3), commits: remote.commits.slice(0, cut), next: 'older' }, older: { ...remote, commits: remote.commits.slice(cut) } };
+  const asked: string[] = [];
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await repository(page);
+  await page.route((url) => decodeURIComponent(url.pathname).endsWith('/repos/repo/anchored-sessions'), (route) => route.fulfill({ json: [] }));
+  await page.route((url) => decodeURIComponent(url.pathname).endsWith('/repos/repo/remote-git'), async (route) => {
+    const before = new URL(route.request().url()).searchParams.get('before') ?? '';
+    asked.push(before);
+    if (before === 'older' && asked.filter((each) => each === 'older').length === 1) await held;
+    await route.fulfill({ json: pages[before] }).catch(() => {});
+  });
+  await page.goto('/alice/app?tab=sessions');
+  await expect(row(page, 'c5')).toBeVisible();
+  await expect(row(page, '10')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show older commits' }).click();
+  await expect.poll(() => asked.includes('older')).toBe(true);
+  // A push is told while they come: the list is read from the top again, and the press is not forgotten.
+  await page.getByRole('button', { name: 'Refresh' }).dispatchEvent('click');
+  release();
+  await expect(row(page, '10')).toBeVisible();
+  expect(await listed(page)).toEqual(ROWS);
+  await expect(row(page, '10').locator('a').first()).toBeFocused();
 });
 
 test.describe('in Korean', () => {

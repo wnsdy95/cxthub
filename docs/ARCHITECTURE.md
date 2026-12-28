@@ -450,8 +450,12 @@ read through the session routes, page by page.
 A branch squashed into the default branch meets it at one node with the number
 of its commits. The commits a rebase or a force-push left are taken out of the
 list and folded under the commit the new version begins with
-(`src/branchFolds.ts`): a commit is folded only when everything above it is,
+(`src/branchFolds.ts`), one fold for each branch however often it was moved. A
+commit is folded when it was left itself or only folded commits lead to it,
 and never while an open pull request or a branch with work of its own holds it.
+What was merged into an old version is folded with it. A version that starts
+from the commit the new one starts from was left by a force-push, not a rebase.
+While the server reads a push, folds stay as they were.
 A commit in a fold keeps its address, its page and its sessions, and opening
 its address opens the fold.
 

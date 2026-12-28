@@ -2,7 +2,7 @@ import { Component, type RefObject } from 'react';
 
 /** What the reader can have a place in: where it is, its items, and what stands over them at the top. */
 const LISTS = [
-  { items: '.app-stage a.anchor-commit', head: '.anchor-commits-head', picks: true },
+  { items: '.app-stage a.anchor-commit, .app-stage summary[data-fold]', head: '.anchor-commits-head', picks: true },
   { items: '.app-stage [data-event-index]', head: '.anchor-conversation-bar', picks: false },
   { items: '.app-side a.app-side-item', head: undefined, picks: false },
 ] as const;
@@ -48,13 +48,19 @@ export class KeepPlace extends Component<{ within: RefObject<HTMLElement>; of: u
     return page ? placesIn(page, before.chosen) : null;
   }
 
-  componentDidUpdate(_props: unknown, _state: unknown, places: Place[] | null) {
+  componentDidUpdate(before: Readonly<KeepPlace['props']>, _state: unknown, places: Place[] | null) {
     for (const { scroller, items, focused } of places ?? []) {
       // A row that moved past others in the list loses the focus on the way.
       if (focused?.isConnected && document.activeElement === document.body) focused.focus({ preventScroll: true });
-      // A commit that was put in a fold hands the focus to the line that says so.
-      const fold = focused && !focused.isConnected ? this.props.folded?.get(focused.dataset.commit ?? '') : undefined;
-      if (fold && document.activeElement === document.body) this.props.within.current?.querySelector<HTMLElement>(`[data-fold="${CSS.escape(fold)}"]`)?.focus({ preventScroll: true });
+      // A commit that was put in a closed fold hands the focus to the line that says so, and a fold that stands under
+      // another commit now, or is gone, to the one that holds its commits or to a commit of it.
+      if (focused && !focused.isConnected && document.activeElement === document.body) {
+        const { commit, fold } = focused.dataset;
+        const sha = commit ?? [...before.folded ?? []].find(([, at]) => at === fold)?.[0] ?? '';
+        const find = (name: string, value = '') => this.props.within.current?.querySelector<HTMLElement>(`[data-${name}="${CSS.escape(value)}"]`);
+        const line = () => find('fold', this.props.folded?.get(sha));
+        (commit ? find('commit', sha) ?? line() : line() ?? find('commit', sha))?.focus({ preventScroll: true });
+      }
       const kept = items.find(({ item }) => item.isConnected);
       const moved = kept ? kept.item.getBoundingClientRect().top - kept.top : 0;
       if (Math.abs(moved) >= 1) scroller.scrollTop += moved;

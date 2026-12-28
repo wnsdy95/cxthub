@@ -138,8 +138,8 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   // Commits that come in between the drawn ones push none of these out of the list.
   const [listed, setListed] = useState(index.listed);
   if (listed !== index.listed) {
-    const last = listed[Math.min(limit, listed.length) - 1]?.sha;
-    const at = last === undefined ? -1 : index.listed.findIndex(commit => commit.sha === (index.foldOf.get(last) ?? last));
+    const place = new Map(index.listed.map((commit, at) => [commit.sha, at]));
+    const at = listed.slice(0, limit).reverse().map(commit => place.get(commit.sha)).find(row => row !== undefined) ?? -1;
     if (at >= limit) setLimit(at + 1);
     setListed(index.listed);
   }
@@ -171,9 +171,9 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   const opened = asked?.kind === 'commit' ? asked.sha : undefined;
   const listOnly = narrow && !asked;
   // The folds a reader opened, by the commits in them, so that one stays open when a new push gives it another place or
-  // more versions. Opening a commit that is in a fold opens that fold; only the reader closes it.
+  // more versions. The commit that is open is seen in the list: its fold opens. Only the reader closes one.
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
-  const pickedInFold = opened !== undefined && index.foldOf.has(opened) ? opened : undefined;
+  const pickedInFold = shown?.kind === 'commit' && index.foldOf.has(shown.sha) ? shown.sha : undefined;
   const [lastInFold, setLastInFold] = useState<string>();
   if (lastInFold !== pickedInFold) {
     setLastInFold(pickedInFold);
@@ -182,7 +182,7 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   const openFolds = useMemo(() => new Set([...index.folds.values()].filter(fold => fold.shas.some(sha => unfolded.has(sha))).map(fold => fold.at)), [index.folds, unfolded]);
   const setFold = (fold: BranchFold, open: boolean) => setUnfolded(before => {
     if (fold.shas.some(sha => before.has(sha)) === open) return before;
-    return new Set(open ? [...before, fold.shas[0]] : [...before].filter(sha => !fold.shas.includes(sha)));
+    return new Set(open ? [...before, ...fold.shas] : [...before].filter(sha => !fold.shas.includes(sha)));
   });
   useEffect(() => {
     if (opened) lastCommit.current = opened;
@@ -202,14 +202,16 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   };
   const hidden = index.listed.length - limit;
   // A page of older commits that all went into folds adds no row: the next one is read until a row comes.
-  const wanted = useRef<number>();
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = remoteQ;
-  const readOlder = () => { wanted.current = index.listed.length; void fetchNextPage(); };
+  // Two reads of the list end each other, so it waits for one that is running.
+  const { hasNextPage, isFetching, fetchNextPage, errorUpdateCount: failures } = remoteQ;
+  const pages = remoteQ.data?.pages.length ?? 0;
+  const [wanted, setWanted] = useState<{ rows: number; pages: number; failures: number }>();
+  const readOlder = () => setWanted({ rows: index.listed.length, pages, failures });
   useEffect(() => {
-    if (wanted.current === undefined || isFetchingNextPage) return;
-    if (index.listed.length > wanted.current || !hasNextPage || remoteQ.error) wanted.current = undefined;
-    else void fetchNextPage();
-  }, [index.listed, isFetchingNextPage, hasNextPage, fetchNextPage, remoteQ.error]);
+    if (!wanted || isFetching) return;
+    if ((pages > wanted.pages && index.listed.length > wanted.rows) || !hasNextPage || failures > wanted.failures) setWanted(undefined);
+    else void fetchNextPage({ cancelRefetch: false });
+  }, [wanted, index.listed, pages, isFetching, hasNextPage, fetchNextPage, failures]);
   const pill = shown?.kind === 'branch' ? shown.name : shown?.kind === 'pull' ? t('anchored.pullTitle', { number: shown.number }) : shown?.kind === 'worktree' ? shown.name : undefined;
   const setup = nothing && (member ? (
     <div className="ds-stack anchor-setup">
@@ -304,7 +306,7 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
               <AnchoredCommits index={index} layout={layout} openFolds={openFolds} onFold={setFold} origins={origins} selected={shown?.kind === 'commit' ? shown.sha : ''} base={base} highlighted={highlighted} marked={marked} href={href}
                 pill={pill === undefined ? undefined : { label: pill, clear: href() }}
                 more={hidden > 0 || hasNextPage ? () => { setLimit(limit + COMMIT_STEP); if (hidden <= COMMIT_STEP && hasNextPage) readOlder(); } : undefined}
-                moreLabel={hidden > 0 ? t('anchored.showMore', { count: hidden }) : t('anchored.showOlder')} loading={isFetchingNextPage} shape={reading.sessions || reading.remote ? <Part shape={<CommitsShape />} /> : undefined} read={Boolean(synced)} counted={!reading.sessions && !reading.remote}
+                moreLabel={hidden > 0 ? t('anchored.showMore', { count: hidden }) : t('anchored.showOlder')} loading={wanted !== undefined} shape={reading.sessions || reading.remote ? <Part shape={<CommitsShape />} /> : undefined} read={Boolean(synced)} counted={!reading.sessions && !reading.remote}
                 readNote={remoteQ.error ? t('anchored.remoteError') : synced ? <>{t('anchored.remoteReadAt')} <time dateTime={synced}>{when(synced, true)}</time></> : reading.remote ? <ReadNoteShape /> : t('anchored.remoteNotRead')}
                 onRefresh={refresh} refreshing={sessionsQ.isFetching || reading.sessions} sessionsRead={known} sessionsPending={reading.sessions} />
               </>
