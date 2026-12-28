@@ -85,7 +85,7 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
             </span>
           )}
           {commit && index.remoteRead && !commit.remote && <span className="ds-b ds-b-warn ds-b-dash">{t('anchored.notPushed')}</span>}
-          {commit && <CopyRelations commit={commit} href={href} pushed={leftByPush(index, [sha])} detail />}
+          {commit && <CopyRelations commit={commit} href={href} pushed={leftByPush(index, [sha])} leftByPush={old => leftByPush(index, [old])} />}
         </p>
         <div className="anchor-actions">
           <ForkBox sha={sha} sessions={links.map(link => ({ provider: link.provider, id: link.session_id, at: link.copyOf ?? sha }))}>

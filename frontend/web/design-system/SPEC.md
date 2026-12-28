@@ -1,4 +1,4 @@
-# CXTHub component spec, v2.21
+# CXTHub component spec, v2.22
 
 This is the contract for every component the reference screens use. cxthub
 copies this file and `tokens/tokens.css` at a pinned commit of this
@@ -952,14 +952,15 @@ Reference: `swiss.css` (`.b`, `.cg-branch`, `.cg-rel`), `app.html` (`.tag`,
 
 | Kind | Look | Use |
 |---|---|---|
-| Badge | hairline ink edge, paper ground, `--font-size-12`, `--badge-padding-y` by `--badge-padding-x` | a short state in words: merged, open, Squash-merged #40 |
+| Badge | hairline ink edge, paper ground, `--font-size-12`, `--badge-padding-y` by `--badge-padding-x` | a short state in words: merged, open |
 | Status badge | status text, bg and edge (section 15) | "not on the remote", "only you", "PayPal refused the payment" |
 | Pending badge | a status badge with a dashed edge (`--border-style-pending`) | not on the remote yet |
 | Mark badge | `--color-mark` ground, `--color-on-mark` text and edge, bold | the chosen thing: "base" in a compare |
 | Tag | hairline ink edge, mono `--font-size-11`, `--graph-label-padding-y` by `--graph-label-padding-x` | a fact about a row: "same segment" |
 | Branch label | a tag with a `--graph-label-swatch-size` lane swatch before the name, `--graph-label-gap` apart, bold | a branch name in a row |
 | Branch head label | the branch label as an ink fill (`-on-ink` lane colors) | the newest commit of a branch |
-| Relation label | a tag; dotted edge (`--graph-label-link-border-style`) when the link is not a Git parent | "Rebased as e4f5a6b", "Cherry-picked as b8801de, 5c92e07"; several commits wrap (section 29) |
+| Left branch label | the branch label in a gray edge with a hollow swatch, regular, in `--color-ink-soft` | a branch name that still stands at commits from before a rebase; it is no lane's name any more |
+| Relation label | a tag, with a small drawing in front that has the shape of the commit in the graph; a dotted edge (`--graph-label-link-border-style`) and no drawing for a cherry-pick, whose line is dotted | "Squash-merged #42 &middot; 2 commits", "#46 open", "#41 closed, not merged", "Cherry-picked as b8801de, 5c92e07"; several commits wrap (section 29) |
 | Count | mono `--font-size-11`, regular, after a word | Members 4, Segments at this commit (3) |
 | Visibility badge | mono, uppercase, hairline `--color-on-slab-muted` edge on the slab | public, private |
 | Filter chip | `--color-mark` ground, mono, the marked thing's name, then a Clear control in a hairline `--color-on-mark` edge | a branch or pull request marking the graph |
@@ -975,7 +976,8 @@ selects is the segment switcher's phone form (section 13).
 `--font-size-11`, `--font-size-12`.
 
 **Keyboard and screen reader.** Badges and tags are text, read in order.
-A shape or color alone never carries the meaning: the words do. The filter
+A shape or color alone never carries the meaning: the words do. The
+drawing in a relation label is `aria-hidden`. The filter
 chip says what is marked ("Pull request #7") and Clear removes the mark; in
 the reference it is the "none" radio of the marking group.
 
@@ -1041,20 +1043,34 @@ rules in `graph.html`.
 **Anatomy.** One row of the commit list, with the graph rail on its left
 (section 29):
 
-1. subject (bold) and short sha (mono, right);
+1. subject (bold) and short sha (mono, right). A commit that was merged as another one has a
+   regular subject, and so has a commit from before a rebase, which is `--color-ink-muted` too;
 2. tags: branch labels, relation labels, status badges, and for merged work
    "Squash-merged #40 &middot; 2 commits" or "Rebase-merged #40 &middot; 2
-   commits";
-3. meta: author, time, "on retry-queue";
+   commits". The end of a pull request says "#46 open" or "#41 closed, not merged";
+3. meta: author, time, "on retry-queue". A commit that was merged as another one says "part of
+   #42" instead of the branch;
 4. sessions: segment count and agent marks ("3 segments", "Claude Code on a
    computer", "Codex"), on the meta's line, at its right end. They never take a second line:
    what finds no room is cut with an ellipsis, and the open commit shows all of it. At 600px
    and below they have a line of their own, also while they are still read. So a row keeps its
-   height when the sessions come after the commits (section 28).
+   height when the sessions come after the commits (section 28);
+5. under a commit from before a rebase, "Rebased as 71be5df729", or "Newer version: b7d90473f5"
+   after a force-push: a small arrow up and a link, with no box. It belongs to the row: the
+   ground, the frame of the focus and the lines go around both.
 
 A one-line row is `--graph-row-height`; a two-line row
-`--graph-row-height-two-line`; a line that names an earlier version or a pick
-adds `--graph-relation-line-height`. Rows are separated by `--color-hairline`.
+`--graph-row-height-two-line`; the line that names the newer version
+adds `--graph-relation-line-height`, and the box of a cherry-pick takes a little more. Rows are
+separated by `--color-hairline`.
+
+**What a rebase left** stands in a fold in the same list item, below the link of the commit
+(section 29). There is no rule between the commit and its fold.
+
+**The head of the list** counts both: "Commits 210 &middot; 190 before a rebase". What
+force-pushes left is counted apart, "1 before a force-push", and each part is there only when
+there is one. The first number is the rows a reader sees with every fold closed.
+
 Commits not pushed yet sit in their own band at the top, headed "Committed,
 not pushed yet" with an "only you" badge.
 
@@ -1064,12 +1080,15 @@ not pushed yet" with an "only you" badge.
 - focus-visible: ring inset; the node's ring turns `--color-focus`;
 - selected (the commit shown in the context pane): ink fill, paper text,
   `--color-on-ink-soft` meta, lanes switch to their `-on-ink` colors, tags
-  invert;
+  invert, and the node has a ring in `--color-paper`. All of it belongs to the commit's own row.
+  The fold in the same list item stays as it is;
 - highlighted (marked by a branch, a pull request or the hovered segment):
   `--color-mark-tint` ground, an edge-wide ink bar on the left, and a
   `--graph-highlight-ring-width` ink ring on the node;
 - compare base: a mark badge "base";
 - pending (not pushed): dashed node, the badge "not on the remote";
+- high contrast mode (`forced-colors`) draws every ground alike: the selected row has a frame
+  and its node a ring, both `Highlight`;
 - empty list: section 28.
 
 **Tokens.** `--color-ink`, `--color-paper`, `--color-on-ink-soft`,
@@ -1194,6 +1213,7 @@ Reference: `app.html` (SUMMARY AT THIS COMMIT, Fork's command),
 right-pointing triangle that points down when open, or a secondary button),
 and the body under it. The triangle is drawn here, not by the browser: `--size-mark` square,
 in the color of its words, `--space-1` before them. A fold that opens with a button has none.
+The fold of old commits in the commit graph has its own line and states (section 29).
 
 **States.** Closed by default unless the person opened it before. Open: the
 triangle turns by a quarter over `--duration-base`. Hover underlines a text summary. Focus
@@ -1917,39 +1937,109 @@ switcher's states are on the rules page:
 - **Lanes**: `--lane-main` and `--lane-1` to `--lane-7`, given in order,
   with `-on-ink` versions for an ink fill. Each holds 3:1 on paper and on the
   mark tint in both themes. Lanes are lines and swatches, never text.
-- **Lines**: `--graph-line-width`.
+- **Lines**: `--graph-line-width`, and `--graph-old-line-width` for what a rebase left.
 
   | Line | Meaning |
   |---|---|
-  | solid | a parent, or merged work: from a merge, squash or rebase commit to the branch's newest commit |
-  | dashed (`--graph-link-dasharray`) | not a Git parent: to an earlier version of a rebased commit, or to the commit a cherry-pick came from |
-  | dotted (`--graph-cut-dasharray`) | the lane goes on below what is loaded |
+  | solid | a parent, or merged work: from a merge or a squash to the branch's newest commit |
+  | thin and gray, dashed (`--graph-link-dasharray`) | from the commits before a rebase or a force-push up to the commit that took their place |
+  | thin and gray, solid | between those old commits, and on down to the commit their branch started from |
+  | round dots (`--graph-pick-dasharray`, round line caps) | to the commit a cherry-pick came from |
+  | short dashes (`--graph-cut-dasharray`) | the lane goes on below what is loaded |
 
-- **Nodes**, all circles filled `--graph-ground` or with their lane:
+  The gray is `--graph-old-color`, `--graph-old-on-mark` on a highlighted row and
+  `--graph-old-on-ink` on the selected one.
+- **Arrowhead**: where a squash takes work in, and where the dashed line reaches the new version.
+  `--graph-arrow-length` by `--graph-arrow-width`, its tip `--graph-arrow-gap` from the node, in
+  the color of its line. It shows only where the line has room for it and for a piece of line at
+  least half as long as it is wide. A real merge has none: its ring says it.
+- **Nodes**, filled with `--graph-ground` or with their lane:
   - a commit (`--graph-node-commit-shape`, `--graph-node-commit-size`): a dot
     filled with the lane;
-  - merged work (`--graph-node-merge-shape`, `--graph-node-merge-size`): a ring
+  - a merge commit (`--graph-node-merge-shape`, `--graph-node-merge-size`): a ring
     `--graph-node-merge-ring-width` wide around a dot of
-    `--graph-node-merge-dot-size`. A squash or a rebase merge is drawn the same
-    way (`--graph-node-squash-shape`, `--graph-node-squash-size`) and adds a
-    small mark at its upper right (`--graph-squash-mark-shape`,
-    `--graph-squash-mark-size`, `--graph-squash-mark-offset`);
+    `--graph-node-merge-dot-size`;
+  - a squash (`--graph-node-squash-shape`, `--graph-node-squash-size`): one large dot with the
+    number of commits it was made of, in `--font-mono` bold, `--graph-count-font-size`, in the
+    color of the row's ground. The number shows from 2 to 99. One commit has none, and three
+    digits do not fit; the label says the number in every case. The number is text, so **the dot
+    has `--lane-main` on every lane**, also when the pull request went into another branch;
+  - work merged by a rebase: plain dots, because the copies are plain commits;
+  - the end of an open pull request (`--graph-node-open-shape`, `--graph-node-open-size`): a
+    ring, as wide as `--graph-node-merge-ring-width`;
+  - the end of a pull request closed without a merge (`--graph-node-closed-shape`,
+    `--graph-node-closed-size`): a cross;
+  - a commit from before a rebase, and a closed fold of them (`--graph-node-old-shape`,
+    `--graph-node-old-size`): a small gray dot;
   - the head of a branch (`--graph-node-head-shape`, `--graph-node-head-size`)
     is drawn as its commit; the head label says it is the head;
   - not on the remote (`--graph-node-pending-shape`,
     `--graph-node-pending-size`): hollow, outlined with
     `--graph-pending-dasharray`.
-- **Node states**: selected grows by `--graph-node-selected-grow`; highlighted
-  has an ink ring `--graph-highlight-ring-width` wide at `--graph-ring-offset`;
-  focused has a `--color-focus` ring `--graph-ring-width` wide at the same
-  offset.
+- **Node states**: a ring at `--graph-ring-offset` around the node, which itself does not change.
+  Selected: `--color-paper`, `--graph-ring-width`. Focused: `--color-focus`, the same width.
+  Highlighted: ink, `--graph-highlight-ring-width`. The ring takes the place of an arrowhead.
 - **Geometry**: `--graph-lane-width`, `--graph-lane-min-width`, `--graph-lanes-max-width`
   (room for the lanes, below), `--graph-node-offset-y`,
   `--graph-row-height`, `--graph-row-height-two-line`,
-  `--graph-relation-line-height` (added when a row names an earlier version or
-  a pick; the node stays level with the first line, however many there are),
+  `--graph-relation-line-height` (added when a row names its newer version; the node stays level
+  with the first line, however many there are), `--graph-fold-height`,
+  `--graph-fold-node-offset-y`, `--graph-fold-start-height` (below),
   `--graph-column-min-width`.
 - **Labels**: `--graph-label-*` (section 14).
+
+**Squash.** One line for each branch, not one for each commit. It leaves the branch's newest
+commit upward and ends with the arrowhead at the large dot. The branch's own commits stay in the
+list: regular subject, "part of #42".
+
+**Rebase: one fold for each branch.** A rebase moves a whole branch, so the drawing shows the
+whole branch. Its old commits leave the list together and stand in one fold under the oldest
+commit of the new version. There is never one fold for each commit.
+
+- *Closed* it is one line, `--graph-fold-height` high: "Branch before the rebase &middot; 2
+  commits &middot; 3 sessions". Sessions are left out when there are none. After a force-push that
+  changed something else it says "Branch before the force-push". A small gray dot stands beside
+  the line, `--graph-fold-node-offset-y` from its top, at the place of the next lane, and a short
+  dashed line leads from it up to the commit. The dot stands in the room before the words, so the
+  text of the commit and of the fold does not move.
+- *Open* it begins with "Started from b05d185abb", `--graph-fold-start-height` high, with a link.
+  Then come the old commits, newest first, each with "Rebased as 71be5df729" (after a force-push
+  "Newer version: b7d90473f5"). A thin gray line joins them and goes on down, through the rows
+  below, to the commit the old branch started from. The dashed line now ends at the newest of them.
+- *That line has its own place*, right of every lane it passes. Opening a fold moves no other
+  lane and changes no color. Only the text of the rows it passes moves right, by one lane, and
+  the text in the fold is in line with it.
+- *Several old versions* are still one fold: "Branch before the rebase &middot; 2 versions
+  &middot; 4 commits &middot; 4 sessions", newest first. Each begins with "Version 2 &middot;
+  started from 1fd85eea9a". Only the oldest version's line goes on down. The line of any other
+  ends at its last commit, and the words say where it started.
+- *The starting commit has no row below* (not loaded, or further up): no line goes down. The words
+  stay, and they are a link only when the commit can be opened.
+- *Merged by rebase*: the same fold, under the oldest copy on main.
+- *A long branch*: every commit shows, nothing scrolls inside the fold, and there is no "Show N
+  more". After more than ten commits the fold ends with a quiet button, "Hide these 12 commits",
+  that closes it and moves the focus to its line.
+
+| The fold's line | Look |
+|---|---|
+| default | paper, `--color-ink`, `--font-size-12`; a triangle before the words (section 20) |
+| hover | the words underline |
+| focus-visible | the ring inside, around the whole line |
+| marked | `--color-mark-tint`, and the reason in bold words at its end: "same segment" |
+| selected | none: the line never turns to ink |
+
+- *What opens it*: the reader; and selecting an old commit, following a link to it or finding it
+  by search. It stays open until the reader closes it. Pointing at something related only marks the
+  line, and so does choosing a branch or a pull request in the menu when one of its commits is
+  inside.
+- *A branch name that was left behind* stands at the end of the fold's line, as text.
+- *Keyboard and screen reader*: a native `<details>` in the list item of its commit, below the
+  commit's link. The `<summary>` holds no link. A hidden "Check the signature of each webhook:"
+  before its words says whose fold it is. Tab goes from the commit to the line of its fold, and
+  into the fold only while it is open.
+- *At 375 px* each part of the line stays together and the dot stays at the end of its line. The
+  second line begins under the words. Only a branch name may break. The gray line has room beside
+  four lanes.
 
 **Room for the lanes.**
 
@@ -1970,9 +2060,10 @@ switcher's states are on the rules page:
 - Never color alone: every relation the graph draws is also written in the
   row.
 - The rail is `aria-hidden`.
-- Merged work says so in its row: "Squash-merged #40 &middot; 2 commits". A
-  rebased or picked commit names the other one: "Rebased as", "Earlier
-  version", "Cherry-picked from", "Cherry-picked as".
+- Merged work says so in its row: "Squash-merged #40 &middot; 2 commits". An
+  old or a picked commit names the other one: "Rebased as", "Newer version",
+  "Cherry-picked from", "Cherry-picked as". Where a commit names its own old one, it says "Before
+  the rebase" or "Before the force-push": readers did not understand "earlier version".
 - A label may name several commits: "Cherry-picked as b8801de, 5c92e07, e13a4f6, 07bd52c". It
   goes on in a new line inside its box, and the box is never wider than its row. A commit is not
   broken, and a comma stays with the commit before it, so no line begins with one. Each commit
@@ -1980,7 +2071,7 @@ switcher's states are on the rules page:
 - At 960px and below the lanes keep their distances and the list takes
   the screen.
 
-This matches cxthub's own graph at `ae9b270`. What cxthub decides is in
+The drawing follows cxthub's own graph at `ac25de80`. What cxthub decides is in
 section 61.
 
 ---
@@ -3302,7 +3393,7 @@ list or anywhere else. Opened, its only part is called "Whole sub-session".
 | Repository details | section 52 |
 | Archived sessions | who archived it when, Restore |
 | Search | hits with a kind badge (PR, Branch, Commit, Segment, Note), the words marked with `--color-mark`, a snippet; more was found than is listed |
-| Commit | section 18, and in it: compare with a base, merged, rebased and picked relations as a `<dl>`, Fork as a box with two commands, where it was pushed from as a badge, a manual note |
+| Commit | section 18, and in it: compare with a base, merged, rebased and picked relations as a `<dl>` ("Rebased as", "Before the rebase", "Cherry-picked from"), Fork as a box with two commands, where it was pushed from as a badge, a manual note |
 | Branch, Worktree, Pull request | a small label for the kind, the name, badges, then its commits or sessions |
 
 *A search hit* holds one link: where it is (a sha, a branch, the session and its segment) and
@@ -3644,6 +3735,10 @@ The design system does not decide these:
 
 - **Graph layout**: which commits share a lane, when a squash or rebase joins
   one, what links commits, what the server sends.
+- **Folds in the graph** (section 29): which commits a rebase or a force-push left, which of them
+  are one version and which versions are one branch, whether it was a rebase or a force-push, and
+  under which commit the fold stands. A commit of an open pull request keeps its row. How the
+  lines of several open folds share the room right of the lanes is cxthub's too.
 - **Selection and addresses**: which segment is selected first, what the
   address keeps, what is highlighted.
 - **Where preferences are remembered** (theme, menu open or closed, divider
@@ -3679,7 +3774,7 @@ Every semantic and component token. Primitives are not listed: nothing outside
 | Layer | Tokens |
 |---|---|
 | Primitives | 132 |
-| Semantic | 203 |
+| Semantic | 217 |
 | Component | 44 |
 
 ### Semantic tokens
@@ -3691,7 +3786,7 @@ Every semantic and component token. Primitives are not listed: nothing outside
 | Agent marks | `--agent-claude`, `--agent-codex` |
 | Activity levels, none to most | `--heat-0`, `--heat-1`, `--heat-2`, `--heat-3`, `--heat-4` |
 | Graph lanes on paper and on an ink fill | `--lane-main`, `--lane-1`, `--lane-2`, `--lane-3`, `--lane-4`, `--lane-5`, `--lane-6`, `--lane-7`, `--lane-main-on-ink`, `--lane-1-on-ink`, `--lane-2-on-ink`, `--lane-3-on-ink`, `--lane-4-on-ink`, `--lane-5-on-ink`, `--lane-6-on-ink`, `--lane-7-on-ink` |
-| The commit graph | `--graph-ground`, `--graph-lane-width`, `--graph-lane-min-width` (the least distance of the first eight lanes), `--graph-lanes-max-width` (the most room they take together), `--graph-line-width`, `--graph-link-dasharray`, `--graph-cut-dasharray`, `--graph-pending-dasharray`, `--graph-node-commit-shape`, `--graph-node-commit-size`, `--graph-node-merge-shape`, `--graph-node-merge-size`, `--graph-node-merge-ring-width`, `--graph-node-merge-dot-size`, `--graph-node-squash-shape`, `--graph-node-squash-size`, `--graph-squash-mark-shape`, `--graph-squash-mark-size`, `--graph-squash-mark-offset`, `--graph-node-head-shape`, `--graph-node-head-size`, `--graph-node-pending-shape`, `--graph-node-pending-size`, `--graph-node-selected-grow`, `--graph-ring-offset`, `--graph-ring-width`, `--graph-highlight-ring-width`, `--graph-node-offset-y`, `--graph-row-height`, `--graph-row-height-two-line`, `--graph-relation-line-height`, `--graph-column-min-width`, `--graph-label-font-size`, `--graph-label-line-height`, `--graph-label-padding-x`, `--graph-label-padding-y`, `--graph-label-gap`, `--graph-label-swatch-size`, `--graph-label-border-width`, `--graph-label-link-border-style` |
+| The commit graph | `--graph-ground`, `--graph-lane-width`, `--graph-lane-min-width` (the least distance of the first eight lanes), `--graph-lanes-max-width` (the most room they take together), `--graph-line-width`, `--graph-link-dasharray` (up to the new version), `--graph-pick-dasharray` (to the source of a cherry-pick), `--graph-old-color`, `--graph-old-on-mark`, `--graph-old-on-ink`, `--graph-old-line-width`, `--graph-arrow-length`, `--graph-arrow-width`, `--graph-arrow-gap`, `--graph-cut-dasharray`, `--graph-pending-dasharray`, `--graph-node-commit-shape`, `--graph-node-commit-size`, `--graph-node-merge-shape`, `--graph-node-merge-size`, `--graph-node-merge-ring-width`, `--graph-node-merge-dot-size`, `--graph-node-squash-shape`, `--graph-node-squash-size`, `--graph-count-font-size` (the number in it), `--graph-node-old-shape`, `--graph-node-old-size`, `--graph-node-open-shape`, `--graph-node-open-size`, `--graph-node-closed-shape`, `--graph-node-closed-size`, `--graph-node-head-shape`, `--graph-node-head-size`, `--graph-node-pending-shape`, `--graph-node-pending-size`, `--graph-ring-offset`, `--graph-ring-width`, `--graph-highlight-ring-width`, `--graph-node-offset-y`, `--graph-row-height`, `--graph-row-height-two-line`, `--graph-relation-line-height`, `--graph-fold-height`, `--graph-fold-node-offset-y`, `--graph-fold-start-height`, `--graph-column-min-width`, `--graph-label-font-size`, `--graph-label-line-height`, `--graph-label-padding-x`, `--graph-label-padding-y`, `--graph-label-gap`, `--graph-label-swatch-size`, `--graph-label-border-width`, `--graph-label-link-border-style` |
 | Type | `--font-sans`, `--font-mono`, `--font-weight-regular`, `--font-weight-bold`, `--font-size-11`, `--line-height-11`, `--line-height-label`, `--font-size-12`, `--line-height-12`, `--line-height-12-read`, `--font-size-13`, `--line-height-13`, `--font-size-14`, `--line-height-14`, `--line-height-14-tight`, `--line-height-14-read`, `--font-size-15`, `--line-height-15`, `--font-size-16`, `--line-height-16`, `--font-size-18`, `--line-height-18`, `--font-size-20`, `--line-height-20`, `--line-height-20-tight`, `--font-size-22`, `--line-height-22`, `--font-size-24`, `--line-height-24`, `--font-size-40`, `--line-height-40`, `--font-size-43`, `--line-height-43`, `--font-size-72`, `--line-height-72`, `--letter-spacing-label`, `--letter-spacing-ui`, `--letter-spacing-text`, `--letter-spacing-title`, `--letter-spacing-display-small`, `--letter-spacing-display`, `--font-underline-offset` |
 | Gaps and padding | `--space-hair` (the smallest step, for a badge), `--space-half` (half a step, for lines of one item), `--space-1`, `--space-2`, `--space-3`, `--space-4`, `--space-5`, `--space-6`, `--space-7`, `--space-8`, `--space-9`, `--space-10`, `--space-11` |
 | Marks, icons, controls and media | `--size-mark-small`, `--size-mark`, `--size-icon-small`, `--size-icon`, `--size-icon-large`, `--size-control-small`, `--size-control`, `--size-control-large`, `--size-media`, `--size-media-large` |

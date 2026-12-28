@@ -56,6 +56,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   counted as that. A pull request merged by squash meets main
   in a large dot with the number of its commits; its own commits say "part of #42". An
   empty ring ends a pull request that is open, a cross one that was closed.
+  Round dots lead to the commit a cherry-pick came from, and to nothing else. A line of
+  more than ten old commits can be closed from its end, too, and one that is marked, by a
+  chosen branch or pull request for example, says why. An opened commit names its own old
+  ones by what left them: "Before the rebase" or "Before the force-push". In high contrast
+  the graph keeps its lines and shows which commit is open.
 
 ### Fixed
 

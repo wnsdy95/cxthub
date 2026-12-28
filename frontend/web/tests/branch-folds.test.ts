@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { anchoredEarlier, buildAnchoredIndex, type AnchoredIndex, type AnchoredRemote } from '../src/anchoredSessions';
-import { layoutGitGraph } from '../src/anchoredGraph';
+import { layoutGitGraph, rowLanes } from '../src/anchoredGraph';
 import { foldLanes, leftByPush, oldLanes } from '../src/branchFolds';
 import type { AnchoredSessionSummary, RemoteCommit } from '../src/types';
 
@@ -332,6 +332,8 @@ test('the line of an open fold goes down to the commit its oldest version starte
   const closed = foldLanes(laid, index.folds, new Set()), open = foldLanes(laid, index.folds, new Set([sha('3')]));
   assert.equal(closed.rows.every(each => each.lines.length === 0), true);
   assert.equal(closed.lanes, open.lanes, 'opening a fold changes no lane');
+  assert.deepEqual(closed.rows.map(each => each.used), laid.map(rowLanes), 'a closed fold moves no text: its dot stands in the room before the words');
+  assert.equal(open.rows[row('3')].used, closed.rows[row('3')].used, 'and neither its line nor its commit moves when it opens');
   assert.deepEqual(open.rows.map(each => each.lines.length), laid.map((_, place) => Number(place > row('3') && place <= row('a'))));
   assert.equal(open.rows[row('3')].goesOn, true);
   const last = open.rows[row('a')].lines[0];

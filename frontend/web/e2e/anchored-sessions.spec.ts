@@ -792,7 +792,7 @@ test('a pull request merged by squash is drawn merged into the commit it became;
   // The branch meets f on a solid line, as a merged branch does, and ends there.
   await expect(squash.locator('path[data-merged]')).toHaveCount(1);
   await expect(squash.locator('path[data-merged]')).toHaveCSS('stroke-dasharray', 'none');
-  await expect(page.locator('.anchor-commit-row .ds-cg-link')).toHaveCount(0);
+  await expect(page.locator('.anchor-commit-row :is(.ds-cg-link, .ds-cg-pick)')).toHaveCount(0);
   // Pull request 7 was merged by a merge commit: its line is a Git parent, drawn solid, and it says nothing more.
   await expect(row('e').locator('path[data-merged]')).toHaveCount(0);
   await expect(row('e').locator('path')).toHaveCount(1);
@@ -844,7 +844,7 @@ test('a branch whose work went on in another pull request is folded under it, an
   await expect(row('2').locator('[data-relation]')).toHaveText(`Newer version: ${'3'.repeat(10)}`);
   await row('2').locator('[data-relation] a').click();
   await expect(page).toHaveURL(new URL(`/alice/app?tab=sessions&commit=${sha('3')}`, origin).href);
-  await expect(page.getByRole('region', { name: 'Selected item' }).locator('[data-relation="earlier"]')).toHaveText(`Earlier version: ${'2'.repeat(10)}`);
+  await expect(page.getByRole('region', { name: 'Selected item' }).locator('[data-relation="earlier"]')).toHaveText(`Before the force-push: ${'2'.repeat(10)}`);
 
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);

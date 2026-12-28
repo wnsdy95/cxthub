@@ -21,8 +21,8 @@ export const Glyph = ({ of }: { of: keyof typeof GLYPHS }) => <svg className="ds
 /** What one row draws of the folds: its own and the lines of those above it, and which of its lanes belong to old versions. */
 export interface RowFolds { place: FoldLanes['rows'][number]; old: { incoming: boolean[]; outgoing: boolean[] } }
 
-/** A class for a line: dotted where it is no Git parent, thin and gray where it belongs to an old version. */
-const kind = (soft: boolean | undefined, old = false) => `ds-cg-line${soft ? ' ds-cg-link' : ''}${old ? ' ds-cg-old' : ''}`;
+/** The classes of a line. One that is no Git parent leads to the source of a cherry-pick in dots, or, dashed, from an old version up to the new one: what belongs to an old version is thin and gray. */
+const kind = (soft: boolean | undefined, old = false) => `ds-cg-line${old ? ' ds-cg-old' : ''}${soft ? old ? ' ds-cg-link' : ' ds-cg-pick' : ''}`;
 
 /** A line that comes in at the top on one lane and turns to another above the node. */
 function across(from: number, to: number): string {
@@ -69,7 +69,7 @@ function CommitNode({ commit, x, missing }: { commit: AnchoredCommitRow; x: numb
   if (commit.pullHead?.state === 'open') return <g data-node="open"><circle className="ds-cg-merge" cx={x} cy={y} r={node.openRadius - node.mergeRing / 2} />{ring}</g>;
   if (commit.pullHead) {
     const at = node.crossReach;
-    return <g data-node="closed"><path className="ds-cg-line" d={`M ${x - at} ${y - at} l ${2 * at} ${2 * at} M ${x + at} ${y - at} l ${-2 * at} ${2 * at}`} />{ring}</g>;
+    return <g data-node="closed"><path className="ds-cg-closed" d={`M ${x - at} ${y - at} l ${2 * at} ${2 * at} M ${x + at} ${y - at} l ${-2 * at} ${2 * at}`} />{ring}</g>;
   }
   return <g><circle className="ds-cg-node" cx={x} cy={y} r={size} />{ring}</g>;
 }
@@ -88,8 +88,8 @@ function FoldLines({ folds, at, x }: { folds: RowFolds | undefined; at: (lane: n
 /**
  * The lanes of one row: the lines passing by, those meeting at the commit, and those leaving it. They are as tall as the
  * row, whatever its text takes. A pull request that was squashed is one line from its newest commit to the node it was
- * merged as, with an arrowhead there. A dotted line is no Git parent: it leads from a commit to the one it was
- * cherry-picked from or, gray and with an arrowhead at the newer one, to an old version of it or of its branch.
+ * merged as, with an arrowhead there. A line of dots or dashes is no Git parent: dots lead from a commit to the one it
+ * was cherry-picked from; gray dashes, with an arrowhead at the newer one, to an old version of it or of its branch.
  */
 export function Lanes({ row, lanes, width, missing, folds }: { row: GitRow<AnchoredCommitRow>; lanes: number; width: number; missing: boolean; folds?: RowFolds }) {
   const at = (lane: number) => laneX(lane, lanes);
@@ -139,7 +139,7 @@ export function Lanes({ row, lanes, width, missing, folds }: { row: GitRow<Ancho
  */
 export function FoldLanesBeside({ row, lanes, width, folds, part }: {
   row: GitRow<AnchoredCommitRow>; lanes: number; width: number; folds: RowFolds;
-  part: 'closed' | 'above' | { commit: AnchoredCommitRow; first: boolean; goesOn: boolean };
+  part: 'closed' | 'above' | 'end' | { commit: AnchoredCommitRow; first: boolean; goesOn: boolean };
 }) {
   const at = (lane: number) => laneX(lane, lanes), x = at(folds.place.fold!);
   const own = (from: number, to: number | '100%', dashed: boolean) => <line className={kind(dashed, true)} x1={x} y1={from} x2={x} y2={to} />;
@@ -150,6 +150,7 @@ export function FoldLanesBeside({ row, lanes, width, folds, part }: {
       {row.cut && row.outgoing[row.lane] == null && <line className="ds-cg-line ds-cg-cut" style={color(row.lane)} x1={at(row.lane)} y1={0} x2={at(row.lane)} y2="100%" />}
       {part === 'closed' ? <>{own(0, foldY, true)}<circle className="ds-cg-old-node" cx={x} cy={foldY} r={node.oldRadius} /></>
         : part === 'above' ? own(0, '100%', true)
+          : part === 'end' ? folds.place.goesOn && own(0, '100%', false)
           : <>{own(0, nodeY, part.first)}{part.goesOn && own(nodeY, '100%', false)}
             <g data-node="old"><circle className="ds-cg-old-node" cx={x} cy={nodeY} r={node.oldRadius} /><circle className="ds-cg-ring" cx={x} cy={nodeY} r={node.oldRadius + node.ringOffset} /></g></>}
     </svg>

@@ -968,12 +968,12 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   assert.match(squash, /<path class="ds-cg-arrow"/, 'and an arrowhead where the branch ends at it');
   assert.match(squash, /<path class="ds-cg-line"[^>]* d="M [^"]+" data-merged="true"><\/path>/, 'the branch leaves the squash commit on a solid line');
   assert.doesNotMatch(squash, /data-joined/);
-  assert.doesNotMatch(row('c'), /ds-cg-link/, 'the branch\'s lane is solid down from where it was merged');
+  assert.doesNotMatch(row('c'), /ds-cg-link|ds-cg-pick/, 'the branch\'s lane is solid down from where it was merged');
   assert.match(row('c'), /<div class="anchor-commit-row part"[^>]*>.*?<span data-part-of="8">part of #8<\/span>/s, 'a commit of the branch says what it became a part of');
   // The earlier version is one line under the copy, with a link in none of its words; its commit has no row until then.
   assert.equal(row('1'), '');
-  assert.match(row('3'), /<details class="anchor-old-branch"[^>]*><summary data-fold="3{40}"><svg.*?<\/svg><span class="ds-vh">Topic work: <\/span>Branch before the rebase · 1 commit<\/summary><\/details>/s);
-  assert.match(row('3'), /<g data-old-line="starts"><path class="ds-cg-line ds-cg-link ds-cg-old"/, 'a thin dotted line leads to it from the copy');
+  assert.match(row('3'), /<details class="anchor-old-branch"[^>]*><summary data-fold="3{40}"><svg.*?<\/svg><span class="anchor-old-says"><span class="ds-vh">Topic work: <\/span><span>Branch before the rebase ·<\/span> <span>1 commit<\/span><\/span><\/summary><\/details>/s);
+  assert.match(row('3'), /<g data-old-line="starts"><path class="ds-cg-line ds-cg-old ds-cg-link"/, 'a thin dashed line leads to it from the copy');
   assert.doesNotMatch(row('3'), /data-joined/);
   assert.match(html, /anchor-commits-title" class="ds-lbl">Commits <span class="ds-count">9<\/span><span class="anchor-old-count"> · 1 before a rebase · 1 before a force-push<\/span>/, 'both are counted, each by what left it');
   // Asked for, it is unfolded and says what it was rebased as, with a link beside the row's own link.
@@ -986,12 +986,13 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   assert.match(row('4'), /data-relation="picked-from"><span>Cherry-picked from<\/span> <span><a [^>]*><code>9{10}<\/code><\/a>/);
   assert.match(row('a'), /<circle class="ds-cg-node" cx="[^"]+" cy="25" r="[^"]+"><\/circle>/, 'a commit with one parent keeps the plain dot');
   assert.equal(row('6'), '');
-  assert.match(row('7'), /<\/span>Branch before the force-push · 1 commit<\/summary>/, 'what a force-push replaced is folded under what came after it');
+  assert.match(row('7'), /<span>Branch before the force-push ·<\/span> <span>1 commit<\/span><\/span><\/summary>/, 'what a force-push replaced is folded under what came after it');
   assert.match(show({ kind: 'commit', sha: sha('6') }), /data-relation="replaced"><svg.*?<\/svg><span>Newer version:<\/span> <span><a [^>]*><code>7{10}<\/code><\/a>/s);
   assert.match(row('7'), /<g data-node="closed">.*?<span class="ds-cg-rel" data-pull="closed"><svg class="ds-cg-glyph".*?<\/svg>#10 closed, not merged</s, 'a line that ends unmerged says why');
   assert.doesNotMatch(row('c'), /data-pull/, 'a merged pull request is said at the commit it became');
-  // Opened, the copy names its earlier version.
-  assert.match(show({ kind: 'commit', sha: sha('3') }), /data-relation="earlier"><span>Earlier version:?<\/span> <span><a [^>]*><code>1{10}<\/code><\/a><\/span><\/span><\/p>/);
+  assert.match(row('4'), /<path class="ds-cg-line ds-cg-pick"[^>]* data-joined="true"/, 'the way to what was picked is dotted');
+  // Opened, the copy names what it was.
+  assert.match(show({ kind: 'commit', sha: sha('3') }), /data-relation="earlier"><span>Before the rebase:<\/span> <span><a [^>]*><code>1{10}<\/code><\/a><\/span><\/span><\/p>/);
   assert.match(show({ kind: 'commit', sha: sha('f') }), /<p class="anchor-meta-row">(?:(?!<\/p>).)*<span class="ds-cg-rel" data-merge="squash"><svg.*?<\/svg>Squash-merged #8 · 2 commits<\/span>/s);
   assert.match(earlier, /<line [^>]*y2="100%"/, 'the lanes go on down the whole row, however tall its text makes it');
   assert.doesNotMatch(html, /anchor-lanes"[^>]* height=/, 'no height is fixed: a row takes what its text needs');
@@ -1023,12 +1024,16 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   const rebased: RemoteGitView = { default_branch: 'main', synced_at: at(58), branches: [{ name: 'main', sha: sha('b') }, { name: 'topic', sha: sha('2') }], pulls: [], commits: topic };
   const kept = show(rebased, '2');
   assert.match(kept.html, / · 1 before a rebase</);
-  assert.match(kept.pane, /This commit has no session of its own\. The sessions are on its earlier version below\..*<h3 class="ds-h3">Before the rebase<\/h3>/s);
+  assert.match(kept.pane, /This commit has no session of its own\. The sessions are on the commits it replaced, below\..*<h3 class="ds-h3">Before the rebase<\/h3>/s);
   assert.doesNotMatch(kept.pane, NOTE);
   assert.match(show(rebased, 'b').pane, NOTE, 'a commit nothing explains is offered one');
   const merged = show({ ...rebased, branches: [{ name: 'main', sha: sha('5') }], commits: [copy('5', 5, ['b']), ...topic],
     pulls: [{ number: 8, title: 'Topic', state: 'merged', head_ref: 'topic', head_sha: sha('2'), base_ref: 'main', merge_sha: sha('5'), commits: [sha('2')], updated_at: at(57) }] }, '5');
-  assert.match(merged.pane, /The sessions are on earlier versions of the merged commits, below\..*Before the rebase/s);
+  assert.match(merged.pane, /The sessions are on the commits that the merged ones replaced, below\..*Before the rebase/s);
+  // Rebased from 1 to 2, then changed and pushed as 3: each old version is named by what left it.
+  const twice = show({ ...rebased, branches: [{ name: 'main', sha: sha('b') }, { name: 'topic', sha: sha('3') }],
+    commits: [copy('3', 5, ['b'], ['1', '2']), copy('2', 4, ['b'], ['1', '3']), copy('b', 3, ['a']), copy('1', 2, ['a'], ['2', '3']), copy('a', 1, [])] }, '3');
+  assert.match(twice.pane, /<span>Before the rebase:<\/span> <span><a [^>]*><code>1{10}<\/code><\/a><\/span><\/span>.*?<span>Before the force-push:<\/span> <span><a [^>]*><code>2{10}<\/code><\/a><\/span><\/span>/s);
   // The same commit changed and pushed over the old one: no rebase is spoken of, in the list or beside it.
   const pushed = show({ ...rebased, branches: [{ name: 'main', sha: sha('a') }, { name: 'topic', sha: sha('2') }], commits: [copy('2', 4, ['a']), copy('1', 2, ['a']), copy('a', 1, [])] }, '2',
     [{ branch: 'topic', sha: sha('2'), at: at(4), state: 'no_cxt' }, { branch: 'topic', sha: sha('1'), at: at(2), state: 'no_cxt' }]);
