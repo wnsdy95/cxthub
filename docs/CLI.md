@@ -624,7 +624,8 @@ What is uploaded for a session:
   commit's creation time, author time, author email and subject. The server
   uses the last three to recognize a cherry-picked or rebased copy. Values that
   `.cxtsecrets` lists and the known formats of secrets are masked in the
-  subject, as in the conversation; a commit whose subject was masked is not
+  subject, as in the conversation (a value after the name of a secret is not); a
+  commit whose subject was masked is not
   matched with its copies or with the subject GitHub gives. While
   `.cxtsecrets` cannot be read, reports are sent without subjects. The other
   names in a report are not masked, because the server compares them or tells
@@ -719,10 +720,13 @@ The conversation is uploaded in documents, one or more per session:
 - The records are read back from where the tool keeps them, converted to one
   format for both tools, and masked in three steps: the values listed
   in `.cxtsecrets`, then the local paths (see Local paths below), then the
-  pattern scrub of the repository's `secrets.scrub` tier. A fourth step, off
-  unless `secrets.suspected` is `ask`, masks text that looks like a secret
-  until you say what it is (see [`cxt secrets`](#cxt-secrets)). `.cxtsecrets` is read as UTF-8, with or without a byte order mark,
-  or as UTF-16 with one. A `.cxtsecrets` that exists but cannot be read (held
+  pattern scrub of the repository's `secrets.scrub` tier: known formats of keys
+  and tokens, and the value after the name of a secret, as in `DB_PASSWORD=…` (see
+  [Named secrets](https://github.com/wnsdy95/cxthub/blob/main/docs/SUSPECTED_SECRETS.md#named-secrets)).
+  A fourth step, off unless `secrets.suspected` is `ask`, masks text that looks
+  like a secret until you say what it is (see [`cxt secrets`](#cxt-secrets)).
+  `.cxtsecrets` is read as UTF-8, with or without a byte order mark, or as UTF-16
+  with one. A `.cxtsecrets` that exists but cannot be read (held
   by another program, a link, a folder, or text in another encoding) stops
   the conversation: the report is uploaded without it and says why, and the
   next run uploads it once the file can be read.
@@ -2090,12 +2094,16 @@ set (off by default). There, text that looks like a secret but is neither in
 `.cxtsecrets` nor of a format the pattern scrub masks is uploaded as
 `«redacted:suspected»`: the value of a secret-named `NAME=value`, that of a
 settings-style assignment such as `password: …`, and a random-looking string of
-40 characters or more. It is masked wherever it stands in this clone's
-sessions. Paths (after a secret name only what reads as one, since base64 can
-hold slashes too), stand-ins such as `<your-key>`, random-looking names made of
-words such as a test's name, digests with the name of their algorithm
-(`sha512-…`, as in a lock file, or `h1:…` of a Go module), and strings a file the repository tracks at HEAD
-holds are left as they are. Nothing waits for an answer: Git, the agent and the
+40 characters or more. By default the first two are masked too, as
+`«redacted:secret»`, but only where the name stands before them, and a
+random-looking string is not. With the setting on, each is masked wherever it
+stands in this clone's sessions, and you can say that one is not a secret.
+You are not asked about paths (after a secret name only what reads as one, since
+base64 can hold slashes too), stand-ins such as `<your-key>`, random-looking names
+made of words such as a test's name, digests with the name of their algorithm
+(`sha512-…`, as in a lock file, or `h1:…` of a Go module), and strings a file the
+repository tracks at HEAD holds. They are left as they are, but for a tracked one
+that stands after the name of a secret: there it is masked as by default. Nothing waits for an answer: Git, the agent and the
 upload go on.
 
 `cxt secrets suspected` lists what nobody has answered about, at most five
@@ -2189,8 +2197,9 @@ unless something in it changed; `cxt secrets suspected --scan-uploaded` looks
 through that too.
 Turning the setting off, or `secrets.scrub off` while strings are masked, also
 takes a terminal of your own. After `secrets.suspected off` nothing new is
-masked or asked about, and what was masked stays so until you say it is not a
-secret. Turned on again, the setting leaves out what was uploaded meanwhile as it
+masked or asked about, but for what is masked by default; what was masked stays so
+until you say it is not a secret, and what you said is no secret stays as written.
+Turned on again, the setting leaves out what was uploaded meanwhile as it
 did the first time, and says of an earlier upload only what was uploaded before a
 string was asked about. With `secrets.scrub off` the step does nothing: strings
 are uploaded as written, and what cxt says of them later does not count that.
@@ -2205,6 +2214,9 @@ it as written: change it if it is a real key.
 turned on, which cxt does not look through unless you ask. It reads those
 conversations again from the tools' records on this computer, says how many
 strings that look like secrets went out as written, and asks about them as above.
+It cannot tell which version of cxt uploaded them: cxt up to 0.6.1 left a value
+after the name of a secret as written, and later ones mask most of them there, but
+not where the value is repeated without its name.
 It uploads and changes nothing by itself. When you answer that a string is to be
 masked, the conversations are uploaded again in the background with it masked, and
 take the place of the stored ones; for one you uploaded yourself, run `cxt push`.
@@ -2220,8 +2232,10 @@ no longer on this computer stays as it was uploaded; the command says how many
 there are. It needs `secrets.suspected ask`.
 
 `suspected --count` counts the strings in this repository's Claude Code and
-Codex sessions that look like a secret but are neither masked by the
-configured `secrets.scrub` tier nor listed in `.cxtsecrets`. It reads the same
+Codex sessions that `secrets.suspected ask` would ask about: they look like a
+secret but have none of the formats the `secrets.scrub` tier knows and are not
+listed in `.cxtsecrets`. Those after the name of a secret are counted although
+they are masked there by default. It reads the same
 records as `cxt segments` and needs no server or login; it writes and uploads
 nothing. For each kind of string (a secret-named `NAME=value`, a settings-style
 assignment, a random-looking string) it prints how many distinct strings were
@@ -2236,7 +2250,7 @@ the agent's own text, a file the agent wrote, a command's output, a file the
 agent read, another tool's input or output), and the random-looking strings
 also by shape:
 
-- begins like a service key (`sk_`, `pk_`, `glpat-`, `AIza` and the like);
+- begins like a service key (`pk_`, `dop_v1_`, `shpat_` and the like);
 - two or more words of letters only between separators, as in a test name;
 - no underscore or hyphen, as base64 or a hash is written;
 - anything else.
@@ -2263,7 +2277,7 @@ Reading a key prints its effective local value. Supported keys are:
 | `segments.computer` | `on`, `off`, `default` | `off` | Whether session reports name this computer as where a local or Codex segment was worked. Only the session's uploader reads the name, unless the account shows its computers' names (account setting, off by default). |
 | `segments.peer_messages` | `on`, `off`, `default` | `on` | Whether a message from another Claude session is uploaded with its words, masked like the rest. `off` uploads a one-line stub that names the session instead. Changing it uploads the conversations again. |
 | `segments.hide_paths` | `on`, `off`, `default` | `on` | Whether a path in an uploaded conversation is written relative to the repository's checkout, or `~/...` under the home folder. `off` uploads paths as the tools wrote them, home folder and all. Changing it uploads the conversations again. |
-| `secrets.scrub` | `off`, `standard`, `strict`, `default` | `standard` | Pattern-based scrub tier for uploaded conversations |
+| `secrets.scrub` | `off`, `standard`, `strict`, `default` | `standard` | Pattern-based scrub tier for uploaded conversations: `standard` masks known formats of keys and tokens and the value after the name of a secret, `strict` also masks random-looking strings |
 | `secrets.suspected` | `off`, `ask`, `default` | `off` | Whether text that looks like a secret is uploaded masked until you say what it is (`cxt secrets suspected`). Turned off only in your own terminal. |
 | `secrets.redact` | replacement text, `default` | built-in redaction token | Exact-secret replacement text |
 | `secrets.minlen` | `0` through `64` | `4` | Minimum exact-secret length; `0` restores the default |

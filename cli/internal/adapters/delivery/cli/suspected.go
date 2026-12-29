@@ -100,6 +100,10 @@ func writeSuspectedCount(w io.Writer, count domain.SuspectedCount) {
 	fmt.Fprintln(w, "repository tracks at HEAD): how many each filter leaves out, in that order; listed: values")
 	fmt.Fprintln(w, ".cxtsecrets lists. left: what `cxt config secrets.suspected ask` would ask about, and left in:")
 	fmt.Fprintln(w, "the sessions that hold it.")
+	if tier != "off" {
+		fmt.Fprintln(w, "Of the first two kinds, cxt masks most by default where they follow the name of a secret;")
+		fmt.Fprintln(w, "asked about, they are masked wherever they stand, and you can say that one is no secret.")
+	}
 	for _, left := range count.Left {
 		if len(left.ByShape) == 0 && len(left.BySource) == 0 {
 			continue

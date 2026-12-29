@@ -120,6 +120,17 @@ func TestScrubSecretsRedactTildeThenScrubDocDoesNotReplaceTwice(t *testing.T) {
 	}
 }
 
+// The tool's own memory is scrubbed as a conversation is, named secrets and all.
+func TestScrubNativeMemoryMasksNamed(t *testing.T) {
+	made := suspectedTestValue("memory", 24)
+	line := "the DB_" + "PASSWORD=" + made + " of staging"
+	out, err := ScrubNativeMemory(t.TempDir(), domain.NativeMemory{Text: line, AutoLoadedPrefix: line, Structured: map[string]string{"notes": line}})
+	want := "the DB_" + "PASSWORD=" + namedMark + " of staging"
+	if err != nil || out.Text != want || out.AutoLoadedPrefix != want || out.Structured["notes"] != want {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
 func TestScrubNativeMemoryHidesLocalPaths(t *testing.T) {
 	withLocalPaths(t, []string{"/home/alex/repo"}, "/home/alex", ScrubOptions{})
 	out, err := ScrubNativeMemory(t.TempDir(), domain.NativeMemory{Text: "build with /home/alex/repo/Makefile, cache in /home/alex/.cache"})

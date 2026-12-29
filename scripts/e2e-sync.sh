@@ -586,6 +586,8 @@ else
   printf '%s' "{\"session_id\":\"sync-moved\",\"cwd\":\"$PWD\"}" | cxt hook --provider claude --event Stop
   rev3_is() { [ "$(rev3 "$NEWID3" 2>/dev/null)" = "$1" ]; }
   expect "the session that went on is uploaded under the new address" "$(until_true 30 rev3_is 2 && rev3 "$NEWID3")" 2
+  # The report is on the server before the collector has written its own log and copy.
+  quiet
   expect "the diagnosis finds nothing that does not fit" "$(cxt doctor --json | python3 -c 'import json,sys;print(len([f for f in json.load(sys.stdin).get("findings") or [] if f["code"]!="codex-hooks-not-run"]))')" 0
   cd "$TMP/repo" || exit 1
 fi

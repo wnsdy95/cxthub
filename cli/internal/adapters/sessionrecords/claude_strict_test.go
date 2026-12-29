@@ -336,6 +336,48 @@ func TestLookingWhileReadingFindsWhatTheConversationHolds(t *testing.T) {
 	}
 }
 
+// A value that the name of its field alone makes a secret is found too, in what
+// a tool was given and in what it gave back.
+func TestLookingWhileReadingFindsWhatAFieldNames(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "session-1.jsonl")
+	pass, key, value := "pass"+"word", "api_"+"key", func(name string) string { return suspectedValue("field "+name, 13) }
+	line := func(record, kind, block string) string {
+		return `{"type":"` + kind + `","uuid":"` + record + `","sessionId":"session-1","timestamp":"2031-01-02T03:04:05Z","message":{"role":"` + kind + `","content":[` + block + `]}}` + "\n"
+	}
+	writeClaudeContent(t, path,
+		line("r1", "assistant", `{"type":"tool_use","id":"c1","name":"mcp__db","input":{"host":"`+value("host")+`","`+pass+`":"`+value("one")+`","env":{"DB_`+strings.ToUpper(pass)+`":"`+value("two")+`"},"list":[{"`+key+`":"`+value("three")+`"}],"`+key+`":["`+value("list")+`"]}}`),
+		line("r2", "user", `{"type":"tool_result","tool_use_id":"c1","content":[{"type":"text","text":"done"},{"type":"other","`+pass+`":"`+value("four")+`"}]}`))
+	index := NewClaudeLineIndex()
+	index.LookAs(root)
+	var ids []string
+	for _, item := range readClaudeFileInWindows(path, nil, index, 1<<12).items {
+		ids = append(ids, item.ID)
+	}
+	session := domain.SessionRecordRanges{Provider: domain.ProviderClaude, ID: "session-1", Source: path}
+	got, read, err := NewClaudeContent().WithoutPatternScrub().WithLineIndex(index).SuspectedIn(context.Background(), root, session, ids)
+	if err != nil || !read {
+		t.Fatalf("read %v, %v", read, err)
+	}
+	parts, err := NewClaudeContent().WithoutPatternScrub().ReadSessionParts(context.Background(), root, session, ids, domain.SessionPartResume{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := capture.SuspectedInDoc(domain.SessionPartsConversation(parts.Parts), root); !reflect.DeepEqual(got, want) {
+		t.Errorf("found %v, want %v", got, want)
+	}
+	for _, name := range []string{"one", "two", "three"} {
+		if _, found := got[value(name)]; !found {
+			t.Errorf("%s: not found", name)
+		}
+	}
+	for _, name := range []string{"host", "list"} {
+		if _, found := got[value(name)]; found {
+			t.Errorf("%s: found", name)
+		}
+	}
+}
+
 // Files that were not looked through, or changed since, are left to a read of
 // the conversation.
 func TestLookingWhileReadingLeavesAChangedFile(t *testing.T) {

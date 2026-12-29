@@ -28,9 +28,10 @@ func scrubListedPlainly(raw []byte, secrets []string, opt ScrubOptions) ([]byte,
 		if len(v) < minLen {
 			continue
 		}
+		// As it is, as JSON has it, and with & < > escaped there too.
 		forms := []string{v}
-		if enc, err := json.Marshal(v); err == nil {
-			if e := string(enc[1 : len(enc)-1]); e != v {
+		for _, e := range listedJSON(v) {
+			if e != forms[len(forms)-1] {
 				forms = append(forms, e)
 			}
 		}
@@ -41,6 +42,27 @@ func scrubListedPlainly(raw []byte, secrets []string, opt ScrubOptions) ([]byte,
 		}
 	}
 	return raw, n
+}
+
+// listedJSON is v within JSON with & < > as they are, and with them escaped.
+func listedJSON(v string) [2]string {
+	raw, _ := json.Marshal(v)
+	html := string(raw[1 : len(raw)-1])
+	return [2]string{strings.NewReplacer(`\u0026`, "&", `\u003c`, "<", `\u003e`, ">").Replace(html), html}
+}
+
+// A listed value that holds a \ or " and one of & < > is found in the files of
+// the tools, which escape only the first of the two.
+func TestScrubFindsAListedValueThatJSONEscapesInPart(t *testing.T) {
+	left, right := suspectedTestValue("left", 6), suspectedTestValue("right", 6)
+	for _, value := range []string{left + `\` + right + "&x", left + `"` + right + "<x", left + "&" + right, left + `\` + right} {
+		for _, form := range append(listedForms([]string{value}, 0), []byte(listedJSON(value)[0]), []byte(listedJSON(value)[1])) {
+			line := `{"text":"it is ` + string(form) + ` here"}`
+			if got, n := scrubListed([]byte(line), []string{value}, ""); n != 1 || string(got) != `{"text":"it is `+RedactedToken+` here"}` {
+				t.Errorf("%s: %d replaced: %s", line, n, got)
+			}
+		}
+	}
 }
 
 // ListedSecrets says of any line whether scrubListed would change something
@@ -92,8 +114,7 @@ func TestListedSecretsAgreesWithTheScrub(t *testing.T) {
 			if len(secrets) > 0 && random.Intn(3) == 0 {
 				value := secrets[random.Intn(len(secrets))]
 				if random.Intn(2) == 0 {
-					raw, _ := json.Marshal(value)
-					value = string(raw[1 : len(raw)-1])
+					value = listedJSON(value)[random.Intn(2)]
 					escaped++
 				}
 				line += value + word(random.Intn(4))

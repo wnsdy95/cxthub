@@ -69,8 +69,11 @@ type suspectedFinder struct {
 	found map[string]SuspectedKind
 	// assigned are the values the assignment rules found: a run that holds
 	// one is the same secret with its name, as in NAME=value, and is not
-	// counted again. So runs wait until all of the text is looked through.
+	// counted again, nor is one that lies within one. So runs wait until all of
+	// the text is looked through.
 	assigned, runs []string
+	// places, where it is given, says of each string where it was found.
+	places map[string]suspectedPlace
 }
 
 func (f *suspectedFinder) add(value string, kind SuspectedKind) {
@@ -88,22 +91,101 @@ func (f *suspectedFinder) add(value string, kind SuspectedKind) {
 }
 
 func (f *suspectedFinder) look(s string) {
+	// What the scrub masks by its name (maskNamed) is asked about as well, so
+	// that the answer masks it wherever it stands or releases it. Where the
+	// expressions below take more or less of the text for the same value, the
+	// value is what the scrub takes.
+	spans := namedSpans(s)
+	asked := make([]bool, len(spans))
+	var values []namedSpan
+	add := func(start, end int, kind SuspectedKind, named bool) {
+		value := s[start:end]
+		f.place(value, start, named)
+		if named || !SuspectedPlaceholder(value) {
+			values = append(values, namedSpan{start, end})
+		}
+		f.add(value, kind)
+	}
+	rule := func(start, end int, kind SuspectedKind) {
+		index := sort.Search(len(spans), func(i int) bool { return spans[i].start >= start })
+		if index == len(spans) || spans[index].start >= end || !suspectedBeforeRe.MatchString(s[start:spans[index].start]) {
+			add(start, end, kind, false)
+			return
+		}
+		asked[index] = true
+		start, named := spans[index].start, true
+		if held := spans[index].end; held >= end || suspectedRestRe.MatchString(s[held:end]) {
+			end = held
+		} else {
+			named = false
+		}
+		add(start, end, kind, named)
+	}
 	for _, at := range suspectedEnvMatches(s) {
 		// The value follows the name, its = and an optional quote.
-		f.add(s[at[5]:at[1]], SuspectedEnv)
+		rule(at[5], at[1], SuspectedEnv)
 	}
 	for _, at := range suspectedAssignmentMatches(s) {
-		if value := s[at[2]:at[3]]; suspectedLettersAndDigits(value) {
-			f.add(value, SuspectedAssignment)
+		if suspectedLettersAndDigits(s[at[2]:at[3]]) {
+			rule(at[2], at[3], SuspectedAssignment)
 		}
 	}
-	from := 0
+	for index, at := range spans {
+		if !asked[index] {
+			add(at.start, at.end, SuspectedAssignment, true)
+		}
+	}
+	// A run within one of these values, as the end of a key with a dot in it,
+	// is a part of the same secret. held is where those that begin before it end.
+	sort.Slice(values, func(i, j int) bool { return values[i].start < values[j].start })
+	from, next, held := 0, 0, 0
 	for _, run := range suspectedEntropyRuns(s) {
 		at := from + strings.Index(s[from:], run)
 		from = at + len(run)
-		if isLikelySecretRun(run) && !suspectedGoSum(s[:at], run) {
-			f.runs = append(f.runs, run)
+		for ; next < len(values) && values[next].start <= at; next++ {
+			held = max(held, values[next].end)
 		}
+		if from > held && isLikelySecretRun(run) && !suspectedGoSum(s[:at], run) {
+			f.runs = append(f.runs, run)
+			f.place(run, at, false)
+		}
+	}
+}
+
+var (
+	// suspectedBeforeRe is what a rule may take before a value for a part of it.
+	suspectedBeforeRe = regexp.MustCompile("^(?:[=>`*\\\\\"']|u002[27])*$")
+	// suspectedRestRe is what follows a named value up to where another rule
+	// ends it, and is not of it: what closes a sentence, an escaped character,
+	// another name=value, the rest of an address, code, a mark.
+	suspectedRestRe = regexp.MustCompile("^(?:[,.)\\]}!?;\"'`*]*$|\\\\+(?:[nrt\"'`]|u00)|[&#\x00-\x1f]|[;,][\\w.%\\[\\]-]+[=:])|[<>${}()*]|" + scrubMark)
+)
+
+// suspectedPlace is where in a text a string was found, and whether the scrub
+// masks it there by its name.
+type suspectedPlace struct {
+	at    int
+	named bool
+}
+
+// place notes where value was found first, but the place it has a name at
+// before one without.
+func (f *suspectedFinder) place(value string, at int, named bool) {
+	if f.places == nil {
+		return
+	}
+	if held, ok := f.places[value]; !ok || named && !held.named {
+		f.places[strings.Clone(value)] = suspectedPlace{at, named}
+	}
+}
+
+// key finds a value that stands under the name of a secret, as where a tool
+// was given {"password": "…"}.
+func (f *suspectedFinder) key(name, value string) {
+	if maskNamedValue(name, value, nil) != value {
+		value = strings.TrimRight(value, "\r\n")
+		f.place(value, 0, true)
+		f.add(value, SuspectedAssignment)
 	}
 }
 
@@ -535,12 +617,27 @@ func (l *SuspectedLooker) Text(s string, found map[string]SuspectedKind) {
 	finder.end()
 }
 
+// Named adds to found the value of a tool's input, or of what a tool gave,
+// where name, the key it stands under, is the name of a secret.
+func (l *SuspectedLooker) Named(name, value string, found map[string]SuspectedKind) {
+	if is, _ := readSecretName(name); is == notSecret {
+		return
+	}
+	if l.paths != nil {
+		value = hidePaths(l.paths, value)
+	}
+	finder := suspectedFinder{found: found}
+	finder.key(name, maskString(value, ScrubStandard))
+}
+
 // suspectedMasked are, for the first character of each, the literal texts one
 // of which every match of a standard pattern holds (scrubStandardPatterns),
 // bearer in lower case.
 var suspectedMasked = [256][]string{
-	'-': {"-----BEGIN "}, 'A': {"AKIA"}, 'c': {"cxt_up_"}, 'g': {"github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"},
-	's': {"sk-"}, 'x': {"xoxb-", "xoxa-", "xoxp-", "xoxr-", "xoxs-"}, 'e': {"eyJ"}, 'b': {"bearer"}, 'B': {"bearer"}, ':': {"://"},
+	'-': {"-----BEGIN "}, 'A': {"AKIA", "ASIA", "AIza", "AQ."}, 'c': {"cxt_up_"}, 'G': {"GOCSPX-"},
+	'g': {"github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "glpat-", "gldt-", "glrt-", "glrtr-", "glcbt-", "glptt-", "glft-", "glimt-", "glagent-", "glwt-", "gloas-", "glsoat-", "glffct-"},
+	's': {"sk-", "sk_"}, 'r': {"rk_"}, 'w': {"whsec_"}, 'n': {"npm_"}, 'p': {"pypi-AgE"}, 'h': {"hf_"},
+	'x': {"xoxb", "xoxa", "xoxp", "xoxr", "xoxs", "xoxe", "xapp-"}, 'e': {"eyJ"}, 'b': {"bearer"}, 'B': {"bearer"}, ':': {"://"},
 }
 
 // suspectedMayMask reports whether maskString could change s at the standard
@@ -562,8 +659,10 @@ func suspectedMayMask(s string) bool {
 // suspectedMaskedKnown says whether the standard patterns are the ones
 // suspectedMasked was written for.
 var suspectedMaskedKnown = func() bool {
-	known := []string{"«redacted:private-key»", "«redacted:aws-key»", "«redacted:cxthub-upload-token»", "«redacted:github-token»", "«redacted:github-token»",
-		"«redacted:api-key»", "«redacted:slack-token»", "«redacted:jwt»", "${1}«redacted:bearer»", "${1}«redacted:password»@"}
+	known := []string{"«redacted:private-key»", "«redacted:aws-key»", "«redacted:aws-key»", "«redacted:cxthub-upload-token»", "«redacted:github-token»", "«redacted:github-token»",
+		"«redacted:api-key»", "«redacted:slack-token»", "«redacted:slack-token»", "«redacted:jwt»", "«redacted:stripe-key»", "«redacted:stripe-key»", "«redacted:stripe-key»",
+		"«redacted:google-key»", "«redacted:google-key»", "«redacted:google-key»", "«redacted:gitlab-token»", "«redacted:npm-token»", "«redacted:pypi-token»", "«redacted:huggingface-token»",
+		"${1}«redacted:bearer»", "${1}«redacted:password»@"}
 	if len(known) != len(scrubStandardPatterns) {
 		return false
 	}
@@ -633,6 +732,7 @@ func (l *SuspectedLooker) Event(ev domain.Event, found map[string]SuspectedKind)
 	scrubEvents([]domain.Event{ev}, masks{
 		text:  func(s string) string { l.Text(s, found); return s },
 		media: func(s string) string { return s },
+		named: func(name, value string) string { l.Named(name, value, found); return value },
 	})
 }
 
@@ -660,8 +760,8 @@ func AddSuspectedHit(hits map[string]SuspectedHit, value string, hit SuspectedHi
 // none of it takes out a word character and leaves the one after it. So
 // neither makes a name or a key before a separator, or a longer run of run
 // characters. FindSuspected needs a name of scrubStrictPatterns[0] right
-// before a =, or a key of suspectedAssignmentRe before a : or =, or a run of
-// 40 or more run characters with an upper case letter, a lower case letter
+// before a =, or a key of suspectedAssignmentRe or a name of a secret
+// (namesNamed) before a : or =, or a run of 40 or more run characters with an upper case letter, a lower case letter
 // and a digit (isLikelySecretRun); a text with none of them is not searched.
 // A text with the two letters outside ASCII that (?i) also takes for s and k
 // may hold a key and is searched.
@@ -683,7 +783,7 @@ func suspectedMayFind(s string) bool {
 	}
 	var held [4]int
 	suspectedSeparators(s, func(at int) bool {
-		may = s[at] == '=' && suspectedEnvNameBefore(s, at) || len(suspectedKeyStarts(s, at, held[:0])) > 0
+		may = s[at] == '=' && suspectedEnvNameBefore(s, at) || len(suspectedKeyStarts(s, at, held[:0])) > 0 || namesNamed(s, at)
 		return !may
 	})
 	return may || suspectedOddFold(s)

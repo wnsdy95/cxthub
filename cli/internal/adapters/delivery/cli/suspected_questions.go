@@ -192,7 +192,7 @@ func scanUploaded(ctx context.Context, questions inbound.SuspectedQuestions, cwd
 		fmt.Fprintf(t.out, "Sessions whose records are no longer on this computer: %d. What was uploaded of them stays as it is.\n", scan.Gone)
 	}
 	if scan.Sent > 0 {
-		fmt.Fprintf(t.out, "Strings that look like secrets and were uploaded as written: %d. Others may have read them, and masking them does not take that back: change every one that is a real key.\nNothing was uploaded or changed by looking. An answer below is what has the conversations uploaded again.\n", scan.Sent)
+		fmt.Fprintf(t.out, "Strings that look like secrets and were uploaded as written: %d. (Some of them may have been masked: cxt after 0.6.1 masks most values that stand right after the name of a secret, as in DB_PASSWORD=…, but not all, nor the same value elsewhere. So treat each as sent.) Others may have read them, and masking them does not take that back: change every one that is a real key.\nNothing was uploaded or changed by looking. An answer below is what has the conversations uploaded again.\n", scan.Sent)
 	}
 	fmt.Fprintln(t.out)
 	return nil

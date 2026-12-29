@@ -22,7 +22,7 @@ func PrepareSuspected(repoRoot string, doc domain.CIRDocument) domain.CIRDocumen
 func SuspectedTexts(events []domain.Event, do func(text string)) { eachSuspectedText(events, do) }
 
 // MaskSuspectedText masks in a text that is shown to a person the values
-// given and whatever the rules find, but for paths.
+// given, whatever the rules find, but for paths, and the named secrets.
 func MaskSuspectedText(text string, values []string) string {
 	mask := map[string]string{}
 	for _, value := range values {
@@ -35,7 +35,7 @@ func MaskSuspectedText(text string, values []string) string {
 			mask[value] = ""
 		}
 	}
-	return newSuspectedMasker(mask).mask(text, func(string, int) {})
+	return maskNamed(newSuspectedMasker(mask).mask(text, func(string, int) {}), nil)
 }
 
 // TurnSuspectedOn prepares the state of a clone for secrets.suspected ask.

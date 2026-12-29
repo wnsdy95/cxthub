@@ -103,9 +103,11 @@ func TestSuspectedFilters(t *testing.T) {
 }
 
 // The count changes nothing of what is uploaded: the scrub of each tier
-// gives what it gave before the count existed, and so does the fingerprint
-// of the masking policy. The expected digests were taken from the code before
-// this change.
+// gives what is written down here, and so does the fingerprint of the masking
+// policy. The digest without a scrub and the fingerprint are of the code
+// before the count existed; the other two also hold the named secrets, which
+// the scrub masks since (maskNamed). The fingerprint stays, so that what is
+// uploaded already is not built again for it.
 func TestScrubOutputIsUnchangedByTheCount(t *testing.T) {
 	text := "export SERVICE_" + "TOKEN=" + suspectedTestValue("env", 24) + " pass" + "word: " + suspectedTestValue("setting", 18) +
 		" blob " + suspectedTestValue("run", 48) + " Bear" + "er " + suspectedTestValue("bearer", 24) +
@@ -117,8 +119,8 @@ func TestScrubOutputIsUnchangedByTheCount(t *testing.T) {
 	}}
 	want := map[ScrubTier]string{
 		ScrubOff:      "50e39e7d410e337a1a8387301c4e3ccfda2b8badd291ab03dfc89e7bdf3fc407",
-		ScrubStandard: "b4eee359ad666ac8ed8e2ab440471a1341d37fbad9a6fc4307d272037c836591",
-		ScrubStrict:   "fca58eabed9fdd85e193fa696b005c13bf60d6efa952c30498fe47867b05349c",
+		ScrubStandard: "da95b1d5e7f49fc6bc3d795e1313721abfd33d77d690e6e2e366743b4ba3a80a",
+		ScrubStrict:   "83b8bb08c4abeb6104b29037dd4d4078d1d24b0c194daf60421ca1c40f1213b7",
 	}
 	for _, tier := range []ScrubTier{ScrubOff, ScrubStandard, ScrubStrict} {
 		raw, err := json.Marshal(Scrub(doc, tier))
@@ -181,6 +183,43 @@ func TestFindSuspectedSkipsWhatIsMasked(t *testing.T) {
 	}
 }
 
+// A value after the name of a secret is found as the scrub masks it, whatever
+// stands around it, where it has that name, and once: neither what follows it
+// nor a long part of it is a string of its own.
+func TestFindSuspectedFindsANamedValueWhole(t *testing.T) {
+	value, other := suspectedTestValue("whole", 13), suspectedTestValue("other", 6)
+	long := "S" + "G." + suspectedTestValue("first", 22) + "." + suspectedTestValue("second", 43)
+	db, short := "DB_"+bigPass+"=", "postgres"
+	for _, each := range []struct{ text, value, before string }{
+		{"I set `" + db + value + "` in .env", value, db},
+		{"I set " + db + value + ", then restarted.", value, db},
+		{"The staging one (" + db + value + ") works", value, db},
+		{`{"stdout":"` + db + value + `\nDB_HOST=localhost\n"}`, value, db},
+		{"curl 'https://x.invalid/v1?api_" + key + "=" + value + "&city=Seoul'", value, "_" + key + "="},
+		{db + "`" + value + "`", value, db + "`"},
+		{bigToken + ":=" + value, value, ":="},
+		{db + other + "$x*" + other, other + "$x*" + other, db},
+		{"\"" + pass + "\": \"Tr0" + other + "(3)\"", "Tr0" + other + "(3)", ": \""},
+		{"SENDGRID_API_" + bigKey + "=" + long, long, bigKey + "="},
+		{"POSTGRES_USER=" + short + "\nPOSTGRES_" + bigPass + "=" + short, short, bigPass + "="},
+		{db + "ab12cd;ef34 x", "ab12cd;ef34", db}, // What follows a ; there may be of it.
+	} {
+		finder := suspectedFinder{found: map[string]SuspectedKind{}, places: map[string]suspectedPlace{}}
+		finder.look(each.text)
+		finder.end()
+		want := strings.Index(each.text, each.before) + len(each.before)
+		if _, found := finder.found[each.value]; !found || len(finder.found) != 1 || finder.places[each.value].at != want {
+			t.Errorf("%s\nfound %v at %v, want it at %d", each.text, finder.found, finder.places, want)
+		}
+	}
+	// The same long part on its own is a string.
+	found := map[string]SuspectedKind{}
+	FindSuspected("SENDGRID_API_"+bigKey+"="+long+"\nand "+long[26:], found)
+	if len(found) != 2 {
+		t.Errorf("found %v", found)
+	}
+}
+
 // suspectedReference is the count's search done the plain way: every text
 // with its paths hidden and the standard patterns masked, then each
 // expression run over all of it.
@@ -202,16 +241,51 @@ func suspectedReference(doc domain.CIRDocument, repoRoot string) map[string]Susp
 			}
 			found[value] = kind
 		}
-		for _, at := range scrubStrictPatterns[0].re.FindAllStringSubmatchIndex(s, -1) {
-			add(s[at[5]:at[1]], SuspectedEnv)
-		}
-		for _, at := range suspectedAssignmentRe.FindAllStringSubmatchIndex(s, -1) {
-			if value := s[at[2]:at[3]]; suspectedLettersAndDigits(value) {
-				add(value, SuspectedAssignment)
+		// A named secret is asked about as the scrub masks it, by whichever rule
+		// finds it, and a run within one is no string of its own.
+		spans := namedSpans(s)
+		named := make([]bool, len(spans))
+		var held []namedSpan
+		take := func(start, end int, kind SuspectedKind, named bool) {
+			add(s[start:end], kind)
+			if named || !SuspectedPlaceholder(s[start:end]) {
+				held = append(held, namedSpan{start, end})
 			}
 		}
-		for _, run := range entropyRunRe.FindAllString(s, -1) {
-			if isLikelySecretRun(run) && !suspectedHoldsAny(run, assigned) {
+		whole := func(start, end int, kind SuspectedKind) {
+			for index, at := range spans {
+				if at.start < start || at.start >= end || !suspectedBeforeRe.MatchString(s[start:at.start]) {
+					continue
+				}
+				named[index] = true
+				if at.end >= end || suspectedRestRe.MatchString(s[at.end:end]) {
+					take(at.start, at.end, kind, true)
+				} else {
+					take(at.start, end, kind, false)
+				}
+				return
+			}
+			take(start, end, kind, false)
+		}
+		for _, at := range scrubStrictPatterns[0].re.FindAllStringSubmatchIndex(s, -1) {
+			whole(at[5], at[1], SuspectedEnv)
+		}
+		for _, at := range suspectedAssignmentRe.FindAllStringSubmatchIndex(s, -1) {
+			if suspectedLettersAndDigits(s[at[2]:at[3]]) {
+				whole(at[2], at[3], SuspectedAssignment)
+			}
+		}
+		for index, at := range spans {
+			if !named[index] {
+				take(at.start, at.end, SuspectedAssignment, true)
+			}
+		}
+		for _, at := range entropyRunRe.FindAllStringIndex(s, -1) {
+			run, within := s[at[0]:at[1]], false
+			for _, value := range held {
+				within = within || value.start <= at[0] && at[1] <= value.end
+			}
+			if !within && isLikelySecretRun(run) && !suspectedHoldsAny(run, assigned) {
 				add(run, SuspectedEntropy)
 			}
 		}
@@ -227,9 +301,12 @@ func suspectedReference(doc domain.CIRDocument, repoRoot string) map[string]Susp
 // What every match of a standard pattern holds is written down for the
 // patterns there are: a changed or added one is to be looked at there.
 func TestSuspectedMayMaskKnowsThePatterns(t *testing.T) {
-	want := []string{`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----`, `\bAKIA[0-9A-Z]{16}\b`, `\bcxt_up_[0-9a-f]{64}\b`,
-		`\bgithub_pat_[A-Za-z0-9_]{22,}\b`, `\bgh[pousr]_[A-Za-z0-9]{36,}\b`, `\bsk-[A-Za-z0-9_-]{20,}\b`, `\bxox[baprs]-[A-Za-z0-9-]{10,}\b`,
-		`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`, `(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{16,}`, "\\b([a-z][a-z0-9+.-]*://[^/\\s:@\"'`]+:)[^@/\\s\"'`]+@"}
+	want := []string{`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----`, `\bAKIA[0-9A-Z]{16}\b`, `\bASIA[0-9A-Z]{16}\b`, `\bcxt_up_[0-9a-f]{64}\b`,
+		`\bgithub_pat_[A-Za-z0-9_]{22,}\b`, `\bgh[pousr]_[A-Za-z0-9]{36,}\b`, `\bsk-[A-Za-z0-9_-]{20,}\b`, `\bxox[abeprs](?:\.xox[bp])?-[A-Za-z0-9-]{10,}\b`, `\bxapp-[0-9]-[A-Za-z0-9-]{10,}\b`, `\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`,
+		`\bsk_(?:(?:org_)?(?:live|test|prod)|org)_[A-Za-z0-9]{16,}\b`, `\brk_(?:live|test|prod)_[A-Za-z0-9]{16,}\b`, `\bwhsec_[A-Za-z0-9+/=]{24,}`, `\bAIza[A-Za-z0-9_-]{35,}`,
+		`\bAQ\.[A-Za-z0-9_-]{30,}`, `\bGOCSPX-[A-Za-z0-9_-]{20,}`, `\bgl(?:pat|dt|rt|rtr|cbt|ptt|ft|imt|agent|wt|oas|soat|ffct)-[A-Za-z0-9_-]{20,}(?:\.[0-9a-z]{2}\.?[0-9a-z]{7,9}\b)?`,
+		`\bnpm_[A-Za-z0-9]{36,}\b`, `\bpypi-AgE[A-Za-z0-9_-]{50,}`, `\bhf_[A-Za-z0-9]{30,}\b`,
+		`(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{16,}`, "\\b([a-z][a-z0-9+.-]*://[^/\\s:@\"'`]+:)[^@/\\s\"'`]+@"}
 	var got []string
 	for _, pattern := range scrubStandardPatterns {
 		got = append(got, pattern.re.String())
@@ -246,7 +323,9 @@ func TestSuspectedPiecesGiveWhatTheWholeTextGives(t *testing.T) {
 		"~/my.repo/", "/Users/other/x", "/home/someone", "C:\\Users\\dev", "/x-Users-dev-my-repo", "TOKEN=", "API_KEY=", "password", "password:", "token", "Bearer", "bearer ", "api_key", "pwd =", "\u017fecret:", "\u212aey",
 		"-----BEGIN " + "PRIVATE KEY-----", "-----END " + "PRIVATE KEY-----", "https://app:" + suspectedTestValue("pw", 12) + "@", "sk" + "-" + suspectedTestValue("sk", 24), suspectedTestValue("bearer", 20),
 		long, mixed, long[:20], mixed[:25], strings.Repeat("ab12", 11), "«", "x", "gh" + "o_" + suspectedTestValue("gh", 36), "AK" + "IA" + "ABCDEFGH01234567", "xo" + "xb-" + suspectedTestValue("xo", 12), "cxt" + "_up_" + strings.Repeat("0a", 32),
-		"ey" + "J" + suspectedTestValue("a", 9) + "." + suspectedTestValue("b", 9) + "." + suspectedTestValue("c", 9), "github" + "_pat_" + suspectedTestValue("pat", 24)}
+		"ey" + "J" + suspectedTestValue("a", 9) + "." + suspectedTestValue("b", 9) + "." + suspectedTestValue("c", 9), "github" + "_pat_" + suspectedTestValue("pat", 24),
+		"AS" + "IA" + strings.Repeat("A2", 8), "xa" + "pp-1-" + suspectedTestValue("xapp", 12), "s" + "k_live_" + suspectedTestValue("st", 20), "r" + "k_test_" + suspectedTestValue("st", 20), "wh" + "sec_" + suspectedTestValue("wh", 28),
+		"AI" + "za" + suspectedTestValue("ai", 36), "AQ" + "." + suspectedTestValue("aq", 32), "GOC" + "SPX-" + suspectedTestValue("go", 24), "gl" + "pat-" + suspectedTestValue("gl", 22), "np" + "m_" + suspectedTestValue("np", 36), "py" + "pi-AgE" + suspectedTestValue("py", 52), "h" + "f_" + suspectedTestValue("hf", 32)}
 	seed := sha256.Sum256([]byte("pieces"))
 	next := func(n int) int {
 		seed = sha256.Sum256(seed[:])

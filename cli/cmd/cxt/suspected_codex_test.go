@@ -82,7 +82,8 @@ func TestAKnownStringInTheBeginningOfAConvertedThread(t *testing.T) {
 	add := func(turn, id string, ordinal int, text string) { f.addMessage(thread, turn, id, ordinal, text) }
 	known := suspectedCmdValue("known", 44)
 	f.sql(f.state, fmt.Sprintf("INSERT INTO threads VALUES (%s,%s,NULL,%d,'paginated','');", sqlText(thread), sqlText(f.repo), int64(1925089200000)))
-	add("rollout-2", "item-1", 1, "DB_"+"PASSWORD="+known)
+	// Without a name before it: with one it is masked by default.
+	add("rollout-2", "item-1", 1, "it is "+known)
 	f.run("push")
 	if out := f.document(thread); !strings.Contains(out, known) {
 		t.Fatalf("before the setting:\n%s", out)
@@ -121,7 +122,7 @@ func TestTheBeginningOfAConvertedThreadIsAskedAbout(t *testing.T) {
 	missed, sent := suspectedCmdValue("beginning", 44), suspectedCmdValue("sent before", 44)
 	f.sql(f.state, fmt.Sprintf("INSERT INTO threads VALUES (%s,%s,NULL,%d,'paginated','');", sqlText(thread), sqlText(f.repo), int64(1925089200000)))
 	// As 0.6.0 read the thread.
-	add("turn-b", "m1", 5, "API_"+"KEY="+sent)
+	add("turn-b", "m1", 5, "it is "+sent)
 	f.run("push")
 	if out := f.document(thread); !strings.Contains(out, sent) {
 		t.Fatalf("before the setting:\n%s", out)

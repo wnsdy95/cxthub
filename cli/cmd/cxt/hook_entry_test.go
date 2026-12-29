@@ -33,6 +33,11 @@ func TestMain(m *testing.M) {
 		main()
 		os.Exit(0)
 	}
+	// A test that wakes the collector starts this binary as cxt, detached: without this it would run
+	// the whole suite once more, and that one the next.
+	if len(os.Args) > 1 && os.Args[1] == "git-hook" {
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 
