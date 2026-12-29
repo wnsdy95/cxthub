@@ -20,6 +20,12 @@ export const DEFAULT_TITLE = 'CXTHub — Coding-agent sessions beside your Git c
 export const DEFAULT_DESCRIPTION =
   'CXTHub keeps each Claude Code and Codex session with the Git commits it produced, so your team reads the conversation behind every pushed commit, right beside the code.';
 
+/** The picture of a link to any page without one of its own, as index.html names it. */
+export const SITE_PICTURE = {
+  address: `${SITE_ORIGIN}/link-preview.png`,
+  alt: 'CXTHub: Where the code goes, the context follows. Claude Code and Codex sessions, kept with the Git commits they produced.',
+};
+
 /** The public pages with a fixed address besides the landing page. Each gets a file of its own in the build, and stands in public/sitemap.xml. */
 export const FIXED_PAGES = ['/pricing', '/guide', ...GUIDE_PAGES.map(({ slug }) => guidePath(slug)), ...ARTICLES.map(({ slug }) => articlePath(slug)), '/legal/terms', '/legal/refund', '/legal/privacy'];
 
@@ -31,6 +37,10 @@ export interface PageMeta {
   noindex: boolean;
   /** What the page is, in the words of schema.org, as search engines read it. */
   data?: object;
+  /** What it is for a chat or a network that shows a preview of its link: `website` unless it says otherwise. */
+  type?: 'article';
+  /** The picture of its link, and what that shows, if it has one of its own. */
+  picture?: { address: string; alt: string };
 }
 
 /** Where a page under the guide stands on the site. */
@@ -39,15 +49,28 @@ function places(title: string, canonical: string): object {
   return { '@type': 'BreadcrumbList', itemListElement: list.map(([name, item], at) => ({ '@type': 'ListItem', position: at + 1, name, item })) };
 }
 
+const ORGANIZATION = { '@type': 'Organization', name: SITE_NAME, url: `${SITE_ORIGIN}/`, logo: `${SITE_ORIGIN}/icon-192.png` };
+
+/** What the landing page says of the whole site: whose it is, and its name. */
+function siteData(): object {
+  const id = `${SITE_ORIGIN}/#organization`;
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      { ...ORGANIZATION, '@id': id },
+      { '@type': 'WebSite', '@id': `${SITE_ORIGIN}/#website`, name: SITE_NAME, url: `${SITE_ORIGIN}/`, publisher: { '@id': id } },
+    ],
+  };
+}
+
 /** An article, and where it stands on the site. CXTHub is its author: no person is named. */
-function articleData({ title, description, published, updated }: ArticleHead, canonical: string): object {
-  const organization = { '@type': 'Organization', name: SITE_NAME, url: `${SITE_ORIGIN}/`, logo: `${SITE_ORIGIN}/icon-192.png` };
+function articleData({ title, description, published, updated }: ArticleHead, canonical: string, image: string): object {
   return {
     '@context': 'https://schema.org',
     '@graph': [
       {
-        '@type': 'Article', '@id': `${canonical}#article`, headline: title, description, inLanguage: 'en', image: `${SITE_ORIGIN}/link-preview.png`,
-        datePublished: published, dateModified: updated, author: organization, publisher: organization, mainEntityOfPage: canonical,
+        '@type': 'Article', '@id': `${canonical}#article`, headline: title, description, inLanguage: 'en', image,
+        datePublished: published, dateModified: updated, author: ORGANIZATION, publisher: ORGANIZATION, mainEntityOfPage: canonical,
       },
       places(title, canonical),
     ],
@@ -62,6 +85,8 @@ function hidden(title: string): PageMeta {
   return { title, description: DEFAULT_DESCRIPTION, canonical: null, noindex: true };
 }
 
+const NOT_FOUND = `Page not found · ${SITE_NAME}`;
+
 function segment(value: string): string {
   return encodeURIComponent(value);
 }
@@ -73,12 +98,16 @@ export function knowHeads(known: NonNullable<typeof heads>): void {
 }
 
 /**
- * The head of the page an address shows, or undefined for a page of the guide whose file is not read yet. `signInShown` is true when the sign-in card is drawn in place of the page
- * (a signed-out visit to a screen that needs an account, or to a repository that cannot be shown).
+ * What stands at an address: its page; the sign-in card in place of it (a signed-out visit to a screen that needs an account, or
+ * to a repository that cannot be shown); or the note that nothing is there, because the server knows no such name.
  */
-export function pageMeta(route: Route, signInShown = false): PageMeta | undefined {
-  if (signInShown) return hidden(`Sign in · ${SITE_NAME}`);
-  if (route === null) return indexed('/', DEFAULT_TITLE, DEFAULT_DESCRIPTION);
+export type Shown = 'page' | 'signIn' | 'nothing';
+
+/** The head of the page an address shows, or undefined for a page of the guide whose file is not read yet. */
+export function pageMeta(route: Route, shown: Shown = 'page'): PageMeta | undefined {
+  if (shown === 'signIn') return hidden(`Sign in · ${SITE_NAME}`);
+  if (shown === 'nothing') return hidden(NOT_FOUND);
+  if (route === null) return { ...indexed('/', DEFAULT_TITLE, DEFAULT_DESCRIPTION), data: siteData() };
   switch (route.kind) {
     case 'pricing':
       return indexed(
@@ -103,7 +132,9 @@ export function pageMeta(route: Route, signInShown = false): PageMeta | undefine
       const article = heads?.articles[route.slug];
       if (!article) return undefined;
       const page = indexed(articlePath(route.slug), article.head, article.description);
-      return { ...page, data: articleData(article, page.canonical!) };
+      // Its title, drawn by scripts/link-preview.mjs.
+      const picture = { address: `${page.canonical}.png`, alt: `${SITE_NAME}: ${article.title}` };
+      return { ...page, data: articleData(article, page.canonical!, picture.address), type: 'article', picture };
     }
     case 'legal':
       if (route.doc === 'privacy') return indexed('/legal/privacy', `Privacy Policy · ${SITE_NAME}`, 'The privacy policy of CXTHub, the hosted service at cxthub.io.');
@@ -131,7 +162,7 @@ export function pageMeta(route: Route, signInShown = false): PageMeta | undefine
     case 'invite':
       return hidden(`Invitation · ${SITE_NAME}`);
     case 'notFound':
-      return hidden(`Page not found · ${SITE_NAME}`);
+      return hidden(NOT_FOUND);
     // A repository by its identifier (the address redirects to its canonical one), GitHub connections, device
     // sign-in, MCP consent and enterprise sign-up are screens for one person.
     default:
@@ -162,6 +193,10 @@ export function applyPageMeta(meta: PageMeta | undefined, doc: Document = docume
   setMeta(doc, 'property', 'og:title', meta.title);
   setMeta(doc, 'property', 'og:description', meta.description);
   setMeta(doc, 'property', 'og:url', meta.canonical);
+  setMeta(doc, 'property', 'og:type', meta.type ?? 'website');
+  const { address, alt } = meta.picture ?? SITE_PICTURE;
+  setMeta(doc, 'property', 'og:image', address);
+  setMeta(doc, 'property', 'og:image:alt', alt);
   setMeta(doc, 'name', 'twitter:title', meta.title);
   setMeta(doc, 'name', 'twitter:description', meta.description);
   const data = doc.head.querySelector('script[type="application/ld+json"]');

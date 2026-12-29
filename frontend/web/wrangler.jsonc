@@ -8,8 +8,8 @@
   "assets": {
     "directory": "dist",
     "binding": "ASSETS",
-    // An address that is no file goes to the Worker, which answers a page of the app with index.html and a missing file of /assets/
-    // with 404. "single-page-application" would answer both with index.html.
+    // An address that is no file goes to the Worker, which answers a page of the app with _app.html and a missing file of /assets/
+    // with 404. "single-page-application" would answer both with index.html, the file of the landing page.
     "not_found_handling": "none",
     // The servers' addresses: no file of the build can take their place. And the pages of an account named "index", which Cloudflare
     // would take for index.html and send to the landing page. The files themselves are answered without the Worker, which costs

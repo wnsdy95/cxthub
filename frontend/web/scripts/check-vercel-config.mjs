@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import ts from 'typescript';
+import { OTHER_PAGES } from './page-files.mjs';
 
 const configSource = ts.createSourceFile(
   'vercel.mjs',
@@ -54,7 +55,7 @@ for (const [index, rewrite] of serializedConfig.rewrites.entries()) {
 }
 
 // The install scripts: two temporary redirects to the files in distrib/ on main. Vercel applies redirects before
-// rewrites, so the catch-all rewrite to index.html, which would match both addresses, never answers them.
+// rewrites, so the catch-all rewrite to the app, which would match both addresses, never answers them.
 assert.deepEqual(config.redirects, [
   { source: '/install', destination: 'https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install', permanent: false },
   { source: '/install.ps1', destination: 'https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1', permanent: false },
@@ -77,7 +78,12 @@ assert.deepEqual(config.rewrites.slice(0, 5), [
   { source: '/oauth/:path*', destination: 'https://cxthub-mcp.onrender.com/oauth/:path*' },
   { source: '/.well-known/:path*', destination: 'https://cxthub-mcp.onrender.com/.well-known/:path*' },
 ]);
-assert.equal(config.rewrites[5].destination, '/index.html');
+// The landing page has a file of its own. Every other address that is no file gets one that is not the landing page's: it would
+// name "/" as the canonical address of a profile, and hold its text on a settings page (scripts/page-files.mjs).
+assert.deepEqual(config.rewrites.slice(5), [
+  { source: '/', destination: '/index.html' },
+  { source: '/((?!assets/).*)', destination: `/${OTHER_PAGES}` },
+]);
 const securityHeaders = config.headers.find((entry) => entry.source === '/(.*)').headers;
 const policy = securityHeaders.find((header) => header.key === 'Content-Security-Policy').value;
 const directives = new Map(policy.split(';').filter((part) => part.trim()).map((part) => {
@@ -161,7 +167,7 @@ assert.equal(posthogHostOrigin(undefined), null);
 assert.equal(posthogHostOrigin('https://eu.i.posthog.com/'), 'https://eu.i.posthog.com');
 assert.equal(sentryIngestOrigin(undefined), null);
 assert.equal(sentryIngestOrigin('https://examplekey@sentry.example.com:8443/7'), 'https://sentry.example.com:8443');
-// Only the build output Vite names by content is kept for good; everything else, index.html first,
+// Only the build output Vite names by content is kept for good; everything else, the pages first,
 // keeps Vercel's revalidated default. A file under public/assets/ would be copied there unnamed by
 // content and kept stale for a year.
 const cacheRules = config.headers.filter((entry) => entry.headers.some((header) => header.key.toLowerCase() === 'cache-control'));
@@ -211,7 +217,8 @@ assert.deepEqual(routes.map(({ transforms, ...route }) => route), [
   { src: '^/mcp$', dest: 'https://cxthub-mcp.onrender.com/mcp', check: true },
   { src: `^/oauth${pathParameter}$`, dest: 'https://cxthub-mcp.onrender.com/oauth/$1', check: true },
   { src: `^/\\.well-known${pathParameter}$`, dest: 'https://cxthub-mcp.onrender.com/.well-known/$1', check: true },
-  { src: '^/((?!assets/).*)$', dest: '/index.html', check: true },
+  { src: '^/$', dest: '/index.html', check: true },
+  { src: '^/((?!assets/).*)$', dest: '/_app.html', check: true },
 ]);
 const patternOf = (route) => new RegExp(route.src, 'i');
 const routeOf = (path) => routes.slice(routes.findIndex((entry) => entry.handle) + 1).find((entry) => patternOf(entry).test(path));
@@ -225,10 +232,13 @@ for (const [path, destination] of [
   ['/mcp', 'https://cxthub-mcp.onrender.com/mcp'],
   ['/oauth/token', 'https://cxthub-mcp.onrender.com/oauth/token'],
   ['/.well-known/oauth-protected-resource/mcp', 'https://cxthub-mcp.onrender.com/.well-known/oauth-protected-resource/mcp'],
-  ['/xwell-known/a', '/index.html'],
-  ['/apis', '/index.html'],
+  ['/xwell-known/a', '/_app.html'],
+  ['/apis', '/_app.html'],
   ['/', '/index.html'],
-  ['/acme/repository', '/index.html'],
+  ['/index', '/_app.html'],
+  ['/acme/repository', '/_app.html'],
+  ['/settings/account', '/_app.html'],
+  ['/invite/ci_0123', '/_app.html'],
   ['/assets/missing.js', undefined],
   ['/API/v1/health', 'https://cxthub-api.onrender.com/api/v1/health'],
   ['/MCP', 'https://cxthub-mcp.onrender.com/mcp'],

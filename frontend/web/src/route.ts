@@ -197,7 +197,8 @@ export function parseRoute(pathname: string = location.pathname, search: string 
   ? { ...(rawTab === 'sessions' || rawTab === 'onhold' ? { tab: 'sessions' as const } : {}), ...(anchored ? { anchored } : {}) }
   : { tab: rawTab as RepositoryTab };
  if (segments[0] === 'w' && segments.length === 2) return { kind: 'repositoryId', id: segments[1], ...tab };
- if (RESERVED.has(segments[0])) return { kind: 'notFound' };
+ // No name holds a dot (Slugify, backend/internal/domain/identity.go).
+ if (RESERVED.has(segments[0]) || segments[0].includes('.')) return { kind: 'notFound' };
  if (segments.length === 1) return { kind: 'user', username: segments[0] };
  if (segments.length > 3 || segments[2] === '-') return { kind: 'notFound' };
  // A three-segment address is accepted only if the backend has this exact

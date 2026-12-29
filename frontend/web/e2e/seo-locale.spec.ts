@@ -4,7 +4,8 @@ import { alex, spacePagesAnswer } from './space-pages-fixture';
 import { en } from '../src/i18n/locales/en';
 import { ko } from '../src/i18n/locales/ko';
 import '../src/guideHeads';
-import { FIXED_PAGES, pageMeta } from '../src/pageMeta';
+import { ARTICLES, articlePath } from '../src/articles';
+import { FIXED_PAGES, pageMeta, SITE_PICTURE } from '../src/pageMeta';
 import { parseRoute } from '../src/route';
 
 const anonymous: ApiResponse = { status: 401, body: { error: { message: 'anonymous fixture' } } };
@@ -49,13 +50,86 @@ for (const [language, shown] of [['ko-KR', 'ko'], ['en-US', 'en'], ['ja-JP', 'en
 test('the file of each public page has its own title and address, and a picture that is there', async ({ request }) => {
   for (const address of ['/', ...FIXED_PAGES]) {
     const html = await (await request.get(address)).text();
-    const { title, canonical } = pageMeta(parseRoute(address, ''))!;
+    const { title, canonical, type, picture } = pageMeta(parseRoute(address, ''))!;
     expect(html, address).toContain(`<title>${title}</title>`);
-    expect(html.includes(`<link rel="canonical" href="${canonical}" />`), address).toBe(address !== '/');
-    const picture = /<meta property="og:image" content="https:\/\/cxthub\.io(\/[^"]+)" \/>/.exec(html)?.[1];
-    const answer = await request.get(picture ?? '');
+    expect(html, address).toContain(`<link rel="canonical" href="${canonical}" />`);
+    expect(html, address).toContain(`<meta property="og:type" content="${type ?? 'website'}" />`);
+    const drawn = /<meta property="og:image" content="([^"]+)" \/>/.exec(html)?.[1];
+    expect(drawn, address).toBe((picture ?? SITE_PICTURE).address);
+    const answer = await request.get(new URL(drawn!).pathname);
     expect([answer.status(), answer.headers()['content-type']], address).toEqual([200, 'image/png']);
   }
+});
+
+test('any other address gets a file that names no page and holds none of its text', async ({ request }) => {
+  for (const address of ['/alex', '/alex/notes?tab=sessions', '/no-such-page', '/settings/account', '/invite/abc', '/guide/no-such-article', '/legal/terms/none']) {
+    const answer = await request.get(address);
+    const html = await answer.text();
+    expect(answer.status(), address).toBe(200);
+    expect(html, address).toContain('<div id="root">');
+    for (const own of ['rel="canonical"', 'property="og:url"', 'name="robots"', 'application/ld+json', en.landing.stepInstallTitle, en.landing.storyTitle, en.pricing.subtitle]) expect(html, `${address}: ${own}`).not.toContain(own);
+  }
+});
+
+test('an address where the server knows nothing is not indexed, one it cannot answer now is, and so is the page after it', async ({ page }) => {
+  let status = 404;
+  await installApiFixture(page, (request) => {
+    if (request.pathname === '/api/v1/public/users/alex') return { body: { username: 'alex', kind: 'user', name: 'Alex Park', repositories: [] } };
+    if (request.pathname.startsWith('/api/v1/public/')) return { status, body: { error: { code: 'x', message: 'x' } } };
+    return signedOut(request);
+  });
+  const canonical = page.locator('link[rel="canonical"]');
+  const robots = page.locator('meta[name="robots"]');
+  const nothing = async () => {
+    await expect(page).toHaveTitle('Page not found \u00b7 CXTHub');
+    await expect(robots).toHaveAttribute('content', 'noindex');
+    await expect(canonical).toHaveCount(0);
+    await expect(page.locator('meta[property="og:url"]')).toHaveCount(0);
+  };
+  for (const address of ['/no-such-page', '/Guide']) {
+    await page.goto(address);
+    await nothing();
+  }
+  // Its own link home: the landing page is indexed again.
+  await page.getByRole('link', { name: 'CXTHub' }).first().click();
+  await expect(page).toHaveTitle(pageMeta(null)!.title);
+  await expect(robots).toHaveCount(0);
+  await expect(canonical).toHaveAttribute('href', 'https://cxthub.io/');
+
+  // The server cannot answer: that says nothing of the address.
+  status = 503;
+  await page.goto('/no-such-page');
+  await expect(page.getByRole('main')).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await expect(canonical).toHaveAttribute('href', 'https://cxthub.io/no-such-page');
+  await expect(robots).toHaveCount(0);
+});
+
+for (const [language, words] of [['en-US', en], ['ko-KR', ko]] as const) test.describe(`the landing page in ${language}`, () => {
+  test.use({ locale: language });
+  test('leads to four articles by the names of the list, beside its link to the guide', async ({ page }) => {
+    await page.route('**/api/v1/billing/plans', (route) => route.fulfill({ status: 503, body: '{}' }));
+    await installApiFixture(page, signedOut);
+    await page.goto('/');
+    const band = page.getByRole('region', { name: words.landing.guide });
+    await expect(band.getByRole('link', { name: words.landing.guide })).toHaveAttribute('href', '/guide');
+    await expect(band.getByText(words.article.about)).toBeVisible();
+    const list = band.getByRole('list');
+    await expect(list).toHaveAttribute('lang', 'en');
+    const chosen = ['claude-code-shared-memory', 'share-claude-code-sessions', 'entire-cli-alternative', 'raw-context-vs-summary'].map((slug) => ARTICLES.find((article) => article.slug === slug)!);
+    await expect(list.getByRole('link')).toHaveText(chosen.map(({ name }) => name));
+    expect(await list.getByRole('link').evaluateAll((links) => links.map((link) => link.getAttribute('href')))).toEqual(chosen.map(({ slug }) => articlePath(slug)));
+    await list.getByRole('link').last().click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Raw Agent Context vs Summarized Memory: An Experiment' })).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe('/guide/raw-context-vs-summary');
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+    // The head of an article: its own picture, and that it is one.
+    await expect(page.locator('meta[property="og:type"]')).toHaveAttribute('content', 'article');
+    await expect(page.locator('meta[property="og:image"]')).toHaveAttribute('content', 'https://cxthub.io/guide/raw-context-vs-summary.png');
+    await page.goBack();
+    await expect(page.locator('meta[property="og:type"]')).toHaveAttribute('content', 'website');
+    await expect(page.locator('meta[property="og:image"]')).toHaveAttribute('content', SITE_PICTURE.address);
+  });
 });
 
 test('each public page names its title, description and canonical address; private screens are noindex', async ({ page }) => {
@@ -100,10 +174,28 @@ test('each public page names its title, description and canonical address; priva
   expect(unexpected).toEqual([]);
 });
 
-test('without JavaScript the page shows what CXTHub is, with links to sign up, pricing and docs', async ({ browser }) => {
+test('without JavaScript the landing page and the prices are there to read, and a line says what is missing', async ({ browser }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
-  await page.goto('/pricing');
+  for (const [address, title, words] of [['/', `${en.landing.heroTitle1} ${en.landing.heroTitle2}`, en.landing.storyTitle], ['/pricing', en.pricing.title, en.pricing.faq_refund_a]] as const) for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(address);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
+    await expect(page.getByText(words).first()).toBeVisible();
+    // The line stands above the page, and nothing is drawn that only the app answers.
+    const line = page.getByText('The CXTHub web app needs JavaScript.');
+    expect((await line.boundingBox())!.y, address).toBeLessThan(20);
+    await expect(page.locator('button:visible')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `${address} at ${width} px`).toBeLessThanOrEqual(width);
+  }
+  await context.close();
+});
+
+test('without JavaScript any other page shows what CXTHub is, with links to sign up, pricing and docs', async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await page.goto('/alex/notes');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(page.getByRole('heading', { level: 1 })).toContainText('CXTHub');
   await expect(page.getByRole('link', { name: 'Sign up' })).toBeVisible();
@@ -116,7 +208,9 @@ test('without JavaScript the page shows what CXTHub is, with links to sign up, p
 test('with JavaScript on, the static page never shows, even before the app has loaded', async ({ page }) => {
   // Hold the app's script back: the page is what a reader sees while it downloads.
   await page.route('**/assets/*.js', (route) => route.abort());
-  await page.goto('/pricing');
-  await expect(page.locator('.static-fallback')).toHaveCount(1);
-  await expect(page.locator('.static-fallback')).toBeHidden();
+  for (const address of ['/', '/pricing', '/alex/notes']) {
+    await page.goto(address);
+    await expect(page.locator('.static-fallback')).toHaveCount(1);
+    await expect(page.locator('.static-fallback')).toBeHidden();
+  }
 });

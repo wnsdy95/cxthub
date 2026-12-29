@@ -12,10 +12,12 @@ import { InvitationManager } from './CollaborationInvitations';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
+import { isGone } from '../entryErrors';
 import { useMe, useOrganizations } from '../hooks';
 import { useT } from '../i18n';
 import { countedRun } from '../telemetry/events';
 import { replacePath } from '../route';
+import { useNothingHere } from '../store';
 import { safeAvatarUrl } from '../urls';
 import { auditActionLabel, ENTERPRISE_TABS, enterpriseTabFromSearch, leaveEnterpriseTab, ORGANIZATION_ROLES, spaceRoleLabel, type EnterpriseTab } from '../accountText';
 import type { Enterprise, EnterpriseMembership, EnterprisePolicy } from '../types';
@@ -37,6 +39,7 @@ import { AssignmentShape, EnterpriseUsage, MemberAssignment } from './Enterprise
 export function EnterpriseProfile({ slug }: { slug: string }) {
  const t = useT();
  const query = useQuery({ queryKey: ['enterprise', slug], queryFn: () => api.getEnterprise(slug), retry: false });
+ useNothingHere(isGone(query.error));
  if (query.isLoading) return <EnterpriseWaiting />;
  return query.data ? <EnterpriseBody key={query.data.id} enterprise={query.data} /> : <SpaceNotFound title={t('enterprise.unavailable')} detail={slug} />;
 }

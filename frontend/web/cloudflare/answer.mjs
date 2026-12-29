@@ -1,5 +1,6 @@
 // What the Worker answers. Cloudflare serves the files of the build itself and calls the Worker for the addresses of
 // `run_worker_first` in wrangler.jsonc and for those that are no file.
+import { parseRoute } from '../src/route.ts';
 
 // The form the servers accept (backend/internal/adapters/delivery/clientaddress), as in vercel.mjs.
 const PROXY_SECRET = /^[A-Za-z0-9_-]{32,256}$/;
@@ -23,8 +24,10 @@ export async function answer(request, env, site, send = fetch) {
   // a rollback can bring it back.
   if (path.startsWith('/assets/')) return own(site, 404, 'Not found\n');
 
-  // Any other address is a page of the app, which reads the address itself.
-  return env.ASSETS.fetch(new Request(new URL('/', url), request));
+  // Any other address is a page of the app, which reads the address itself. One that can be nobody's, by the app's own rules, is
+  // not found, and says so to those that do not run the app. Whether a name is taken only the servers know: they are not asked.
+  const page = await env.ASSETS.fetch(new Request(new URL(site.page, url), request));
+  return page.status === 200 && parseRoute(url.pathname, url.search)?.kind === 'notFound' ? new Response(page.body, { status: 404, headers: page.headers }) : page;
 }
 
 async function forward(request, url, rule, secret, site, send) {

@@ -41,7 +41,8 @@ export function noteText(root: Element): void {
   // A text in another language than the reader's is not shown (index.html), so nobody has read on in it. But whoever loads
   // the page again, or goes back to it, is brought by the browser to where they were.
   const again = performance.getEntriesByType('navigation').some((entry) => ['reload', 'back_forward'].includes((entry as PerformanceNavigationTiming).type));
-  there = text !== null && (again || getComputedStyle(text).visibility === 'visible') && (section === null || gone);
+  // The files of the landing page and of the prices hold theirs hidden, for those who run no scripts.
+  there = text !== null && text.getClientRects().length > 0 && (again || getComputedStyle(text).visibility === 'visible') && (section === null || gone);
 }
 /** The same, until the first page is drawn: whoever comes to a page later begins at its top. */
 export function wasThere(): boolean {

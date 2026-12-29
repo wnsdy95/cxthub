@@ -25,6 +25,11 @@ somebody uses it, which is 1,200 calls an hour, and once a minute when nobody ha
 for half an hour, so look at the Worker's **Metrics** now and then. The paid plan
 has no such limit. See [Cloudflare's limits](https://developers.cloudflare.com/workers/platform/limits/).
 
+`/` is answered with `dist/index.html`, the file of the landing page. The Worker
+answers every address that is no file with `dist/_app.html`, which names no
+address, and with the status 404 if no page of the app can stand there
+([why there are two](../docs/ARCHITECTURE.md#language-and-search)).
+
 ## Set it up
 
 1. In Cloudflare, under **Workers & Pages**, create a Worker from the

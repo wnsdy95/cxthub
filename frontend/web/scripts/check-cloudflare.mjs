@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { headersFile, redirectsFile, siteOf } from '../cloudflare/site.mjs';
+import { OTHER_PAGES } from './page-files.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 Object.assign(process.env, {
@@ -43,11 +44,14 @@ assert.deepEqual(site.headers, [
   ...config.headers[0].headers.map(({ key, value }) => [key, value]),
   ['Strict-Transport-Security', 'max-age=63072000'],
 ]);
+assert.equal(`${site.page}.html`, `/${OTHER_PAGES}`, 'the Worker gives a page of the app the file the build writes for it');
 assert.deepEqual(site.redirects, Object.fromEntries(config.redirects.map(({ source, destination }) => [source, destination])));
 for (const [change, what] of [
   [{ rewrites: [{ source: '/new/:id', destination: 'https://api.example.com/new/:id' }, ...config.rewrites] }, 'a pattern'],
   [{ rewrites: [{ source: '/new', destination: 'https://api.example.com/other' }, ...config.rewrites] }, 'another path at the server'],
   [{ rewrites: config.rewrites.slice(0, -1) }, 'no rule for the pages'],
+  [{ rewrites: config.rewrites.toSpliced(-2, 1) }, 'no rule for the landing page'],
+  [{ rewrites: [...config.rewrites.slice(0, -1), { ...config.rewrites.at(-1), destination: '/index.html' }] }, "the landing page's file for every address"],
   [{ headers: [...config.headers, { source: '/new', headers: [] }] }, 'headers for one more address'],
   [{ redirects: [{ source: '/new', destination: '/', permanent: true }] }, 'a permanent redirect'],
   [{ routes: [] }, 'the form with the secret'],
@@ -100,14 +104,17 @@ const local = { ...site, forwarded: site.forwarded.map((rule) => ({ ...rule, ori
 const project = mkdtempSync(join(tmpdir(), 'cxt-web-cloudflare-'));
 for (const folder of ['dist/assets', 'dist/guide', 'dist/legal']) mkdirSync(join(project, folder), { recursive: true });
 cpSync(join(root, 'cloudflare'), join(project, 'cloudflare'), { recursive: true });
+symlinkSync(join(root, 'src'), join(project, 'src'), 'junction');
 cpSync(join(root, 'wrangler.jsonc'), join(project, 'wrangler.jsonc'));
 symlinkSync(join(root, 'node_modules'), join(project, 'node_modules'), 'junction');
 for (const [path, text] of Object.entries({
   'cloudflare/site.json': JSON.stringify(local),
   'dist/_headers': headersFile(local),
   'dist/_redirects': redirectsFile(local),
-  'dist/index.html': '<!doctype html><title>the page</title>',
-  // As scripts/page-files.mjs writes them for the public pages with a fixed address.
+  // As scripts/page-files.mjs writes them: the landing page, the file of every address without one of its own, and the public
+  // pages with a fixed address.
+  'dist/index.html': '<!doctype html><title>the landing</title>',
+  [`dist/${OTHER_PAGES}`]: '<!doctype html><title>the page</title>',
   'dist/pricing.html': '<!doctype html><title>the prices</title>',
   'dist/legal/terms.html': '<!doctype html><title>the terms</title>',
   // A page beside a folder of its name.
@@ -142,23 +149,32 @@ try {
   };
 
   // Pages and files, opened in a browser and asked for by a program.
-  for (const path of ['/', '/acme/repository', '/acme/repository?tab=commits', '/legal', '/legal/', '/Pricing', '/pricing/more', '/apis', '/xwell-known/a', '/mcp/more',
-    '/index', '/index/', '/index/index?tab=members', '/acme/index', '/acme/a.b', '/acme/', '//acme']) {
-    for (const init of [{}, opened]) {
-      const page = await ask(path, init);
-      assert.deepEqual([page.status, page.body.includes('the page'), page.reached], [200, true, []], path);
-      securityHeaders(page, path);
-      assert.equal(page.headers.get('Cache-Control'), 'public, max-age=0, must-revalidate', `${path}: a deployment is seen at once`);
+  for (const [status, paths] of [
+    [200, ['/acme/repository', '/acme/repository?tab=commits', '/Pricing', '/apis', '/xwell-known/a', '/index', '/index/', '/index/index?tab=members', '/acme/index', '/acme/a.b', '/acme/', '//acme',
+      '/settings/account', '/invite/ci_0123', '/login/device?code=A', '/w/0123', '/no-such-name']],
+    // What no page of the app has for an address, and no name of an account.
+    [404, ['/legal', '/legal/', '/legal/no-such', '/guide/no-such-article', '/pricing/more', '/mcp/more', '/a/b/c/d', '/wp-login.php', '/.env', '/settings/none', '/%E0%A4%A']],
+  ]) {
+    for (const path of paths) {
+      for (const init of [{}, opened]) {
+        const page = await ask(path, init);
+        assert.deepEqual([page.status, page.body.includes('the page'), page.reached], [status, true, []], path);
+        securityHeaders(page, path);
+        assert.equal(page.headers.get('Cache-Control'), 'public, max-age=0, must-revalidate', `${path}: a deployment is seen at once`);
+      }
     }
   }
-  for (const [path, title] of [['/pricing', 'the prices'], ['/pricing?plan=pro', 'the prices'], ['/legal/terms', 'the terms'], ['/guide', 'the guide'], ['/guide/an-article', 'an article'], ['/guide/an-article?utm_source=x', 'an article'],
-    ['/guide/no-such-article', 'the page']]) {
+  // A browser that holds such a page asks whether it is still the same.
+  const known = (await ask('/a/b/c/d')).headers.get('ETag');
+  assert.ok(known);
+  assert.equal((await ask('/a/b/c/d', { headers: { 'If-None-Match': known } })).status, 304);
+  for (const [path, title] of [['/', 'the landing'], ['/?utm_source=x', 'the landing'], ['/pricing', 'the prices'], ['/pricing?plan=pro', 'the prices'], ['/legal/terms', 'the terms'], ['/guide', 'the guide'], ['/guide/an-article', 'an article'], ['/guide/an-article?utm_source=x', 'an article'], ['/_app', 'the page']]) {
     const page = await ask(path, opened);
     assert.deepEqual([page.status, page.body.includes(title), page.reached], [200, true, []], path);
     securityHeaders(page, path);
     assert.equal(page.headers.get('Cache-Control'), 'public, max-age=0, must-revalidate', path);
   }
-  for (const [path, page] of [['/pricing/', '/pricing'], ['/pricing.html', '/pricing'], ['/guide/', '/guide'], ['/guide.html', '/guide'], ['/guide/an-article/', '/guide/an-article']]) {
+  for (const [path, page] of [['/index.html', '/'], ['/_app.html', '/_app'], ['/pricing/', '/pricing'], ['/pricing.html', '/pricing'], ['/guide/', '/guide'], ['/guide.html', '/guide'], ['/guide/an-article/', '/guide/an-article']]) {
     const other = await ask(path, opened);
     assert.deepEqual([other.status, other.headers.get('Location')], [307, page], `${path}: one address for a page`);
   }

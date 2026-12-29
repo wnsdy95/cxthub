@@ -5,6 +5,8 @@ import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { PublicRepository } from '../types';
 import { api } from '../api';
+import { isGone } from '../entryErrors';
+import { useNothingHere } from '../store';
 import {
   navigate,
   anchoredPath,
@@ -48,6 +50,7 @@ export function PublicBrowse({
     queryFn: () => api.publicRepository(username, slug),
     retry: false,
   });
+  useNothingHere(isGone(repositoryQuery.error));
   const repositoryMetadata = repositoryQuery.data ?? null;
   const reposQ = useQuery({
     queryKey: ['repos', repositoryMetadata?.id],

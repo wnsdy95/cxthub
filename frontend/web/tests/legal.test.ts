@@ -180,6 +180,7 @@ test('the footer names the operator only for this build’s own terms page', () 
   assert.equal(ownTermsPage('https://example.com/legal/terms', 'https://cxthub.io'), false, 'another site’s page');
   assert.equal(ownTermsPage('https://cxthub.io/terms', 'https://cxthub.io'), false);
   assert.equal(ownTermsPage('', 'https://cxthub.io'), false);
+  assert.equal(ownTermsPage('https://cxthub.io/legal/terms'), true, 'in the files of the build, which no browser draws');
   // This build sets no legal links: no links and no operator in the footer.
   const footer = render(createElement(MarketingFooter));
   assert.doesNotMatch(footer, /legal\/(terms|refund|privacy)/);

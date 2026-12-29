@@ -126,7 +126,7 @@ export function GuideOverview({ texts }: { texts: GuideTexts }) {
       </section>
       <section>
         <h2 id="articles">{t('article.more')}</h2>
-        <p>{guide.articles}</p>
+        <p>{t('article.about')}</p>
         <ul className="doc-index" lang="en">{ARTICLES.map(({ slug }) => <li key={slug}><AppLink href={articlePath(slug)}>{ARTICLE_HEADS[slug].title}</AppLink><p>{ARTICLE_HEADS[slug].description}</p></li>)}</ul>
       </section>
     </GuideFrame>

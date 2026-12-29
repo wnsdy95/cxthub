@@ -211,7 +211,8 @@ function Root() {
   // The maintenance page writes a title of its own.
   const signInShown = useRef(false);
   const maintenanceShown = useRef(false);
-  useEffect(() => { if (!maintenanceShown.current) applyPageMeta(pageMeta(parseRoute(), signInShown.current)); });
+  const nothingHere = useUiStore((state) => state.nothingHere);
+  useEffect(() => { if (!maintenanceShown.current) applyPageMeta(pageMeta(parseRoute(), signInShown.current ? 'signIn' : nothingHere ? 'nothing' : 'page')); });
 
   // Boot loader only during initial session check. Without isFetched, background re-fetches (status='pending' on no data) will unmount the entire subtree, causing a remount loop.
   // A profile address (/<name>) does not wait for it: the page asks for the name alongside /me and fills in its header when /me answers.

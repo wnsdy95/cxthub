@@ -191,7 +191,10 @@ function createVercelConfig() {
       { source: '/mcp', destination: `${mcpOrigin}/mcp` },
       { source: '/oauth/:path*', destination: `${mcpOrigin}/oauth/:path*` },
       { source: '/.well-known/:path*', destination: `${mcpOrigin}/.well-known/:path*` },
-      { source: '/((?!assets/).*)', destination: '/index.html' },
+      // The landing page has the file every host serves for "/". Any other address that is no file is a page of the app, which
+      // reads the address itself: its file names no address and holds none of the landing page's text (scripts/page-files.mjs).
+      { source: '/', destination: '/index.html' },
+      { source: '/((?!assets/).*)', destination: '/_app.html' },
     ],
     headers: [
       {
@@ -210,8 +213,8 @@ function createVercelConfig() {
       },
       {
         // Vite names each file it writes under /assets/ after its content, so a new build never reuses a
-        // name: browsers keep them for a year without asking again. index.html is not under /assets/ and
-        // keeps Vercel's default, revalidated on every visit, so a deployment is seen at once. A missing file gets
+        // name: browsers keep them for a year without asking again. The pages are not under /assets/ and
+        // keep Vercel's default, revalidated on every visit, so a deployment is seen at once. A missing file gets
         // this header too, which only the form with the proxy secret can undo (withWebProxySecret).
         source: '/assets/(.*)',
         headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],

@@ -44,9 +44,8 @@ export interface GuideText {
   see: string;
   /** What in the examples is real. */
   about: string;
-  /** The headings of the two lists of pages. */
+  /** The heading of the list of its pages. */
   inGuide: string;
-  articles: string;
   pages: Record<GuideSlug, GuidePageText>;
 }
 /** The words of the list beside every page of the guide and every article. */

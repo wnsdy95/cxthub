@@ -1,4 +1,5 @@
 import type { LegalKey, MsgKey, Vars } from './i18n';
+import { SITE_ORIGIN } from './pageMeta';
 
 /**
  * The operator of the hosted service at cxthub.io, as the terms of service
@@ -146,9 +147,10 @@ export function legalBlocks(body: string): LegalBlock[] {
 /**
  * Whether a link points at this build's own terms page, which names this
  * operator. A server that publishes its own terms elsewhere shows nothing of
- * this operator.
+ * this operator. Outside a browser it is asked for the files of the build
+ * (components/StaticPages.tsx), which name cxthub.io throughout.
  */
-export function ownTermsPage(link: string, origin: string = typeof location === 'undefined' ? '' : location.origin): boolean {
+export function ownTermsPage(link: string, origin: string = typeof location === 'undefined' ? SITE_ORIGIN : location.origin): boolean {
   if (!link) return false;
   try {
     const base = origin || 'https://origin.invalid';

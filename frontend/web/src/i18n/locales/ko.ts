@@ -1598,6 +1598,7 @@ export const ko = {
   article: {
     contents: '이 페이지의 내용',
     more: '다른 글',
+    about: '질문 하나에 하나씩 답하는 글입니다. 직접 해 본 예시가 들어 있고, 영어로 쓰여 있습니다.',
     above: '위에 {count}개 더 ↑',
     below: '아래에 {count}개 더 ↓',
   },

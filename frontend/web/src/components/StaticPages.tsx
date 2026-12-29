@@ -1,7 +1,11 @@
-// A page of the guide or an article as the file of its address holds it: the bar, whose theme buttons only take their room
-// until the app is there, and the whole text. The build writes it (scripts/static-pages.mjs); the app does not read this file,
-// and draws its own page in the place of this one, on the same lines.
-import type { ReactNode } from 'react';
+// The public pages as the files of their addresses hold them. The build writes them (scripts/static-pages.mjs); the app does not
+// read this file, and draws its own page in the place of the one that is there.
+//
+// A page of the guide or an article is read before the app is there: the bar, whose theme buttons only take their room until
+// then, and the whole text, on the lines on which the app will draw it. The landing page and the prices are only for those who
+// run no scripts: they are what the app draws in English for somebody who is not signed in, while no server has answered yet.
+import type { ReactElement, ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { readArticle } from '../articleText';
 import type { ArticleSlug } from '../articles';
@@ -14,6 +18,8 @@ import { AppBar, BarRoom } from './AppBar';
 import { AppLink } from './AppLink';
 import { ArticleText } from './ArticleText';
 import { GuideOverview, GuidePage } from './GuidePages';
+import { Landing } from './Landing';
+import { Pricing } from './Pricing';
 
 const TEXTS = { guide, story, list };
 
@@ -36,3 +42,12 @@ async function page(text: ReactNode, { translated, crumb = true }: { translated?
 export const articleHtml = (slug: ArticleSlug, source: string): Promise<string> => page(<ArticleText slug={slug} text={readArticle(source)} list={list} />);
 /** Without a slug, the page that lists them all. */
 export const guideHtml = (slug?: GuideSlug): Promise<string> => page(slug ? <GuidePage slug={slug} texts={TEXTS} /> : <GuideOverview texts={TEXTS} />, { translated: true, crumb: slug !== undefined });
+
+async function drawn(page: ReactElement): Promise<string> {
+  await loadLocale('en');
+  return renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}><LocaleScope locale="en">{page}</LocaleScope></QueryClientProvider>);
+}
+
+export const landingHtml = (): Promise<string> => drawn(<Landing />);
+/** With the prices the page has built in (DEFAULT_CATALOG), and without an offer: only the server says whether one is on. */
+export const pricingHtml = (): Promise<string> => drawn(<Pricing />);

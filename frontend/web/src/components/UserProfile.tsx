@@ -3,11 +3,13 @@ import { InvitationInbox, invitationInboxQuery } from './CollaborationInvitation
 import { RepositoryTransferInbox, repositoryTransfersQuery } from './NamespaceAdministration';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
+import { isGone } from '../entryErrors';
 import { useMe, useRepositories } from '../hooks';
 import { accountPath, replacePath, repositoryCreationPath } from '../route';
 import { AppBar } from './AppBar';
 import { AvatarSquare } from './Avatar';
 import { useLocale, useT } from '../i18n';
+import { useNothingHere } from '../store';
 import { Breadcrumb } from './Breadcrumb';
 import { HeaderActions } from './HeaderActions';
 import { AppLink } from './AppLink';
@@ -40,6 +42,7 @@ export function UserProfile({ username, onLogin }: { username: string; onLogin?:
   // again when the page goes from loading to drawn. The heatmap is asked once the
   // name is known to be a person's: an organization's name would answer it 404.
   useTokenActivity(username, namespace.isPending ? 'pending' : namespace.data?.kind === 'user' ? 'person' : 'other');
+  useNothingHere(isGone(namespace.error));
   const own = Boolean(me && me.username === username);
   useRepositories(own);
   useQuery({ ...invitationInboxQuery, enabled: own });

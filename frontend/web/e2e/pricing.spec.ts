@@ -292,6 +292,8 @@ test('a visitor with several places picks one after signing in, on the interval 
 test('the annual price stands beside the monthly one it replaces, with what is charged and what it saves', async ({ page }) => {
   const unexpected = await installApiFixture(page, signedOutApi({ body: live }));
   await page.goto('/pricing');
+  // The file of the page holds its text, hidden: the app has drawn it once a control answers.
+  await expect(page.getByRole('radio', { name: /^Monthly/ })).toBeChecked();
   await expect(card(page, 'pro').locator('s')).toHaveCount(0);
   await page.getByRole('radio', { name: /^Annual/ }).check();
   for (const [tier, now, before, charged, saved] of [
