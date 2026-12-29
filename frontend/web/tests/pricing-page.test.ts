@@ -250,6 +250,13 @@ test('the buttons say where each plan leads, signed out and signed in', () => {
   assert.ok(cardOf(signedIn, 'basic').includes(translate('en', 'pricing.ctaChoose', { plan: 'Basic' })));
 });
 
+test('until the plans of who is signed in are read, nothing can be chosen, and the launch offer stands already', () => {
+  const waiting = render(createElement(Pricing, {}), [[['me'], alice], [['billing-plans'], live]]);
+  assert.ok(disabled(cardOf(waiting, 'pro')) && !disabled(cardOf(waiting, 'free')));
+  assert.ok(cardOf(waiting, 'pro').includes(translate('en', 'pricing.ctaChoose', { plan: 'Pro' })) && !cardOf(waiting, 'pro').includes(translate('en', 'billing.status_ACTIVE')));
+  assert.ok(waiting.includes('data-part="launch-offer"') && cardOf(waiting, 'pro').includes('data-part="offer"'));
+});
+
 test('Basic and Pro cards price a seat and say what a seat is', () => {
   const html = render(createElement(Pricing, {}), [signedOut, [['billing-plans'], live]]);
   for (const tier of ['basic', 'pro'] as const) {

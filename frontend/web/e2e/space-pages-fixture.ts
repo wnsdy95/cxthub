@@ -1,5 +1,6 @@
 // The signed-in pages that are not a repository's (account, GitHub connections, profile, organization, enterprise,
 // invitations and requests), filled with invented people and long names, so that every state on them can be looked at.
+import type { BillingOverview, BillingSpace } from '../src/billing';
 import { daysBefore, tokenActivityAnswer, type ApiRequest, type ApiResponse } from './api-fixture';
 
 export const NOW = '2026-12-22T12:00:00Z';
@@ -28,6 +29,15 @@ const storage = { namespace_id: 'ns-acme', policy: { plan: 'pro', included_bytes
   entries: [{ sequence: 2, delta_bytes: 4_200_000, bytes_after: 41 * G, reason: 'session.stored', occurred_at: at(-1) }, { sequence: 1, delta_bytes: -900_000, bytes_after: 40 * G, reason: 'reconcile.stored', occurred_at: at(-3) }] };
 const certificate = (fill: string, days: number) => ({ fingerprint: fill.repeat(32), not_before: at(-300), not_after: at(days), status: 'valid' });
 const identity = (o: object) => ({ id: 'si1', user_name: 'mina@example.test', display_name: 'Mina Lee', active: true, state: 'linked', updated_at: at(-1), ...o });
+
+/** An enterprise whose plan the operator gave, and an organization that it covers. */
+const space: Omit<BillingSpace, 'subject' | 'kind' | 'slug' | 'name' | 'entitlement'> = { subscription: null, next_billing_at: null, ends_at: null, pending_approval: false, payer_left: false,
+  promotion_eligible: false, storage: { plan: 'enterprise', current_bytes: 41 * G, limit_bytes: 200 * G, state: 'active' }, people: 3, required_quantity: 1 };
+export const plans: BillingOverview = { promotion_until: '2099-12-31T23:59:59Z', spaces: [
+  { ...space, subject: { kind: 'namespace', id: 'ns-acme' }, kind: 'organization', slug: org.slug, name: org.name, covered_by: 'enterprise', entitlement: { tier: 'enterprise', quantity: 1, storage_bytes: 0 } },
+  { ...space, subject: { kind: 'enterprise', id: enterprise.id }, kind: 'enterprise', slug: enterprise.slug, name: enterprise.name, entitlement: { tier: 'enterprise', quantity: 1, storage_bytes: 200 * G },
+    subscription: { provider: 'operator', subscription_id: 'grant-1', subject: { kind: 'enterprise', id: enterprise.id }, created_by: 'operator', tier: 'enterprise', interval: 'monthly', quantity: 1, status: 'ACTIVE',
+      current_period_end: null, promo: false, activated_at: at(-20), shortfall_due_at: null, created_at: at(-20), updated_at: at(-20) } }] };
 
 const enterprisePart: Record<string, unknown> = {
   organizations: [org, field], members: [
@@ -83,6 +93,7 @@ export function spacePagesAnswer({ method, pathname, searchParams }: Pick<ApiReq
   if (p === '/enterprises') return { body: empty ? [] : [enterprise] };
   if (p === '/repositories') return { body: empty ? [] : repositories };
   if (p === '/organizations/left') return { body: empty ? [] : [{ id: 'org-harbor', name: 'Harbor Tools', slug: 'harbor-tools', left_at: at(-4) }] };
+  if (p === '/billing' && !empty) return { body: plans };
   if (p === '/billing' || p === '/billing/plans') return { status: 503, body: { error: { code: 'billing_unavailable', message: 'off' } } };
   if (p === '/me/cli-tokens') return { body: empty ? [] : [{ suffix: '9f2c', label: 'cxt on Development laptop', created_at: at(-20), expires_at: at(60) }] };
   if (p === '/me/sessions') return { body: [{ suffix: '1a2b', label: 'Chrome on macOS', created_at: at(-2), expires_at: at(28), current: true }, ...(empty ? [] : [{ suffix: '3c4d', label: 'Safari on iPhone', created_at: at(-12), expires_at: at(18), current: false }])] };

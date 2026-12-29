@@ -3,7 +3,7 @@ import { ApiError, ApiTransportError } from '../api';
 import { errorText, refusedByEnterprise } from '../accountText';
 import {
   LEGAL_LINKS, bytesLabel, chosenQuantity, isPayPalApproval, legalLinksReady, quantityFor,
-  type BillingSpace, type BillingStorage, type PaidTier, type PlanTerms,
+  type BillingSpace, type BillingStatus, type BillingStorage, type PaidTier, type PlanTerms,
 } from '../billing';
 import { useT } from '../i18n';
 import { Failure } from './Failure';
@@ -43,6 +43,36 @@ export function Stepper({ tier, name, text, setText, required, max, hint }: { ti
       onChange={(event) => setText(event.target.value)} onBlur={() => setText(String(quantity))} />
     <button type="button" aria-label={t(seats ? 'billing.moreSeats' : 'billing.moreBundles')} aria-disabled={most || undefined} onClick={() => { if (!most) setText(String(quantity + 1)); }}>+</button>
   </div>;
+}
+
+const STATUS_BADGE: Partial<Record<BillingStatus, string>> = { ACTIVE: ' ds-b-ok', SUSPENDED: ' ds-b-bad', CANCELLED: ' ds-b-warn' };
+
+/**
+ * The state of a subject's plan in words: subscribed, monthly, with the launch offer. What another plan covers, or the
+ * operator gave, is subscribed too: beside it stands why there is nothing to buy or to cancel.
+ */
+export function PlanStatus({ space }: { space: BillingSpace }) {
+  const t = useT();
+  const sub = space.subscription;
+  const subscribed = <span className="ds-b ds-b-ok">{t('billing.status_ACTIVE')}</span>;
+  if (space.covered_by) return space.kind === 'repository' ? null : <p className="ds-row">{subscribed}</p>;
+  if (!sub || (space.entitlement.tier === 'free' && sub.status !== 'SUSPENDED')) return null;
+  if (space.contract) return <p className="ds-row"><span className="ds-b">{t('billing.contract', { reference: space.contract.reference })}</span></p>;
+  if (sub.provider === 'operator') return <p className="ds-row">{subscribed}<span className="ds-b">{t('billing.operatorGrant')}</span></p>;
+  return <p className="ds-row ds-small">
+    <span className={`ds-b${STATUS_BADGE[sub.status] ?? ''}`}>{t(`billing.status_${sub.status}`)}</span>
+    <span>{t(`billing.interval_${sub.interval}`)}</span>
+    {sub.promo && <span>{t('billing.promoApplied')}</span>}
+  </p>;
+}
+
+/** Why there is nothing to buy for a subject, or nothing to cancel. */
+export function PlanReason({ space }: { space: BillingSpace }) {
+  const t = useT();
+  const why = space.covered_by ? `${t(`billing.coveredBy_${space.covered_by}`)}${space.kind === 'organization' ? ` ${t('billing.coveredHow')}` : ''}`
+    : space.kind === 'repository' && space.public ? t('billing.publicRepository')
+      : space.entitlement.tier !== 'free' && space.subscription?.provider === 'operator' && !space.contract ? t('billing.grantHow') : '';
+  return why ? <p className="ds-meta ds-read">{why}</p> : null;
 }
 
 /** Who counts as a writer: of a repository for Basic, of a space for Pro. */

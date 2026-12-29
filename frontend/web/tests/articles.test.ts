@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { plain, readArticle, type ArticleBlock } from '../src/articleText';
 import { ARTICLES, articlePath } from '../src/articles';
+import { ARTICLE_HEADS } from '../src/guideHeads';
 import { articleHtml } from '../src/components/StaticPages';
 import type { MarkdownInline } from '../src/markdownPresentation';
 import { parseRoute } from '../src/route';
@@ -22,7 +23,8 @@ test('every text in the folder is an article with an address, and the other way 
   assert.notEqual(parseRoute('/guide/no-such-article', '')?.kind, 'article');
 });
 
-for (const { slug, title } of ARTICLES) {
+for (const { slug } of ARTICLES) {
+  const { title } = ARTICLE_HEADS[slug];
   test(`${slug}: its heading, its answer, who checked it, and sections with addresses of their own`, () => {
     const text = readArticle(source(slug));
     assert.equal(text.title, title);

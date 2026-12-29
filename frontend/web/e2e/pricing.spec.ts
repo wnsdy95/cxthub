@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { expectNoAxeViolations } from './axe';
 import { capturePageErrors, installApiFixture, type ApiRequest, type ApiResponse } from './api-fixture';
-import { DEFAULT_CATALOG, type BillingCatalog, type BillingOverview, type BillingSpace } from '../src/billing';
+import { DEFAULT_CATALOG, type BillingCatalog, type BillingOverview, type BillingSpace, type BillingTier } from '../src/billing';
 import { en } from '../src/i18n/locales/en';
 import { ko } from '../src/i18n/locales/ko';
 
@@ -125,13 +125,13 @@ const personal: BillingSpace = {
 const overview: BillingOverview = { spaces: [personal], promotion_until: '2099-12-31T23:59:59Z' };
 
 /** A server where nobody is signed in until the sign-in card is submitted. */
-async function signInFixture(page: Page): Promise<{ signedIn: () => boolean; unexpected: string[] }> {
+async function signInFixture(page: Page, plans: BillingOverview = overview): Promise<{ signedIn: () => boolean; unexpected: string[] }> {
   let signedIn = false;
   const unexpected = await installApiFixture(page, ({ method, pathname }) => {
     if (method === 'POST' && pathname === '/api/v1/auth/session') { signedIn = true; return { body: { user, expires_at: '2099-01-01T00:00:00Z' } }; }
     if (method === 'GET' && pathname === '/api/v1/me') return signedIn ? { body: user } : anonymous;
     if (method === 'GET' && pathname === '/api/v1/billing/plans') return { body: live };
-    if (method === 'GET' && pathname === '/api/v1/billing') return { body: overview };
+    if (method === 'GET' && pathname === '/api/v1/billing') return { body: plans };
     if (method === 'GET' && (pathname === '/api/v1/me/invitations' || pathname === '/api/v1/organizations' || pathname === '/api/v1/enterprises')) return { body: [] };
     return undefined;
   });
@@ -183,6 +183,49 @@ test('a plan chosen and then abandoned is not followed by a later sign-in', asyn
   await expect(page).toHaveURL(/\/pricing$/);
   await expect(button(page, 'pro')).toHaveText('Choose Pro');
   expect(fixture.unexpected).toEqual([]);
+});
+
+/** A space that is on a plan. */
+const onPlan = (kind: BillingSpace['kind'], id: string, tier: BillingTier): BillingSpace => ({
+  ...personal, subject: { kind: kind === 'enterprise' ? 'enterprise' : 'namespace', id }, kind, slug: id, name: id, entitlement: { tier, quantity: 1, storage_bytes: 2 ** 30 }, promotion_eligible: false,
+});
+
+for (const [locale, words] of [['en-US', en], ['ko-KR', ko]] as const) {
+  test.describe(`the browser is in ${locale}`, () => {
+    test.use({ locale });
+    test('a plan that is subscribed already says so, cannot be chosen again, and leads to where it is managed', async ({ page }) => {
+      const pageErrors = capturePageErrors(page);
+      const fixture = await signInFixture(page, { ...overview, spaces: [onPlan('user', 'alice', 'pro'), onPlan('enterprise', 'acme-group', 'enterprise')] });
+      await page.goto('/pricing');
+      await button(page, 'free').click();
+      await signInWithCard(page);
+      for (const tier of ['pro', 'enterprise']) {
+        await expect(button(page, tier)).toHaveText(words.billing.status_ACTIVE);
+        await expect(button(page, tier)).toBeDisabled();
+      }
+      // It has no repository of its own to buy Basic for, but may make one.
+      await expect(button(page, 'basic')).toBeEnabled();
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+        await expectNoAxeViolations(page, `prices with a subscription, ${locale}, ${colorScheme}`);
+      }
+      await page.locator('.pub-plan[data-tier="pro"]').getByRole('link', { name: words.pricing.manage }).click();
+      await expect(page).toHaveURL(/\/settings\/billing$/);
+      expect(pageErrors).toEqual([]);
+      expect(fixture.unexpected).toEqual([]);
+    });
+  });
+}
+
+test('a plan stays open while another space can still buy it', async ({ page }) => {
+  await signInFixture(page, { ...overview, spaces: [onPlan('user', 'alice', 'pro'), { ...personal, subject: { kind: 'namespace', id: 'ns-org' }, kind: 'organization', slug: 'acme', name: 'Acme' }] });
+  await page.goto('/pricing');
+  await button(page, 'free').click();
+  await signInWithCard(page);
+  await expect(button(page, 'pro')).toHaveText('Choose Pro');
+  await button(page, 'pro').click();
+  // The checkout is the one of the space that has no plan.
+  await expect(page.getByRole('dialog', { name: 'Subscribe to Pro' })).toContainText('acme');
 });
 
 test('signed in, a plan goes straight to its checkout', async ({ page }) => {

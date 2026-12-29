@@ -5,6 +5,7 @@ import { sentryVitePlugin } from '@sentry/vite-plugin';
 import { firstLoad } from './scripts/first-load.mjs';
 import { pageFiles } from './scripts/page-files.mjs';
 import { staticPages } from './scripts/static-pages.mjs';
+import './src/guideHeads.ts';
 import { FIXED_PAGES, pageMeta } from './src/pageMeta.ts';
 import { parseRoute } from './src/route.ts';
 

@@ -38,6 +38,7 @@ import { AvatarSpace, AvatarSquare } from './Avatar';
 import { Check, Field, SaveBar, Section, Select } from './Form';
 import { PictureUpload } from './PictureUpload';
 import { CardsShape, RepositoryCards } from './RepositoryCards';
+import { SpacePlan, useSpacePlan } from './SpacePlan';
 import { DangerSection, SpaceShell } from './SpaceShell';
 import { AppLink } from './AppLink';
 import { onEscape } from './fold';
@@ -98,6 +99,7 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
     repositories: t('common.repositories'), teams: t('teams.title'), people: t('organization.people'), policies: t('organization.policies'),
     audit: t('organization.audit'), storage: t('storage.title'), settings: t('organization.settings'),
   };
+  const plan = useSpacePlan({ kind: 'namespace', id: joined?.namespace_id ?? '' }, tab === 'settings' && role === 'owner' && Boolean(joined?.namespace_id));
   const shown = TAB_ORDER.filter((item) => item === 'repositories' || (joinedId && (MEMBER_TABS as readonly string[]).includes(item)) || (canAdmin && (ADMIN_TABS as readonly string[]).includes(item)));
 
   return (
@@ -127,6 +129,7 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
       {tab === 'settings' && joined && canAdmin && <div className="ds-wide">
         <OrganizationSettings organization={organization as Organization} namespace={joined.namespace_id} canRename={role === 'owner'} />
         {role === 'owner' && <Section title={t('enterprise.joinTitle')} lead={t('enterprise.joinHint')}><div className="ds-stack ds-stack-l ds-wide"><JoinRequestForm organizationId={organization.id} /><JoinRequests organizationId={organization.id} /></div></Section>}
+        {plan && <SpacePlan space={plan} />}
         {(role === 'owner' || (organization as Organization).can_delete === true) && <DangerSection>
           {role === 'owner' && <RenameSpace key={organization.slug} kind="organization" id={organization.id} slug={organization.slug} />}
           <DeleteOrganization organization={organization as Organization} />

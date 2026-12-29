@@ -3,6 +3,7 @@ import { capturePageErrors, installApiFixture, type ApiRequest, type ApiResponse
 import { alex, spacePagesAnswer } from './space-pages-fixture';
 import { en } from '../src/i18n/locales/en';
 import { ko } from '../src/i18n/locales/ko';
+import '../src/guideHeads';
 import { FIXED_PAGES, pageMeta } from '../src/pageMeta';
 import { parseRoute } from '../src/route';
 
@@ -48,7 +49,7 @@ for (const [language, shown] of [['ko-KR', 'ko'], ['en-US', 'en'], ['ja-JP', 'en
 test('the file of each public page has its own title and address, and a picture that is there', async ({ request }) => {
   for (const address of ['/', ...FIXED_PAGES]) {
     const html = await (await request.get(address)).text();
-    const { title, canonical } = pageMeta(parseRoute(address, ''));
+    const { title, canonical } = pageMeta(parseRoute(address, ''))!;
     expect(html, address).toContain(`<title>${title}</title>`);
     expect(html.includes(`<link rel="canonical" href="${canonical}" />`), address).toBe(address !== '/');
     const picture = /<meta property="og:image" content="https:\/\/cxthub\.io(\/[^"]+)" \/>/.exec(html)?.[1];

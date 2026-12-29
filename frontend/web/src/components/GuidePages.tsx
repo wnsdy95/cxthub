@@ -2,6 +2,7 @@
 // (StaticPages.tsx), so that a reader and a search engine have the text before the app is there.
 import { useMemo, type ReactNode } from 'react';
 import { ARTICLES, articlePath } from '../articles';
+import { ARTICLE_HEADS } from '../guideHeads';
 import type { GuideBlock, GuideCommand, GuideHeading, GuideList, GuideScreen, GuideStory, GuideText } from '../guide';
 import { GUIDE_PAGES, guidePath, type GuideSlug } from '../guidePages';
 import { Rich, useT } from '../i18n';
@@ -126,7 +127,7 @@ export function GuideOverview({ texts }: { texts: GuideTexts }) {
       <section>
         <h2 id="articles">{t('article.more')}</h2>
         <p>{guide.articles}</p>
-        <ul className="doc-index" lang="en">{ARTICLES.map(({ slug, title, description }) => <li key={slug}><AppLink href={articlePath(slug)}>{title}</AppLink><p>{description}</p></li>)}</ul>
+        <ul className="doc-index" lang="en">{ARTICLES.map(({ slug }) => <li key={slug}><AppLink href={articlePath(slug)}>{ARTICLE_HEADS[slug].title}</AppLink><p>{ARTICLE_HEADS[slug].description}</p></li>)}</ul>
       </section>
     </GuideFrame>
   );
