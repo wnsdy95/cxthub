@@ -1,6 +1,6 @@
 // The conversation of a session from one of its parts on, read page by page: the whole rest of it with a divider where
 // each part begins, or that one part alone.
-import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { AnchoredSelection } from '../route';
 import type { AnchoredProvider, AnchoredSessionSummary } from '../types';
 import { api } from '../api';
@@ -12,6 +12,7 @@ import { useT } from '../i18n';
 import { EventStream } from './EventStream';
 import { ConversationShape, Part } from './RepositoryShapes';
 import { LoadingNote } from './Skeleton';
+import { ToolsUsed } from './ToolsUsed';
 import { AgentExchangeContext, type AgentExchangeLinks } from './AgentExchangeRow';
 import { conversationItems, type ConversationMode } from '../conversationView';
 import { delegateResultCandidates, messageText, notificationName, taskNotificationCall, workflowMessage } from '../agentExchange';
@@ -157,7 +158,10 @@ export function AnchoredEvents({ repoId, provider, sessionId, revision, total, p
     <DocumentReadScope.Provider value={['anchored-events', repoId, hash, start]}>
     <AgentExchangeContext.Provider value={links}>
       {anchoredStream(runs, alone ? parts.slice(0, first + 1) : parts, first).map(item => item.kind === 'divider'
-        ? !alone && <PartDivider key={`divider:${item.part.kind}:${item.part.no}`} part={item.part} restLabel={restLabel} />
+        ? <Fragment key={`divider:${item.part.kind}:${item.part.no}`}>
+          {!alone && <PartDivider part={item.part} restLabel={restLabel} />}
+          <ToolsUsed repoId={repoId} provider={provider} sessionId={sessionId} revision={revision} part={item.part} ready={pages !== undefined} />
+        </Fragment>
         : <EventStream key={`events:${item.part.kind}:${item.part.no}`} events={item.events} repoId={repoId} hash={hash} mode={mode}
           continues={item.part.firstEvent > 0} target={target} />)}
       {isFetching && (pages ? <LoadingNote text={t('context.loadingEvents')} /> : <Part shape={<ConversationShape />} />)}

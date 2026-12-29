@@ -19,6 +19,7 @@ type anchoredEventsHTTPBackend struct {
 	reads     []string
 	readErr   error
 	extra     int
+	used      domain.ToolsUsed
 }
 
 func (backend *anchoredEventsHTTPBackend) AnchoredSessionContentAccess(context.Context, domain.ContentHash, domain.ProviderKind, string) (domain.AnchoredContentAccess, error) {
@@ -38,6 +39,11 @@ func (backend *anchoredEventsHTTPBackend) ReadDocViewEvents(_ context.Context, _
 func (backend *anchoredEventsHTTPBackend) ReadDocViewFragment(_ context.Context, _, hash domain.ContentHash, index, offset, budget int) (domain.DocViewFragment, error) {
 	backend.reads = append(backend.reads, strings.Join([]string{"fragment", string(hash), itoa(index), itoa(offset), itoa(budget)}, " "))
 	return domain.DocViewFragment{Index: index, Offset: offset, Next: -1, Total: 4, JSON: `"ok"`}, backend.readErr
+}
+
+func (backend *anchoredEventsHTTPBackend) ReadDocToolsUsed(_ context.Context, _, hash domain.ContentHash, offset, limit int) (domain.ToolsUsed, error) {
+	backend.reads = append(backend.reads, strings.Join([]string{"tools", string(hash), itoa(offset), itoa(limit)}, " "))
+	return backend.used, backend.readErr
 }
 
 func itoa(value int) string {
@@ -144,7 +150,7 @@ func TestAnchoredSessionEventFragmentsFollowTheSameRule(t *testing.T) {
 }
 
 func TestAnchoredSessionEventsNeedAViewerAndASessionTheyMayRead(t *testing.T) {
-	for _, path := range []string{"/events?offset=0", "/event-fragments?index=0"} {
+	for _, path := range []string{"/events?offset=0", "/event-fragments?index=0", "/tools?offset=0&end=5"} {
 		for _, test := range []struct {
 			name   string
 			role   domain.MemberRole
@@ -245,9 +251,55 @@ func TestAnchoredSessionEventsAreReadFromTheDocumentThatHoldsThem(t *testing.T) 
 	// A conversation whose documents do not hold an open event is not read.
 	backend, handler, base := anchoredEventsHTTPFixture(t, domain.RoleMember)
 	backend.access.Parts = parts[:1]
-	for _, path := range []string{"/events?offset=8", "/event-fragments?index=8"} {
+	for _, path := range []string{"/events?offset=8", "/event-fragments?index=8", "/tools?offset=8&end=9"} {
 		if response := bpHTTP(t, handler, http.MethodGet, base+path, "", true); response.Code != 404 || len(backend.reads) != 0 {
 			t.Fatalf("%s: status=%d reads=%v", path, response.Code, backend.reads)
 		}
+	}
+}
+
+// What a part of a conversation used is counted from the events the caller
+// may read of it, one document after another, and named to nobody else.
+func TestAnchoredSessionToolsAreCountedWhereTheCallerMayRead(t *testing.T) {
+	first, second := string(domain.HashContent([]byte("first"))), string(domain.HashContent([]byte("second")))
+	for _, test := range []struct {
+		name, query string
+		readerNext  int
+		status      int
+		read        string
+		next        int
+	}{
+		{"a part inside the first document", "?offset=1&end=4", -1, 200, "tools " + first + " 1 3", -1},
+		{"a part that goes on in the second document", "?offset=1&end=9", -1, 200, "tools " + first + " 1 5", 6},
+		{"its rest", "?offset=6&end=9", -1, 200, "tools " + second + " 0 3", -1},
+		{"a count that stopped before its last event", "?offset=6&end=9", 2, 200, "tools " + second + " 0 3", 8},
+		{"a part open as far as event 9 only", "?offset=7&end=20", -1, 200, "tools " + second + " 1 3", -1},
+		{"a part that is not open", "?offset=10&end=20", -1, 404, "", 0},
+		{"no end", "?offset=0", -1, 422, "", 0},
+		{"an end before the start", "?offset=4&end=4", -1, 422, "", 0},
+		{"a negative offset", "?offset=-1&end=4", -1, 422, "", 0},
+		{"two ends", "?offset=0&end=4&end=5", -1, 422, "", 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			backend, handler, base := anchoredEventsHTTPFixture(t, domain.RoleViewer)
+			backend.access.Parts = []domain.AnchoredContentPart{{Doc: domain.ContentHash(first), Events: 6}, {Doc: domain.ContentHash(second), Events: 34}}
+			backend.used = domain.ToolsUsed{MCP: []domain.ToolUse{{Name: "tracker", Calls: 2}}, Skills: []domain.ToolUse{}, Next: test.readerNext}
+			response := bpHTTP(t, handler, http.MethodGet, base+"/tools"+test.query, "", true)
+			if response.Code != test.status {
+				t.Fatalf("status=%d expected=%d: %s", response.Code, test.status, response.Body.String())
+			}
+			if test.status != 200 {
+				if len(backend.reads) != 0 || strings.Contains(response.Body.String(), "tracker") {
+					t.Fatalf("a refused request read the document: %v %s", backend.reads, response.Body.String())
+				}
+				return
+			}
+			if len(backend.reads) != 1 || backend.reads[0] != test.read {
+				t.Fatalf("read = %v, want %q", backend.reads, test.read)
+			}
+			if want := `{"mcp":[{"name":"tracker","calls":2}],"skills":[],"next":` + itoa(test.next) + "}"; strings.TrimSpace(response.Body.String()) != want {
+				t.Fatalf("answer: %s, want %s", response.Body.String(), want)
+			}
+		})
 	}
 }

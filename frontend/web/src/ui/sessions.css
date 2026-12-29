@@ -160,6 +160,9 @@ a.anchor-commit:hover .anchor-commit-subject { text-decoration: underline; text-
 .anchor-facts dl { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: var(--space-2) var(--space-4); }
 .anchor-facts dt { color: var(--color-ink-soft); }
 .anchor-facts dd { overflow-wrap: anywhere; }
+/* What a segment used: a quiet line above its conversation, which keeps its place while it is counted. */
+.anchor-used { min-height: var(--layout-target-min); }
+.anchor-used summary { color: var(--color-ink-soft); font-weight: var(--font-weight-regular); }
 @media (max-width: 600px) { .anchor-facts dl { grid-template-columns: minmax(0, 1fr); gap: 0; } .anchor-facts dd { margin-bottom: var(--space-2); } }
 
 /* ---- Manual notes ---- */

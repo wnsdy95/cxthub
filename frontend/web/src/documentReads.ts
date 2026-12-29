@@ -36,6 +36,18 @@ export function scheduleDocumentRead<T>(read: () => Promise<T>, signal?: AbortSi
   });
 }
 
+let counting: Promise<unknown> = Promise.resolve();
+
+/** Counts go one after another and beside the reads above: a page of a conversation never waits for one. */
+export function scheduleCount<T>(count: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const next = counting.then(() => {
+    signal?.throwIfAborted();
+    return count();
+  });
+  counting = next.catch(() => undefined);
+  return next;
+}
+
 function drain() {
   while (active < DOCUMENT_READ_CONCURRENCY && waiting.length) {
     const entry = waiting.shift()!;
