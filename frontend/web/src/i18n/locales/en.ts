@@ -673,7 +673,7 @@ export const en: Messages = {
   adminsOnly: "Organization administrators only",
   membersAllowed: "Use each organization’s policy",
   breakGlass: "Allow organization emergency access",
-  note: "Apply shared policies to organizations. An organization is shown only to its members, and enterprise administration gives no access to any organization's repositories or sessions.",
+  note: "Apply shared policies to organizations. People who are not members of an organization see only its name and its public repositories, and nothing of one that has none. Enterprise administration gives no access to any organization's repositories or sessions.",
   policyHint: "Organizations can apply stricter policies. Make existing public repositories private before prohibiting public repositories.",
   inherited: "Effective parent policy",
   unavailable: "No enterprise has this address, or you can’t see it",

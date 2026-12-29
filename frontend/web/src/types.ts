@@ -119,12 +119,13 @@ export interface Organization {
 }
 
 export interface PublicOrganization {
-  id: string;
   name: string;
   slug: string;
-  logo?: string;
-  created_at: string;
   repositories: PublicRepository[];
+  /** These three are told to the organization's members only. */
+  id?: string;
+  logo?: string;
+  created_at?: string;
   /**
    * GET /public/namespaces/{slug} only: the viewer's role in the organization, '' when the viewer is
    * signed out or not a member. Absent from older servers and from GET /public/organizations/{slug}.

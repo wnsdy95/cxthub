@@ -38,6 +38,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   after it. The button stands with the commit's other actions, and the notes stand before
   the conversation. Until now the web offered this only where no session explained the
   commit.
+- The page of an organization that has a public repository opens for everyone, signed in
+  or not, and shows its name and its public repositories. Its members, private
+  repositories, teams, logo and settings stay hidden, also in
+  `GET /api/v1/public/organizations/{slug}` and `GET /api/v1/public/namespaces/{slug}`,
+  which leave `id`, `logo` and `created_at` out for people who are not members. An
+  organization without a public repository is still not found, like an address that does
+  not exist. Before, the page of every organization was found by its members only, so the
+  link to it from a public repository led nowhere for anyone else.
 
 ## [0.7.0] - 2026-12-30
 

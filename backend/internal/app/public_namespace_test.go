@@ -53,7 +53,7 @@ func runPublicNamespace(t *testing.T, st teamTestStore) {
 	orgOpen := repository(func() (domain.Repository, error) {
 		return identity.CreateOrganizationRepository(ctx, person, organization.ID, "Site")
 	}, true)
-	repository(func() (domain.Repository, error) {
+	orgClosed := repository(func() (domain.Repository, error) {
 		return identity.CreateOrganizationRepository(ctx, person, organization.ID, "Internal")
 	}, false)
 	ids := func(repositories []domain.Repository) []string {
@@ -87,41 +87,74 @@ func runPublicNamespace(t *testing.T, st teamTestStore) {
 		t.Fatalf("the person sees %v: their own repositories, private ones included, and no organization's", ids(self.Repositories))
 	}
 
-	// An organization, as PublicOrganization answers it, to its members; to
-	// anyone else it does not exist.
+	// An organization, as PublicOrganization answers it: its name, its slug and
+	// its public repositories to everyone, the rest to its members alone.
 	for who, viewer := range viewers {
 		got, err := identity.PublicNamespace(ctx, organization.Slug, viewer)
-		if viewer != person.ID {
-			if !errors.Is(err, domain.ErrNotFound) {
-				t.Fatalf("%s: organization = %+v, %v; want not found", who, got, err)
-			}
-			if _, _, err := identity.PublicOrganization(ctx, organization.Slug, viewer); !errors.Is(err, domain.ErrNotFound) {
-				t.Fatalf("%s: PublicOrganization = %v; want not found", who, err)
-			}
-			continue
-		}
-		record, repositories, wantErr := identity.PublicOrganization(ctx, organization.Slug, viewer)
+		page, wantErr := identity.PublicOrganization(ctx, organization.Slug, viewer)
 		if err != nil || wantErr != nil || got.User != nil || got.Organization == nil {
 			t.Fatalf("%s: organization = %+v, %v (PublicOrganization err %v)", who, got, err, wantErr)
 		}
-		if !reflect.DeepEqual(*got.Organization, record) || !reflect.DeepEqual(ids(got.Repositories), ids(repositories)) {
-			t.Fatalf("%s: organization = %+v %v, want %+v %v", who, *got.Organization, ids(got.Repositories), record, ids(repositories))
+		if !reflect.DeepEqual(*got.Organization, page) {
+			t.Fatalf("%s: organization = %+v, want %+v", who, *got.Organization, page)
 		}
-		if !reflect.DeepEqual(ids(got.Repositories), []string{orgOpen.ID}) {
-			t.Fatalf("%s sees the organization's %v: its public repository only", who, ids(got.Repositories))
+		if page.Name != organization.Name || page.Slug != organization.Slug || !reflect.DeepEqual(ids(page.Repositories), []string{orgOpen.ID}) {
+			t.Fatalf("%s sees %q %q and %v: want its name, its slug and its public repository only", who, page.Name, page.Slug, ids(page.Repositories))
 		}
-		wantRole := domain.OrganizationRole("")
 		if viewer == person.ID {
-			wantRole = domain.OrganizationOwner
-		}
-		if got.ViewerRole != wantRole {
-			t.Fatalf("%s: viewer role = %q, want %q", who, got.ViewerRole, wantRole)
+			if page.Record == nil || page.Record.ID != organization.ID || page.ViewerRole != domain.OrganizationOwner {
+				t.Fatalf("%s: record %+v and role %q, want the organization's and owner", who, page.Record, page.ViewerRole)
+			}
+		} else if page.Record != nil || page.ViewerRole != "" {
+			t.Fatalf("%s is no member and is given the record %+v and the role %q", who, page.Record, page.ViewerRole)
 		}
 	}
-	// A person's page names no organization role, even the person's own.
-	if self.ViewerRole != "" {
-		t.Fatalf("the person's own page has viewer role %q", self.ViewerRole)
+	// The oldest first, for everyone; an archived one can still be read.
+	archived := true
+	orgSecond := repository(func() (domain.Repository, error) {
+		return identity.CreateOrganizationRepository(ctx, person, organization.ID, "Archive")
+	}, true)
+	if _, err := identity.UpdateRepositorySettings(ctx, person.ID, orgSecond.ID, RepositoryPatch{Archived: &archived}); err != nil {
+		t.Fatal(err)
 	}
+	for who, viewer := range viewers {
+		page, err := identity.PublicOrganization(ctx, organization.Slug, viewer)
+		if err != nil || len(page.Repositories) != 2 || page.Repositories[0].ID != orgOpen.ID || page.Repositories[1].ID != orgSecond.ID {
+			t.Fatalf("%s sees %+v, %v; want the two public repositories, the oldest first", who, page.Repositories, err)
+		}
+	}
+	if anonymous, err := identity.PublicOrganization(ctx, organization.Slug, ""); err != nil || slices.ContainsFunc(anonymous.Repositories, func(r domain.Repository) bool { return r.ID == orgClosed.ID }) {
+		t.Fatalf("a visitor sees %+v, %v; want no private repository", anonymous.Repositories, err)
+	}
+	// Without a public repository it does not exist outside: the same answer
+	// as for a name nobody has. Its members still open it.
+	private := domain.VisibilityPrivate
+	setVisibility := func(to domain.Visibility, repositories ...domain.Repository) {
+		t.Helper()
+		for _, repository := range repositories {
+			if _, err := identity.UpdateRepositorySettings(ctx, person.ID, repository.ID, RepositoryPatch{Visibility: &to}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	setVisibility(private, orgOpen, orgSecond)
+	for who, viewer := range viewers {
+		page, err := identity.PublicOrganization(ctx, organization.Slug, viewer)
+		if viewer == person.ID {
+			if err != nil || page.Record == nil || page.Repositories == nil || len(page.Repositories) != 0 {
+				t.Fatalf("%s: a page without a public repository = %+v, %v", who, page, err)
+			}
+			continue
+		}
+		_, unknownErr := identity.PublicOrganization(ctx, "nobody-"+suffix, viewer)
+		if !errors.Is(err, domain.ErrNotFound) || err.Error() != unknownErr.Error() || !reflect.DeepEqual(page, PublicOrganization{}) {
+			t.Fatalf("%s: PublicOrganization = %+v, %v; want the answer for a name nobody has, %v", who, page, err, unknownErr)
+		}
+		if got, err := identity.PublicNamespace(ctx, organization.Slug, viewer); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("%s: PublicNamespace = %+v, %v; want not found", who, got, err)
+		}
+	}
+	setVisibility(public, orgOpen)
 
 	// Neither: not found, also for a name no organization's slug can be.
 	for _, name := range []string{"nobody-" + suffix, "Not_A_Slug_" + suffix} {
@@ -137,8 +170,10 @@ func runPublicNamespace(t *testing.T, st teamTestStore) {
 	if _, err := identity.RenameCollaborationSpace(ctx, person.ID, "organization", organization.ID, oldSlug, newSlug); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := identity.PublicNamespace(ctx, oldSlug, person.ID); err != nil || got.Organization == nil || got.Organization.Slug != newSlug {
-		t.Fatalf("old organization name = %+v, %v", got, err)
+	for who, viewer := range viewers {
+		if got, err := identity.PublicNamespace(ctx, oldSlug, viewer); err != nil || got.Organization == nil || got.Organization.Slug != newSlug {
+			t.Fatalf("%s: old organization name = %+v, %v", who, got, err)
+		}
 	}
 	oldHandle, newHandle := person.Username, "person-renamed-"+suffix
 	if _, err := identity.UpdateProfile(ctx, person, &newHandle, nil, nil, nil); err != nil {
@@ -176,11 +211,17 @@ func runPublicNamespace(t *testing.T, st teamTestStore) {
 	if _, _, err := identity.PublicUser(ctx, newSlug, ""); err != nil {
 		t.Fatalf("the person with the organization's name does not answer: %v", err)
 	}
+	for who, viewer := range viewers {
+		if got, err := identity.PublicNamespace(ctx, newSlug, viewer); err != nil || got.Organization == nil || got.User != nil {
+			t.Fatalf("a name both hold, to %s = %+v, %v; want the organization", who, got, err)
+		}
+	}
+	// Without a public repository the organization does not exist outside it:
+	// the name is the person's.
+	setVisibility(private, orgOpen)
 	if got, err := identity.PublicNamespace(ctx, newSlug, person.ID); err != nil || got.Organization == nil || got.User != nil {
 		t.Fatalf("a name both hold, to a member = %+v, %v; want the organization", got, err)
 	}
-	// To anyone outside it the organization does not exist: the name is the
-	// person's.
 	if got, err := identity.PublicNamespace(ctx, newSlug, ""); err != nil || got.Organization != nil || got.User == nil {
 		t.Fatalf("a name both hold, to a stranger = %+v, %v; want the person", got, err)
 	}
@@ -194,8 +235,56 @@ type failingOrganizationLookup struct {
 
 var errOrganizationLookup = errors.New("organization store unavailable")
 
-func (failingOrganizationLookup) GetOrganizationBySlug(context.Context, string) (domain.Organization, error) {
+func (failingOrganizationLookup) GetVisibleOrganization(context.Context, string, string) (domain.Organization, error) {
 	return domain.Organization{}, errOrganizationLookup
+}
+
+// countedOrganizationReads notes the reads of an organization's page.
+type countedOrganizationReads struct {
+	*store.FSStore
+	reads *[]string
+}
+
+func (s countedOrganizationReads) note(name string) { *s.reads = append(*s.reads, name) }
+
+func (s countedOrganizationReads) GetOrganizationBySlug(ctx context.Context, slug string) (domain.Organization, error) {
+	s.note("organization")
+	return s.FSStore.GetOrganizationBySlug(ctx, slug)
+}
+
+func (s countedOrganizationReads) GetVisibleOrganization(ctx context.Context, slug, viewer string) (domain.Organization, error) {
+	s.note("visible organization")
+	return s.FSStore.GetVisibleOrganization(ctx, slug, viewer)
+}
+
+func (s countedOrganizationReads) GetOrganizationMembership(ctx context.Context, organization, user string) (domain.OrganizationMembership, error) {
+	s.note("membership")
+	return s.FSStore.GetOrganizationMembership(ctx, organization, user)
+}
+
+func (s countedOrganizationReads) ListRepositoriesForNamespace(ctx context.Context, namespace string) ([]domain.Repository, error) {
+	s.note("repositories")
+	return s.FSStore.ListRepositoriesForNamespace(ctx, namespace)
+}
+
+// An organization that is not shown to the viewer costs the reads of a name
+// nobody has, so how long the answer takes does not tell the two apart.
+func TestHiddenOrganizationIsRefusedByTheReadsOfAnUnknownName(t *testing.T) {
+	var reads []string
+	f := makeTeamFixture(t, countedOrganizationReads{store.NewFSStore(t.TempDir()), &reads})
+	for _, viewer := range []string{"", f.outsider.ID} {
+		read := func(name string) []string {
+			t.Helper()
+			reads = nil
+			if got, err := f.identity.PublicNamespace(t.Context(), name, viewer); !errors.Is(err, domain.ErrNotFound) {
+				t.Fatalf("%s to %q = %+v, %v; want not found", name, viewer, got, err)
+			}
+			return reads
+		}
+		if hidden, unknown := read(f.organization.Slug), read("nobody-here"); !slices.Equal(hidden, unknown) {
+			t.Fatalf("to %q a hidden organization reads %v, an unknown name %v", viewer, hidden, unknown)
+		}
+	}
 }
 
 // An organization read that fails is not taken for the organization's

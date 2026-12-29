@@ -67,7 +67,7 @@ type IdentityBackend interface {
 	ListOrganizations(ctx context.Context, userID string) ([]domain.Organization, error)
 	GetOrganization(ctx context.Context, organizationID string) (domain.Organization, error)
 	UpdateOrganizationProfile(ctx context.Context, actorID, organizationID string, name, logo *string) (domain.Organization, error)
-	PublicOrganization(ctx context.Context, slug, viewerID string) (domain.Organization, []domain.Repository, error)
+	PublicOrganization(ctx context.Context, slug, viewerID string) (app.PublicOrganization, error)
 	OrganizationRoleOf(ctx context.Context, organizationID, userID string) (domain.OrganizationRole, bool)
 	ListOrganizationMembers(ctx context.Context, actorID, organizationID string) ([]domain.OrganizationMembership, error)
 	ChangeOrganizationMemberRole(ctx context.Context, actorID, organizationID, targetID string, role domain.OrganizationRole) error
@@ -736,7 +736,7 @@ func (s *Server) publicNamespace(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.respond(w, nil, err)
 	case namespace.Organization != nil:
-		s.respond(w, publicNamespaceOrganizationResponse{Kind: "organization", publicOrganizationResponse: publicOrganizationResponseOf(*namespace.Organization, namespace.Repositories), ViewerRole: string(namespace.ViewerRole)}, nil)
+		s.respond(w, publicNamespaceOrganizationResponse{Kind: "organization", publicOrganizationResponse: publicOrganizationResponseOf(*namespace.Organization), ViewerRole: string(namespace.Organization.ViewerRole)}, nil)
 	case namespace.User != nil:
 		s.respond(w, publicNamespaceUserResponse{Kind: "user", publicUserResponse: publicUserResponseOf(*namespace.User, namespace.Repositories)}, nil)
 	default:
@@ -850,12 +850,14 @@ func (s *Server) revokeInvite(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, map[string]string{"status": "revoked"}, err)
 }
 
+// publicOrganizationResponse is an organization's page: name, slug and public
+// repositories to everyone, the other fields to its members only.
 type publicOrganizationResponse struct {
-	ID           string                 `json:"id"`
+	ID           string                 `json:"id,omitempty"`
 	Name         string                 `json:"name"`
 	Slug         string                 `json:"slug"`
 	Logo         string                 `json:"logo,omitempty"`
-	CreatedAt    time.Time              `json:"created_at"`
+	CreatedAt    time.Time              `json:"created_at,omitzero"`
 	Repositories []publicRepositoryView `json:"repositories"`
 }
 
@@ -923,19 +925,18 @@ func (s *Server) patchOrganization(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) publicOrganization(w http.ResponseWriter, r *http.Request) {
 	viewer, _ := userFrom(r.Context())
-	organization, repositories, err := s.id.PublicOrganization(r.Context(), r.PathValue("slug"), viewer.ID)
-	if err != nil {
-		s.respond(w, publicOrganizationResponse{}, err)
-		return
-	}
-	s.respond(w, publicOrganizationResponseOf(organization, repositories), nil)
+	organization, err := s.id.PublicOrganization(r.Context(), r.PathValue("slug"), viewer.ID)
+	s.respond(w, publicOrganizationResponseOf(organization), err)
 }
 
-func publicOrganizationResponseOf(organization domain.Organization, repositories []domain.Repository) publicOrganizationResponse {
-	return publicOrganizationResponse{
-		ID: organization.ID, Name: organization.Name, Slug: organization.Slug,
-		Logo: organization.Logo, CreatedAt: organization.CreatedAt, Repositories: publicRepositoryViewsOf(repositories),
+// publicOrganizationResponseOf starts from what everyone is told and adds the
+// rest from the record, which an outsider's page does not have.
+func publicOrganizationResponseOf(organization app.PublicOrganization) publicOrganizationResponse {
+	out := publicOrganizationResponse{Name: organization.Name, Slug: organization.Slug, Repositories: publicRepositoryViewsOf(organization.Repositories)}
+	if record := organization.Record; record != nil {
+		out.ID, out.Logo, out.CreatedAt = record.ID, record.Logo, record.CreatedAt
 	}
+	return out
 }
 
 func (s *Server) listOrganizationMembers(w http.ResponseWriter, r *http.Request) {

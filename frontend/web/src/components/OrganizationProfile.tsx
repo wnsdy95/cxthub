@@ -7,7 +7,7 @@ import { InvitationManager } from './CollaborationInvitations';
 import { OrganizationTeams } from './OrganizationTeams';
 import { StorageUsage } from './StorageUsage';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useInfiniteQuery, useIsFetching, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import {
   useOrganizationMembers,
@@ -52,7 +52,15 @@ function roleRank(role: OrganizationRole | undefined): number {
   return role === 'owner' ? 3 : role === 'admin' ? 2 : role === 'member' ? 1 : 0;
 }
 
-export function OrganizationProfile({ data }: { data: PublicOrganization }) {
+/** The organization as its members' tabs need it. Someone who is not a member is told no id. */
+type OwnOrganization = Pick<Organization, 'id' | 'name' | 'slug' | 'logo'>;
+
+/** An organization's page: to its members with their tabs, to anyone else its name and its public repositories. */
+export function OrganizationProfile({ data, refreshing }: {
+  data: PublicOrganization;
+  /** Whether the name is read again. True already in the first drawing after the sign-in form, before the request is sent. */
+  refreshing: boolean;
+}) {
   const t = useT();
   const account = useMe();
   const me = account.data;
@@ -63,7 +71,7 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
   const roleFromName = knownRole !== undefined;
   const organizations = useOrganizations(!roleFromName);
   const listed = roleFromName ? null : (organizations.data ?? []).find((organization) => organization.id === data.id) ?? null;
-  const joinedId = roleFromName ? (knownRole ? data.id : null) : listed?.id ?? null;
+  const joinedId = (roleFromName ? knownRole && data.id : listed?.id) || null;
   const privateOrganization = useQuery({
     queryKey: ['organization', joinedId],
     queryFn: () => api.getOrganization(joinedId!),
@@ -71,27 +79,28 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
   });
   const joined: Organization | null = privateOrganization.data ?? listed;
   const organization: Organization | PublicOrganization = joined ?? data;
+  const own: OwnOrganization | null = joinedId ? { ...organization, id: joinedId } : null;
   const unread = !joined && privateOrganization.isError;
-  const [tab, setTab] = useState<OrganizationTab>(() => organizationTabFromSearch(location.search));
+  const [asked, setAsked] = useState<OrganizationTab>(() => organizationTabFromSearch(location.search));
   // The member list is read where it is shown, or, from an older server, to learn the role.
-  const members = useOrganizationMembers(joinedId && (!roleFromName || tab === 'people' || tab === 'audit') ? joinedId : null);
+  const members = useOrganizationMembers(joinedId && (!roleFromName || asked === 'people' || asked === 'audit') ? joinedId : null);
   const role = roleFromName ? knownRole || undefined : members.data?.find((member) => member.user_id === me?.id)?.role;
   const canAdmin = roleRank(role) >= roleRank('admin');
   const select = (next: OrganizationTab) => {
-    setTab(next);
+    setAsked(next);
     const address = organizationTabAddress(location.pathname, location.search, next);
     if (address !== `${location.pathname}${location.search}`) replacePath(address);
   };
 
   // A tab the viewer may not open falls back to the repositories tab, once the viewer's role is known.
-  // A signed-out visitor has no organizations to wait for: their list query never runs. The page is
-  // drawn before /me answers, and whether the viewer is signed in is not known until then.
+  // Signed out, the address keeps its tab: it opens for a member who signs in here.
   // After signing in or accepting an invitation the name is read again for the new role: until it answers,
   // the role the page holds may be the signed-out one, and no tab is left on its account.
-  const nameRefreshing = useIsFetching({ queryKey: ['publicNamespace'] }) > 0;
-  const leave = !account.isPending && leaveOrganizationTab(tab, { signedIn: Boolean(me), organizationsLoaded: roleFromName ? !nameRefreshing : !organizations.isPending, joined: Boolean(joinedId), roleLoaded: roleFromName || !members.isPending, canAdmin });
+  const leave = leaveOrganizationTab(asked, { signedIn: Boolean(me), organizationsLoaded: roleFromName ? !refreshing : !organizations.isPending, joined: Boolean(joinedId), roleLoaded: roleFromName || !members.isPending, canAdmin });
   // From an older server: whether the viewer belongs here, and may see an administrators' tab, is still read.
   const unsure = !roleFromName && (account.isPending || (Boolean(me) && (joinedId ? members.isPending : organizations.isPending)));
+  // Whoever is not a member, as far as is known, is shown the repositories, whichever tab the address names.
+  const tab = joinedId || unsure ? asked : 'repositories';
   useEffect(() => {
     if (leave) select('repositories');
   }, [leave]);
@@ -119,21 +128,21 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
       {unsure && tab !== 'repositories' && (!joinedId || (!canAdmin && (ADMIN_TABS as readonly string[]).includes(tab))) && <LoadingNote />}
       {tab === 'teams' && joinedId && <OrganizationTeams organizationId={joinedId} canCreate={canAdmin} />}
       {joinedId && !joined && (tab === 'people' || tab === 'storage' || tab === 'settings') && <ErrorText error={privateOrganization.error} />}
-      {tab === 'people' && joinedId && !unread && (members.isError ? <ErrorText error={members.error} /> : (
-        <OrganizationPeople organization={organization} members={joined ? members.data : undefined} role={role} />
+      {tab === 'people' && own && !unread && (members.isError ? <ErrorText error={members.error} /> : (
+        <OrganizationPeople organization={own} members={joined ? members.data : undefined} role={role} />
       ))}
       {tab === 'policies' && joinedId && <OrganizationPolicies organizationId={joinedId} canAdmin={canAdmin} canOwner={role === 'owner'} />}
       {tab === 'audit' && joinedId && canAdmin && <OrganizationAudit organizationId={joinedId} organizationName={organization.name} members={members.data ?? []} />}
       {tab === 'storage' && joinedId && !unread && canAdmin && <StorageUsage namespace={joined?.namespace_id ?? null} canReconcile={role === 'owner'} />}
-      {tab === 'settings' && joinedId && !joined && !unread && canAdmin && <Read pending shape={<OrganizationSettings organization={organization} canRename={role === 'owner'} />} className="ds-wide" />}
+      {tab === 'settings' && own && !joined && !unread && canAdmin && <Read pending shape={<OrganizationSettings organization={own} canRename={role === 'owner'} />} className="ds-wide" />}
       {tab === 'settings' && joined && canAdmin && <div className="ds-wide">
-        <OrganizationSettings organization={organization as Organization} namespace={joined.namespace_id} canRename={role === 'owner'} />
-        {role === 'owner' && <Section title={t('enterprise.joinTitle')} lead={t('enterprise.joinHint')}><div className="ds-stack ds-stack-l ds-wide"><JoinRequestForm organizationId={organization.id} /><JoinRequests organizationId={organization.id} /></div></Section>}
+        <OrganizationSettings organization={joined} namespace={joined.namespace_id} canRename={role === 'owner'} />
+        {role === 'owner' && <Section title={t('enterprise.joinTitle')} lead={t('enterprise.joinHint')}><div className="ds-stack ds-stack-l ds-wide"><JoinRequestForm organizationId={joined.id} /><JoinRequests organizationId={joined.id} /></div></Section>}
         {plan && <SpacePlan space={plan} />}
-        {(role === 'owner' || (organization as Organization).can_delete === true) && <DangerSection>
-          {role === 'owner' && <RenameSpace key={organization.slug} kind="organization" id={organization.id} slug={organization.slug} />}
-          <DeleteOrganization organization={organization as Organization} />
-          {role === 'owner' && <LeaveOrganizationRow organization={{ id: organization.id, name: organization.name, effective_role: role }} />}
+        {(role === 'owner' || joined.can_delete === true) && <DangerSection>
+          {role === 'owner' && <RenameSpace key={joined.slug} kind="organization" id={joined.id} slug={joined.slug} />}
+          <DeleteOrganization organization={joined} />
+          {role === 'owner' && <LeaveOrganizationRow organization={{ id: joined.id, name: joined.name, effective_role: role }} />}
         </DangerSection>}
       </div>}
     </SpaceShell>
@@ -192,7 +201,7 @@ function OrganizationPeople({
   members: listed,
   role,
 }: {
-  organization: Organization | PublicOrganization;
+  organization: OwnOrganization;
   members: OrganizationMembership[] | undefined;
   role?: OrganizationRole;
 }) {
@@ -397,7 +406,7 @@ function OrganizationAudit({ organizationId, organizationName, members }: { orga
   />;
 }
 
-function OrganizationSettings({ organization, namespace, canRename }: { organization: Organization | PublicOrganization; namespace?: string; canRename: boolean }) {
+function OrganizationSettings({ organization, namespace, canRename }: { organization: OwnOrganization; namespace?: string; canRename: boolean }) {
   const t = useT();
   const update = useUpdateOrganization();
   const [name, setName] = useState(organization.name);

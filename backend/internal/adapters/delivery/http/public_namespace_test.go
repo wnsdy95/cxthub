@@ -1,11 +1,14 @@
 package http
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -92,7 +95,11 @@ func TestPublicNamespaceAnswersAsThePublicReadOfItsKind(t *testing.T) {
 	if err := identity.UpdateOrganizationMember(ctx, person.ID, organization.ID, users["member"].ID, domain.OrganizationMember); err != nil {
 		t.Fatal(err)
 	}
-	createRepository(func() (domain.Repository, error) {
+	logo := "data:image/png;base64,iVBORw0KGgo="
+	if _, err := identity.UpdateOrganizationProfile(ctx, person.ID, organization.ID, nil, &logo); err != nil {
+		t.Fatal(err)
+	}
+	site := createRepository(func() (domain.Repository, error) {
 		return identity.CreateOrganizationRepository(ctx, person, organization.ID, "Site")
 	}, true)
 	internal := createRepository(func() (domain.Repository, error) {
@@ -113,7 +120,7 @@ func TestPublicNamespaceAnswersAsThePublicReadOfItsKind(t *testing.T) {
 		}
 		delete(answer, "kind")
 		// The caller's own role in an organization is the namespace read's
-		// alone: the public organization read is the same for everyone.
+		// alone.
 		role, hasRole := answer["viewer_role"]
 		if hasRole != (kind == "organization") {
 			t.Fatalf("%s: %s viewer_role present = %v for kind %s", who, namespacePath, hasRole, kind)
@@ -158,19 +165,28 @@ func TestPublicNamespaceAnswersAsThePublicReadOfItsKind(t *testing.T) {
 		}
 	}
 
-	// An organization is answered to its members only; to anyone else, the
-	// API's own not found, at both addresses.
-	for _, who := range []string{"anonymous", "visitor"} {
-		for _, path := range []string{"/api/v1/public/namespaces/" + organization.Slug, "/api/v1/public/organizations/" + organization.Slug} {
-			if status, body := publicRead(t, server, tokens[who], path); status != http.StatusNotFound || strings.Contains(string(body), organization.Name) {
-				t.Fatalf("%s: %s %d %s, want not found", who, path, status, body)
-			}
-		}
-	}
-	for _, who := range []string{"member", "person"} {
+	// Of an organization, people who are not its members are told these fields
+	// and no other, signed in or not; its members are told the rest too.
+	fieldsOf := func(object map[string]any) []string { return slices.Sorted(maps.Keys(object)) }
+	outside := []string{"name", "repositories", "slug", "viewer_role"}
+	inside := []string{"created_at", "id", "logo", "name", "repositories", "slug", "viewer_role"}
+	for _, who := range []string{"anonymous", "visitor", "member", "person"} {
 		profile := sameAs(who, "organization", "/api/v1/public/namespaces/"+organization.Slug, "/api/v1/public/organizations/"+organization.Slug)
 		if names := repositoryNames(profile); !reflect.DeepEqual(names, []string{"Site"}) {
 			t.Fatalf("%s sees %v of the organization's repositories, want only the public one", who, names)
+		}
+		want := inside
+		if who == "anonymous" || who == "visitor" {
+			want = outside
+		}
+		if got := fieldsOf(profile); !slices.Equal(got, want) {
+			t.Fatalf("%s is told %v of the organization, want %v", who, got, want)
+		}
+		if profile["name"] != organization.Name || profile["slug"] != organization.Slug {
+			t.Fatalf("%s: %v, want the organization's name and address", who, profile)
+		}
+		if got, want := fieldsOf(profile["repositories"].([]any)[0].(map[string]any)), []string{"created_at", "id", "name", "owner_username", "slug", "visibility"}; !slices.Equal(got, want) {
+			t.Fatalf("%s is told %v of a public repository, want %v", who, got, want)
 		}
 		if want := map[string]string{"anonymous": "", "member": "member", "person": "owner"}[who]; profile["viewer_role"] != want {
 			t.Fatalf("%s: viewer_role = %v, want %q", who, profile["viewer_role"], want)
@@ -179,6 +195,30 @@ func TestPublicNamespaceAnswersAsThePublicReadOfItsKind(t *testing.T) {
 			t.Fatalf("%s is told of the organization's private repository: %s", who, body)
 		}
 	}
+
+	// Without a public repository the organization is, to people who are not
+	// its members, a name nobody has: the same answer at both addresses.
+	private := domain.VisibilityPrivate
+	setSite := func(to domain.Visibility) {
+		t.Helper()
+		if _, err := identity.UpdateRepositorySettings(ctx, person.ID, site.ID, app.RepositoryPatch{Visibility: &to}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setSite(private)
+	for _, who := range []string{"anonymous", "visitor"} {
+		for _, path := range []string{"/api/v1/public/namespaces/", "/api/v1/public/organizations/"} {
+			status, body := publicRead(t, server, tokens[who], path+organization.Slug)
+			unknownStatus, unknown := publicRead(t, server, tokens[who], path+"nobody-here")
+			if status != http.StatusNotFound || unknownStatus != http.StatusNotFound || !bytes.Equal(body, unknown) {
+				t.Fatalf("%s: %s of a hidden organization %d %s, of a name nobody has %d %s", who, path, status, body, unknownStatus, unknown)
+			}
+		}
+	}
+	if names := repositoryNames(sameAs("member", "organization", "/api/v1/public/namespaces/"+organization.Slug, "/api/v1/public/organizations/"+organization.Slug)); len(names) != 0 {
+		t.Fatalf("a member sees %v as public", names)
+	}
+	setSite(public)
 
 	// Neither: the API's own not_found, which a client tells from the router's
 	// answer for a path no route has (a server from before this read).
@@ -198,9 +238,8 @@ func TestPublicNamespaceAnswersAsThePublicReadOfItsKind(t *testing.T) {
 		t.Fatalf("a path no route has: %d %q, want the router's plain 404", status, body)
 	}
 
-	// A name both an organization and a person hold, as older data can: to
-	// the organization's members the organization, as the profile page shows
-	// it.
+	// A name both an organization and a person hold, as older data can: the
+	// organization, as the profile page shows it.
 	both := domain.User{ID: domain.NewID("u_"), Username: organization.Slug, Name: "Same Name"}
 	if err := storage.UpsertUser(ctx, both); err != nil {
 		t.Fatal(err)
@@ -208,8 +247,12 @@ func TestPublicNamespaceAnswersAsThePublicReadOfItsKind(t *testing.T) {
 	if status, body := publicRead(t, server, "", "/api/v1/public/users/"+organization.Slug); status != http.StatusOK {
 		t.Fatalf("the person with the organization's name: %d %s", status, body)
 	}
+	for _, who := range []string{"anonymous", "member"} {
+		sameAs(who, "organization", "/api/v1/public/namespaces/"+organization.Slug, "/api/v1/public/organizations/"+organization.Slug)
+	}
+	// To people who are not its members an organization without a public
+	// repository does not exist: the name is the person's.
+	setSite(private)
 	sameAs("member", "organization", "/api/v1/public/namespaces/"+organization.Slug, "/api/v1/public/organizations/"+organization.Slug)
-	// To anyone outside it the organization does not exist: the name is the
-	// person's.
 	sameAs("anonymous", "user", "/api/v1/public/namespaces/"+organization.Slug, "/api/v1/public/users/"+organization.Slug)
 }

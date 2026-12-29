@@ -77,8 +77,8 @@ const enterprisePart: Record<string, unknown> = {
   invitations: [invitation({ id: 'ci_9', kind: 'enterprise', space_id: enterprise.id, space_name: enterprise.name, space_path: '/enterprises/acme-group', email: 'new.person@example.test', role: 'admin' })],
 };
 
-/** Answers for every read of these pages. `empty` is a new account with nothing yet; `role` is the reader's in the organization and the enterprise. */
-export function spacePagesAnswer({ method, pathname, searchParams }: Pick<ApiRequest, 'method' | 'pathname' | 'searchParams'>, options: { empty?: boolean; signedOut?: boolean; role?: 'owner' | 'member' } = {}): ApiResponse | undefined {
+/** Answers for every read of these pages. `empty` is a new account with nothing yet; `role` is the reader's in the organization and the enterprise; `outside` is a reader who is no member of the organization. */
+export function spacePagesAnswer({ method, pathname, searchParams }: Pick<ApiRequest, 'method' | 'pathname' | 'searchParams'>, options: { empty?: boolean; signedOut?: boolean; outside?: boolean; role?: 'owner' | 'member' } = {}): ApiResponse | undefined {
   const p = pathname.replace('/api/v1', '');
   const { empty } = options;
   const role = options.role ?? 'owner';
@@ -111,6 +111,7 @@ export function spacePagesAnswer({ method, pathname, searchParams }: Pick<ApiReq
   const name = decodeURIComponent(/^\/public\/namespaces\/(.+)$/.exec(p)?.[1] ?? '');
   if (name === 'alex') return { body: { kind: 'user', user: alex, repositories: empty ? [] : [repositories[0]] } };
   if (name === 'mina') return { body: { kind: 'user', user: mina, repositories: [] } };
+  if (name === org.slug && options.outside) return { body: { kind: 'organization', name: org.name, slug: org.slug, repositories: [{ ...repositories[2], id: 'site', slug: 'website', name: 'website' }, repositories[2]], viewer_role: '' } };
   if (name === org.slug) return { body: { kind: 'organization', ...org, repositories: [repositories[2]] } };
   if (name) return { status: 404, body: { error: { code: 'not_found', message: 'not found' } } };
   if (p.endsWith('/token-activity')) return tokenActivityAnswer({ method, pathname, searchParams } as ApiRequest, { view: 'uploader', days: Array.from({ length: 300 }, (_, i) => ({ date: daysBefore('2026-12-22', i), tokens: i % 7 === 3 || i % 11 === 5 ? 0 : 4000 * ((i * 37) % 97) })) });

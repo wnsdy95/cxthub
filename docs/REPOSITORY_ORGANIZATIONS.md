@@ -105,7 +105,7 @@ modify their own grant or acquire organization administration privileges.
   `GET /api/v1/public/organizations/{slug}` answers it, else the person as
   `GET /api/v1/public/users/{username}` answers them to the same caller, with
   `kind` (`organization` or `user`) saying which, and 404 when neither has the
-  name. An Organization answers its members only. It tells no caller more than those two reads do, and both stay. The
+  name. It tells no caller more than those two reads do, and both stay. The
   page asks it, and a person's token activity, without waiting for
   `GET /api/v1/me`, and draws once the name is answered.
 - `GET/POST /api/v1/repositories` manages repositories; `repos/{contentID}`
@@ -159,11 +159,14 @@ modify their own grant or acquire organization administration privileges.
   within seven days; the side that asked may cancel. An owner of both joins at
   once. Only an Enterprise owner or admin removes an Organization, which then
   has its own plan (Free without one).
-- An Organization is shown only to its members: to anyone else, signed in or
-  not, its page and `GET /public/organizations/{slug}` are not found, and so is
-  its profile address. Its public repositories stay readable at their own
-  addresses. In an Enterprise, the members of one Organization do not see the
-  others; the Enterprise's owners and admins see each Organization's name,
+- An Organization's profile address and `GET /public/organizations/{slug}`
+  show anyone who is not a member, signed in or not, its name, its address and
+  its public repositories, and nothing else: not its members or its private
+  repositories, nor how many there are, not its teams, its logo, its plan or its
+  Enterprise. An Organization without a public repository is not found, exactly
+  like an address nobody has. Its members always see the page, with everything
+  their role gives. In an Enterprise, the members of one Organization do not see
+  the others in its list; the Enterprise's owners and admins see each Organization's name,
   members, repositories and storage (`GET /enterprises/{id}/organization-usage`)
   and assign the Enterprise's members to its Organizations as members
   (`PUT`/`DELETE /enterprises/{id}/organizations/{organization}/members/{user}`),

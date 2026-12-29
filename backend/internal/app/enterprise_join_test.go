@@ -28,10 +28,11 @@ func TestEnterpriseJoinsAssignmentsAndVisibility(t *testing.T) {
 //     request between them, and the side asked is hidden from the asker
 //     until it accepts.
 //   - Only an owner or admin of the enterprise removes an organization.
-//   - An organization is shown only to its members, and on the enterprise's
-//     pages to its owners and admins, who see each organization's name,
-//     people and usage, and assign the enterprise's members to its
-//     organizations, without seeing any repository.
+//   - An organization without a public repository is shown only to its
+//     members, and on the enterprise's pages to its owners and admins, who
+//     see each organization's name, people and usage, and assign the
+//     enterprise's members to its organizations, without seeing any
+//     repository.
 func runEnterpriseJoinContract(t *testing.T, st enterpriseJoinTestStore) {
 	ctx := systemTestContext()
 	f := makeTeamFixture(t, st)
@@ -178,8 +179,8 @@ func runEnterpriseJoinContract(t *testing.T, st enterpriseJoinTestStore) {
 		t.Fatalf("the expired request %+v %v", marked, err)
 	}
 
-	// An organization is shown only to its members, in the enterprise too;
-	// the enterprise's owners and admins see all of them.
+	// The enterprise lists an organization only to its members; the
+	// enterprise's owners and admins see all of them.
 	names := func(user string) map[string]bool {
 		t.Helper()
 		orgs, err := s.ListEnterpriseOrganizations(ctx, user, enterprise.ID)
@@ -201,13 +202,12 @@ func runEnterpriseJoinContract(t *testing.T, st enterpriseJoinTestStore) {
 	if got := names(head.ID); len(got) != 2 {
 		t.Fatalf("the enterprise's owner sees %v", got)
 	}
-	if _, _, err := s.PublicOrganization(ctx, f.organization.Slug, colleague.ID); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("a member of another organization opened its page: %v", err)
+	for who, viewer := range map[string]string{"a member of another organization": colleague.ID, "the enterprise's owner": head.ID, "a visitor": ""} {
+		if _, err := s.PublicOrganization(ctx, f.organization.Slug, viewer); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("%s opened the page of an organization without a public repository: %v", who, err)
+		}
 	}
-	if _, _, err := s.PublicOrganization(ctx, f.organization.Slug, ""); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("a visitor opened an organization's page: %v", err)
-	}
-	if _, _, err := s.PublicOrganization(ctx, f.organization.Slug, f.member.ID); err != nil {
+	if _, err := s.PublicOrganization(ctx, f.organization.Slug, f.member.ID); err != nil {
 		t.Fatalf("a member could not open its organization's page: %v", err)
 	}
 

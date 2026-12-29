@@ -1923,13 +1923,14 @@ components:
 
     PublicOrganization:
       type: object
-      description: "An Organization's public profile and its public Repositories."
+      description: "An Organization's page. Everyone is told its name, slug and public Repositories, the oldest first; id, logo and created_at are sent to its members only."
+      required: [name, slug, repositories]
       properties:
-        id: { type: string }
+        id: { type: string, description: "To members only." }
         name: { type: string }
         slug: { type: string }
-        logo: { type: string, description: "Organization logo data URL; absent when unset." }
-        created_at: { type: string, format: date-time }
+        logo: { type: string, description: "Organization logo data URL, to members only; absent when unset." }
+        created_at: { type: string, format: date-time, description: "To members only." }
         repositories:
           type: array
           items: { $ref: "#/components/schemas/PublicRepository" }
@@ -1947,15 +1948,15 @@ components:
 
     PublicNamespaceOrganization:
       type: object
-      description: "An Organization's public profile (PublicOrganization), as GET /public/namespaces/{slug} answers it."
-      required: [kind, id, name, slug, created_at, repositories]
+      description: "An Organization's page (PublicOrganization), as GET /public/namespaces/{slug} answers it."
+      required: [kind, name, slug, repositories]
       properties:
         kind: { type: string, enum: [organization] }
-        id: { type: string }
+        id: { type: string, description: "To members only." }
         name: { type: string }
         slug: { type: string }
-        logo: { type: string, description: "Organization logo data URL; absent when unset." }
-        created_at: { type: string, format: date-time }
+        logo: { type: string, description: "Organization logo data URL, to members only; absent when unset." }
+        created_at: { type: string, format: date-time, description: "To members only." }
         repositories:
           type: array
           items: { $ref: "#/components/schemas/PublicRepository" }
@@ -6060,8 +6061,15 @@ paths:
         schema: { type: string }
     get:
       operationId: publicOrganization
-      summary: An organization's page and its public repositories, for its members
-      description: An organization is shown only to its members. To anyone else, signed in or not, it does not exist (404); its public repositories stay readable at their own addresses.
+      summary: An organization's page and its public repositories
+      description: >-
+        Someone who is not a member, signed in or not, is told the organization's name, slug and public
+        repositories and nothing else of it. Without a public repository it does not exist to them: 404, as for
+        a slug nobody has. Its members are answered always.
+      security:
+        - {}
+        - SessionCookie: []
+        - BearerToken: []
       tags: [organizations]
       responses:
         "200":

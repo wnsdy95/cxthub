@@ -440,7 +440,8 @@ func (child *serverLifecycleProcess) finish(test *testing.T) {
 	if _, err := io.WriteString(child.input, "release\n"); err != nil {
 		test.Fatal(err)
 	}
-	if err := child.input.Close(); err != nil {
+	// The child may have read the line and ended already: waiting for it closes its input too.
+	if err := child.input.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
 		test.Fatal(err)
 	}
 	select {

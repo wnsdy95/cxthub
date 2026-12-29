@@ -113,6 +113,13 @@ and removing a session are for its uploader and for whoever manages the
 repository. REST and MCP answer through the same application rule, so a part
 that is not open is not found by either.
 
+An organization's page is answered to people who are not its members too, with
+its name, its address and its public repositories. That answer is built from
+those fields; the organization's record is not given to it, so a field added to
+the record later does not reach them. One query decides whether the page exists
+to the viewer, so an organization without a public repository is refused as an
+address nobody has.
+
 ## Server deployment boundary
 
 Production uses Cloudflare Workers for the frontend, independent Render `cxtd` API and

@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -499,6 +500,71 @@ func TestPGSpaceDeletionKeepsInvitesToOtherRepositories(t *testing.T) {
 		(SELECT string_agg(repository_id, ' ') FROM repository_invite_targets WHERE token=$1),
 		(SELECT count(*) FROM invites WHERE token=$2), (SELECT count(*) FROM repository_invite_targets WHERE token=$2))`, shared, alone); got != kept.ID+","+kept.ID+",0,0" {
 		t.Fatalf("the invites (shared invite's repository, its targets, the other invite, its targets): %s", got)
+	}
+}
+
+// An organization's page shows people who are not its members no deleted
+// repository, and is not found once the last public one or the organization
+// itself is deleted.
+func TestPGSpaceDeletionTakesAnOrganizationsPageAway(t *testing.T) {
+	f := newSpaceDeletionPG(t)
+	ctx := f.ctx
+	owner, visitor := f.user("page-owner"), f.user("page-visitor")
+	org := f.organization(owner, "page-"+suffix())
+	f.repository(owner, org, "private")
+	public := domain.VisibilityPublic
+	open := func(name string) domain.Repository {
+		t.Helper()
+		repo, err := f.s.UpdateRepositorySettings(ctx, owner.ID, f.repository(owner, org, name).ID, RepositoryPatch{Visibility: &public})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return repo
+	}
+	// shows checks what a visitor who is signed out and one who is signed in see; nothing for not found.
+	shows := func(when string, want ...string) {
+		t.Helper()
+		for _, viewer := range []string{"", visitor.ID} {
+			page, err := f.s.PublicOrganization(ctx, org.Slug, viewer)
+			if len(want) == 0 {
+				if !errors.Is(err, domain.ErrNotFound) {
+					t.Fatalf("%s, to %q: %+v, %v; want not found", when, viewer, page, err)
+				}
+				// The query itself refuses it, so that it takes no longer than a name nobody has.
+				if found, err := f.s.organization.GetVisibleOrganization(ctx, org.Slug, viewer); !errors.Is(err, domain.ErrNotFound) {
+					t.Fatalf("%s, the store to %q: %+v, %v; want not found", when, viewer, found, err)
+				}
+				continue
+			}
+			var got []string
+			for _, repo := range page.Repositories {
+				got = append(got, repo.ID)
+			}
+			if err != nil || !slices.Equal(got, want) || page.Record != nil {
+				t.Fatalf("%s, to %q: %+v, %v; want the repositories %v", when, viewer, page, err, want)
+			}
+		}
+	}
+	shows("with a private repository only")
+	first, second := open("first"), open("second")
+	shows("with two public repositories", first.ID, second.ID)
+	for _, repo := range []domain.Repository{first, second} {
+		if err := f.s.DeleteRepository(ctx, owner.ID, repo.ID, org.Slug+"/"+repo.Slug); err != nil {
+			t.Fatal(err)
+		}
+		if repo.ID == first.ID {
+			shows("with one of them deleted", second.ID)
+		}
+	}
+	shows("with both deleted")
+	third := open("third")
+	shows("with a new one", third.ID)
+	if err := f.s.DeleteOrganization(ctx, owner.ID, org.ID, org.Slug); err != nil {
+		t.Fatal(err)
+	}
+	shows("with the organization deleted")
+	if page, err := f.s.PublicOrganization(ctx, org.Slug, owner.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("with the organization deleted, to its owner: %+v, %v; want not found", page, err)
 	}
 }
 

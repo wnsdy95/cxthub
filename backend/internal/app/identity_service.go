@@ -572,17 +572,12 @@ func (s *IdentityService) PublicUser(ctx context.Context, username, viewerID str
 }
 
 // PublicNamespace is what a profile address (/<name>) names: an organization,
-// or a person. Exactly one of Organization and User is set, and Repositories
-// are the ones its own read lists.
+// or a person. Exactly one of Organization and User is set; Repositories are
+// the person's.
 type PublicNamespace struct {
-	Organization *domain.Organization
+	Organization *PublicOrganization
 	User         *domain.User
 	Repositories []domain.Repository
-	// ViewerRole is the viewer's role in the organization, empty when the
-	// viewer is not a member or the name is a person's. It lets a member's
-	// page ask the organization's own reads at once, not after listing every
-	// organization the viewer belongs to.
-	ViewerRole domain.OrganizationRole
 }
 
 // PublicNamespace resolves a profile address in one read, so a page need not
@@ -596,10 +591,9 @@ type PublicNamespace struct {
 // a handle; any other failure of the organization read is returned rather
 // than taken for its absence.
 func (s *IdentityService) PublicNamespace(ctx context.Context, name, viewerID string) (PublicNamespace, error) {
-	organization, repositories, err := s.PublicOrganization(ctx, name, viewerID)
+	organization, err := s.PublicOrganization(ctx, name, viewerID)
 	if err == nil {
-		role, _ := s.OrganizationRoleOf(ctx, organization.ID, viewerID)
-		return PublicNamespace{Organization: &organization, Repositories: repositories, ViewerRole: role}, nil
+		return PublicNamespace{Organization: &organization}, nil
 	}
 	if !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrValidation) {
 		return PublicNamespace{}, err

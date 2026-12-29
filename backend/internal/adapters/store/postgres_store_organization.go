@@ -255,6 +255,25 @@ func (s *PostgresStore) GetOrganizationBySlug(ctx context.Context, slug string) 
 		)`, slug))
 }
 
+// GetVisibleOrganization decides in the one query that finds the slug: an
+// organization the viewer may not see is refused as fast as one that is not
+// there, and nothing of it is read.
+func (s *PostgresStore) GetVisibleOrganization(ctx context.Context, slug, viewerID string) (domain.Organization, error) {
+	if !domain.ValidNamespaceSlug(slug) {
+		return domain.Organization{}, domain.ErrValidation
+	}
+	return scanOrganization(s.db(ctx).QueryRow(ctx,
+		organizationSelect+` WHERE deleted_at IS NULL AND namespace_id=(
+			SELECT id FROM namespaces WHERE slug=$1
+			UNION ALL
+			SELECT namespace_id FROM namespace_aliases WHERE slug=$1
+			LIMIT 1
+		) AND (
+			EXISTS (SELECT 1 FROM organization_memberships m WHERE m.organization_id=organizations.id AND m.user_id=$2)
+			OR EXISTS (SELECT 1 FROM repositories r WHERE r.owner_namespace_id=organizations.namespace_id AND r.visibility='public' AND r.deleted_at IS NULL)
+		)`, slug, viewerID))
+}
+
 func (s *PostgresStore) UpdateOrganization(ctx context.Context, organizationRecord domain.Organization) error {
 	if err := domain.ValidateOrganizationRecord(organizationRecord); err != nil {
 		return err
@@ -505,7 +524,7 @@ func (s *PostgresStore) ListRepositoriesForNamespace(ctx context.Context, namesp
 		return nil, err
 	}
 	rows, err := s.db(ctx).Query(ctx,
-		`SELECT `+pgRepositoryColumns+` FROM repositories WHERE owner_namespace_id=$1 AND deleted_at IS NULL ORDER BY created_at`, namespaceID)
+		`SELECT `+pgRepositoryColumns+` FROM repositories WHERE owner_namespace_id=$1 AND deleted_at IS NULL ORDER BY created_at,id`, namespaceID)
 	if err != nil {
 		return nil, err
 	}

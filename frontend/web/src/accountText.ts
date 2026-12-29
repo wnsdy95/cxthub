@@ -161,14 +161,12 @@ export function organizationTabAddress(pathname: string, search: string, tab: Or
 }
 
 /**
- * Whether an organization page should leave this tab for the repositories tab. A viewer who is
- * signed out, or not a member, sees only repositories. Members' and admins' tabs wait until the
- * viewer's organizations and role have loaded, so a shared `?tab=` link is not lost while loading.
+ * Whether an organization page should leave this tab for the repositories tab. A viewer who is not a
+ * member sees only repositories. Members' and admins' tabs wait until the viewer is signed in and their
+ * organizations and role have loaded, so a shared `?tab=` link is lost neither while loading nor by signing in.
  */
 export function leaveOrganizationTab(tab: OrganizationTab, viewer: { signedIn: boolean; organizationsLoaded: boolean; joined: boolean; roleLoaded: boolean; canAdmin: boolean }): boolean {
-  if (tab === 'repositories') return false;
-  if (!viewer.signedIn) return true;
-  if (!viewer.organizationsLoaded) return false;
+  if (tab === 'repositories' || !viewer.signedIn || !viewer.organizationsLoaded) return false;
   if (!viewer.joined) return true;
   return ADMIN_TABS.includes(tab) && viewer.roleLoaded && !viewer.canAdmin;
 }
