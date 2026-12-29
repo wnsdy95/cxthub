@@ -9,6 +9,8 @@
   "search-team-sessions": "How to Search Your Team’s Claude Code Conversations",
   "claude-code-git-commits": "How to Attach Claude Code Sessions to Git Commits",
   "claude-code-to-codex": "How to Share Context Between Claude Code and Codex",
+  "claude-code-memory-tools": "Best Claude Code Memory Tools for Engineering Teams",
+  "claude-mem-alternative": "CXTHub vs claude-mem: Which Memory Approach Fits Your Team?",
   "entire-cli-alternative": "Entire CLI Alternative: Git-Native Context Sharing",
   "self-hosted-claude-code-memory": "How to Self-Host a Claude Code Memory System",
   "build-shared-agent-memory": "How to Build Shared Memory for AI Coding Agents",

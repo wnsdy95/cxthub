@@ -1,7 +1,7 @@
 // The text of an article: the page draws it (Article.tsx), and so does the build, into the file of its address
 // (StaticPages.tsx), so that a reader and a search engine have the text before the app is there.
 import { useMemo, type ReactNode } from 'react';
-import type { ArticleBlock, ArticleText as Text } from '../articleText';
+import { FILES, type ArticleBlock, type ArticleText as Text } from '../articleText';
 import { articlePath, type ArticleSlug } from '../articles';
 import type { GuideList } from '../guide';
 import type { MarkdownInline } from '../markdownPresentation';
@@ -20,9 +20,11 @@ function inline(parts: readonly MarkdownInline[]): ReactNode[] {
       case 'strong': return <strong key={at}>{inline(part.children)}</strong>;
       case 'em': return <em key={at}>{inline(part.children)}</em>;
       case 'code': return <code key={at}>{part.text}</code>;
-      case 'link': return part.href.startsWith(`${SITE_ORIGIN}/`)
-        ? <AppLink key={at} href={part.href.slice(SITE_ORIGIN.length)}>{inline(part.children)}</AppLink>
-        : <a key={at} href={part.href}>{inline(part.children)} <OutMark /></a>;
+      case 'link': {
+        if (!part.href.startsWith(`${SITE_ORIGIN}/`)) return <a key={at} href={part.href}>{inline(part.children)} <OutMark /></a>;
+        const href = part.href.slice(SITE_ORIGIN.length);
+        return href.startsWith(FILES) ? <a key={at} href={href} download>{inline(part.children)}</a> : <AppLink key={at} href={href}>{inline(part.children)}</AppLink>;
+      }
     }
   });
 }

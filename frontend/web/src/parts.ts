@@ -33,6 +33,8 @@ const articleTexts: Record<ArticleSlug, () => Promise<{ default: string }>> = {
   'search-team-sessions': () => import('./articles/search-team-sessions.md?raw'),
   'claude-code-git-commits': () => import('./articles/claude-code-git-commits.md?raw'),
   'claude-code-to-codex': () => import('./articles/claude-code-to-codex.md?raw'),
+  'claude-code-memory-tools': () => import('./articles/claude-code-memory-tools.md?raw'),
+  'claude-mem-alternative': () => import('./articles/claude-mem-alternative.md?raw'),
   'entire-cli-alternative': () => import('./articles/entire-cli-alternative.md?raw'),
   'self-hosted-claude-code-memory': () => import('./articles/self-hosted-claude-code-memory.md?raw'),
   'build-shared-agent-memory': () => import('./articles/build-shared-agent-memory.md?raw'),

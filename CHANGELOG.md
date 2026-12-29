@@ -14,9 +14,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   by e-mail, and allows one trial for each repository, space or enterprise and one of
   each plan for each account. No trial can be started yet. Both are deleted with the
   account. Run `schemas/db/runtime_rights/0216.sql` after the migration.
-- Four more articles in English under the guide, eighteen in all: a test of raw context
-  against summaries with 336 sessions, why Claude Code forgets a project, how to build
-  shared memory for coding agents, and how to search a team's conversations.
+- Six more articles in English under the guide, twenty in all: a test of raw context
+  against summaries with 336 sessions, with its data as a file to download, why Claude Code
+  forgets a project, how to build shared memory for coding agents, how to search a team's
+  conversations, five memory tools compared, and claude-mem and CXTHub compared.
 - In the list at the left of a repository's sessions, the worktrees, the branches, the pull
   requests and the setup address each open and close by their heading. A closed group says how
   many items it holds, and stays closed in this browser for every repository. When the page

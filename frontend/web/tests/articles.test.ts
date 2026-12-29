@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { test } from 'node:test';
-import { plain, readArticle, type ArticleBlock } from '../src/articleText';
+import { FILES, plain, readArticle, type ArticleBlock } from '../src/articleText';
 import { ARTICLES, articlePath } from '../src/articles';
 import { ARTICLE_HEADS } from '../src/guideHeads';
 import { articleHtml } from '../src/components/StaticPages';
@@ -43,6 +43,10 @@ for (const { slug } of ARTICLES) {
     const own = links.filter((href) => href.startsWith('https://cxthub.io/')).map((href) => new URL(href));
     assert.ok(own.length, 'the next one to read');
     for (const { pathname, search, hash } of own) {
+      if (pathname.startsWith(FILES)) {
+        assert.ok(statSync(`public${pathname}`, { throwIfNoEntry: false })?.isFile(), `${pathname} is a file of the site`);
+        continue;
+      }
       assert.ok(['article', 'guide', 'pricing', 'landing', 'legal'].includes(parseRoute(pathname, search)?.kind ?? ''), pathname);
       assert.ok(pathname !== '/guide' || !hash, `${hash} has a page of its own`);
     }
@@ -63,7 +67,9 @@ for (const { slug } of ARTICLES) {
     const typed = [...html.matchAll(/<pre>(.*?)<\/pre>/gs)].map(([, inside]) => read(inside.replace(/<[^>]+>/g, '')).split('\n').map((line) => line.trim()).join('\n').trim());
     assert.deepEqual(typed, text.sections.flatMap(({ blocks }) => blocks.flatMap((block) => (block.type === 'pre' ? [block.text.split('\n').map((line) => line.trim()).join('\n').trim()] : []))));
     const said = (value: string) => assert.ok(words.replaceAll(' ', '').includes(value.replace(/\s+/g, '')), value);
-    said(text.title); said(plain(text.lead)); said(plain(text.byline));
+    said(text.title);
+    // Each part by itself: a link that leaves the site has a mark behind it.
+    for (const part of [...text.lead, ...text.byline]) said(plain([part]));
     for (const { title: heading, id, blocks } of text.sections) {
       said(heading);
       assert.ok(html.includes(`<a href="#${id}">`) && html.includes(`<h2 id="${id}">`), id);
