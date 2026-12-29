@@ -195,6 +195,27 @@ test('the theme the reader holds is there before the app', async ({ page }) => {
   expect(await ground()).toBe(before);
 });
 
+test('a Copy button is not there to press before the app answers it, and then stands where its room was', async ({ page, context, baseURL }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseURL });
+  await installApiFixture(page, signedOut);
+  const go = await heldApp(page);
+  await page.goto(articlePath('agent-memory-privacy'), { waitUntil: 'commit' });
+  const settings = page.locator('.copy-command').filter({ hasText: '"permissions"' });
+  await expect(settings.locator('pre')).toBeVisible();
+  await fontsRead(page);
+  await expect(page.getByRole('button')).toHaveCount(0);
+  const room = () => settings.locator('.copy-btn').evaluate((element) => { const { x, y, width, height } = element.getBoundingClientRect(); return [x, y + scrollY, width, height]; });
+  const before = await room();
+  go();
+  // The first press counts, however early it comes.
+  await page.getByRole('button', { name: /^Copy: \{/ }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(/^\{\s+"permissions"/);
+  await expect(app(page)).toBeAttached();
+  await fontsRead(page);
+  await expect(settings.getByRole('button')).toHaveText(en.common.copy);
+  expect(await room()).toEqual(before);
+});
+
 test('the site\'s own rules let an article say what it is to a search engine, and the next page takes that away', async ({ page }) => {
   const refused: string[] = [];
   page.on('console', (message) => { if (/content security policy/i.test(message.text())) refused.push(message.text()); });
