@@ -30,6 +30,8 @@ const fontsRead = (page: Page) => page.evaluate(async () => {
   await document.fonts.ready;
 });
 const app = (page: Page) => page.getByRole('contentinfo');
+// After a reload the browser puts the page back by itself, by the element at its upper edge: that may be a pixel off.
+const backAt = (page: Page, top: number) => expect.poll(() => page.evaluate((was) => Math.abs(scrollY - was), top)).toBeLessThanOrEqual(1);
 
 for (const [locale, width, height] of [['en', 1440, 900], ['ko', 768, 1024], ['en', 375, 812], ['ko', 320, 700]] as const) {
   test.describe(`the browser is in ${locale}`, () => {
@@ -148,7 +150,7 @@ for (const [name, file] of [['the app', APP], ['the part that draws it', PART]] 
     await alert.getByRole('button', { name: 'Reload the page' }).click();
     await expect(app(page)).toBeAttached();
     await expect(alert).toHaveCount(0);
-    expect(await page.evaluate(() => scrollY)).toBe(900);
+    await backAt(page, 900);
   });
 }
 
@@ -166,7 +168,7 @@ test('a file that comes some seconds after the page: the page is loaded again wh
   there = true;
   await expect(app(page)).toBeAttached({ timeout: 15_000 });
   await expect(page.getByRole('alert')).toHaveCount(0);
-  expect(await page.evaluate(() => scrollY)).toBe(900);
+  await backAt(page, 900);
 });
 
 test('the browser\'s scrollbar takes no width from the text before the app, where the app draws its own', async ({ page }) => {
