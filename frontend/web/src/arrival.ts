@@ -39,8 +39,9 @@ export function noteText(root: Element): void {
   const section = location.hash ? document.getElementById(location.hash.slice(1)) : null;
   const gone = section !== null && scrollY > 0 && Math.abs(section.getBoundingClientRect().top) > NEAR;
   // A text in another language than the reader's is not shown (index.html), so nobody has read on in it. But whoever loads
-  // the page again is brought back by the browser to where they were.
-  there = text !== null && (scrollY > 0 || getComputedStyle(text).visibility === 'visible') && (section === null || gone);
+  // the page again, or goes back to it, is brought by the browser to where they were.
+  const again = performance.getEntriesByType('navigation').some((entry) => ['reload', 'back_forward'].includes((entry as PerformanceNavigationTiming).type));
+  there = text !== null && (again || getComputedStyle(text).visibility === 'visible') && (section === null || gone);
 }
 /** The same, until the first page is drawn: whoever comes to a page later begins at its top. */
 export function wasThere(): boolean {

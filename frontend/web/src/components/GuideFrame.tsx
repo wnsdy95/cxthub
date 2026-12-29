@@ -52,7 +52,8 @@ function Pages({ list, here, after }: { list: GuideList; /** The address of this
   const press = (event: MouseEvent, address: string) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if (address !== here) {
-      if (event.detail === 0) pressed = address;
+      // Firefox counts one click for the Enter key too.
+      if (event.detail === 0 || event.currentTarget.matches(':focus-visible')) pressed = address;
       return;
     }
     // The page is open already: its link leads to its top.

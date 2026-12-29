@@ -265,6 +265,25 @@ test.describe('a reader of Korean', () => {
     await page.goto(articlePath(ARTICLES[0].slug), { waitUntil: 'commit' });
     await expect(page.locator('h1')).toBeVisible();
   });
+  test('an address of a short last section opens at it, though the browser came to the end of the English first', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await installApiFixture(page, signedOut);
+    let go = () => {};
+    const held = new Promise<void>((resolve) => { go = resolve; });
+    await page.route(APP, async (route) => { await held; await route.continue(); });
+    await page.goto('/guide/setup#earlier-sessions', { waitUntil: 'commit' });
+    const heading = page.locator('#earlier-sessions');
+    const top = () => heading.evaluate((element) => Math.round(element.getBoundingClientRect().top));
+    await expect.poll(() => y(page)).toBeGreaterThan(0);
+    // The end of the page came before the heading could reach the upper edge.
+    await expect.poll(top).toBeGreaterThan(64);
+    go();
+    await drawn(page);
+    await expect(page.locator('h1')).toHaveText(guideKo.pages.setup.title);
+    // The Korean page has another height, and the heading is brought as far up as it goes.
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight - innerHeight - scrollY)).toBeLessThanOrEqual(1);
+    await expect(heading).toBeInViewport({ ratio: 1 });
+  });
   test('who loads a page again goes on where they were', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await installApiFixture(page, signedOut);
