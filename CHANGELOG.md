@@ -33,8 +33,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Each part of the guide for teams has a page of its own, with a title and an address
   for search engines, and can be read without JavaScript. The list of all pages and
   articles stays in sight at the left, and under it what the page holds, with the
-  heading you are at; the text stands in the middle of the room beside them. An old
-  address such as `/guide#setup` leads to the new page.
+  heading you are at; the text stands in the middle of the room beside them. A list
+  that is longer than its room fades at the edge where it goes on, and says how many
+  items are further down. An old address such as `/guide#setup` leads to the new page.
 
 ### Changed
 
