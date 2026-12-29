@@ -3,7 +3,7 @@
 import { leave } from '../leaving';
 import { useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
 import type { AnchoredSelection } from '../route';
 import type { AnchoredNote, AnchoredNoteTarget, AnchoredSessionSummary, PushCollector, RemotePull, Repo } from '../types';
 import { useDeleteAnchoredNote, useMe, useSaveAnchoredNote } from '../hooks';
@@ -148,43 +148,49 @@ export function SessionLinks({ sessions, index, href }: { sessions: AnchoredSess
   );
 }
 
-/** The notes written about one target, and the form to write one where no session explains it. */
-export function Notes({ repo, notes, target, canAdd: nothingExplains }: { repo: Repo; notes: AnchoredNote[]; target: AnchoredNoteTarget; canAdd: boolean }) {
+/**
+ * The notes written about one target, and the form to write one. A member writes it where no session explains the
+ * target, and at a commit also beside its sessions (`beside`): what is said after a session's last commit is not in them.
+ */
+export function useNotes({ repo, notes, target, canAdd: offered, beside = false }: { repo: Repo; notes: AnchoredNote[]; target: AnchoredNoteTarget; canAdd: boolean; beside?: boolean }) {
   const t = useT();
   const me = useMe().data;
-  // A note is written by a member, where no session explains the target.
   const known = useContext(SessionsKnown);
-  const canAdd = useContext(Member) && known && nothingExplains;
+  const canAdd = useContext(Member) && known && offered;
   const save = useSaveAnchoredNote();
   const remove = useDeleteAnchoredNote();
   const [editing, setEditing] = useState<string | null>(null);
   const [text, setText] = useState('');
   const own = anchoredNotesFor(notes, target);
   const [ask, sheet] = useAsk();
+  const opener = useRef<HTMLButtonElement>(null);
+  const close = () => { setEditing(null); requestAnimationFrame(() => opener.current?.focus()); };
   // Only what is on the screen can ask. A note being written stays there when a session explains the target meanwhile.
   const edited = own.find(note => note.id === editing);
   const leaving = useLeaveGuard(editing === 'new' ? text !== '' : edited !== undefined && text !== edited.body);
-  if (own.length === 0 && !canAdd && editing !== 'new') return null;
   // Opening one drops what is typed in another, so that asks like leaving the page.
   const open = (id: string, body: string) => leave(() => { save.reset(); remove.reset(); setEditing(id); setText(body); });
   const form = (noteId?: string) => (
     <form className="anchor-note-form" onSubmit={event => {
       event.preventDefault();
-      save.mutate({ repoId: repo.id, noteId, target, body: text }, { onSuccess: () => setEditing(null) });
+      save.mutate({ repoId: repo.id, noteId, target, body: text }, { onSuccess: noteId ? () => setEditing(null) : close });
     }}>
       <label className="anchor-note-label">
         {t('anchored.noteText')}
-        <textarea className="ds-input" value={text} onChange={event => setText(event.target.value)} rows={4} maxLength={16000} required />
+        <textarea className="ds-input" value={text} onChange={event => setText(event.target.value)} rows={4} maxLength={16000} required autoFocus />
       </label>
+      {beside && !noteId && <p className="anchor-card-meta">{t('anchored.noteBeside')}</p>}
       <p className="anchor-card-meta">{t('anchored.noteMasked')}</p>
       <div className="anchor-note-actions">
         <button type="submit" className="ds-btn ds-btn-1" disabled={save.isPending || !text.trim()}>{save.isPending ? t('common.saving') : t('common.save')}</button>
-        <button type="button" className="ds-btn" disabled={save.isPending} onClick={() => setEditing(null)}>{t('common.cancel')}</button>
+        <button type="button" className="ds-btn" disabled={save.isPending} onClick={noteId ? () => setEditing(null) : close}>{t('common.cancel')}</button>
       </div>
       {save.error && <Failure message={t('anchored.noteSaveFailed')} error={save.error} />}
     </form>
   );
-  return (
+  const write = canAdd && editing !== 'new' && <button ref={opener} type="button" className={beside ? 'ds-btn' : 'ds-btn ds-btn-s'} onClick={() => open('new', '')}>{t('anchored.writeNote')}</button>;
+  const shown = own.length > 0 || editing === 'new' || (write && !beside);
+  const section = shown ? (
     <section className="anchor-notes" aria-label={t('anchored.notes')}>
       {own.map(note => { const lead = promptLead(note.body); return (
         <article key={note.id} className="anchor-note" data-note={note.id}>
@@ -208,15 +214,17 @@ export function Notes({ repo, notes, target, canAdd: nothingExplains }: { repo: 
         </article>
       ); })}
       {remove.error && <Failure message={t('anchored.noteDeleteFailed')} error={remove.error} />}
-      {canAdd && editing !== 'new' && (
-        <p className="anchor-note-hint">
-          {t('anchored.noteHint')} <button className="ds-btn ds-btn-s" onClick={() => open('new', '')}>{t('anchored.writeNote')}</button>
-        </p>
-      )}
+      {write && !beside && <p className="anchor-note-hint">{t('anchored.noteHint')} {write}</p>}
       {editing === 'new' && form()}
       {sheet}{leaving}
     </section>
-  );
+  ) : null;
+  return { section, write: beside ? write : null };
+}
+
+/** The notes of a branch or a worktree, and the form to write one where no session explains it. */
+export function Notes(props: { repo: Repo; notes: AnchoredNote[]; target: AnchoredNoteTarget; canAdd: boolean }) {
+  return useNotes(props).section;
 }
 
 /** Commits in a detail pane: each with the segments that end at it, or that it has none. */

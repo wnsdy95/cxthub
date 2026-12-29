@@ -34,6 +34,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   own takes it from the pull request squashed into it, or from what it was before a rebase;
   several sessions are counted. Commits under another name, and those of no known session, are as
   before.
+- A member can write a note at a commit that a session made, too, for what was decided
+  after it. The button stands with the commit's other actions, and the notes stand before
+  the conversation. Until now the web offered this only where no session explained the
+  commit.
 
 ## [0.7.0] - 2026-12-30
 

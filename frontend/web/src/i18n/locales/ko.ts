@@ -2341,6 +2341,7 @@ export const ko = {
     you: '나',
     writeNote: '메모 적기',
     noteHint: '이것을 설명하는 에이전트 세션이 없습니다. 메모를 남기면 레포지토리를 읽는 모든 사람이 이유를 볼 수 있습니다.',
+    noteBeside: '대화에 없는 내용을 적어 주세요. 이 커밋이 GitHub에 있으면 레포지토리를 읽는 모든 사람이 메모를 볼 수 있습니다.',
     noteText: '메모 내용',
     noteMasked: '알려진 비밀 값 형식은 저장 전에 가려집니다.',
     agentRole: '에이전트',
