@@ -7,6 +7,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-30
+
 ### Added
 
 - A line above each segment of an open conversation says which MCP servers, skills and
@@ -144,6 +146,22 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it for an attack. cxt and the web send what was refused once more in a form that such
   a firewall does not read as text. Until now cxt gave up that summary, or stopped before
   the repository's other sessions, and said that the account was refused.
+
+### Upgrade notes
+
+- Server: there is no migration. Update the API and the MCP server before computers get cxt
+  0.7.0, so that notes typed on the web are masked by the same list of formats.
+- macOS and Linux: nothing to do; computers with automatic updates install cxt 0.7.0 by
+  themselves.
+- Windows: run `cxt update`.
+- What is uploaded from now on is masked by the new rules, also what is read of an open
+  conversation again. Nothing that is uploaded already is built again by itself: run
+  `cxt push` in a clone for the conversations whose records are still on that computer. A
+  real key that was uploaded as written is to be changed all the same.
+- Test passwords are masked, too. To keep a value that is no secret as written, turn on
+  `cxt config secrets.suspected ask`, and answer "Not a secret" when cxt asks about it.
+- A clone where `secrets.suspected` was turned off after an answer "Not a secret" uploads
+  its conversations once more by itself.
 
 ## [0.6.1] - 2026-12-27
 
@@ -3339,7 +3357,8 @@ the upgrade notes before deploying.
 - Workspace access control, pending-session review, shared settings, and
   end-to-end encrypted secret-mask distribution.
 
-[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/wnsdy95/cxthub/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/wnsdy95/cxthub/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/wnsdy95/cxthub/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/wnsdy95/cxthub/compare/v0.4.1...v0.5.0
