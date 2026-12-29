@@ -9,6 +9,12 @@ import { ThemeToggle } from './ThemeToggle';
 export interface AppBarTab { href: string; label: string; /** Null while it is counted. */ count?: number | null; current: boolean; onOpen?: (event: MouseEvent<HTMLAnchorElement>) => void }
 
 /**
+ * Keeps the height of the bar's buttons until it is known which ones they are, so that the page does not move under a reader
+ * who is not signed in. The bar of one who is has a row less on a phone, and there it does move.
+ */
+export const BarRoom = () => <span className="app-bar-btn" aria-hidden="true" />;
+
+/**
  * The bar at the top of every page of the app: the button of the side menu, the logo, where the page is, the search,
  * the theme, and what the signed-in or visiting reader can do from anywhere. The repository's tabs stand under it.
  */

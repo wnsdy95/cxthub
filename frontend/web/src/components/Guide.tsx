@@ -1,6 +1,7 @@
 // The guide for teams (/guide). It is read with its texts in the reader's language, and only when it is opened (parts.ts).
 import { createContext, useContext, useEffect, type CSSProperties, type ReactNode } from 'react';
 import { arriveAtSection } from '../arrival';
+import { ARTICLES, articlePath } from '../articles';
 import type { GuideBlock, GuideCommand, GuideScreen, GuideShot, GuideShots, GuideText } from '../guide';
 import { Rich, useLocale } from '../i18n';
 import { useMediaQuery } from '../mediaQuery';
@@ -9,6 +10,7 @@ import { AppLink } from './AppLink';
 import { CopyCommand } from './CopyCommand';
 import { Note } from './Form';
 import { MarketingFooter, PublicBar, type OpenSignIn } from './MarketingChrome';
+import { TerminalText } from './TerminalText';
 
 function Command({ command }: { command: GuideCommand }) {
   if (typeof command === 'string') return <CopyCommand text={command} />;
@@ -40,15 +42,7 @@ function Screen({ screen, text }: GuideScreen) {
   return (
     <figure className="doc-screen">
       <figcaption>{screen}</figcaption>
-      <pre>{text.split('\n').map((line, at, all) => {
-        // A line that wraps goes on two characters further in; a paragraph of an answer is set in already.
-        // "\u203a 1. …" is the chosen line of a menu, not something typed.
-        const set = line.search(/[^ ]|$/), paragraph = set === 2 && all[at - 1] === '';
-        return (
-          <span key={at} className={/^[$\u276f\u203a] (?!\d+\. )/.test(line) ? 'doc-typed' : line.startsWith('\u22ef') ? 'doc-cut' : undefined}
-            style={{ '--in': `${paragraph ? set : set + 2}ch`, '--first': paragraph ? '0' : '-2ch' } as CSSProperties}>{line.trimStart()}{'\n'}</span>
-        );
-      })}</pre>
+      <TerminalText text={text} />
     </figure>
   );
 }
@@ -81,6 +75,7 @@ function Block({ block, see }: { block: GuideBlock; see: string }): ReactNode {
     </table>
   );
   if ('ask' in block) return <>{block.ask.map(([prompt, does]) => <div key={prompt} className="doc-command"><CopyCommand text={prompt} /><p className="ds-soft">{does}</p></div>)}</>;
+  if ('articles' in block) return <ul>{ARTICLES.map(({ slug, title }) => <li key={slug}><AppLink href={articlePath(slug)} lang="en">{title}</AppLink></li>)}</ul>;
   if ('note' in block) return <Note level="info" word={block.note}>{block.text.map((line) => <p key={line}><Rich>{line}</Rich></p>)}</Note>;
   return <p><AppLink href={block.to}>{block.link}</AppLink></p>;
 }

@@ -11,7 +11,7 @@ import { Login } from './components/Login';
 import { EnterpriseFrame, EnterpriseWaiting } from './components/EnterpriseFrame';
 import { onDemand } from './components/OnDemand';
 import { onPageShows, onPartsRead, pageShows, partsRead } from './onDemand';
-import { accountEmail, enterprise, enterpriseJoin, guide, workspace } from './parts';
+import { accountEmail, articles, enterprise, enterpriseJoin, guide, workspace } from './parts';
 import { LoadingNote, ReadingStatus } from './components/Skeleton';
 import { Landing } from './components/Landing';
 import { Pricing } from './components/Pricing';
@@ -28,6 +28,7 @@ import { loginReason, markSignIn, signInEntry, type SignInMode } from './signIn'
 import { repositoryRoleLabel } from './accountText';
 import { applyPageMeta, pageMeta } from './pageMeta';
 import type { AuthSource } from './telemetry/events';
+import type { ArticleSlug } from './articles';
 
 const AccountEmail = onDemand(accountEmail, (file) => file.AccountEmail, AccountEmailWaiting);
 const AccountPage = onDemand(workspace, (file) => file.AccountPage, Booting);
@@ -37,6 +38,7 @@ const DeviceApprove = onDemand(workspace, (file) => file.DeviceApprove, Booting)
 const GitHubSettingsSaved = onDemand(workspace, (file) => file.GitHubSettingsSaved, Booting);
 const InvitationPage = onDemand(workspace, (file) => file.InvitationPage, Booting);
 const GUIDES = { en: onDemand(guide.en, (page) => page, Booting), ko: onDemand(guide.ko, (page) => page, Booting) };
+const ARTICLES = new Map(articles.map(({ slug, file }) => [slug, onDemand(file, (page) => page, Booting)]));
 const MCPConsent = onDemand(workspace, (file) => file.MCPConsent, Booting);
 const PublicBrowse = onDemand(workspace, (file) => file.PublicBrowse, Booting);
 const SettingChangeRequestPage = onDemand(workspace, (file) => file.SettingChangeRequestPage, Booting);
@@ -48,6 +50,11 @@ const VerificationRefusedPage = onDemand(enterpriseJoin, (file) => file.Verifica
 /** The guide in the reader's language. */
 function Guide(props: { onSignIn?: OpenSignIn }) {
   const Page = GUIDES[useLocale()];
+  return <Page {...props} />;
+}
+
+function Article({ slug, ...props }: { slug: ArticleSlug; onSignIn?: OpenSignIn }) {
+  const Page = ARTICLES.get(slug)!;
   return <Page {...props} />;
 }
 
@@ -207,6 +214,7 @@ function Root() {
 
   // Boot loader only during initial session check. Without isFetched, background re-fetches (status='pending' on no data) will unmount the entire subtree, causing a remount loop.
   // A profile address (/<name>) does not wait for it: the page asks for the name alongside /me and fills in its header when /me answers.
+  // Nor does an article: its text is on the page already, from the file of its address, and may not go away again.
   signInShown.current = false;
   const route = parseRoute();
   const own = heldByWeb(route) && !forceLogin;
@@ -215,7 +223,7 @@ function Root() {
   const down = phase === 'down';
   maintenanceShown.current = down && !own && !open;
   if (maintenanceShown.current) return <MaintenancePage />;
-  if (me.isLoading && !me.isFetched && route?.kind !== 'user' && !(own && phase !== 'up')) return <Booting />;
+  if (me.isLoading && !me.isFetched && route?.kind !== 'user' && route?.kind !== 'article' && !(own && phase !== 'up')) return <Booting />;
   const content = routedContent();
   return (
     <>
@@ -258,6 +266,7 @@ function Root() {
         return <Pricing onSignIn={openSignIn} />;
       }
       if (!forceLogin && r?.kind === 'guide') return <Guide onSignIn={openSignIn} />;
+      if (!forceLogin && r?.kind === 'article') return <Article slug={r.slug} onSignIn={openSignIn} />;
       if (!forceLogin && r?.kind === 'legal') {
         return <LegalPage key={r.doc} doc={r.doc} lang={r.lang} onSignIn={openSignIn} />;
       }
@@ -285,6 +294,7 @@ function Root() {
     if (r?.kind === 'mcpConsent') return <MCPConsent requestId={r.request} />;
     if (r?.kind === 'pricing') return <Pricing />;
     if (r?.kind === 'guide') return <Guide />;
+    if (r?.kind === 'article') return <Article slug={r.slug} />;
     if (r?.kind === 'legal') return <LegalPage key={r.doc} doc={r.doc} lang={r.lang} />;
     if (r?.kind === 'enterprise') return <EnterpriseFrame><EnterpriseProfile slug={r.slug} /></EnterpriseFrame>;
     if (r?.kind === 'verificationRefused') return <VerificationRefusedPage reason={r.reason} enterprise={r.enterprise} />;

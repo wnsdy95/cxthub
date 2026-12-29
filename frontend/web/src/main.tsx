@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ahead } from './ahead';
 import { App } from './App';
+import { noteText } from './arrival';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { ConsentBanner } from './components/ConsentBanner';
 import { I18nProvider, startLanguage, type Locale } from './i18n';
@@ -32,6 +33,7 @@ export function draw(language: Locale): void {
 
   const el = document.getElementById('root');
   if (!el) throw new Error('#root not found');
+  noteText(el);
   createRoot(el).render(
     <StrictMode>
       <I18nProvider>

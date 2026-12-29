@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { plain, readArticle, type ArticleBlock } from '../src/articleText';
+import { ARTICLES, articlePath } from '../src/articles';
+import { articleHtml } from '../src/components/ArticleStatic';
+import type { MarkdownInline } from '../src/markdownPresentation';
+import { parseRoute } from '../src/route';
+
+const source = (slug: string) => readFileSync(`src/articles/${slug}.md`, 'utf8');
+const parts = (block: ArticleBlock): MarkdownInline[] => {
+  if (block.type === 'paragraph') return block.children;
+  if (block.type === 'list') return block.items.flatMap((item) => item.children);
+  return block.type === 'table' ? [...block.head, ...block.rows.flat()].flat() : [];
+};
+const hrefs = (inline: readonly MarkdownInline[]): string[] => inline.flatMap((part) => [...(part.type === 'link' ? [part.href] : []), ...('children' in part ? hrefs(part.children) : [])]);
+
+test('every text in the folder is an article with an address, and the other way round', () => {
+  assert.deepEqual(readdirSync('src/articles').sort(), ARTICLES.map(({ slug }) => `${slug}.md`).sort());
+  for (const { slug } of ARTICLES) assert.deepEqual(parseRoute(articlePath(slug), ''), { kind: 'article', slug });
+  assert.notEqual(parseRoute('/guide/no-such-article', '')?.kind, 'article');
+});
+
+for (const { slug, title } of ARTICLES) {
+  test(`${slug}: its heading, its answer, who checked it, and sections with addresses of their own`, () => {
+    const text = readArticle(source(slug));
+    assert.equal(text.title, title);
+    assert.ok(plain(text.lead).length > 80);
+    assert.match(plain(text.byline), /^Written by the maker of CXTHub\. Checked on \d{1,2} \w+ \d{4} with /);
+    const ids = text.sections.map(({ id }) => id);
+    assert.ok(ids.length >= 3 && ids.every((id) => /^[a-z0-9-]+$/.test(id)));
+    assert.equal(new Set([...ids, 'article-title', 'doc-toc-title', 'more-articles']).size, ids.length + 3);
+    for (const { title: heading, blocks } of text.sections) assert.ok(blocks.length, heading);
+  });
+
+  test(`${slug}: what was only for whoever makes the page is not in it, and links within the site lead to a page`, () => {
+    const text = readArticle(source(slug));
+    assert.doesNotMatch(source(slug), /For the page|Title tag|Searches/);
+    const links = text.sections.flatMap(({ blocks }) => blocks.flatMap((block) => hrefs(parts(block))));
+    const own = links.filter((href) => href.startsWith('https://cxthub.io/')).map((href) => new URL(href));
+    assert.ok(own.length, 'the next one to read');
+    for (const { pathname, search } of own) assert.ok(['article', 'guide', 'pricing', 'landing', 'legal'].includes(parseRoute(pathname, search)?.kind ?? ''), pathname);
+    assert.ok(!own.some(({ pathname }) => pathname === articlePath(slug)), 'not to itself');
+    // The default shell of a Mac runs a comment that is pasted into it, and what follows does not wait for what it asks.
+    for (const block of text.sections.flatMap(({ blocks }) => blocks)) if (block.type === 'pre' && block.language === 'bash') assert.doesNotMatch(block.text, /^\s*#/m);
+    // An address in code is no link: nobody can follow it.
+    assert.doesNotMatch(source(slug), /`\/guide\//);
+  });
+
+  test(`${slug}: the file of its address holds all of it`, async () => {
+    const html = await articleHtml(slug, source(slug));
+    const text = readArticle(source(slug));
+    const read = (markup: string) => markup.replaceAll('&#x27;', "'").replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+    const words = read(html.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ');
+    // What a reader copies has its lines without the styles of the page too.
+    const typed = [...html.matchAll(/<pre>(.*?)<\/pre>/gs)].map(([, inside]) => read(inside.replace(/<[^>]+>/g, '')).split('\n').map((line) => line.trim()).join('\n').trim());
+    assert.deepEqual(typed, text.sections.flatMap(({ blocks }) => blocks.flatMap((block) => (block.type === 'pre' ? [block.text.split('\n').map((line) => line.trim()).join('\n').trim()] : []))));
+    const said = (value: string) => assert.ok(words.replaceAll(' ', '').includes(value.replace(/\s+/g, '')), value);
+    said(text.title); said(plain(text.lead)); said(plain(text.byline));
+    for (const { title: heading, id, blocks } of text.sections) {
+      said(heading);
+      assert.ok(html.includes(`<a href="#${id}">`) && html.includes(`<h2 id="${id}">`), id);
+      for (const block of blocks) for (const part of block.type === 'pre' ? [block.text] : parts(block).map((each) => plain([each]))) said(part);
+    }
+    assert.equal(html.split('<h1').length, 2);
+    for (const other of ARTICLES) if (other.slug !== slug) assert.ok(html.includes(`href="${articlePath(other.slug)}"`), other.slug);
+    assert.ok(html.includes('href="/guide"'));
+  });
+}
+
+test('a text of another form is refused', () => {
+  for (const wrong of ['', '# A title\n\nAn answer.\n\n## A section\n\nText.', '# A title\n\nAn answer.\n\n*Checked.*\n\nText without a section.', '# A title\n\nAn answer.\n\n*Checked.*\n\n## A section\n\n### A smaller one']) {
+    assert.throws(() => readArticle(wrong), wrong);
+  }
+  assert.equal(readArticle('# A title\n\nAn answer.\n\n*Checked.*\n\n## It is `one`, isn’t it?\n\nText.').sections[0].id, 'it-is-one-isn-t-it');
+});

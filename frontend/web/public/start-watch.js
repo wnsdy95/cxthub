@@ -2,7 +2,8 @@
 // build in its name, so it is there when the files of an older build are gone. The rule is mayReload's in src/reload.ts:
 // the page is loaded again by itself if another build is served by now, or as soon as all its files are there. Otherwise
 // a line says what happened, with a button. It is in both languages, since the texts may be what is missing. A page that
-// lacks its stylesheet has an app that works, and is not loaded again: it gets the stylesheet when that is there.
+// lacks its stylesheet has an app that works, and is not loaded again: it gets the stylesheet when that is there. A page
+// that holds its text without the app (an article) keeps it, and its reader's place in it.
 // Nothing builds this file: it is kept to what browsers too old for the app can read (ES2019), so that it says so there.
 (() => {
   const TEXTS = [
@@ -14,8 +15,9 @@
   // Five seconds. AbortSignal.timeout is not in Safari 15.
   const soon = () => { const end = new AbortController(); setTimeout(() => end.abort(), 5000); return end.signal; };
   const served = async () => (await fetch('/', { cache: 'no-store', signal: soon() })).text();
-  // As loadAgain in src/reload.ts: after a reload Safari asks for every file again, also for those just read.
-  const loadAgain = () => { if (location.href.includes('#')) location.reload(); else location.replace(location.href); };
+  // As loadAgain in src/reload.ts: after a reload Safari asks for every file again, also for those just read. But only a
+  // reload comes back to where the reader was.
+  const loadAgain = () => { if (location.href.includes('#') || window.scrollY > 0) location.reload(); else location.replace(location.href); };
 
   const files = () => {
     const named = [...document.querySelectorAll('script[type="module"][src], link[rel="modulepreload"], link[rel="stylesheet"]')].map((element) => element.src || element.href);
@@ -66,8 +68,14 @@
   }
 
   function say() {
-    const main = document.createElement('main');
-    main.className = 'ds not-found';
+    const root = document.getElementById('root');
+    const text = root.querySelector('main') !== null;
+    const main = document.createElement(text ? 'div' : 'main');
+    // Below a text, which may be long, it stands at the edge of the window.
+    main.className = text ? 'ds ds-consent consent-banner' : 'ds not-found';
+    // Nothing answers these, and nothing draws a scrollbar in place of the browser's.
+    for (const button of root.querySelectorAll('.copy-btn')) button.style.visibility = 'hidden';
+    document.documentElement.classList.remove('own-bars');
     const box = document.createElement('div');
     box.className = 'ds-stack';
     box.setAttribute('role', 'alert');
@@ -83,7 +91,7 @@
       box.append(line);
     }
     main.append(box);
-    document.getElementById('root').append(main);
+    root.append(main);
   }
 
   let asked = false;

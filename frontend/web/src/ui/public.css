@@ -199,6 +199,28 @@
 .doc .ds-tbl { min-width: 0; }
 .doc .ds-tbl th code { white-space: nowrap; }
 .doc .consent-link { text-decoration: underline; }
+/* In the file of an article: nothing answers these buttons yet, and what the app draws in its place stands on the same lines. */
+.doc-page.is-file .ds-theme { visibility: hidden; }
+/* An article: its title and its answer come before its list. Tables and commands may be wider than the text. */
+.doc-article { grid-template-areas: "list head" "list text"; grid-template-rows: auto minmax(0, 1fr); }
+.doc-article > .doc { max-width: var(--layout-width-5); }
+.doc-article > header { grid-area: head; gap: var(--space-5); }
+.doc-article > .doc-toc { grid-area: list; }
+.doc-article > div { grid-area: text; }
+.doc-article :is(h1, h2, p, ul, ol) { max-width: var(--layout-measure); }
+.doc-article section ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding-left: var(--space-5); list-style: decimal; }
+.doc-article section > :is(.ds-cmd, .doc-screen, .ds-wide-tbl) { margin: var(--space-2) 0; }
+.doc-article .ds-tbl :is(th, td) { min-width: var(--space-11); }
+.doc-article .ds-tbl.is-wide { min-width: var(--layout-width-5); }
+/* The sign that there is more stands above such a table from the start, so the text below stays where it is. */
+.doc-article .ds-wide-tbl { container-type: inline-size; }
+.ds-wide-more.is-ahead { display: none; }
+@container (width < 720px) { .ds-wide-more.is-ahead { display: block; } }
+.doc-article .ds-cmd > pre { min-width: 0; }
+.doc-article .ds-cmd > pre > code { display: block; }
+.doc-article .ds-tbl :is(th, td) code { white-space: normal; overflow-wrap: anywhere; text-transform: none; }
+.doc-article div > nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding-top: var(--space-6); border-top: var(--border-width-hairline) solid var(--color-ink); }
+.doc-article div > nav li { padding: var(--space-1) 0; font-size: var(--font-size-14); line-height: var(--line-height-14-read); }
 
 @media (max-width: 1199px) {
   .pub-bar-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--space-1); }
@@ -218,6 +240,7 @@
 }
 @media (max-width: 960px) {
   .doc-body { grid-template-columns: minmax(0, 1fr); }
+  .doc-article { grid-template-areas: "head" "list" "text"; grid-template-rows: none; }
   .pub-steps ol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pub-cell:nth-child(n) { border-right: var(--border-width-hairline) solid var(--color-ink); border-bottom: var(--border-width-hairline) solid var(--color-ink); }
   .pub-cell:nth-child(2n) { border-right: 0; }
@@ -262,4 +285,5 @@
 @media print {
   .doc-page > .app-bar, .doc-toc, .pub-foot { display: none; }
   .doc-body { display: block; padding: 0; }
+  .doc-article div > nav, .doc-article .copy-btn { display: none; }
 }

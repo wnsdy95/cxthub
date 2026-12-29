@@ -433,5 +433,13 @@ The server takes none of these sessions again until it is allowed again, one ses
         ] },
       ],
     },
+    {
+      id: 'articles',
+      title: 'More guides',
+      blocks: [
+        'Each of these answers one question, with examples we ran ourselves.',
+        { articles: 'all' },
+      ],
+    },
   ],
 };

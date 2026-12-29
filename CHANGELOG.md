@@ -24,6 +24,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A link to cxthub.io shows a picture where it is shared, and a link to the price
   list, the guide or a legal page shows that page's own title and text. Before, no
   link had a picture, and each of these showed the landing page's.
+- Four articles in English under the guide: how a team shares Claude Code's memory, how
+  to share sessions with teammates, how to attach sessions to Git commits, and how to
+  move work between Claude Code and Codex. Each can be read without JavaScript.
 
 ### Changed
 

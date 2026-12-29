@@ -1,5 +1,6 @@
 // The files of the app that are not in the first one. The first holds what a visitor meets: the landing page, prices, the
 // legal pages, signing in, and what is said when the server is down. scripts/check-first-load.mjs keeps it that small.
+import { ARTICLES, type ArticleSlug } from './articles';
 import type { GuideShots, GuideText } from './guide';
 import { browserLocale } from './i18n/messages';
 import { part } from './onDemand';
@@ -22,6 +23,20 @@ export const guide = {
   en: guideIn('en', () => import('./i18n/locales/guide.en'), () => import('./guideShots.en')),
   ko: guideIn('ko', () => import('./i18n/locales/guide.ko'), () => import('./guideShots.ko')),
 };
+const articleTexts: Record<ArticleSlug, () => Promise<{ default: string }>> = {
+  'claude-code-shared-memory': () => import('./articles/claude-code-shared-memory.md?raw'),
+  'share-claude-code-sessions': () => import('./articles/share-claude-code-sessions.md?raw'),
+  'claude-code-git-commits': () => import('./articles/claude-code-git-commits.md?raw'),
+  'claude-code-to-codex': () => import('./articles/claude-code-to-codex.md?raw'),
+};
+/** The articles of the guide, by slug: the page and the text of one are read together. */
+export const articles = ARTICLES.map(({ slug }) => ({ slug, file: part(
+  (route) => route?.kind === 'article' && route.slug === slug,
+  async () => {
+    const [page, text] = await Promise.all([import('./components/Article'), articleTexts[slug]()]);
+    return page.articleIn(slug, text.default);
+  },
+) }));
 export const accountEmail = part((route) => route?.kind === 'accountEmail', () => import('./components/AccountEmail'));
 export const enterprise = part((route) => route?.kind === 'enterprise', () => import('./components/EnterpriseProfile'));
 export const enterpriseJoin = part((route) => route?.kind === 'enterpriseJoin' || route?.kind === 'verificationRefused', () => import('./components/EnterpriseJoin'));

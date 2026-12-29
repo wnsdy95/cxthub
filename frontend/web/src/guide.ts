@@ -26,6 +26,8 @@ export type GuideBlock =
   /** What to say to an agent, and what it does then. */
   | { ask: [prompt: string, does: string][] }
   | { note: string; text: string[] }
+  /** Links to the articles (articles.ts). */
+  | { articles: 'all' }
   | { link: string; to: string };
 export interface GuideSection { id: string; title: string; blocks: GuideBlock[] }
 export interface GuideText {

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { useMe } from '../hooks';
 import { useT } from '../i18n';
 import { HeaderActions } from './HeaderActions';
-import { AppBar } from './AppBar';
+import { AppBar, BarRoom } from './AppBar';
 import { AppLink } from './AppLink';
 import { OutMark } from './OutMark';
 import { ThemeToggle } from './ThemeToggle';
@@ -64,12 +64,12 @@ export function MarketingHeader({ onSignIn, page }: { onSignIn?: OpenSignIn; pag
 }
 
 /** The app's own bar on a public page that is not selling anything: a legal document, an address nobody knows. */
-export function PublicBar({ onSignIn, crumb }: { onSignIn?: OpenSignIn; crumb?: ReactNode }) {
+export function PublicBar({ onSignIn, crumb, known = true }: { onSignIn?: OpenSignIn; crumb?: ReactNode; /** False while it is not known who is here: the bar offers nothing yet. */ known?: boolean }) {
   const t = useT();
   const me = useMe().data;
   return (
     <AppBar word home="/" crumb={crumb}>
-      {me ? <HeaderActions user={me} /> : (
+      {me ? <HeaderActions user={me} /> : !known ? <BarRoom /> : (
         <>
           <button type="button" className="app-bar-btn" onClick={() => onSignIn?.('login', 'header')}>{t('common.signIn')}</button>
           <button type="button" className="app-bar-btn is-main" onClick={() => onSignIn?.('signup', 'header')}>{t('common.signUp')}</button>

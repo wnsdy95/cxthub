@@ -1592,6 +1592,10 @@ export const en: Messages = {
     leaveDo: 'Leave without saving',
     leaveStay: 'Stay here',
   },
+  article: {
+    contents: 'On this page',
+    more: 'More guides',
+  },
   landing: {
     navLabel: 'Landing page navigation',
     navWorkflow: 'Sessions at commits',
