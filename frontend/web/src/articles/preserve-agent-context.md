@@ -2,7 +2,7 @@
 
 Write three lines before you close a session: the goal in one sentence, the last result you verified, and the next step. Keep the full conversation as well, but do not load it. The three lines let a new session start. The conversation answers the questions you did not expect.
 
-*Written by the maker of CXTHub. Checked on 28 and 29 December 2026 with Claude Code 2.1.358 and Claude Sonnet.*
+*Written by the maker of CXTHub. Checked on 28 and 29 December 2026 with Claude Code 2.1.358 and Claude Sonnet, the second test also with Claude Haiku.*
 
 ## The test: how short can the note be?
 
@@ -52,11 +52,11 @@ Two lines are worth adding when they exist: what you tried and dropped, and what
 
 ## What we still had to look up
 
-A note is a guess about future questions. In a second test, on another small project made for it, we let Claude summarize a longer session in about 2,600 characters and asked new sessions 14 questions about it. The first eight we had fixed before the session took place. The other six we picked afterwards, looking for gaps in the summary.
+A note is a guess about future questions. In a second test, we let models play out a day of work in each of four small projects made for it. New sessions then answered 61 questions about those days.
 
-Sessions that had the code and the summary answered 13 of the 14 every time. The one they missed was a measurement. Before the fix, three file sizes had been timed, at 342, 705 and 3,424 milliseconds. The summary kept a single before-and-after pair. In four runs of each kind, only the sessions with the whole conversation knew the three numbers.
+With the code and a summary of at most 3,000 characters, they got 79% right. With a summary as long as it needed to be, about 5,000 characters, it was 91%. With the short summary and the complete record beside it, it was 95%. The short summary had left out, for example, after how many seconds a nightly job is stopped.
 
-So a good summary was enough for nearly everything. Nobody would think of putting those three numbers in a note, and that is the reason to keep the original.
+So use the three lines to start, let a longer summary be as long as it needs to be, and keep the original for the rest. Nobody would think of putting every such number in a note. The whole test is in [Raw Agent Context vs Summarized Memory: An Experiment](https://cxthub.io/guide/raw-context-vs-summary).
 
 ## Keep the original where you can find it
 

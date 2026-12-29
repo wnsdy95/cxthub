@@ -84,4 +84,4 @@ If you want no server at all, compare [Entire CLI Alternative: Git-Native Contex
 
 **Start with the trial.** Connect one test repository, make two commits, and remove the session again. Then you know what the server does before you plan the rest.
 
-Next: [How to Share Claude Code Memory Across Your Engineering Team](https://cxthub.io/guide/claude-code-shared-memory)
+Next: [How to Build Shared Memory for AI Coding Agents](https://cxthub.io/guide/build-shared-agent-memory)

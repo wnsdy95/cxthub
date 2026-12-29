@@ -14,6 +14,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   by e-mail, and allows one trial for each repository, space or enterprise and one of
   each plan for each account. No trial can be started yet. Both are deleted with the
   account. Run `schemas/db/runtime_rights/0216.sql` after the migration.
+- Four more articles in English under the guide, eighteen in all: a test of raw context
+  against summaries with 336 sessions, why Claude Code forgets a project, how to build
+  shared memory for coding agents, and how to search a team's conversations.
 
 ### Changed
 
