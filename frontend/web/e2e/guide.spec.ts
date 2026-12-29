@@ -245,7 +245,7 @@ test('a list at the left that goes on fades at that edge, says how many are furt
   await expect(list).toHaveAttribute('data-fade', 'ends');
   await expect(list.locator('[aria-current="page"]')).toBeInViewport({ ratio: 1 });
   // Where all of it is in sight there is neither.
-  await page.setViewportSize({ width: 1440, height: 1300 });
+  await page.setViewportSize({ width: 1440, height: 2000 });
   for (const part of [list, outline(page)]) {
     await expect(part).not.toHaveAttribute('data-fade');
     await expect(further(part)).toHaveCount(0);

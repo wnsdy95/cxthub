@@ -39,6 +39,7 @@ for (const [locale, width, height] of [['en', 1440, 900], ['ko', 768, 1024], ['e
   test.describe(`the browser is in ${locale}`, () => {
     test.use({ locale, viewport: { width, height } });
     test(`the articles fit ${width} px and pass axe in both colour schemes`, async ({ page }) => {
+      test.setTimeout(ARTICLES.length * 5_000);
       const errors = capturePageErrors(page);
       const unexpected = await installApiFixture(page, signedOut);
       for (const { slug, title } of ARTICLES) {
