@@ -44,7 +44,17 @@ func TestPGDeletedAuditIsErasedAYearAfterTheEnd(t *testing.T) {
 	f.exec(`INSERT INTO organization_audit_events(id,organization_id,actor_id,action,target_type,target_id,reason,created_at)
 		SELECT 'aud_old_'||n||'_'||$1, $1, $2, 'organization.updated', 'organization', $1, '', now()-interval '5 years' FROM generate_series(1,1100) n`, f.org.ID, f.owner.ID)
 	kept("while it is there")
+	// Settings of its repository that must not outlive it.
+	f.exec(`UPDATE repositories SET visibility='public', secrets_policy='owner', settings_policy='members', gh_visibility_sync=true, gh_synced_at=now(), archived=true,
+		public_role='puller', replaced_report_retention_days=30 WHERE id=$1`, f.repo.ID)
+	named := func(when string) {
+		t.Helper()
+		if name := f.text(`SELECT name FROM organizations WHERE id=$1`, f.org.ID); name != f.org.Name {
+			t.Errorf("%s the organization is called %q", when, name)
+		}
+	}
 	d := f.deleteOrganization()
+	named("while it waits")
 	f.exec(`UPDATE deletions SET state_at=state_at-interval '3 years' WHERE id=$1`, d.ID)
 	kept("while it waits")
 	if _, err := f.s.RestoreDeletion(f.ctx, f.owner.ID, d.ID, nil, nil); err != nil {
@@ -52,6 +62,7 @@ func TestPGDeletedAuditIsErasedAYearAfterTheEnd(t *testing.T) {
 	}
 	f.exec(`UPDATE deletions SET state_at=state_at-interval '3 years' WHERE id=$1`, d.ID)
 	kept("after a restore")
+	named("after a restore")
 
 	d = f.deleteOrganization()
 	f.age(d.ID, domain.DeletionGraceMonths, 0)
@@ -67,6 +78,10 @@ func TestPGDeletedAuditIsErasedAYearAfterTheEnd(t *testing.T) {
 		}
 	}
 	kept("on the day it is deleted for good")
+	if left := f.text(`SELECT o.name||o.logo||w.name||concat_ws(',',nullif(w.visibility,'private'),nullif(w.secrets_policy,''),nullif(w.settings_policy,''),nullif(w.gh_visibility_sync,false),
+		w.gh_synced_at,nullif(w.archived,false),w.public_role,w.replaced_report_retention_days) FROM organizations o, repositories w WHERE o.id=$1 AND w.id=$2`, f.org.ID, f.repo.ID); left != "" {
+		t.Errorf("%q is left of the names and settings", left)
+	}
 	f.exec(`UPDATE deletions SET state_at=now()-interval '1 year'+interval '1 hour' WHERE id=$1`, d.ID)
 	kept("an hour before the year is over")
 
@@ -107,6 +122,14 @@ func TestPGDeletedEnterpriseAuditIsErased(t *testing.T) {
 		if _, err := f.pool.Exec(f.ctx, sql, args...); err != nil {
 			t.Fatal(err)
 		}
+	}
+	id := f.one(`SELECT id FROM deletions WHERE kind='enterprise' AND subject_id=$1`, f.enterprise.ID)
+	exec(`UPDATE repositories w SET purged_at=now() FROM deletion_subjects s WHERE s.deletion_id=$1 AND s.kind='repository' AND s.subject_id=w.id`, id)
+	exec(`SELECT cxt_blank_final_names($1)`, id)
+	if left := f.one(`SELECT (SELECT string_agg(k, ',' ORDER BY k) FROM jsonb_object_keys(record) k)||':'||(record->>'name')||':'||(record->>'slug'=slug)::text||':'||
+		(SELECT count(*) FROM deletion_subjects s LEFT JOIN organizations o ON o.id=s.subject_id LEFT JOIN repositories w ON w.id=s.subject_id
+		  WHERE s.deletion_id=$2 AND coalesce(o.name, w.name, '')<>'')::text FROM enterprises WHERE id=$1`, f.enterprise.ID, id); left != "created_at,created_by,id,name,slug::true:0" {
+		t.Errorf("left of the enterprise is %q", left)
 	}
 	exec(`UPDATE deletions SET state='final', name='', state_at=now()-interval '13 months' WHERE kind='enterprise' AND subject_id=$1`, f.enterprise.ID)
 	left := func() (enterprise, organizations string) {

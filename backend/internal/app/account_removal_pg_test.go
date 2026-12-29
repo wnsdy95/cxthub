@@ -328,6 +328,27 @@ func TestPGAccountRemoval(t *testing.T) {
 	}
 }
 
+// The answers given when starting a trial, and every consent to advertising by
+// e-mail, go with the account; another account keeps its own.
+func TestPGAccountRemovalForgetsTrialAnswersAndConsent(t *testing.T) {
+	f := newSpaceDeletionPG(t)
+	person, other := f.leaver("answered"), f.user("staying")
+	for _, account := range []string{person.ID, other.ID} {
+		f.exec(`INSERT INTO billing_trial_answers (account_id, name, job_level, role, company_size, purposes, purpose_other, answered_at) VALUES ($1, 'Alex', 'lead', 'other', 's1', '{other}', 'notes', now())`, account)
+		f.exec(`INSERT INTO marketing_consents (account_id, changed_at, consented, wording) VALUES ($1, now() - interval '1 day', true, 'v1'), ($1, now(), false, 'v1')`, account)
+	}
+	if _, err := f.s.RemoveAccount(f.ctx, removalOf(person), &recordedCancels{}, "live"); err != nil {
+		t.Fatal(err)
+	}
+	const kept = `SELECT (SELECT count(*) FROM billing_trial_answers WHERE account_id=$1) || ' ' || (SELECT count(*) FROM marketing_consents WHERE account_id=$1)`
+	if got := f.text(kept, person.ID); got != "0 0" {
+		t.Errorf("answers and consents of the deleted account: %s", got)
+	}
+	if got := f.text(kept, other.ID); got != "1 2" {
+		t.Errorf("answers and consents of the other account: %s", got)
+	}
+}
+
 // The only owner of an organization or enterprise, and the owner of an
 // organization's repository, hands it over first; a legal hold on what only
 // they could restore stops it too. Nothing is changed.

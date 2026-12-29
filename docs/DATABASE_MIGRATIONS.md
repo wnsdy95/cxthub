@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 213-file SQL bundle, from
-`0001_init.sql` through `0214_deleted_audit_retention.sql` (0186 is not used).
+This source release requires the complete 215-file SQL bundle, from
+`0001_init.sql` through `0216_billing_trials.sql` (0186 is not used).
 Its catalog digest is
-`67dacac843b5f85eb10860a3efa9d453535798495f1d6c735ae9b66b021a26d1`, matching
+`6f44583badf5d7eda084d3e14d9995c545c35385b28c49608ddf6d5cc9a91671`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -301,6 +301,18 @@ It creates one function. From then on the API of this release erases the audit
 log of what was deleted for good more than a year ago, and does not start
 without `schemas/db/runtime_rights/0214.sql`. Follow [Upgrading to
 0214](#upgrading-to-0214).
+
+**`0215_blank_deleted_names.sql` removes data.** It blanks the display names of
+what was deleted for good, with their logos, the policies of those enterprises
+and the settings of those repositories. Nothing the product offers can
+bring any of it back; only a backup holds it. Follow [Upgrading to
+0215](#upgrading-to-0215).
+
+**`0216_billing_trials.sql` only adds; it destroys nothing.** It creates two
+empty tables, `billing_trial_answers` and `marketing_consents`, and three
+indexes for free trials, which no release starts yet. Run
+`schemas/db/runtime_rights/0216.sql` after it. Follow [Upgrading to
+0216](#upgrading-to-0216).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -840,6 +852,17 @@ otherwise. The API checks this right at start.
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0214.sql
 ```
 
+Migration 0216 creates two tables: what people answered when they started a
+free trial, and their consent to advertising by e-mail. Its script gives a
+principal that writes `repos` read, insert, update and delete rights on them,
+and a principal that only reads `repos` nothing. This release only deletes from
+them, when an account is deleted, which fails without these rights; the release
+that starts trials will not start without them.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0216.sql
+```
+
 One script comes without a migration: `schemas/db/runtime_rights/0062.sql` lets
 a principal that writes `repos` delete from `github_identities`. Run it before
 the release in which a person can unlink their GitHub account; without it only
@@ -1058,6 +1081,61 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0216
+
+It prepares free trials of the paid plans, which no release starts yet. It
+creates two empty tables, `billing_trial_answers` and `marketing_consents`, and
+two unique indexes on `billing_subscriptions`: one trial for each repository,
+space or enterprise, and one of each plan for each account. No row is changed.
+`billing_subscriptions` is locked against writes while its indexes are built,
+which takes milliseconds: it holds one row for each subscription or grant there
+ever was. `lock_timeout` is 5 s, after which it stops and changes nothing.
+
+A database that holds 0214 applies 0215 and 0216 in one window. After
+`--apply`, run `schemas/db/runtime_rights/0216.sql` as the migration principal,
+check without `--apply`, and start this release's API, MCP and workers. MCP
+needs no new right. **The API of this release starts without the rights step
+and does not mention it**, so check with the queries below: without it no
+account can be deleted, and the release that starts trials refuses to start. A
+server of the previous release refuses to start once 0216 is applied (`schema
+mismatch`); prefer to fix forward.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0216_billing_trials.sql';
+SELECT count(*) FROM pg_indexes WHERE indexname LIKE 'billing_subscriptions_one_trial_per_%';  -- 2
+SELECT (SELECT count(*) FROM billing_trial_answers) + (SELECT count(*) FROM marketing_consents);  -- 0
+SELECT r.rolname, has_table_privilege(r.oid, 'public.billing_trial_answers', 'DELETE') AND has_table_privilege(r.oid, 'public.marketing_consents', 'DELETE')  -- true for the API's account, false for MCP's
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+### Upgrading to 0215
+
+What is deleted for good keeps its row, because billing rows and audit logs
+point at it. With 0215 that row keeps the identifiers, the dates and who
+created, owned and deleted it, but no display name, no logo, no policies of an
+enterprise and no settings of a repository: its visibility becomes `private`,
+the rest their defaults. It creates `cxt_blank_final_names`, replaces
+`cxt_finish_deletion`, which calls it, and blanks what was deleted for good
+before. What waits for a restore, or was restored, keeps everything. It locks
+only the rows it changes, and the storage account of a repository that was
+public, whose usage is counted once more.
+
+It has no rights script: the API may execute `cxt_finish_deletion` since 0208,
+and nobody else needs the new function. After `--apply`, check without
+`--apply` and start this release's API, MCP and workers. A server of the
+previous release refuses to start once 0215 is applied (`schema mismatch`);
+prefer to fix forward. To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0215_blank_deleted_names.sql';
+SELECT (SELECT count(*) FROM repositories WHERE purged_at IS NOT NULL AND name <> '')
+     + (SELECT count(*) FROM deletions d JOIN deletion_subjects s ON s.deletion_id = d.id JOIN organizations o ON s.kind = 'organization' AND o.id = s.subject_id WHERE d.state = 'final' AND o.name <> '')
+     + (SELECT count(*) FROM deletions d JOIN deletion_subjects s ON s.deletion_id = d.id JOIN enterprises e ON s.kind = 'enterprise' AND e.id = s.subject_id WHERE d.state = 'final' AND e.record ->> 'name' <> '');  -- 0
+```
 
 ### Upgrading to 0214
 

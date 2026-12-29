@@ -228,6 +228,11 @@ func TestPGRuntimeRights0213GiveSourcesOnlyToWriters(t *testing.T) {
 	checkPGRuntimeRights(t, runtimeRights0213, false)
 }
 
+// So does the script of 0216 with the answers of the trials and the consent to mail.
+func TestPGRuntimeRights0216GiveTrialAnswersOnlyToWriters(t *testing.T) {
+	checkPGRuntimeRights(t, runtimeRights0216, false)
+}
+
 func TestPGIdentityGroupRightsMissingUntilTheScriptRuns(t *testing.T) {
 	fixture, storage := migrationVerificationStorePG(t)
 	if _, err := storage.ApplyPublicMigrations(fixture.ctx, migrationVerificationBundlePG); err != nil {
@@ -701,7 +706,7 @@ func TestPGRuntimeRights0062LetWritersUnlinkGitHubAccounts(t *testing.T) {
 // or no account but the owner may use repos.
 func TestPGRuntimeRightsRefuseWhatTheyCannotDo(t *testing.T) {
 	fixture, storage := migrationVerificationStorePG(t)
-	scripts := map[string]string{runtimeRights0062: "apply migration 0062 first", runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0179: "apply migration 0179 first", runtimeRights0180: "apply migration 0180 first", runtimeRights0181: "apply migration 0181 first", runtimeRights0182: "apply migration 0182 first", runtimeRights0196: "apply migration 0196 first", runtimeRights0197: "apply migration 0197 first", runtimeRights0198: "apply migration 0198 first", runtimeRights0199: "apply migration 0199 first", runtimeRights0200: "apply migration 0200 first", runtimeRights0201: "apply migration 0201 first", runtimeRights0202: "apply migration 0202 first", runtimeRights0206: "apply migration 0206 first", runtimeRights0207: "apply migration 0207 first", runtimeRights0208: "apply migration 0208 first", runtimeRights0209: "apply migration 0209 first", runtimeRights0211: "apply migration 0211 first", runtimeRights0212: "apply migration 0212 first", runtimeRights0213: "apply migration 0213 first", runtimeRights0214: "apply migration 0214 first"}
+	scripts := map[string]string{runtimeRights0062: "apply migration 0062 first", runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0179: "apply migration 0179 first", runtimeRights0180: "apply migration 0180 first", runtimeRights0181: "apply migration 0181 first", runtimeRights0182: "apply migration 0182 first", runtimeRights0196: "apply migration 0196 first", runtimeRights0197: "apply migration 0197 first", runtimeRights0198: "apply migration 0198 first", runtimeRights0199: "apply migration 0199 first", runtimeRights0200: "apply migration 0200 first", runtimeRights0201: "apply migration 0201 first", runtimeRights0202: "apply migration 0202 first", runtimeRights0206: "apply migration 0206 first", runtimeRights0207: "apply migration 0207 first", runtimeRights0208: "apply migration 0208 first", runtimeRights0209: "apply migration 0209 first", runtimeRights0211: "apply migration 0211 first", runtimeRights0212: "apply migration 0212 first", runtimeRights0213: "apply migration 0213 first", runtimeRights0214: "apply migration 0214 first", runtimeRights0216: "apply migration 0216 first"}
 	for path, missing := range scripts {
 		script, err := os.ReadFile(path)
 		if err != nil {

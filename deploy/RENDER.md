@@ -76,8 +76,9 @@ tables of this release (`schemas/db/runtime_rights/0062.sql`,
 `schemas/db/runtime_rights/0210.sql`,
 `schemas/db/runtime_rights/0211.sql`,
 `schemas/db/runtime_rights/0212.sql`,
-`schemas/db/runtime_rights/0213.sql` and
-`schemas/db/runtime_rights/0214.sql`), verify,
+`schemas/db/runtime_rights/0213.sql`,
+`schemas/db/runtime_rights/0214.sql` and
+`schemas/db/runtime_rights/0216.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -207,8 +208,9 @@ Billing is configured on `cxthub-api` only, in the dashboard: `PAYPAL_ENV`,
 `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, the eight
 `PAYPAL_PLAN_{PRO,ENTERPRISE}_{MONTHLY,ANNUAL}_{PROMO,REGULAR}` and,
 optionally, the four `PAYPAL_PLAN_BASIC_{MONTHLY,ANNUAL}_{PROMO,REGULAR}`
-(without them only Basic is not sold), `BILLING_PROMO_UNTIL` and
-`BILLING_ENTERPRISE_GRACE_DAYS`. Before
+(without them only Basic is not sold), `BILLING_PROMO_UNTIL`,
+`BILLING_ENTERPRISE_GRACE_DAYS` and, to open the [free
+trials](../docs/PRICING.md#trials), `BILLING_TRIALS_FROM`. Before
 setting them, give the operator's own spaces Pro and enterprises Enterprise
 (or a repository Basic) with `cxt-admin billing-grant`, so that Free's 1 GiB does not stop their
 uploads. `scripts/paypal-billing-setup.sh` creates
@@ -409,6 +411,20 @@ and for `deleted repository purge failed` (taken again a minute later).
 Deleted content cannot be recovered except from a backup taken before its
 purge (from 0208 on, before that it can be restored in the product); Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
+
+### Upgrading a 0215 database to 0216
+
+Migration 0216 adds two empty tables and indexes for free trials, which no
+release starts yet. It shares the window of 0215: after `--apply`, run
+`schemas/db/runtime_rights/0216.sql` as the migration principal (or the rights
+job, which runs every script), check the rights, then start the services. See
+[Upgrading to 0216](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0216).
+
+### Upgrading a 0214 database to 0215
+
+Migration 0215 blanks the display names and settings of what was deleted for good,
+also of what was before it. It has no rights script. See [Upgrading to
+0215](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0215).
 
 ### Upgrading a 0213 database to 0214
 

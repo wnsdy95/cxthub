@@ -16,11 +16,17 @@ func TestMigrationCatalogMatchesOnlyReleasedBundle(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
-	if len(manifest) != 213 {
-		test.Fatal("released source catalog must contain all 213 SQL files", len(manifest))
+	if len(manifest) != 215 {
+		test.Fatal("released source catalog must contain all 215 SQL files", len(manifest))
 	}
 	if err := verifyMigrationCatalog(manifest); err != nil {
 		test.Fatal("complete source catalog does not match the compiled release digest", err)
+	}
+	if err := verifyMigrationCatalog(manifest[:214]); !errors.Is(err, ErrSchemaMismatch) {
+		test.Fatal("the bundle without the trials was accepted for the current image", err)
+	}
+	if err := verifyMigrationCatalog(manifest[:213]); !errors.Is(err, ErrSchemaMismatch) {
+		test.Fatal("the bundle without the names of deleted spaces was accepted for the current image", err)
 	}
 	if err := verifyMigrationCatalog(manifest[:212]); !errors.Is(err, ErrSchemaMismatch) {
 		test.Fatal("the bundle without the end of deleted audit logs was accepted for the current image", err)

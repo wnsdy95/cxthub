@@ -7,6 +7,21 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The database is ready for free trials without a card: migration 0216 adds two empty
+  tables, for the answers given when a trial starts and for the consent to advertising
+  by e-mail, and allows one trial for each repository, space or enterprise and one of
+  each plan for each account. No trial can be started yet. Both are deleted with the
+  account. Run `schemas/db/runtime_rights/0216.sql` after the migration.
+
+### Changed
+
+- An organization, enterprise or repository that is deleted for good keeps no
+  display name, logo or settings in the database: only identifiers, dates and
+  who created, owned and deleted it. Migration 0215 does the same for what was
+  deleted for good before. It has no rights script.
+
 ## [0.7.0] - 2026-12-30
 
 ### Added
