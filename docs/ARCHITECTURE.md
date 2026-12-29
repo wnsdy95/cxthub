@@ -485,29 +485,41 @@ fixed address (pricing, the guide, the legal pages) do have a file of their
 own: the build copies `index.html` with their title, description and address
 (`scripts/page-files.mjs`), because what shows a preview of a link reads the
 page without running it. Cloudflare serves them; Vercel answers these
-addresses with `index.html`. The articles of the guide (`/guide/<slug>`,
-listed in `src/articles.ts`) are such pages too, and their files hold the whole
-text. Each text is a Markdown file in `src/articles/`, in English only.
-`src/components/ArticleText.tsx` draws it twice: in Node while the web is
-built (`scripts/article-pages.mjs`), and in the app. The first is what a
-reader sees until the app is there, so the app waits for the text before it
-draws anything and does not wait for `/me`, and nothing moves when it takes
-over, except the bar of a signed-in reader on a phone, which has a row less.
+addresses with `index.html`. The pages of the guide (`/guide/<slug>`, listed in
+`src/guidePages.ts`), the page that lists them (`/guide`) and the articles
+beside them (`/guide/<slug>`, listed in `src/articles.ts`) are such pages too,
+and their files hold the whole text. The guide is written in both languages of
+the app (`src/i18n/locales/guide.*.ts`); an article is a Markdown file in
+`src/articles/`, in English only. `src/components/GuidePages.tsx` and
+`ArticleText.tsx` draw them twice: in Node while the web is built
+(`scripts/static-pages.mjs`), and in the app. The first is what a reader sees
+until the app is there, so the app waits for the text before it draws anything
+and does not wait for `/me`, and nothing moves when it takes over, except the
+bar of a signed-in reader on a phone, which has a row less.
 `public/before-text.js` sets the theme the reader holds and hides the
-browser's scrollbar before that. If the app or the text it draws cannot be
-read, it does not begin: the text of the file stays, and
-`public/start-watch.js` loads the page again where the reader was, or says so
-at the edge of the window. The file of an article also says what it is in the words of schema.org (`Article`,
-`BreadcrumbList`).
+browser's scrollbar before that. The files of the guide hold the English text,
+so a reader of Korean is not shown it for the first four seconds: by then the
+app has drawn the Korean. If the app or the text it draws cannot be read, it
+does not begin: the text of the file stays, and `public/start-watch.js` loads
+the page again where the reader was, or says so at the edge of the window. The
+file also says in the words of schema.org where the page stands
+(`BreadcrumbList`), and that an article is one (`Article`).
+
+The screens of the app in the guide are no pictures. `src/components/GuideFigures.tsx`
+draws them as text, in the words and the styles of the app, so that a search
+engine reads them, one drawing serves both languages, both themes and every
+width, and a renamed button is renamed there too. Nothing in them can be
+pressed. This replaces what section 53 of the design system says of `.doc-shot`,
+that it holds a picture taken by a script.
 
 `index.html` also holds a short page for readers without JavaScript inside
 `#root`. That page is hidden by a style unless scripts are off, so it never
 shows while the app loads, and React replaces it when it mounts. On each
 navigation `src/pageMeta.ts` sets the title, description and canonical address
-of the public pages (landing, pricing, the guide and its articles, the legal
-pages, profiles and the sessions tab of a repository), in English, and marks
-every other screen, and the sign-in card drawn over a page, `noindex`. `public/robots.txt` keeps crawlers out of settings,
-invitations, sign-in and consent screens and the API, and names
+of the public pages (landing, pricing, the guide with its pages and articles,
+the legal pages, profiles and the sessions tab of a repository), in English,
+and marks every other screen, and the sign-in card drawn over a page,
+`noindex`. `public/robots.txt` keeps crawlers out of settings, invitations, sign-in and consent screens and the API, and names
 `public/sitemap.xml`, which lists the static public pages; public repository
 pages are not listed yet. Analytics and error tracking drop the document title,
 so a repository name in it reaches neither.

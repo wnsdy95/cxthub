@@ -192,7 +192,7 @@ nav + .ds-wide > .ds-sec:first-child { padding-top: 0; border-top: 0; }
 @media (max-width: 600px) { .not-found { padding: var(--space-6) var(--space-4); } }
 
 /* ---- The band of the analytics choice: last in the page, at the bottom of the window ---- */
-html { scroll-padding-bottom: var(--consent-height, 0px); }
+html { scroll-padding: var(--band-height, 0px) 0 var(--consent-height, 0px); }
 .consent-banner { position: sticky; z-index: var(--z-sticky); bottom: 0; }
 .consent-banner { grid-template-rows: minmax(0, 1fr); max-height: 50dvh; }
 .consent-banner > .consent-words { grid-template-rows: auto minmax(0, 1fr); min-height: 0; max-height: 100%; }

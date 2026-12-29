@@ -4,6 +4,8 @@
 
 export interface Article {
   slug: string;
+  /** What the list of all pages beside it calls it. */
+  name: string;
   /** The heading of the page. */
   title: string;
   /** The title that a browser's tab and search results show. */
@@ -16,6 +18,7 @@ export interface Article {
 export const ARTICLES = [
   {
     slug: 'claude-code-shared-memory',
+    name: 'Share Claude Code memory',
     title: 'How to Share Claude Code Memory Across Your Engineering Team',
     head: 'Claude Code Shared Memory for Teams: A Practical Guide',
     description: 'See what CLAUDE.md and auto memory share. Compare four ways to hand off a bug investigation, from a short Markdown note to a Git-linked session.',
@@ -24,6 +27,7 @@ export const ARTICLES = [
   },
   {
     slug: 'share-claude-code-sessions',
+    name: 'Share Claude Code sessions',
     title: 'How to Share Claude Code Sessions With Your Teammates',
     head: 'How to Share Claude Code Sessions With Your Team',
     description: 'Export one session, share a cloud session by link, or link every session to its commit. See what a teammate can read before and after a push.',
@@ -32,6 +36,7 @@ export const ARTICLES = [
   },
   {
     slug: 'claude-code-git-commits',
+    name: 'Attach sessions to commits',
     title: 'How to Attach Claude Code Sessions to Git Commits',
     head: 'Attach Claude Code Sessions to Git Commits',
     description: 'One session often makes several commits. See how to split the conversation at each commit, by hand with a trailer or automatically, with real output.',
@@ -40,6 +45,7 @@ export const ARTICLES = [
   },
   {
     slug: 'claude-code-to-codex',
+    name: 'Claude Code and Codex together',
     title: 'How to Share Context Between Claude Code and Codex',
     head: 'Share Context Between Claude Code and Codex',
     description: 'One AGENTS.md for the rules, a five-line note for the task, or a rebuilt session. See what reached Codex from a real Claude Code session, and what did not.',
@@ -48,6 +54,7 @@ export const ARTICLES = [
   },
   {
     slug: 'ai-code-review-context',
+    name: 'Review AI code with context',
     title: 'How to Review AI-Generated Code With Its Original Context',
     head: 'Review AI-Generated Code With Its Context',
     description: 'Six reviews of one commit, three with the diff and three with the conversation too. See which questions disappeared, which stayed, and which were new.',
@@ -56,6 +63,7 @@ export const ARTICLES = [
   },
   {
     slug: 'coding-agent-handoff',
+    name: 'Hand off a coding task',
     title: 'How to Hand Off an AI Coding Task to Another Developer',
     head: 'How to Hand Off an AI Coding Task to a Developer',
     description: "A six-line handoff note to copy, an example, and a test of what the next developer's agent can and cannot find in the code by itself.",
@@ -64,6 +72,7 @@ export const ARTICLES = [
   },
   {
     slug: 'agent-memory-privacy',
+    name: 'Keep secrets out of memory',
     title: 'How to Prevent Sensitive Data Leaks in AI Agent Memory',
     head: 'Prevent Sensitive Data Leaks in AI Agent Memory',
     description: 'We put made-up secrets in an agent session and checked what three tools stored. What masking misses, who can read sessions, and a ten-point checklist.',

@@ -75,6 +75,6 @@ Masking helps with the first item and little with the others. We tested three to
 - You want everything to stay inside your Git remote: Entire CLI, with a private repository for the transcripts if your code is public.
 - Reviewers ask “why is this here?” more than once a week: sessions linked to commits.
 
-**Share your first session.** Follow the [install guide](https://cxthub.io/guide#setup), make one commit, push it, and send your teammate the commit instead of a summary.
+**Share your first session.** Follow the [install guide](https://cxthub.io/guide/setup), make one commit, push it, and send your teammate the commit instead of a summary.
 
 Next: [How to Attach Claude Code Sessions to Git Commits](https://cxthub.io/guide/claude-code-git-commits)

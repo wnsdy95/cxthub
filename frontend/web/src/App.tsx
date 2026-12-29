@@ -29,6 +29,7 @@ import { repositoryRoleLabel } from './accountText';
 import { applyPageMeta, pageMeta } from './pageMeta';
 import type { AuthSource } from './telemetry/events';
 import type { ArticleSlug } from './articles';
+import type { GuideSlug } from './guidePages';
 
 const AccountEmail = onDemand(accountEmail, (file) => file.AccountEmail, AccountEmailWaiting);
 const AccountPage = onDemand(workspace, (file) => file.AccountPage, Booting);
@@ -48,7 +49,7 @@ const EnterpriseJoinPage = onDemand(enterpriseJoin, (file) => file.EnterpriseJoi
 const VerificationRefusedPage = onDemand(enterpriseJoin, (file) => file.VerificationRefusedPage, VerificationRefusedWaiting);
 
 /** The guide in the reader's language. */
-function Guide(props: { onSignIn?: OpenSignIn }) {
+function Guide(props: { page?: GuideSlug; onSignIn?: OpenSignIn }) {
   const Page = GUIDES[useLocale()];
   return <Page {...props} />;
 }
@@ -214,7 +215,7 @@ function Root() {
 
   // Boot loader only during initial session check. Without isFetched, background re-fetches (status='pending' on no data) will unmount the entire subtree, causing a remount loop.
   // A profile address (/<name>) does not wait for it: the page asks for the name alongside /me and fills in its header when /me answers.
-  // Nor does an article: its text is on the page already, from the file of its address, and may not go away again.
+  // Nor does the guide or an article: its text is on the page already, from the file of its address, and may not go away again.
   signInShown.current = false;
   const route = parseRoute();
   const own = heldByWeb(route) && !forceLogin;
@@ -223,7 +224,7 @@ function Root() {
   const down = phase === 'down';
   maintenanceShown.current = down && !own && !open;
   if (maintenanceShown.current) return <MaintenancePage />;
-  if (me.isLoading && !me.isFetched && route?.kind !== 'user' && route?.kind !== 'article' && !(own && phase !== 'up')) return <Booting />;
+  if (me.isLoading && !me.isFetched && route?.kind !== 'user' && route?.kind !== 'guide' && route?.kind !== 'article' && !(own && phase !== 'up')) return <Booting />;
   const content = routedContent();
   return (
     <>
@@ -265,7 +266,7 @@ function Root() {
       if (!forceLogin && r?.kind === 'pricing') {
         return <Pricing onSignIn={openSignIn} />;
       }
-      if (!forceLogin && r?.kind === 'guide') return <Guide onSignIn={openSignIn} />;
+      if (!forceLogin && r?.kind === 'guide') return <Guide page={r.page} onSignIn={openSignIn} />;
       if (!forceLogin && r?.kind === 'article') return <Article slug={r.slug} onSignIn={openSignIn} />;
       if (!forceLogin && r?.kind === 'legal') {
         return <LegalPage key={r.doc} doc={r.doc} lang={r.lang} onSignIn={openSignIn} />;
@@ -293,7 +294,7 @@ function Root() {
     if (r?.kind === 'device') return <DeviceApprove code={r.code} />;
     if (r?.kind === 'mcpConsent') return <MCPConsent requestId={r.request} />;
     if (r?.kind === 'pricing') return <Pricing />;
-    if (r?.kind === 'guide') return <Guide />;
+    if (r?.kind === 'guide') return <Guide page={r.page} />;
     if (r?.kind === 'article') return <Article slug={r.slug} />;
     if (r?.kind === 'legal') return <LegalPage key={r.doc} doc={r.doc} lang={r.lang} />;
     if (r?.kind === 'enterprise') return <EnterpriseFrame><EnterpriseProfile slug={r.slug} /></EnterpriseFrame>;

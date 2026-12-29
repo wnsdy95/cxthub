@@ -83,6 +83,11 @@ test('each public page names its title, description and canonical address; priva
   await expect(canonical).toHaveAttribute('href', 'https://cxthub.io/guide');
   await expect(robots).toHaveCount(0);
 
+  await page.goto('/guide/setup');
+  await expect(page).toHaveTitle('Set Up CXTHub for Claude Code and Codex');
+  await expect(canonical).toHaveAttribute('href', 'https://cxthub.io/guide/setup');
+  await expect(robots).toHaveCount(0);
+
   await page.goto('/legal/terms');
   await expect(page).toHaveTitle('Terms of Service · CXTHub');
   await expect(canonical).toHaveAttribute('href', 'https://cxthub.io/legal/terms');

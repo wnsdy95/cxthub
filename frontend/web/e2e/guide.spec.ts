@@ -1,0 +1,302 @@
+// The guide for teams: /guide lists its pages, and each has an address of its own (/guide/<slug>). At the left the list of all
+// pages and, on its own, what the page holds stay in sight. The file of an address holds the English text.
+import { expect, test, type Page } from '@playwright/test';
+import { capturePageErrors, installApiFixture } from './api-fixture';
+import { expectNoAxeViolations } from './axe';
+import { ARTICLES, articlePath } from '../src/articles';
+import { GUIDE_PAGES, guidePath, type GuideSlug } from '../src/guidePages';
+import { en } from '../src/i18n/locales/en';
+import { guide as guideEn } from '../src/i18n/locales/guide.en';
+import { guide as guideKo } from '../src/i18n/locales/guide.ko';
+import { list as listEn } from '../src/i18n/locales/guideList.en';
+import { list as listKo } from '../src/i18n/locales/guideList.ko';
+import { ko } from '../src/i18n/locales/ko';
+
+const APP = /\/assets\/app-[^/]+\.js$/;
+const signedOut = ({ pathname }: { pathname: string }) =>
+  pathname === '/api/v1/me' ? { status: 401, body: { error: { message: 'anonymous fixture' } } }
+    : pathname === '/api/v1/billing/plans' ? { status: 503, body: { error: { code: 'billing_unavailable', message: 'off' } } } : undefined;
+const slugs = GUIDE_PAGES.map(({ slug }) => slug);
+const drawn = (page: Page) => expect(page.getByRole('contentinfo')).toBeVisible();
+const listOf = (page: Page, words = en) => page.getByRole('navigation', { name: words.landing.guide });
+const outline = (page: Page, words = en) => page.getByRole('navigation', { name: words.article.contents });
+const y = (page: Page) => page.evaluate(() => scrollY);
+
+for (const [locale, width, height] of [['en', 1440, 900], ['ko', 1440, 900], ['en', 961, 700], ['ko', 768, 1024], ['en', 375, 812], ['ko', 320, 700]] as const) {
+  test.describe(`the browser is in ${locale}`, () => {
+    test.use({ locale, viewport: { width, height } });
+    const [words, guide, list] = locale === 'en' ? [en, guideEn, listEn] : [ko, guideKo, listKo];
+    test(`every page of the guide fits ${width} px, names itself in the list and passes axe in both colour schemes`, async ({ page }) => {
+      const errors = capturePageErrors(page);
+      const unexpected = await installApiFixture(page, signedOut);
+      for (const slug of [undefined, ...slugs]) {
+        await page.goto(guidePath(slug));
+        await drawn(page);
+        await expect(page.locator('h1')).toHaveText(slug ? guide.pages[slug].title : guide.title);
+        await expect(page.locator('html')).toHaveAttribute('lang', locale);
+        await expect(listOf(page, words)).toHaveCount(1);
+        await expect(listOf(page, words).locator('[aria-current="page"]')).toHaveText(slug ? list.names[slug] : list.overview);
+        await expect(outline(page, words)).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), `${slug} at ${width}`).toBe(width);
+        // No screen of the app is wider than its frame, and no command in a sentence is cut in two.
+        expect(await page.locator('.doc-figure').evaluateAll((figures) => figures.filter((figure) => figure.scrollWidth > figure.clientWidth).length), slug).toBe(0);
+        expect(await page.locator('.doc :is(p, li) > code').evaluateAll((codes) => codes.filter((code) => {
+          const range = document.createRange();
+          range.selectNodeContents(code);
+          return !code.closest('.doc-figure') && new Set([...range.getClientRects()].map((box) => Math.round(box.top))).size > 1;
+        }).map((code) => code.textContent)), slug).toEqual([]);
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+          await expectNoAxeViolations(page, `${slug}, ${colorScheme}, ${width}`);
+        }
+      }
+      expect(errors).toEqual([]);
+      expect(unexpected).toEqual([]);
+    });
+  });
+}
+
+test('the guide opens from the footer, leads to its pages, and from one to the next', async ({ page, context, baseURL }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseURL });
+  const unexpected = await installApiFixture(page, signedOut);
+  await page.goto('/pricing');
+  await page.getByRole('contentinfo').getByRole('link', { name: en.landing.guide }).click();
+  await expect(page).toHaveURL(/\/guide$/);
+  await expect(page.locator('h1')).toHaveText(guideEn.title);
+  await expect(page.getByRole('contentinfo').getByRole('link', { name: en.landing.guide })).toHaveAttribute('aria-current', 'page');
+  const main = page.locator('.doc');
+  for (const slug of slugs) await expect(main.getByRole('link', { name: guideEn.pages[slug].title, exact: true })).toHaveAttribute('href', guidePath(slug));
+  for (const { slug, title } of ARTICLES) await expect(main.getByRole('link', { name: title })).toHaveAttribute('href', articlePath(slug));
+  await main.getByRole('link', { name: 'Set up', exact: true }).click();
+  await expect(page).toHaveURL(/\/guide\/setup$/);
+  await expect(page).toHaveTitle(GUIDE_PAGES[1].head);
+  await expect(page.getByRole('contentinfo').getByRole('link', { name: en.landing.guide })).not.toHaveAttribute('aria-current');
+  await page.getByRole('button', { name: 'Copy: cxt doctor' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('cxt doctor');
+  await page.getByRole('link', { name: `${listEn.next} ${guideEn.pages['invite-your-team'].title}` }).click();
+  await expect(page.locator('h1')).toHaveText(guideEn.pages['invite-your-team'].title);
+  await expect.poll(() => y(page)).toBe(0);
+  await page.goBack();
+  await expect(page.locator('h1')).toHaveText('Set up');
+  await page.getByRole('navigation', { name: en.common.currentLocation }).getByRole('link', { name: en.landing.guide }).click();
+  await expect(page.locator('h1')).toHaveText(guideEn.title);
+  expect(unexpected).toEqual([]);
+});
+
+test('an address from the time of one long page opens the page its section has become, at its top', async ({ page }) => {
+  await installApiFixture(page, signedOut);
+  for (const [former, slug] of [['setup', 'setup'], ['week', 'three-people-one-week'], ['review', 'hand-over-and-review'], ['secrets', 'secrets']] as const) {
+    await page.goto('/pricing');
+    await page.goto(`/guide#${former}`);
+    await expect(page).toHaveURL(new RegExp(`/guide/${slug}$`));
+    await expect(page.locator('h1')).toHaveText(guideEn.pages[slug].title);
+    await drawn(page);
+    await expect.poll(() => y(page)).toBe(0);
+    await expect(page).toHaveTitle(GUIDE_PAGES.find((each) => each.slug === slug)!.head);
+  }
+  await page.goto('/guide/secrets#remove');
+  await expect(page.locator('#remove')).toBeInViewport();
+});
+
+test('the list and what the page holds stay in sight, and the heading that is read is marked', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installApiFixture(page, signedOut);
+  await page.goto('/guide/setup');
+  await drawn(page);
+  const reads = (title: string) => expect(outline(page).locator('[aria-current="location"]')).toHaveText(title);
+  await reads('Set up');
+  // The page's own title, its sections, and the smaller headings in them, further in.
+  await expect(outline(page).getByRole('listitem')).toHaveText(['Set up', 'Once for the repository', 'Once for each person', 'If you use Claude Code', 'If you use Codex', 'Sessions from before']);
+  expect(await outline(page).getByRole('listitem').evaluateAll((items) => items.map((item) => item.getAttribute('data-level')))).toEqual(['1', '2', '2', '3', '3', '3']);
+  await outline(page).getByRole('link', { name: 'If you use Codex' }).click();
+  await expect(page).toHaveURL(/#codex$/);
+  await reads('If you use Codex');
+  for (const part of [listOf(page).getByRole('link', { name: 'Set up', exact: true }), outline(page).getByRole('link', { name: 'Sessions from before' })]) await expect(part).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => { const heading = document.getElementById('each-person')!; scrollTo({ top: heading.getBoundingClientRect().top + scrollY + 200 }); });
+  await reads('Once for each person');
+  // At the end the last one, though it never reaches the upper edge of the window.
+  await page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight }));
+  await reads('Sessions from before');
+  // Its title leads back to the top.
+  await outline(page).getByRole('link', { name: 'Set up', exact: true }).click();
+  await expect(page.locator('h1')).toBeInViewport({ ratio: 1 });
+  await reads('Set up');
+});
+
+test('from the keyboard the focus stays in the list from page to page, and in a low window the open page is in sight there', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 560 });
+  await installApiFixture(page, signedOut);
+  await page.goto('/guide/habits');
+  await drawn(page);
+  const open = () => listOf(page).locator('[aria-current="page"]');
+  await expect(open()).toHaveText(listEn.names.habits);
+  await expect(open()).toBeInViewport({ ratio: 1 });
+  expect(await y(page)).toBe(0);
+  await expect(outline(page)).toBeInViewport({ ratio: 0.9 });
+  await open().focus();
+  await page.keyboard.press('Tab');
+  // On to an article, which has the same list.
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(new RegExp(`${articlePath(ARTICLES[0].slug)}$`));
+  await drawn(page);
+  await expect(open()).toHaveText(ARTICLES[0].name);
+  await expect(open()).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('h1')).toHaveText(guideEn.pages.habits.title);
+  await expect(open()).toBeFocused();
+  expect(await y(page)).toBe(0);
+});
+
+test('after a click in the list the keys scroll the page, and the page that is open leads to its own top', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 650 });
+  await installApiFixture(page, signedOut);
+  await page.goto('/guide/setup');
+  await drawn(page);
+  await listOf(page).getByRole('link', { name: listEn.names['hand-over-and-review'], exact: true }).click();
+  await expect(page.locator('h1')).toHaveText(guideEn.pages['hand-over-and-review'].title);
+  await page.keyboard.press('PageDown');
+  await expect.poll(() => y(page)).toBeGreaterThan(200);
+  await outline(page).getByRole('link').last().click();
+  await expect(page).toHaveURL(/\/guide\/hand-over-and-review#[a-z-]+$/);
+  await expect.poll(() => y(page)).toBeGreaterThan(200);
+  const pages = await page.evaluate(() => history.length);
+  await listOf(page).locator('[aria-current="page"]').click();
+  await expect.poll(() => y(page)).toBe(0);
+  await expect(page).toHaveURL(/\/guide\/hand-over-and-review$/);
+  expect(await page.evaluate(() => history.length)).toBe(pages);
+});
+
+test('where a band takes room at the edge of the window, the open page and the heading that is read are still in sight', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 650 });
+  await installApiFixture(page, signedOut);
+  const { slug, name } = ARTICLES.at(-1)!;
+  await page.goto(articlePath(slug));
+  await drawn(page);
+  const open = listOf(page).locator('[aria-current="page"]');
+  await expect(open).toHaveText(name);
+  await expect(open).toBeInViewport({ ratio: 1 });
+  // As the question about analytics does it, once it knows its height.
+  await page.evaluate(() => document.documentElement.style.setProperty('--consent-height', '200px'));
+  await expect(open).toBeInViewport({ ratio: 1 });
+  const bottom = async (part: ReturnType<typeof outline>) => { const box = (await part.boundingBox())!; return box.y + box.height; };
+  expect(await bottom(outline(page))).toBeLessThanOrEqual(450);
+  // Half of the room is for the pages.
+  expect((await listOf(page).boundingBox())!.height).toBeGreaterThan(100);
+  await page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight }));
+  const read = outline(page).locator('[aria-current="location"]');
+  await expect(read).not.toHaveText(ARTICLES.at(-1)!.title);
+  await expect(read).toBeInViewport({ ratio: 1 });
+  expect(await bottom(read)).toBeLessThanOrEqual(await bottom(outline(page)) + 1);
+});
+
+test('on a phone what the page holds stands before the text, and the list of all pages after it', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installApiFixture(page, signedOut);
+  await page.goto('/guide/setup');
+  await drawn(page);
+  const top = async (part: ReturnType<typeof outline>) => (await part.boundingBox())!.y;
+  const places = [await top(page.locator('h1')), await top(outline(page)), await top(page.locator('#repository')), await top(page.locator('.doc-turn')), await top(listOf(page)), await top(page.getByRole('contentinfo'))];
+  expect(places).toEqual([...places].sort((one, other) => one - other));
+  await listOf(page).getByRole('link', { name: listEn.names.secrets, exact: true }).click();
+  await expect(page.locator('h1')).toHaveText(guideEn.pages.secrets.title);
+  await expect.poll(() => y(page)).toBe(0);
+});
+
+test('a screen of the app in the guide is text, and nothing in it answers', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installApiFixture(page, signedOut);
+  let count = 0;
+  for (const slug of slugs) {
+    await page.goto(guidePath(slug));
+    await drawn(page);
+    const figures = page.locator('.doc-figure');
+    count += await figures.count();
+    expect(await figures.locator('a, button, input, select, textarea, summary, img[src$=".webp"], [tabindex]').count(), slug).toBe(0);
+  }
+  expect(count).toBeGreaterThanOrEqual(13);
+  // A search in the page finds what a screen shows.
+  await page.goto('/guide/read-the-history');
+  await expect(page.locator('.doc-figure').getByText('Say how long to wait (#12)')).toBeVisible();
+});
+
+for (const width of [390, 1440]) test(`at ${width} px the text of a page stays where it is when the app is drawn, and so does its reader`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 });
+  await installApiFixture(page, signedOut);
+  let go = () => {};
+  const held = new Promise<void>((resolve) => { go = resolve; });
+  await page.route(APP, async (route) => { await held; await route.continue(); });
+  await page.goto('/guide/what-cxthub-keeps', { waitUntil: 'commit' });
+  const heading = page.getByRole('heading', { name: 'What others do not see' });
+  await expect(heading).toBeVisible();
+  const settled = () => page.evaluate(async () => {
+    await new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); });
+    await document.fonts.ready;
+  });
+  await settled();
+  await page.evaluate(() => scrollTo({ top: 600 }));
+  const top = () => heading.evaluate((element) => Math.round(element.getBoundingClientRect().top + scrollY));
+  const before = await top();
+  await expect(page.getByRole('contentinfo')).toHaveCount(0);
+  go();
+  await expect(page.getByRole('contentinfo')).toBeAttached();
+  await settled();
+  expect(await top()).toBe(before);
+  expect(await y(page)).toBe(600);
+});
+
+test.describe('a reader of Korean', () => {
+  test.use({ locale: 'ko-KR' });
+  test('is not shown the English of the file before the app draws the Korean, unless it does not come', async ({ page }) => {
+    await installApiFixture(page, signedOut);
+    let go = () => {};
+    const held = new Promise<void>((resolve) => { go = resolve; });
+    await page.route(APP, async (route) => { await held; await route.continue(); });
+    await page.goto('/guide/setup', { waitUntil: 'commit' });
+    await expect(page.locator('html')).toHaveClass(/reads-ko/);
+    await expect(page.locator('h1')).toHaveText('Set up');
+    await expect(page.locator('h1')).toBeHidden();
+    // Four seconds later it is better than nothing.
+    await expect(page.locator('h1')).toBeVisible({ timeout: 8_000 });
+    go();
+    await expect(page.locator('h1')).toHaveText(guideKo.pages.setup.title);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
+    // An article is in English for everybody, and there at once.
+    await page.goto(articlePath(ARTICLES[0].slug), { waitUntil: 'commit' });
+    await expect(page.locator('h1')).toBeVisible();
+  });
+  test('who loads a page again goes on where they were', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await installApiFixture(page, signedOut);
+    await page.goto('/guide/setup');
+    await drawn(page);
+    await expect.poll(() => y(page)).toBe(0);
+    await page.evaluate(() => scrollTo({ top: 1500 }));
+    await expect.poll(() => y(page)).toBe(1500);
+    await page.reload();
+    await drawn(page);
+    await expect(page.locator('h1')).toHaveText(guideKo.pages.setup.title);
+    // The text has changed its language under the reader, so not to the pixel.
+    await expect.poll(() => y(page)).toBeGreaterThan(1000);
+  });
+});
+
+test.describe('without JavaScript', () => {
+  test.use({ javaScriptEnabled: false });
+  for (const locale of ['en-US', 'ko-KR']) test.describe(locale, () => {
+    test.use({ locale });
+    test('the guide and its pages are there to read, their screens too', async ({ page }) => {
+      await page.goto('/guide');
+      await page.locator('.doc').getByRole('link', { name: 'Three people, one week' }).click();
+      await expect(page).toHaveTitle(GUIDE_PAGES.find(({ slug }) => slug === 'three-people-one-week')!.head);
+      await expect(page.locator('h1')).toBeVisible();
+      await expect(page.locator('.doc-figure').getByText('Count the pair of address and account')).toBeVisible();
+      await expect(page.getByRole('button')).toHaveCount(0);
+      const next: GuideSlug = 'agents-in-the-team';
+      await listOf(page).getByRole('link', { name: listEn.names[next] }).click();
+      await expect(page.locator('h1')).toHaveText(guideEn.pages[next].title);
+      await outline(page).getByRole('link').last().click();
+      await expect(page.locator('h2').last()).toBeInViewport();
+    });
+  });
+});

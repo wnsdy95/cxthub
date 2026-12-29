@@ -29,6 +29,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   work between Claude Code and Codex, how to review AI-generated code with the
   conversation behind it, how to hand off a task to another developer, and how to keep
   secrets out of an agent's memory. Each can be read without JavaScript.
+- Each part of the guide for teams has a page of its own, with a title and an address
+  for search engines, and can be read without JavaScript. The list of all pages and
+  articles stays in sight at the left, and under it what the page holds, with the
+  heading you are at. An old address such as `/guide#setup` leads to the new page.
 
 ### Changed
 

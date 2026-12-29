@@ -1,8 +1,8 @@
 // The files of the app that are not in the first one. The first holds what a visitor meets: the landing page, prices, the
 // legal pages, signing in, and what is said when the server is down. scripts/check-first-load.mjs keeps it that small.
 import { ARTICLES, type ArticleSlug } from './articles';
-import type { GuideShots, GuideText } from './guide';
-import { browserLocale } from './i18n/messages';
+import type { GuideList, GuideStory, GuideText } from './guide';
+import { browserLocale, type Locale } from './i18n/messages';
 import { part } from './onDemand';
 import { heldByWeb } from './route';
 
@@ -11,18 +11,17 @@ export const workspace = part(
   (route) => !heldByWeb(route) && route?.kind !== 'notFound' && route?.kind !== 'enterprise' && route?.kind !== 'enterpriseJoin' && route?.kind !== 'verificationRefused',
   () => import('./workspace'),
 );
-/** The guide in one language: the page, its texts and the addresses of its pictures are read together. */
-const guideIn = (locale: ReturnType<typeof browserLocale>, text: () => Promise<{ guide: GuideText }>, pictures: () => Promise<{ shots: GuideShots }>) => part(
+/** The names in the list beside the guide and its articles. */
+const guideLists: Record<Locale, () => Promise<{ list: GuideList }>> = { en: () => import('./i18n/locales/guideList.en'), ko: () => import('./i18n/locales/guideList.ko') };
+/** The guide in one language: its pages and their texts are read together. */
+const guideIn = (locale: Locale, text: () => Promise<{ guide: GuideText; story: GuideStory }>) => part(
   (route) => route?.kind === 'guide' && browserLocale() === locale,
   async () => {
-    const [page, { guide }, { shots }] = await Promise.all([import('./components/Guide'), text(), pictures()]);
-    return page.guideIn(guide, shots);
+    const [pages, { guide, story }, { list }] = await Promise.all([import('./components/Guide'), text(), guideLists[locale]()]);
+    return pages.guideIn({ guide, story, list });
   },
 );
-export const guide = {
-  en: guideIn('en', () => import('./i18n/locales/guide.en'), () => import('./guideShots.en')),
-  ko: guideIn('ko', () => import('./i18n/locales/guide.ko'), () => import('./guideShots.ko')),
-};
+export const guide = { en: guideIn('en', () => import('./i18n/locales/guide.en')), ko: guideIn('ko', () => import('./i18n/locales/guide.ko')) };
 const articleTexts: Record<ArticleSlug, () => Promise<{ default: string }>> = {
   'claude-code-shared-memory': () => import('./articles/claude-code-shared-memory.md?raw'),
   'share-claude-code-sessions': () => import('./articles/share-claude-code-sessions.md?raw'),
@@ -36,8 +35,8 @@ const articleTexts: Record<ArticleSlug, () => Promise<{ default: string }>> = {
 export const articles = ARTICLES.map(({ slug }) => ({ slug, file: part(
   (route) => route?.kind === 'article' && route.slug === slug,
   async () => {
-    const [page, text] = await Promise.all([import('./components/Article'), articleTexts[slug]()]);
-    return page.articleIn(slug, text.default);
+    const [page, text, { list }] = await Promise.all([import('./components/Article'), articleTexts[slug](), guideLists[browserLocale()]()]);
+    return page.articleIn(slug, text.default, list);
   },
 ) }));
 export const accountEmail = part((route) => route?.kind === 'accountEmail', () => import('./components/AccountEmail'));

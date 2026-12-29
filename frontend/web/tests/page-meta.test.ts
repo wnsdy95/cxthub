@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { pageFile } from '../scripts/page-files.mjs';
 import { ARTICLES, articlePath } from '../src/articles';
+import { GUIDE_PAGES, guidePath } from '../src/guidePages';
 import { parseRoute } from '../src/route';
 import { DEFAULT_DESCRIPTION, DEFAULT_TITLE, FIXED_PAGES, pageMeta, SITE_ORIGIN } from '../src/pageMeta';
 
@@ -23,7 +24,7 @@ assert.deepEqual(meta('/alex/notes', '?tab=sessions&session=claude:abc'), {
 });
 assert.equal(meta('/alex').canonical, 'https://cxthub.io/alex');
 assert.equal(meta('/guide').canonical, 'https://cxthub.io/guide');
-for (const page of ['/', '/pricing', '/guide', '/legal/terms', '/alex/notes', ...ARTICLES.map(({ slug }) => articlePath(slug))]) {
+for (const page of ['/', '/pricing', '/guide', '/legal/terms', '/alex/notes', ...GUIDE_PAGES.map(({ slug }) => guidePath(slug)), ...ARTICLES.map(({ slug }) => articlePath(slug))]) {
   const { title, description } = meta(page);
   assert.ok(description.length >= 50 && description.length <= 170, `${page}: description length ${description.length}`);
   assert.ok(title.length <= 70, `${page}: title length ${title.length}`);
@@ -83,15 +84,21 @@ for (const { slug, title, description } of ARTICLES) {
   assert.equal(places['@type'], 'BreadcrumbList');
   assert.deepEqual(places.itemListElement.map(({ position, item }: { position: number; item: string }) => [position, item]), [[1, `${SITE_ORIGIN}/`], [2, `${SITE_ORIGIN}/guide`], [3, page.canonical]]);
 }
+// A page of the guide stands under it too, and says so.
+for (const { slug } of GUIDE_PAGES) {
+  const page = meta(guidePath(slug));
+  const [json] = [...pageFile(index, page).matchAll(/<script type="application\/ld\+json">([^<]*)<\/script>/g)].map((match) => match[1]);
+  const [places, ...more] = JSON.parse(json)['@graph'];
+  assert.deepEqual([places['@type'], more], ['BreadcrumbList', []]);
+  assert.deepEqual(places.itemListElement.map(({ position, item }: { position: number; item: string }) => [position, item]), [[1, `${SITE_ORIGIN}/`], [2, `${SITE_ORIGIN}/guide`], [3, page.canonical]]);
+}
 assert.ok(pageFile(index, { ...meta('/pricing'), data: { a: '</script><b>' } }).includes('{"a":"\\u003c/script>\\u003cb>"}'), 'no text ends the script');
 
-// The file of an article holds its text in the place of the page for readers without JavaScript; that of the guide leads to each.
+// The file of an article or of a page of the guide holds its text in the place of the page for readers without JavaScript.
 {
   const written = pageFile(index, meta('/guide/claude-code-to-codex'), { body: '<main>$& the text</main>' });
   assert.ok(written.includes('<div id="root"><main>$& the text</main></div>') && !written.includes('class="static-fallback"'));
   assert.ok(written.includes('<script src="/before-text.js"></script>'));
-  const links = pageFile(index, meta('/guide'), { links: [['/guide/a', 'A & b'], ['/guide/c', 'C']] });
-  assert.ok(links.includes('<li><a href="/guide/a">A &amp; b</a></li>\n        <li><a href="/guide/c">C</a></li>') && links.includes('class="static-fallback"'));
 }
 
 // The picture of a link: a whole address, and the size the tags give.
