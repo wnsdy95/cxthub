@@ -190,6 +190,69 @@ test('where a band takes room at the edge of the window, the open page and the h
   expect(await bottom(read)).toBeLessThanOrEqual(await bottom(outline(page)) + 1);
 });
 
+test('a list at the left that goes on fades at that edge, says how many are further on, and goes there', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await installApiFixture(page, signedOut);
+  await page.goto('/guide');
+  await drawn(page);
+  const list = listOf(page), items = list.getByRole('listitem');
+  const further = (part: typeof list) => part.locator('xpath=following-sibling::button');
+  /** How many items the edge of the list shows less than half of. */
+  const hidden = (part: typeof list, side: 'above' | 'below') => part.evaluate((box, side) => {
+    const edge = box.getBoundingClientRect();
+    return [...box.querySelectorAll('li')].map((item) => item.getBoundingClientRect()).filter(({ top, bottom }) => (side === 'below' ? (top + bottom) / 2 > edge.bottom : (top + bottom) / 2 < edge.top)).length;
+  }, side);
+  await expect(list).toHaveAttribute('data-fade', 'bottom');
+  const below = await hidden(list, 'below');
+  expect(below).toBeGreaterThan(0);
+  await expect(further(list)).toHaveText(`${below} more below ↓`);
+  await expect(items.last()).not.toBeInViewport();
+  const place = await further(list).boundingBox();
+  // Pressed, it goes on to the end, and there it says what is above. It stays where it is.
+  await further(list).click();
+  await expect(items.last()).toBeInViewport({ ratio: 1 });
+  await expect(list).toHaveAttribute('data-fade', 'top');
+  const above = await hidden(list, 'above');
+  expect(above).toBeGreaterThan(0);
+  await expect(further(list)).toHaveText(`${above} more above ↑`);
+  expect((await further(list).boundingBox())!.y).toBe(place!.y);
+  await further(list).click();
+  await expect(items.first()).toBeInViewport({ ratio: 1 });
+  await expect(list).toHaveAttribute('data-fade', 'bottom');
+  // What the keyboard comes to stands clear of the fade.
+  await items.first().getByRole('link').focus();
+  for (let at = 1; at < await items.count(); at++) {
+    await page.keyboard.press('Tab');
+    const link = items.nth(at).getByRole('link');
+    await expect(link).toBeFocused();
+    const clear = await link.evaluate((node) => {
+      const box = node.closest('nav')!, edge = box.getBoundingClientRect(), item = node.getBoundingClientRect(), fade = parseFloat(getComputedStyle(box).scrollPaddingBottom);
+      const goesOn = box.scrollTop + box.clientHeight < box.scrollHeight - 1;
+      return { fade, under: item.bottom - (edge.bottom - (goesOn ? fade : 0)) };
+    });
+    expect(clear.fade).toBeGreaterThan(20);
+    expect(clear.under, `item ${at}`).toBeLessThanOrEqual(1);
+  }
+  // What the page holds does the same where it is long and the window low.
+  await page.setViewportSize({ width: 1280, height: 560 });
+  await page.goto('/guide/entire-cli-alternative');
+  await drawn(page);
+  await expect(outline(page)).toHaveAttribute('data-fade', 'bottom');
+  await expect(further(outline(page))).toHaveText(`${await hidden(outline(page), 'below')} more below ↓`);
+  // Both sides of the page that is open are there to choose, and it is not faded itself.
+  await expect(list).toHaveAttribute('data-fade', 'ends');
+  await expect(list.locator('[aria-current="page"]')).toBeInViewport({ ratio: 1 });
+  // Where all of it is in sight there is neither.
+  await page.setViewportSize({ width: 1440, height: 1300 });
+  for (const part of [list, outline(page)]) {
+    await expect(part).not.toHaveAttribute('data-fade');
+    await expect(further(part)).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 390, height: 800 });
+  for (const part of [list, outline(page)]) await expect(further(part)).toHaveCount(0);
+});
+
 for (const width of [768, 1100, 1440, 1728, 2560]) test(`at ${width} px the text stands in the middle of the room beside the list`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   for (const address of ['/guide', '/guide/hand-over-and-review', '/guide/agent-memory-privacy']) {

@@ -280,6 +280,10 @@ body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-
 [data-fade="right"], [data-fade="both"].is-pinned { mask-image: linear-gradient(to right, currentColor calc(100% - var(--space-6)), transparent); }
 [data-fade="left"]:not(.is-pinned) { mask-image: linear-gradient(to right, transparent, currentColor var(--space-6)); }
 [data-fade="both"]:not(.is-pinned) { mask-image: linear-gradient(to right, transparent, currentColor var(--space-6), currentColor calc(100% - var(--space-6)), transparent); }
+/* A list that scrolls down fades in the same way at its lower and upper edge. What is brought into sight stands clear of the fade. */
+[data-fade="bottom"] { mask-image: linear-gradient(to bottom, currentColor calc(100% - var(--space-7)), transparent); }
+[data-fade="top"] { mask-image: linear-gradient(to bottom, transparent, currentColor var(--space-7)); }
+[data-fade="ends"] { mask-image: linear-gradient(to bottom, transparent, currentColor var(--space-7), currentColor calc(100% - var(--space-7)), transparent); }
 /* The ring would fade with the edge. */
 [data-fade]:focus-visible { mask-image: none; }
 .ds-wide-tbl { width: 100%; min-width: 0; }

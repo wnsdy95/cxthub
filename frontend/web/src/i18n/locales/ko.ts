@@ -1598,6 +1598,8 @@ export const ko = {
   article: {
     contents: '이 페이지의 내용',
     more: '다른 글',
+    above: '위에 {count}개 더 ↑',
+    below: '아래에 {count}개 더 ↓',
   },
   landing: {
     navLabel: '랜딩페이지 탐색',

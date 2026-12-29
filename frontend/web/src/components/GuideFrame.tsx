@@ -1,8 +1,9 @@
 // What every page of the guide and every article has around its text: at the left the list of all pages, which stays in sight,
 // and under it, on its own, what this page holds. In a narrow window that is said before the text, and the list comes after it.
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { ACTS, arriveAtSection, wasThere } from '../arrival';
 import { ARTICLES, articlePath } from '../articles';
+import { useListFade, type ListFade } from '../edgeFade';
 import type { GuideList } from '../guide';
 import { GUIDE_PAGES, guidePath } from '../guidePages';
 import { useT } from '../i18n';
@@ -33,12 +34,32 @@ function showIn(list: HTMLElement): void {
   const here = list.querySelector('[aria-current]');
   if (!here) return;
   const box = here.getBoundingClientRect(), room = list.getBoundingClientRect();
-  if (box.bottom > room.bottom || box.top < room.top) list.scrollTop += box.top + box.height / 2 - (room.top + room.height / 2);
+  // At an edge that hides more the item would be there, but faded.
+  const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(list);
+  if (box.bottom > room.bottom - (parseFloat(scrollPaddingBottom) || 0) || box.top < room.top + (parseFloat(scrollPaddingTop) || 0)) list.scrollTop += box.top + box.height / 2 - (room.top + room.height / 2);
+}
+
+/**
+ * Under a list that goes on: how many of its items are further down, or, at its end, further up. Pressed, it goes there.
+ * It is for the eye and the pointer: the keyboard and a screen reader go through the list itself.
+ */
+function Further({ list, now: { fade, more } }: { list: RefObject<HTMLElement | null>; now: ListFade }) {
+  const t = useT();
+  if (fade === 'none') return null;
+  const up = fade === 'top';
+  const go = () => {
+    const box = list.current!;
+    // What stood at the one edge stands at the other then.
+    const by = box.clientHeight - 2 * parseFloat(getComputedStyle(box).scrollPaddingBottom);
+    box.scrollBy({ top: up ? -by : by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
+  return <button type="button" className="doc-further" aria-hidden="true" tabIndex={-1} onMouseDown={(event) => event.preventDefault()} onClick={go}>{t(up ? 'article.above' : 'article.below', { count: String(Math.max(1, more)) })}</button>;
 }
 
 function Pages({ list, here, after }: { list: GuideList; /** The address of this page. */ here: string; after?: boolean }) {
   const t = useT();
   const box = useRef<HTMLElement>(null);
+  const [now, read] = useListFade(box);
   // Its room changes when a band comes at an edge of the window. Whoever does something in the list has it to themselves.
   useEffect(() => {
     const own = box.current;
@@ -46,7 +67,7 @@ function Pages({ list, here, after }: { list: GuideList; /** The address of this
     const watch = new ResizeObserver(() => showIn(own));
     watch.observe(own);
     const end = () => watch.disconnect();
-    for (const kind of ACTS) own.addEventListener(kind, end, { passive: true });
+    for (const kind of ACTS) own.parentElement!.addEventListener(kind, end, { passive: true });
     return end;
   }, [after]);
   const press = (event: MouseEvent, address: string) => {
@@ -63,12 +84,15 @@ function Pages({ list, here, after }: { list: GuideList; /** The address of this
   };
   const item = (address: string, name: string) => <li key={address}><AppLink className="app-side-item" href={address} aria-current={address === here ? 'page' : undefined} onClick={(event) => press(event, address)}>{name}</AppLink></li>;
   return (
-    <nav ref={box} className={after ? 'doc-list is-after' : 'doc-list'} aria-label={t('landing.guide')}>
-      <p className="ds-lbl">{t('landing.guide')}</p>
-      <ul>{item(guidePath(), list.overview)}{GUIDE_PAGES.map(({ slug }) => item(guidePath(slug), list.names[slug]))}</ul>
-      <p className="ds-lbl">{t('article.more')}</p>
-      <ul lang="en">{ARTICLES.map(({ slug, name }) => item(articlePath(slug), name))}</ul>
-    </nav>
+    <div className={after ? 'doc-pages is-after' : 'doc-pages'}>
+      <nav ref={box} className="doc-list" aria-label={t('landing.guide')} data-fade={now.fade === 'none' ? undefined : now.fade} onScroll={read}>
+        <p className="ds-lbl">{t('landing.guide')}</p>
+        <ul>{item(guidePath(), list.overview)}{GUIDE_PAGES.map(({ slug }) => item(guidePath(slug), list.names[slug]))}</ul>
+        <p className="ds-lbl">{t('article.more')}</p>
+        <ul lang="en">{ARTICLES.map(({ slug, name }) => item(articlePath(slug), name))}</ul>
+      </nav>
+      <Further list={box} now={now} />
+    </div>
   );
 }
 
@@ -106,12 +130,16 @@ function Outline({ headings, lang }: { headings: readonly Heading[]; lang?: stri
   const t = useT();
   const current = useCurrentHeading(headings);
   const box = useRef<HTMLElement>(null);
+  const [now, read] = useListFade(box);
   useEffect(() => { if (current) showIn(box.current!); }, [current]);
   return (
-    <nav ref={box} className="doc-outline" aria-labelledby="doc-outline-title">
+    <div className="doc-holds">
+    <nav ref={box} className="doc-outline" aria-labelledby="doc-outline-title" data-fade={now.fade === 'none' ? undefined : now.fade} onScroll={read}>
       <p id="doc-outline-title" className="ds-lbl">{t('article.contents')}</p>
       <ol lang={lang}>{headings.map(({ id, title, level }) => <li key={id} data-level={level}><a href={`#${id}`} aria-current={id === current ? 'location' : undefined}>{title}</a></li>)}</ol>
     </nav>
+    <Further list={box} now={now} />
+    </div>
   );
 }
 

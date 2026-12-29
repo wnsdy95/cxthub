@@ -1595,6 +1595,8 @@ export const en: Messages = {
   article: {
     contents: 'On this page',
     more: 'More guides',
+    above: '{count} more above ↑',
+    below: '{count} more below ↓',
   },
   landing: {
     navLabel: 'Landing page navigation',
