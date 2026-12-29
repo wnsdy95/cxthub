@@ -125,8 +125,16 @@ func (q *AnchoredReadService) AnchoredCommitSegments(ctx context.Context, repo d
 	return q.service.AnchoredCommitSegments(ctx, repo, commitSHA)
 }
 
+func (q *AnchoredReadService) ResolveAnchoredCommit(ctx context.Context, repo domain.ContentHash, given string) (domain.AnchoredCommitMatch, error) {
+	return q.service.ResolveAnchoredCommit(ctx, repo, given)
+}
+
 func (q *AnchoredReadService) ListAnchoredSummaries(ctx context.Context, repo domain.ContentHash, commits []string) ([]domain.AnchoredSummary, error) {
 	return q.service.ListAnchoredSummaries(ctx, repo, commits)
+}
+
+func (q *AnchoredReadService) ListAnchoredNotes(ctx context.Context, repo domain.ContentHash) ([]domain.AnchoredNote, error) {
+	return q.service.ListAnchoredNotes(ctx, repo)
 }
 
 func (q *AnchoredReadService) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHash, branch string, local []string, limit int) (domain.AnchoredMemory, error) {

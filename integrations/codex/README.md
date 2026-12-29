@@ -95,15 +95,15 @@ The remote server exposes six tools:
 | `repository_list` | List the repositories whose sessions the signed-in user may read |
 | `session_list` | List the sessions of a repository with the commits each made |
 | `session_read` | Read one session's conversation, or one segment of it |
-| `session_commit` | Explain a commit: the segments that end at it and the summary written there |
+| `session_commit` | Explain a commit: the segments that end at it, the summary written there and the notes about it |
 | `session_summaries` | Read the summaries along a branch, the newest commit first |
 | `session_search` | Search pull requests, branches, commits, conversations and notes |
 
 All tools are marked read-only and non-destructive. Every tool except
 `repository_list` needs an explicit `repository`. A session is named by its
 tool and identifier, a part of it by its segment number, and a commit by its
-full number. There is no MCP tool for push, fork, remove, archive, settings or
-secrets.
+number or the first 7 or more digits of it. There is no MCP tool for push,
+fork, remove, archive, settings or secrets.
 
 ## Optional custom prompts
 

@@ -20,8 +20,10 @@ import (
 type sessionQueries struct {
 	sessions  []domain.AnchoredSessionSummary
 	session   domain.AnchoredSession
+	named     domain.AnchoredCommitMatch
 	segments  []domain.AnchoredCommitSegment
 	summaries []domain.AnchoredSummary
+	notes     []domain.AnchoredNote
 	memory    domain.AnchoredMemory
 	found     domain.AnchoredSearchResult
 	page      domain.AnchoredFragmentPage
@@ -53,9 +55,22 @@ func (q *sessionQueries) AnchoredCommitSegments(ctx context.Context, _ domain.Co
 	return q.segments, q.err
 }
 
+func (q *sessionQueries) ResolveAnchoredCommit(ctx context.Context, _ domain.ContentHash, given string) (domain.AnchoredCommitMatch, error) {
+	if domain.ValidAnchoredCommitSHA(given) {
+		return domain.AnchoredCommitMatch{Commit: given}, q.err
+	}
+	q.record(ctx, "named", given)
+	return q.named, q.err
+}
+
 func (q *sessionQueries) ListAnchoredSummaries(ctx context.Context, _ domain.ContentHash, commits []string) ([]domain.AnchoredSummary, error) {
 	q.record(ctx, "summaries", len(commits))
 	return q.summaries, q.err
+}
+
+func (q *sessionQueries) ListAnchoredNotes(ctx context.Context, _ domain.ContentHash) ([]domain.AnchoredNote, error) {
+	q.record(ctx, "notes")
+	return q.notes, q.err
 }
 
 func (q *sessionQueries) ReadAnchoredMemory(ctx context.Context, _ domain.ContentHash, branch string, local []string, limit int) (domain.AnchoredMemory, error) {
@@ -160,8 +175,18 @@ func TestSessionToolsAreDeclaredReadOnlyAndNameNoHash(t *testing.T) {
 			t.Fatalf("%s is not read-only: %v", name, annotations)
 		}
 	}
-	if !strings.Contains(serverInstructions, "session_list") || !strings.Contains(serverInstructions, "session_summaries") {
-		t.Fatal("the server's instructions do not name the session tools")
+	// The first line of the instructions names what each tool requires, for a
+	// client that has not read the schemas yet.
+	var needs []string
+	for _, tool := range toolDefinitions() {
+		required, _ := tool["inputSchema"].(map[string]any)["required"].([]string)
+		if len(required) == 0 {
+			required = []string{"none"}
+		}
+		needs = append(needs, tool["name"].(string)+" ("+strings.Join(required, ", ")+")")
+	}
+	if first, _, _ := strings.Cut(serverInstructions, "\n"); first != "Required arguments: "+strings.Join(needs, ", ")+"." {
+		t.Fatalf("the server's instructions begin with %q, the tools need %q", first, needs)
 	}
 }
 
@@ -359,13 +384,41 @@ func TestSessionCommitSummariesAndSearchTools(t *testing.T) {
 	if _, has := second["summary"]; has {
 		t.Fatalf("a segment without a summary was given one: %v", second)
 	}
-	if want := []string{"session-reader commit aaaa", "session-reader summaries 1"}; !reflect.DeepEqual(queries.asked, want) {
+	if want := []string{"session-reader commit aaaa", "session-reader summaries 1", "session-reader notes"}; !reflect.DeepEqual(queries.asked, want) {
 		t.Fatalf("asked: %v", queries.asked)
 	}
-	for _, commit := range []string{"", "abc1234", strings.Repeat("A", 40)} {
+	if _, has := answer["asked"]; has || answer["notes"] != nil {
+		t.Fatalf("a full number is said to be another, or notes are given that nobody wrote: %v", answer)
+	}
+
+	// The beginning of a number, as git blame prints it, answers the same with
+	// the full number in it.
+	queries.named, queries.asked = domain.AnchoredCommitMatch{Commit: sha}, nil
+	short, _ := sessionToolAnswer(t, server, user, "session_commit", map[string]any{"repository": string(repo.ID), "commit": " AAAAAAAA "})
+	if short["commit"] != sha || short["asked"] != "aaaaaaaa" || !reflect.DeepEqual(short["segments"], answer["segments"]) {
+		t.Fatalf("a short number: %v", short)
+	}
+	if want := []string{"session-reader named aaaaaaaa", "session-reader commit aaaa", "session-reader summaries 1", "session-reader notes"}; !reflect.DeepEqual(queries.asked, want) {
+		t.Fatalf("asked: %v", queries.asked)
+	}
+	// Several commits that begin so are listed, and none of them is explained.
+	queries.asked = nil
+	queries.named = domain.AnchoredCommitMatch{More: true, Candidates: []domain.AnchoredCommitCandidate{{SHA: sha, Subject: "Add the parser", At: &started}, {SHA: strings.Repeat("a", 39) + "b", Subject: "Remove it"}}}
+	several, _ := sessionToolAnswer(t, server, user, "session_commit", map[string]any{"repository": string(repo.ID), "commit": "aaaaaaa"})
+	if want := map[string]any{"asked": "aaaaaaa", "more": true, "candidates": []any{
+		map[string]any{"commit": sha, "subject": "Add the parser", "at": "2031-01-02T03:04:05Z"}, map[string]any{"commit": strings.Repeat("a", 39) + "b", "subject": "Remove it"}}}; !reflect.DeepEqual(several, want) {
+		t.Fatalf("several commits: %v", several)
+	}
+	if want := []string{"session-reader named aaaaaaa"}; !reflect.DeepEqual(queries.asked, want) {
+		t.Fatalf("asked: %v", queries.asked)
+	}
+	queries.named = domain.AnchoredCommitMatch{}
+	for commit, says := range map[string]string{
+		"": "7 or more", "abc123": "7 or more", "abc123g": "7 or more", strings.Repeat("a", 65): "7 or more", "abc1234": "no commit you can read here begins with abc1234.",
+	} {
 		raw, _ := json.Marshal(map[string]any{"repository": string(repo.ID), "commit": commit})
-		if _, err := server.runTool(systemTestContext(), user, "session_commit", raw); err == nil {
-			t.Fatalf("commit %q was accepted", commit)
+		if _, err := server.runTool(systemTestContext(), user, "session_commit", raw); err == nil || !strings.Contains(err.Error(), says) {
+			t.Fatalf("commit %q: %v", commit, err)
 		}
 	}
 
@@ -410,6 +463,34 @@ func TestSessionCommitSummariesAndSearchTools(t *testing.T) {
 	}
 	if !reflect.DeepEqual(queries.asked, []string{"session-reader search parser"}) {
 		t.Fatalf("asked: %v", queries.asked)
+	}
+}
+
+// The notes people wrote about a commit come with it, also when no session made
+// it, and those about anything else do not.
+func TestSessionCommitGivesTheNotesAboutTheCommit(t *testing.T) {
+	server, queries, user, repo := sessionToolFixture(t)
+	sha := strings.Repeat("a", 40)
+	at := time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC)
+	note := func(target domain.AnchoredNoteTarget, author, text string) domain.AnchoredNote {
+		return domain.AnchoredNote{Target: target, Author: "u_" + author, AuthorName: author, Body: text, CreatedAt: at.Add(-time.Hour), UpdatedAt: at}
+	}
+	commit := domain.AnchoredNoteTarget{Kind: domain.AnchoredNoteCommit, Commit: sha}
+	long := strings.Repeat("\u00e9", commitNoteRunes)
+	queries.notes = []domain.AnchoredNote{
+		note(commit, "alex", "Made by hand after the review."),
+		note(domain.AnchoredNoteTarget{Kind: domain.AnchoredNoteCommit, Commit: strings.Repeat("b", 40)}, "alex", "About another commit."),
+		note(domain.AnchoredNoteTarget{Kind: domain.AnchoredNoteBranch, Branch: "main"}, "alex", "About a branch."),
+		note(commit, "", long+"!"), note(commit, "mina", long),
+	}
+	answer, _ := sessionToolAnswer(t, server, user, "session_commit", map[string]any{"repository": string(repo.ID), "commit": sha})
+	want := map[string]any{"commit": sha, "segments": []any{}, "notes": []any{
+		map[string]any{"author": "alex", "written_at": "2031-01-02T03:04:05Z", "text": "Made by hand after the review."},
+		map[string]any{"written_at": "2031-01-02T03:04:05Z", "text": long, "cut": true},
+		map[string]any{"author": "mina", "written_at": "2031-01-02T03:04:05Z", "text": long},
+	}}
+	if !reflect.DeepEqual(answer, want) {
+		t.Fatalf("the notes about a commit: %v", answer)
 	}
 }
 

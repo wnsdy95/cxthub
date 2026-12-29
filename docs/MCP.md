@@ -75,7 +75,7 @@ commits: what the Sessions tab shows.
 | `repository_list` | List the repositories whose sessions the signed-in user may read, with continuation cursors |
 | `session_list` | List the sessions of a repository, the one begun last first, with the commits each made and the branches its uncommitted part was on |
 | `session_read` | Read one session's conversation from its first event on, or only one segment of it (`segment`: a number, or `rest` for the part after the last commit) |
-| `session_commit` | Explain a commit: the segments that end at it, the events each covers, and the summary written there |
+| `session_commit` | Explain a commit: the segments that end at it, the events each covers, the summary written there, and the notes people wrote about it |
 | `session_summaries` | Read the summaries along a branch, the summary of the newest commit first: the branch's own, then those of the branch it was made from, each with the commit it stands at |
 | `session_search` | Search pull requests, branches, commits, conversations and notes at once |
 
@@ -92,8 +92,20 @@ directory.
 
 A session is named by its coding tool (`provider`: `claude` or `codex`) and its
 identifier (`session`), both taken from `session_list`. A part of a session is
-named by its segment number, and a commit by its full number (40 or 64
-hexadecimal digits). No tool takes or answers a document hash.
+named by its segment number, and a commit by its number: all of it (40 or 64
+hexadecimal digits), or its first 7 or more digits, as `git blame` and
+`git log` print them. No tool takes or answers a document hash.
+
+`session_commit` finds a short number among the commits on the remote and
+those of the sessions the caller may read, as `session_search` does. The
+answer has the full number in `commit` and what was given in `asked`. When
+several commits begin so, it explains none of them: it lists up to ten, the
+newest first, as `candidates` (`commit`, `subject` and `at`), with
+`more: true` when there are others. A commit that only a part names which the
+caller may not read is not found, like one that does not exist.
+
+The server's instructions begin with one line that names the arguments each
+tool requires, for clients that load the tools' schemas only when they use one.
 
 | Tool | Arguments besides `repository` and `cursor` |
 |---|---|
@@ -157,6 +169,12 @@ Sessions tab shows the summary as it was written. `session_summaries` passes
 over a summary that, so given, has no key fact and no text beyond its
 headings, and lists an older one in its place; its open tasks alone do not
 keep it.
+
+`session_commit` also gives the notes people wrote by hand about the commit
+(`notes`: `author`, the public handle; `written_at`; `text`, at most its first
+2,000 characters, with `cut: true` when there is more), also for a commit no
+session made. The caller reads the notes it reads on the web: its own, and
+those of others about a commit the remote holds.
 
 A summary's `open_tasks` are what that session listed as left to do when it
 wrote the summary. `open_tasks_from_tool` is always false in these answers:

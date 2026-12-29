@@ -70,8 +70,8 @@ type AnchoredSummaries interface {
 
 // AnchoredQueries is the read side of the session structure, for a process
 // that only reads: sessions, the segments at a commit, summaries at commits
-// and along a branch, the search, and a session's conversation in pieces a
-// tool takes at once. Every read is answered under the rule of the reader in
+// and along a branch, notes, the search, and a session's conversation in
+// pieces a tool takes at once. Every read is answered under the rule of the reader in
 // the context: all of a session to its uploader, the open parts to anyone
 // else.
 type AnchoredQueries interface {
@@ -80,7 +80,11 @@ type AnchoredQueries interface {
 	GetAnchoredSession(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) (domain.AnchoredSession, error)
 	ListAnchoredSessions(ctx context.Context, repo domain.ContentHash) ([]domain.AnchoredSessionSummary, error)
 	AnchoredCommitSegments(ctx context.Context, repo domain.ContentHash, commitSHA string) ([]domain.AnchoredCommitSegment, error)
+	// ResolveAnchoredCommit finds the commit a number, or the beginning of one, names to the reader.
+	ResolveAnchoredCommit(ctx context.Context, repo domain.ContentHash, given string) (domain.AnchoredCommitMatch, error)
 	ListAnchoredSummaries(ctx context.Context, repo domain.ContentHash, commits []string) ([]domain.AnchoredSummary, error)
+	// ListAnchoredNotes lists the caller's own notes, and those of others whose target is open to the caller.
+	ListAnchoredNotes(ctx context.Context, repo domain.ContentHash) ([]domain.AnchoredNote, error)
 	ReadAnchoredMemory(ctx context.Context, repo domain.ContentHash, branch string, local []string, limit int) (domain.AnchoredMemory, error)
 	SearchAnchored(ctx context.Context, repo domain.ContentHash, query string) (domain.AnchoredSearchResult, error)
 	// ReadAnchoredSessionFragments reads a session's conversation from one

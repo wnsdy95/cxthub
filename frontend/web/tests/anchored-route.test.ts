@@ -48,6 +48,14 @@ assert.deepEqual(parseRoute('/alice/cxthub', '?tab=sessions&session=claude:abc&s
   { kind: 'repository', username: 'alice', slug: 'cxthub', tab: 'sessions', anchored: { kind: 'session', provider: 'claude', id: 'abc' } }, 'segments are numbered from one');
 assert.deepEqual(parseRoute('/alice/cxthub', `?tab=sessions&commit=${sha}&base=abc`),
   { kind: 'repository', username: 'alice', slug: 'cxthub', tab: 'sessions', anchored: { kind: 'commit', sha } }, 'a compare base that is not a commit number is dropped');
+// The beginning of a commit's number opens the search for it; fewer than seven digits are not one.
+for (const short of ['abc1234', 'ABC12345', 'a'.repeat(39)]) {
+  assert.deepEqual(parseRoute('/alice/cxthub', `?tab=sessions&commit=${short}&base=${sha}`),
+    { kind: 'repository', username: 'alice', slug: 'cxthub', tab: 'sessions', anchored: { kind: 'search', query: short } }, short);
+}
+for (const none of ['abc123', 'abc123g', 'a'.repeat(41)]) {
+  assert.deepEqual(parseRoute('/alice/cxthub', `?tab=sessions&commit=${none}`), { kind: 'repository', username: 'alice', slug: 'cxthub', tab: 'sessions' }, none);
+}
 assert.deepEqual(parseRoute('/alice/cxthub', `?tab=sessions&base=${sha}`), { kind: 'repository', username: 'alice', slug: 'cxthub', tab: 'sessions' }, 'a base alone selects nothing');
 assert.deepEqual(parseRoute('/alice/cxthub', `?tab=members&commit=${sha}`), { kind: 'repository', username: 'alice', slug: 'cxthub', tab: 'members' }, 'only the sessions tab holds a selection');
 // The sessions tab is where an address without a tab leads, with its selection.

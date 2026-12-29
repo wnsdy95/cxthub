@@ -116,6 +116,8 @@ function parseAnchoredSelection(query: URLSearchParams): AnchoredSelection | und
  }
  const commit = query.get('commit');
  if (commit !== null) {
+  // The beginning of a number, as Git prints it, opens the search for it.
+  if (/^[0-9a-f]{7,39}$/i.test(commit)) return { kind: 'search', query: commit };
   if (!COMMIT_SHA.test(commit)) return undefined;
   const base = query.get('base');
   const segment = SEGMENT_REF.exec(query.get('segment') ?? '');
