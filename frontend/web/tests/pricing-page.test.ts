@@ -123,6 +123,7 @@ test('a chosen plan is remembered for one return after sign-in', () => {
   assert.equal(takeChoice(2_000, store), null, 'forgotten when the card is left');
   assert.equal(checkoutPath({ tier: 'basic', interval: 'monthly' }), '/settings/billing?tier=basic&interval=monthly');
   assert.equal(checkoutPath(choice), '/settings/billing?tier=pro&interval=annual');
+  assert.equal(checkoutPath(choice, { kind: 'namespace', id: 'ns_1' }), '/settings/billing?tier=pro&interval=annual&for=ns_1', 'for the place chosen in the list');
 });
 
 test('an old, odd or foreign choice is never followed', () => {

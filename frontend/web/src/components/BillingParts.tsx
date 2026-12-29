@@ -53,12 +53,13 @@ const STATUS_BADGE: Partial<Record<BillingStatus, string>> = { ACTIVE: ' ds-b-ok
  */
 export function PlanStatus({ space }: { space: BillingSpace }) {
   const t = useT();
+  const { date } = useDateFormat();
   const sub = space.subscription;
   const subscribed = <span className="ds-b ds-b-ok">{t('billing.status_ACTIVE')}</span>;
   if (space.covered_by) return space.kind === 'repository' ? null : <p className="ds-row">{subscribed}</p>;
   if (!sub || (space.entitlement.tier === 'free' && sub.status !== 'SUSPENDED')) return null;
   if (space.contract) return <p className="ds-row"><span className="ds-b">{t('billing.contract', { reference: space.contract.reference })}</span></p>;
-  if (sub.provider === 'operator') return <p className="ds-row">{subscribed}<span className="ds-b">{t('billing.operatorGrant')}</span></p>;
+  if (sub.provider === 'operator') return <p className="ds-row">{subscribed}<span className="ds-b">{t('billing.operatorGrant')}</span>{sub.current_period_end && <span className="ds-small">{t('billing.endsAt', { date: date(sub.current_period_end) })}</span>}</p>;
   return <p className="ds-row ds-small">
     <span className={`ds-b${STATUS_BADGE[sub.status] ?? ''}`}>{t(`billing.status_${sub.status}`)}</span>
     <span>{t(`billing.interval_${sub.interval}`)}</span>

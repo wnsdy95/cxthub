@@ -1,12 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 /**
- * A button on the app bar that opens a list of links under it. It is a disclosure, not an application menu: Tab moves
- * through the links as through any others. The arrow keys, Home and End move among them too, and Escape closes the list
- * and returns to the button. A pointer elsewhere, focus elsewhere and a change of page close it. The list ends where the
- * button ends; where it would pass the window's left side so, it begins where the button begins.
+ * A button on the app bar, or as wide as its place in a page, that opens a list of links under it. It is a
+ * disclosure, not an application menu: Tab moves through the links as through any others. The arrow keys, Home and
+ * End move among them too, and Escape closes the list and returns to the button. A pointer elsewhere, focus elsewhere
+ * and a change of page close it. The list ends where the button ends; where it would pass the window's left side so,
+ * it begins where the button begins.
  */
-export function BarMenu({ label, name, icon = false, account = false, trigger, children }: { /** The account's menu, which holds the theme on a phone. */ account?: boolean; label: string; /** What the button shows, said before what it opens. */ name?: string; icon?: boolean; trigger: ReactNode; children: ReactNode }) {
+export function BarMenu({ label, name, icon = false, account = false, wide, openAt = false, trigger, children }: { /** The account's menu, which holds the theme on a phone. */ account?: boolean; label: string; /** What the button shows, said before what it opens. */ name?: string; icon?: boolean; /** In a page: the look of its button, whose text says what it does. The list is as wide as the button. */ wide?: string; /** Opens it, with the focus on the button. */ openAt?: boolean; trigger: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const container = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -25,6 +26,11 @@ export function BarMenu({ label, name, icon = false, account = false, trigger, c
     window.addEventListener('resize', place);
     return () => window.removeEventListener('resize', place);
   }, [open]);
+  useEffect(() => {
+    if (!openAt) return;
+    setOpen(true);
+    button.current?.focus();
+  }, [openAt]);
   const items = () => [...(container.current?.querySelectorAll<HTMLElement>('.app-menu-panel :is(a, button):not(:disabled)') ?? [])];
 
   useEffect(() => {
@@ -71,10 +77,10 @@ export function BarMenu({ label, name, icon = false, account = false, trigger, c
   };
 
   return (
-    <div className={`app-menu${account ? ' app-account' : ''}`} ref={container} onKeyDown={onKeyDown} onBlur={(event) => {
+    <div className={`app-menu${account ? ' app-account' : ''}${wide ? ' is-wide' : ''}`} ref={container} onKeyDown={onKeyDown} onBlur={(event) => {
       if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
     }}>
-      <button type="button" ref={button} className={`app-menu-btn${icon ? ' is-icon' : ''}`} aria-label={name ? undefined : label} title={icon ? label : undefined} aria-expanded={open}
+      <button type="button" ref={button} className={wide ?? `app-menu-btn${icon ? ' is-icon' : ''}`} aria-label={name || wide ? undefined : label} title={icon ? label : undefined} aria-expanded={open}
         aria-controls={open ? panelId : undefined} onClick={() => { button.current?.focus(); setOpen(!open); }}>{trigger}{name && <><span className="app-menu-name">{name}</span><span className="ds-vh">, {label}</span></>}</button>
       {open && <nav ref={panel} className="app-menu-panel" id={panelId} aria-label={label}>{children}</nav>}
     </div>

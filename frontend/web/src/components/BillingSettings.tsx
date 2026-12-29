@@ -18,7 +18,7 @@ import { ErrorText, useDateFormat } from './SpaceParts';
 function isTier(value: string | null): value is PaidTier { return value === 'basic' || value === 'pro' || value === 'enterprise'; }
 function isInterval(value: string | null): value is BillingInterval { return value === 'monthly' || value === 'annual'; }
 
-type Preset = { tier?: PaidTier; interval?: BillingInterval };
+type Preset = { tier?: PaidTier; interval?: BillingInterval; /** The subject to buy it for. */ subject?: string };
 
 /** A contract's dates as the contract and its invoices state them: in UTC. */
 export function utcDate(value: string): string {
@@ -220,7 +220,7 @@ export function BillingSettings() {
   const [preset] = useState<Preset>(() => {
     const query = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
     const tier = query.get('tier'), interval = query.get('interval');
-    return { tier: isTier(tier) ? tier : undefined, interval: isInterval(interval) ? interval : undefined };
+    return { tier: isTier(tier) ? tier : undefined, interval: isInterval(interval) ? interval : undefined, subject: query.get('for') ?? undefined };
   });
   const confirm = useMutation({
     mutationFn: (id: string) => api.billingConfirm(id),
@@ -269,9 +269,9 @@ export function BillingSettings() {
   // Repositories the account owns in spaces it does not manage: every owner
   // of a repository may pay for its Basic.
   const elsewhere = spaces.filter((s) => s.kind === 'repository' && (s.elsewhere || !tops.some((top) => s.parent && sameSubject(s.parent, top.subject))));
-  // The plan chosen on the pricing page opens the checkout of the first
-  // subject that can buy it.
-  const target = preset.tier && buyerOf(spaces, preset.tier);
+  // The plan chosen on the pricing page opens the checkout of the subject
+  // chosen there, else of the first one that can buy it.
+  const target = preset.tier && buyerOf(preset.subject ? spaces.filter((s) => s.subject.id === preset.subject) : spaces, preset.tier);
   const missing = preset.tier && !target ? preset.tier : undefined;
   return <div className="bill">
     <div className="bill-notices">

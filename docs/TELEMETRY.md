@@ -326,7 +326,7 @@ the error's text.
 | `command_copied` | Any other command or value was copied. | `command`: `install_unix`, `install_windows`, `login` (`cxt login <token>`), `upload_token`, `upload_token_env`, `upload_script`, `segments_remove`, `invitation_link`; `result`: `copied`, `selected` |
 | `github_connect_started` | The browser left for GitHub to connect. | `surface`: `identity` (the account's GitHub identity), `owner` (an installation on a personal or organization owner) |
 | `github_account_linked` | GitHub was linked to the account as a sign-in method. | `result`; `error_category` |
-| `plan_selected` | A plan's button on `/pricing` was pressed. | `plan`: `free`, `basic`, `pro`, `enterprise`; `billing_period`; `signed_in`: boolean |
+| `plan_selected` | A plan was chosen on `/pricing`: its button, or, signed in, a place to buy it for in the list the button opens. | `plan`: `free`, `basic`, `pro`, `enterprise`; `billing_period`; `signed_in`: boolean |
 | `billing_period_toggled` | The monthly/annual switch on `/pricing` changed. | `billing_period` |
 | `contact_clicked` | The contact link for a custom contract was followed. | `surface`: `pricing`, `billing` |
 | `profile_changed` | A profile setting was saved. One event per field changed. | `field`: `username`, `nickname`, `avatar`, `token_activity`, `computer_name`; `result`; `error_category` |

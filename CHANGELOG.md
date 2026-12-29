@@ -44,12 +44,20 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- A plan you are subscribed to says so: on the price list its button reads "Subscribed"
-  and cannot be pressed, once nothing you manage could still buy it, and leads to where
-  you manage it. Under Settings > Billing an organization that its enterprise covers is
-  shown as subscribed, with where its plan is changed or cancelled, and a plan that was
-  provided without a payment says why there is nothing to cancel. The settings of an
-  organization and of an enterprise name the plan and lead there.
+- On the price list a plan's button opens the list of what you manage that the plan is
+  for, and the one you pick is the one its checkout opens for. A place that has the plan
+  already is grey and says "Subscribed", one whose plan was provided until a date says that
+  date, and one that is public or covered by a larger plan says so. Before, the checkout
+  opened for the first place that could buy the plan.
+- With annual billing chosen, the price list shows what a month then costs beside the
+  monthly price it replaces, struck through, what is charged once a year, and how much that
+  saves against twelve months at the monthly price. The launch offer is shown only to
+  someone who can still have it.
+- A plan you are subscribed to says so. Under Settings > Billing an organization that
+  its enterprise covers is shown as subscribed, with where its plan is changed or
+  cancelled, and a plan that was provided without a payment says why there is nothing to
+  cancel. The settings of an organization and of an enterprise name the plan and lead
+  there.
 - cxt masks more by default before it uploads: the value after the name of a secret, as in
   `DB_PASSWORD=…`, `"api_key": "…"` or `aws_secret_access_key = …`, and the keys and tokens
   of Stripe, Google, GitLab, npm, PyPI and Hugging Face, temporary AWS keys and Slack's app

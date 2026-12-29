@@ -3,7 +3,7 @@
 // list. It lives in the tab's session storage for a short while: a choice that
 // was never followed (the card closed with Back, or the visitor left) must not
 // send a later sign-in to a checkout nobody asked for.
-import type { BillingInterval, PaidTier } from './billing';
+import type { BillingInterval, BillingSubject, PaidTier } from './billing';
 
 export interface PlanChoice { tier: PaidTier; interval: BillingInterval }
 
@@ -63,7 +63,7 @@ export function takeChoice(now: number = Date.now(), store: ChoiceStore | null =
   }
 }
 
-/** Where a plan is bought: billing settings opens the checkout of the first space or repository that can buy it. */
-export function checkoutPath(choice: PlanChoice): string {
-  return `/settings/billing?tier=${choice.tier}&interval=${choice.interval}`;
+/** Where a plan is bought: billing settings opens its checkout for the subject, else for the first one that can buy it. */
+export function checkoutPath(choice: PlanChoice, subject?: BillingSubject): string {
+  return `/settings/billing?tier=${choice.tier}&interval=${choice.interval}${subject ? `&for=${encodeURIComponent(subject.id)}` : ''}`;
 }

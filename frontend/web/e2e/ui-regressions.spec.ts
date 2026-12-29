@@ -285,11 +285,12 @@ test('pricing shows Free, Basic and Pro per seat and Enterprise bundles, with th
   await expect(page.getByRole('region', { name: en.pricing.rulesTitle })).toContainText('10 GiB for each seat, shared by all the space\'s repositories: 3 seats give 30 GiB');
   await expect(page.locator('[data-part="launch-offer"]')).toContainText('once for each person who pays');
   await page.getByRole('radio', { name: /^Annual/ }).check();
-  await expect(page.locator('.pub-plan[data-tier="pro"] [data-part="price"]')).toHaveText('$80/seat/yr');
+  // A year is shown as a month's price beside the price of a single month, with what is charged once below.
+  await expect(page.locator('.pub-plan[data-tier="pro"] [data-part="price"]')).toHaveText('$4.67/seat/mo Monthly price: $8');
   await expect(page.locator('.pub-plan[data-tier="pro"] [data-part="offer"]')).toHaveText('First year 30% off');
-  await expect(page.locator('.pub-plan[data-tier="basic"] [data-part="price"]')).toHaveText('$60/seat/yr');
-  await expect(page.locator('.pub-plan[data-tier="basic"] [data-part="first"]')).toHaveText('First year $42, then $60/seat/yr');
-  await expect(page.locator('.pub-plan[data-tier="pro"] [data-part="first"]')).toHaveText('First year $56, then $80/seat/yr');
+  await expect(page.locator('.pub-plan[data-tier="basic"] [data-part="price"]')).toHaveText('$3.50/seat/mo Monthly price: $6');
+  await expect(page.locator('.pub-plan[data-tier="basic"] [data-part="first"] p').first()).toHaveText('First year $42, then $60/seat/yr');
+  await expect(page.locator('.pub-plan[data-tier="pro"] [data-part="first"] p').first()).toHaveText('First year $56, then $80/seat/yr');
   await expect(page.locator('.pub-plan[data-tier="enterprise"] [data-part="offer"]')).toHaveText('First year 40% off');
   await expect(page.locator('.pub-plan[data-tier="enterprise"] [data-part="first"]')).toContainText('First year $1,140');
   await page.locator('.pub-plan[data-tier="pro"]').getByRole('button').click();

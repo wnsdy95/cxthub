@@ -1,15 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import {
-  DEFAULT_CATALOG, ENTERPRISE_FEATURES, LEGAL_LINKS, bytesLabel, cycleTotal, isSubscribed, legalLinksReady, perPerson, planOf, usd,
-  type BillingCatalog, type BillingInterval, type BillingTier, type CatalogPlan,
+  DEFAULT_CATALOG, ENTERPRISE_FEATURES, LEGAL_LINKS, bytesLabel, canSubscribe, cycleTotal, legalLinksReady, perPerson, placesFor, planOf, tierFor, usd,
+  type BillingCatalog, type BillingInterval, type BillingSpace, type BillingTier, type CatalogPlan, type PaidTier,
 } from '../billing';
 import { useMe } from '../hooks';
 import { useT } from '../i18n';
-import { checkoutPath, forgetChoice, rememberChoice, takeChoice } from '../pricingChoice';
-import { accountPath, navigate } from '../route';
+import { checkoutPath, forgetChoice, rememberChoice, takeChoice, type PlanChoice } from '../pricingChoice';
+import { accountCreationPath, accountPath, navigate, repositoryCreationPath } from '../route';
 import { AppLink } from './AppLink';
+import { BarMenu } from './BarMenu';
 import { MarketingFooter, MarketingHeader, type OpenSignIn } from './MarketingChrome';
 import { ContactLink, PlanComparison, PricingFaq, PricingRules } from './PricingDetails';
 import { useDateFormat } from './SpaceParts';
@@ -35,7 +36,7 @@ export function useBillingCatalogState(): { catalog: BillingCatalog; state: Cata
  * answered it is pending, and when it cannot answer it is not offered, so the
  * page never promises a plan that checkout would refuse.
  */
-export type Offer = 'open' | 'pending' | 'closed' | 'subscribed';
+export type Offer = 'open' | 'pending' | 'closed';
 export function offerOf(plan: CatalogPlan, state: CatalogState): Offer {
   if (plan.terms.tier === 'free') return plan.available ? 'open' : 'closed';
   if (state === 'loading') return 'pending';
@@ -43,22 +44,19 @@ export function offerOf(plan: CatalogPlan, state: CatalogState): Offer {
 }
 
 /**
- * The same for who is here: signed in, a plan they are subscribed to, with nothing else to buy it for, is not offered
- * again. Until their plans are read nothing can be chosen; where they cannot be read, the billing page says what is so.
+ * The same for who is here: signed in, a paid plan opens the list of the places it can be bought for, so nothing can be
+ * chosen until those are read. Where they cannot be read (`spaces` stays undefined), the billing page says what is so.
  */
-function useOffers(catalog: BillingCatalog, state: CatalogState, signedIn: boolean): Offer[] {
+function useOffers(catalog: BillingCatalog, state: CatalogState, signedIn: boolean): { offers: Offer[]; spaces?: BillingSpace[]; reading: boolean } {
   const offers = TIERS.map((tier) => offerOf(planOf(catalog, tier), state));
   const sold = TIERS.some((tier, at) => tier !== 'free' && offers[at] === 'open');
   const mine = useQuery({ queryKey: ['billing'], queryFn: ({ signal }) => api.billing(signal), enabled: signedIn && sold, retry: false });
-  return offers.map((offer, at) => {
-    const tier = TIERS[at]!;
-    if (!signedIn || tier === 'free' || offer !== 'open') return offer;
-    return mine.isLoading ? 'pending' : mine.data && isSubscribed(mine.data.spaces, tier) ? 'subscribed' : 'open';
-  });
+  const reading = signedIn && (state === 'loading' || mine.isLoading);
+  return { offers: offers.map((offer, at) => (reading && TIERS[at] !== 'free' && offer === 'open' ? 'pending' : offer)), spaces: signedIn ? mine.data?.spaces : undefined, reading };
 }
 
-/** Whether the server lists a plan that this reader does not have: also while their plans are still read. */
-const isSold = (offer: Offer) => offer === 'open' || offer === 'pending';
+/** Whether the server lists a plan: also while the places it can be bought for are still read. */
+const isSold = (offer: Offer) => offer !== 'closed';
 
 export function promotionActive(catalog: BillingCatalog, now = Date.now()): boolean {
   return catalog.promotion_active && now <= Date.parse(catalog.promotion_until);
@@ -74,31 +72,70 @@ function priceParts(plan: CatalogPlan, interval: BillingInterval, t: ReturnType<
   return { base: schedule ? cycleTotal(schedule.regular, 1) : 0, unit };
 }
 
-function PlanCard({ plan, interval, promo, offer, onChoose, signedIn }: { plan: CatalogPlan; interval: BillingInterval; promo: boolean; offer: Offer; onChoose: () => void; signedIn: boolean }) {
+/** The places a signed-in reader manages, under the button of a plan: one that has it already is grey and says so. */
+function PlacePicker({ tier, spaces, choice, look, openAt }: { tier: PaidTier; spaces: BillingSpace[]; choice: PlanChoice; look: string; openAt: boolean }) {
+  const t = useT();
+  const { date } = useDateFormat();
+  const plan = t(`pricing.name_${tier}`);
+  const places = placesFor(spaces, tier);
+  const says = { subscribed: t('billing.status_ACTIVE'), stopped: t('billing.status_SUSPENDED'), public: t('billing.publicLabel') };
+  return <BarMenu wide={look} openAt={openAt} label={t('pricing.places', { plan })} trigger={<>{t('pricing.ctaChoose', { plan })}<svg className="ds-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6l5 5 5-5" /></svg></>}>
+    {places.length === 0 && <p className="app-menu-note">{t(`pricing.noPlace_${tier}`)}</p>}
+    {places.length > 0 && <ul>
+      {places.map(({ space, state }) => {
+        const name = <span><code>{space.slug}</code>{tier === 'pro' && ` \u00b7 ${t(`billing.kind_${space.kind}`)}`}</span>;
+        if (state === 'open') return <li key={space.subject.id}><AppLink href={checkoutPath(choice, space.subject)} onClick={() => track('plan_selected', { plan: tier, billing_period: choice.interval, signed_in: true })}>{name}{space.subscription?.status === 'CANCELLED' && <small>{t('billing.status_CANCELLED')}</small>}</AppLink></li>;
+        return <li key={space.subject.id}><span className="app-menu-off">{name}<small>{state === 'given' ? t('pricing.givenUntil', { date: date(space.subscription!.current_period_end!) })
+          : state !== 'covered' ? says[state] : space.covered_by === 'operator' ? t('billing.operatorGrant') : t('pricing.within', { plan: t(`pricing.name_${space.covered_by!}`) })}</small></span></li>;
+      })}
+    </ul>}
+    <ul>
+      <li><AppLink href={tier === 'basic' ? repositoryCreationPath() : accountCreationPath(tier === 'pro' ? 'organizations' : 'enterprises')}>{t(tier === 'basic' ? 'createMenu.repository' : tier === 'pro' ? 'createMenu.organization' : 'createMenu.enterprise')}</AppLink></li>
+      {places.some(({ space }) => space.entitlement.tier === tier) && <li><AppLink href={accountPath('billing')}>{t('pricing.manage')}</AppLink></li>}
+    </ul>
+  </BarMenu>;
+}
+
+/** What a year costs against twelve months at the monthly price: a month of it beside the monthly price, what is charged, and what that saves. */
+function YearPrice({ plan, offered }: { plan: CatalogPlan; offered: boolean }) {
+  const t = useT();
+  const { base: month, unit } = priceParts(plan, 'monthly', t);
+  const { base: year, unit: perYear } = priceParts(plan, 'annual', t);
+  const first = offered && plan.annual_promotion?.trial ? cycleTotal(plan.annual_promotion.trial, 1) : undefined;
+  const charged = first ?? year, twelve = month * 12;
+  return <>
+    <p className="pub-price" data-part="price">{usd(Math.round(charged / 12))}<small>{unit}</small> {charged < twelve && <s><span className="ds-vh">{t('pricing.monthlyPrice')} </span>{usd(month)}</s>}</p>
+    <div data-part="first">
+      <p>{first === undefined ? t('pricing.yearCharged', { price: `${usd(year)}${perYear}` }) : t('pricing.firstYear', { price: usd(first), regular: `${usd(year)}${perYear}` })}</p>
+      {charged < twelve && <p data-part="saved"><b>{t(first === undefined ? 'pricing.yearSaved' : 'pricing.firstYearSaved', { saved: usd(twelve - charged), twelve: usd(twelve) })}</b></p>}
+    </div>
+  </>;
+}
+
+function PlanCard({ plan, interval, promo, offer, onChoose, signedIn, picker }: { plan: CatalogPlan; interval: BillingInterval; promo: boolean; offer: Offer; onChoose: () => void; signedIn: boolean; /** The list of places it can be bought for, in the button's place. */ picker?: (look: string) => ReactNode }) {
   const t = useT();
   const tier = plan.terms.tier;
   // The launch offer is for a plan that can be bought: none is promised on one that cannot.
   const offered = promo && isSold(offer);
   const name = t(`pricing.name_${tier}`);
   const enterprise = tier === 'enterprise';
-  const promotion = interval === 'monthly' ? plan.monthly_promotion : plan.annual_promotion;
   // Prices are for one unit: a seat (Basic, Pro) or a bundle of ten people (Enterprise).
   const { base, unit } = priceParts(plan, interval, t);
-  const first = promotion?.trial ? cycleTotal(promotion.trial, 1) : undefined;
   const period = t(interval === 'monthly' ? 'pricing.perMonth' : 'pricing.perYear');
+  const look = tier === 'pro' ? 'pub-btn pub-btn-ink' : 'pub-btn pub-btn-line';
   return <article className="pub-plan" data-tier={tier} aria-labelledby={`pricing-${tier}-title`}>
     <div className="pub-plan-head">
       <h2 id={`pricing-${tier}-title`} className="pub-h">{name}</h2>
       {offered && tier !== 'free' && <span className="ds-b" data-part="offer">{interval === 'monthly' ? t('pricing.promoMonthly') : t('pricing.promoAnnual', { percent: plan.annual_promotion_percent })}</span>}
     </div>
     <p>{t(`pricing.summary_${tier}`)}</p>
-    <p className="pub-price" data-part="price">{usd(base)}{tier !== 'free' && <small>{unit}</small>}</p>
-    <p data-part="first">{offer === 'subscribed' ? <AppLink href={accountPath('billing')}>{t('pricing.manage')}</AppLink> : offered && first !== undefined
-      ? (interval === 'monthly' ? t('pricing.firstMonthFree', { regular: `${usd(base)}${unit}` }) : t('pricing.firstYear', { price: usd(first), regular: `${usd(base)}${unit}` }))
-      : interval === 'annual' && tier !== 'free' ? t('pricing.annualSave') : ''}</p>
-    <button className={tier === 'pro' ? 'pub-btn pub-btn-ink' : 'pub-btn pub-btn-line'} type="button" disabled={offer !== 'open'} onClick={onChoose}>
-      {offer === 'closed' ? t('pricing.unavailable') : offer === 'subscribed' ? t('billing.status_ACTIVE') : tier === 'free' ? t(signedIn ? 'pricing.ctaAuthed' : 'pricing.ctaGuest') : t(signedIn ? 'pricing.ctaChoose' : 'pricing.ctaSignUp', { plan: name })}
-    </button>
+    {interval === 'annual' && tier !== 'free' ? <YearPrice plan={plan} offered={offered} /> : <>
+      <p className="pub-price" data-part="price">{usd(base)}{tier !== 'free' && <small>{unit}</small>}</p>
+      <p data-part="first">{offered && plan.monthly_promotion?.trial ? t('pricing.firstMonthFree', { regular: `${usd(base)}${unit}` }) : ''}</p>
+    </>}
+    {picker ? picker(look) : <button className={look} type="button" disabled={offer !== 'open'} onClick={onChoose}>
+      {offer === 'closed' ? t('pricing.unavailable') : tier === 'free' ? t(signedIn ? 'pricing.ctaAuthed' : 'pricing.ctaGuest') : t(signedIn ? 'pricing.ctaChoose' : 'pricing.ctaSignUp', { plan: name })}
+    </button>}
     <div className="pub-plan-more">
       <h3 className="ds-lbl">{t(`pricing.bought_${tier}`)}</h3>
       <ul className="pub-list" data-part="includes">
@@ -137,18 +174,30 @@ export function Pricing({ onSignIn }: { onSignIn?: OpenSignIn }) {
   const [interval, setBillingInterval] = useState<BillingInterval>('monthly');
   useEffect(() => { window.scrollTo({ top: 0, left: 0 }); }, []);
   // A signed-out visitor's choice is kept while they sign in: signed in, this
-  // page opens again and goes on to that plan's checkout. Coming here signed
-  // out (Back from the sign-in card) drops a choice nobody followed.
+  // page opens again and goes on to that plan's checkout where only one place
+  // can buy it, else shows the places. Coming here signed out (Back from the
+  // sign-in card) drops a choice nobody followed.
   const signedInAs = me?.id;
+  const [kept, setKept] = useState<PlanChoice | null>(null);
   useEffect(() => {
     if (!signedInAs) { forgetChoice(); return; }
     const choice = takeChoice();
-    if (choice) navigate(checkoutPath(choice));
+    if (choice) { setKept(choice); setBillingInterval(choice.interval); }
   }, [signedInAs]);
   const prices = priceTexts(catalog, interval, t);
-  const offers = useOffers(catalog, state, !!me);
-  // The launch offer is announced only while a plan that has it can be bought.
+  const { offers, spaces, reading } = useOffers(catalog, state, !!me);
+  useEffect(() => {
+    if (!kept || reading) return;
+    const able = spaces ? placesFor(spaces, kept.tier).filter((place) => place.state === 'open') : [];
+    if (able.length < 2) navigate(checkoutPath(kept, able[0]?.space.subject));
+  }, [kept, reading, spaces]);
+  // The launch offer is announced only while a plan that has it can be bought, and to who can still have it.
   const promo = state === 'ready' && promotionActive(catalog);
+  const able = (spaces ?? []).filter(canSubscribe);
+  const offeredFor = (tier: BillingTier) => {
+    const own = able.filter((space) => tierFor(space) === tier);
+    return promo && (!able.length || (own.length ? own : able).some((space) => space.promotion_eligible));
+  };
   const choose = (tier: BillingTier) => {
     track('plan_selected', { plan: tier, billing_period: interval, signed_in: !!me });
     if (tier === 'free') {
@@ -190,11 +239,12 @@ export function Pricing({ onSignIn }: { onSignIn?: OpenSignIn }) {
               </fieldset>
             </div>
             <div>
-              {promo && offers.some((offer, i) => TIERS[i] !== 'free' && isSold(offer)) && <p data-part="launch-offer">{t('pricing.promoUntil', { date: dateTime(catalog.promotion_until) })}</p>}
+              {offers.some((offer, i) => TIERS[i] !== 'free' && isSold(offer) && offeredFor(TIERS[i]!)) && <p data-part="launch-offer">{t('pricing.promoUntil', { date: dateTime(catalog.promotion_until) })}</p>}
             </div>
           </section>
           <section className="pub-plans" aria-label={t('pricing.planAria')}>
-            {TIERS.map((tier, i) => <PlanCard key={tier} plan={planOf(catalog, tier)} interval={interval} promo={promo} offer={offers[i]!} signedIn={!!me} onChoose={() => choose(tier)} />)}
+            {TIERS.map((tier, i) => <PlanCard key={tier} plan={planOf(catalog, tier)} interval={interval} promo={offeredFor(tier)} offer={offers[i]!} signedIn={!!me} onChoose={() => choose(tier)}
+              picker={tier !== 'free' && spaces && offers[i] === 'open' ? (look) => <PlacePicker tier={tier} spaces={spaces} choice={{ tier, interval }} look={look} openAt={kept?.tier === tier} /> : undefined} />)}
           </section>
           <p className="pub-legal">
             {t('pricing.legalNote')}
