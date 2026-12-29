@@ -231,7 +231,6 @@ export function tierFor(space: Pick<BillingSpace, 'kind' | 'covered_by' | 'publi
   }
 }
 
-/** What one cycle charges for a quantity, in cents. */
 /** Whether a subject can subscribe now: it has no plan, or it cancelled the one whose paid period still runs. */
 export function canSubscribe(space: BillingSpace): boolean {
   const sub = space.subscription;
@@ -245,14 +244,33 @@ export function buyerOf(spaces: readonly BillingSpace[], tier: BillingTier): Bil
   return able.find((space) => space.entitlement.tier === 'free') ?? able[0];
 }
 
-/** Whether an account is subscribed to a tier already, and manages nothing else it could buy it for. */
-export function isSubscribed(spaces: readonly BillingSpace[], tier: BillingTier): boolean {
-  return !buyerOf(spaces, tier) && spaces.some((space) => tierFor(space) === tier && space.entitlement.tier === tier);
+/**
+ * What the list of the places a plan can be bought for says of one: it can be bought there, it is subscribed there, its
+ * plan was given and ends by itself, its last payment failed, a plan above it holds it, or it is public and needs none.
+ */
+export type PlaceState = 'open' | 'subscribed' | 'given' | 'stopped' | 'covered' | 'public';
+const PLACE_ORDER: PlaceState[] = ['open', 'subscribed', 'given', 'stopped', 'covered', 'public'];
+const TIER_OF_KIND: Record<BillingSpace['kind'], BillingTier> = { repository: 'basic', user: 'pro', organization: 'pro', enterprise: 'enterprise' };
+
+function placeState(space: BillingSpace): PlaceState {
+  if (space.covered_by) return 'covered';
+  if (space.kind === 'repository' && space.public) return 'public';
+  if (canSubscribe(space)) return 'open';
+  const sub = space.subscription;
+  if (sub?.status === 'SUSPENDED') return 'stopped';
+  return sub?.provider === 'operator' && !space.contract && sub.current_period_end ? 'given' : 'subscribed';
+}
+
+/** Every place an account manages that a tier is for, those it can be bought for first, and among them those without a plan. */
+export function placesFor(spaces: readonly BillingSpace[], tier: BillingTier): { space: BillingSpace; state: PlaceState }[] {
+  const rank = ({ space, state }: { space: BillingSpace; state: PlaceState }) => PLACE_ORDER.indexOf(state) * 2 + (state === 'open' && space.entitlement.tier !== 'free' ? 1 : 0);
+  return spaces.filter((space) => TIER_OF_KIND[space.kind] === tier).map((space) => ({ space, state: placeState(space) })).sort((a, b) => rank(a) - rank(b));
 }
 
 /** Where a subject's plan stands on the billing page, the one place where a plan is bought, changed and cancelled. */
 export const billingAnchor = ({ subject }: Pick<BillingSpace, 'subject'>): string => `billing-space-${subject.kind}-${subject.id}`;
 
+/** What one cycle charges for a quantity, in cents. */
 export function cycleTotal(price: CyclePrice, quantity: number): number {
   if (price.free || quantity <= 0) return 0;
   if (!price.tiers?.length) return quantity * (price.fixed_cents ?? 0);
