@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
@@ -17,6 +18,17 @@ import (
 type anchoredSearchSession struct {
 	parts []domain.AnchoredContentPart
 	view  domain.AnchoredSession
+	// runs are the events the reader may read, once one was asked for.
+	runs domain.EventRuns
+}
+
+// holds reports whether the reader may read any event of the session from
+// first up to end, which is not one of them.
+func (session *anchoredSearchSession) holds(first, end int) bool {
+	if session.runs == nil {
+		session.runs = session.view.Body.OpenEvents()
+	}
+	return session.runs.Hold(first, end)
 }
 
 // anchoredSearchFound is what the repository itself answers: everything but
@@ -34,6 +46,12 @@ type anchoredSearchFound struct {
 	// unlisted, and it is known that they are indexed.
 	packs    *searchPackSet
 	unpacked map[domain.ContentHash]struct{}
+	// lists, reports and notes are what the hits outside the conversations
+	// were looked for in, and actor the reader.
+	lists   *searchedRemote
+	reports []*anchoredSearchReport
+	notes   []domain.AnchoredNote
+	actor   string
 }
 
 // withPacks is what was found with other packs, or none. The documents these
@@ -70,8 +88,9 @@ type anchoredSearchTimes struct {
 
 // SearchAnchored looks for one query in everything the sessions tab shows
 // and the caller may read: pull request titles, branch names, commit
-// subjects, the conversations of sessions and manual notes. A part of
-// another account's session that is not open is never searched into an
+// subjects, the conversations of sessions and manual notes. When nothing has
+// it as one phrase, it is looked for by its words (searchAnchoredWords). A part
+// of another account's session that is not open is never searched into an
 // answer, because a hit is placed in the session as the reader is given it.
 func (s *Service) SearchAnchored(ctx context.Context, repo domain.ContentHash, raw string) (domain.AnchoredSearchResult, error) {
 	if err := validateHashes(repo); err != nil {
@@ -95,15 +114,42 @@ func (s *Service) SearchAnchored(ctx context.Context, repo domain.ContentHash, r
 		return domain.AnchoredSearchResult{}, err
 	}
 	listed := time.Now()
+	deadline := listed.Add(anchoredSearchTextBudget)
+	if s.searchBudget > 0 {
+		deadline = listed.Add(s.searchBudget)
+	}
 	result := found.result
-	segments, truncated, err := s.searchAnchoredConversations(ctx, repo, query, found, &took)
+	segments, truncated, err := s.searchAnchoredConversations(ctx, repo, query, &found, deadline, &took)
 	if err != nil {
 		return domain.AnchoredSearchResult{}, err
 	}
 	result.Hits = append(result.Hits, segments...)
 	result.Truncated = result.Truncated || truncated
-	log.Printf("session search: %d ms (repository %d, of it remote lists %d, reports %d, packs %d, places %d, %d word groups read %d, %d events looked at %d, %d texts read %d, index %d, hits %d, speakers %d), %d sessions, %d hits", time.Since(began).Milliseconds(), listed.Sub(began).Milliseconds(),
-		took.remote.Milliseconds(), took.reports.Milliseconds(), took.packs.Milliseconds(), took.places.Milliseconds(), took.groups, took.words.Milliseconds(), took.looked, took.held.Milliseconds(), took.blocks, took.reading.Milliseconds(), took.matching.Milliseconds(), took.events.Milliseconds(), took.marks.Milliseconds(), len(found.sessions), len(result.Hits))
+	step, phrased := "phrase", time.Now()
+	// Two characters are one word, which was looked for already.
+	short := utf8.RuneCountInString(query) < domain.AnchoredSearchTextMin
+	if len(result.Hits) == 0 && !short && phrased.Before(deadline) {
+		loose, err := s.searchAnchoredWords(ctx, repo, raw, query, &found, deadline, &took)
+		if err != nil {
+			return domain.AnchoredSearchResult{}, err
+		}
+		loose.Truncated = loose.Truncated || result.Truncated
+		result, step = loose, loose.Match
+	}
+	if len(result.Hits) == 0 {
+		inTime := phrased.Before(deadline) && result.Nothing != domain.AnchoredNothingInTime
+		step, result.Nothing = "none", domain.AnchoredNothingHeld
+		switch {
+		case !inTime:
+			result.Nothing = domain.AnchoredNothingInTime
+		case short && result.Truncated:
+			result.Nothing = domain.AnchoredNothingShort
+		case result.Truncated:
+			result.Nothing = domain.AnchoredNothingPart
+		}
+	}
+	log.Printf("session search: %d ms (repository %d, of it remote lists %d, reports %d, packs %d, places %d, %d word groups read %d, %d events looked at %d, %d texts read %d, index %d, hits %d, speakers %d, separate words %d), %d sessions, %d hits, %s", time.Since(began).Milliseconds(), listed.Sub(began).Milliseconds(),
+		took.remote.Milliseconds(), took.reports.Milliseconds(), took.packs.Milliseconds(), took.places.Milliseconds(), took.groups, took.words.Milliseconds(), took.looked, took.held.Milliseconds(), took.blocks, took.reading.Milliseconds(), took.matching.Milliseconds(), took.events.Milliseconds(), took.marks.Milliseconds(), time.Since(phrased).Milliseconds(), len(found.sessions), len(result.Hits), step)
 	return result, nil
 }
 
@@ -134,7 +180,7 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 		return found, err
 	}
 	began := time.Now()
-	commits, err := s.searchRemote(ctx, repo, query, &found.result)
+	commits, lists, err := s.searchRemote(ctx, repo, query, &found.result)
 	took.remote = time.Since(began)
 	if err != nil {
 		return found, err
@@ -168,6 +214,7 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 	if err != nil {
 		return found, err
 	}
+	found.lists, found.reports, found.notes, found.actor = lists, directory.reports, notes, actor
 	count := 0
 	for _, note := range notes {
 		snippet, ok := domain.AnchoredSnippet(note.Body, query)
@@ -179,11 +226,13 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 			break
 		}
 		count++
-		target, written := note.Target, note.UpdatedAt
-		found.result.Hits = append(found.result.Hits, domain.AnchoredSearchHit{Kind: domain.AnchoredHitNote, Title: note.AuthorName, Snippet: snippet,
-			NoteID: note.ID, Target: &target, At: &written})
+		found.result.Hits = append(found.result.Hits, noteSearchHit(note, snippet))
 	}
 	return found, nil
+}
+
+func noteSearchHit(note domain.AnchoredNote, snippet string) domain.AnchoredSearchHit {
+	return domain.AnchoredSearchHit{Kind: domain.AnchoredHitNote, Title: note.AuthorName, Snippet: snippet, NoteID: note.ID, Target: &note.Target, At: &note.UpdatedAt}
 }
 
 // reportedCommits gathers commits only a report names: one the remote does

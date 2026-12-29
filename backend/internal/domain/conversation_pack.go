@@ -306,6 +306,10 @@ const conversationNeedleGroups = 256
 // is used with one needle. It answers false when the pack holds nothing of the
 // query.
 func (q ConversationWordQuery) Words(pack *ConversationPack) ([][]int, bool) {
+	if q.word != nil {
+		words, _ := pack.WordsOf(*q.word, len(pack.starts))
+		return words, len(words) > 0
+	}
 	var used [][]int
 	if pack.jointed && len(q.joints) > 0 {
 		for _, list := range q.joints {

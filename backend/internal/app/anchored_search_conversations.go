@@ -39,6 +39,8 @@ type anchoredTextHit struct {
 	// packed is the place of the event when a pack found it: neither block
 	// nor ordinal is known then.
 	packed *searchPackPlace
+	// words are those of the words looked for that the event has.
+	words []domain.SearchWord
 }
 
 // indexed reports whether the event was found by the read index of its
@@ -49,51 +51,72 @@ func (h *anchoredTextHit) indexed() bool { return h.block.Hash != "" || h.packed
 // newest first, until a page of hits is found. The documents are read by the
 // server for a reader whose access was already decided: a matching event is a
 // hit only when it lies in a part of the view that reader is given.
-func (s *Service) searchAnchoredConversations(ctx context.Context, repo domain.ContentHash, query string, found anchoredSearchFound, took *anchoredSearchTimes) ([]domain.AnchoredSearchHit, bool, error) {
+func (s *Service) searchAnchoredConversations(ctx context.Context, repo domain.ContentHash, query string, found *anchoredSearchFound, deadline time.Time, took *anchoredSearchTimes) (hits []domain.AnchoredSearchHit, truncated bool, err error) {
 	if len(found.sessions) == 0 {
 		return nil, false, nil
-	}
-	if utf8.RuneCountInString(query) < domain.AnchoredSearchTextMin {
-		// Too short to search the conversations with an index: commits,
-		// branches, pull requests and notes were searched.
-		return nil, true, nil
 	}
 	reads := inbound.WithSystemActor(ctx)
 	store, err := s.anchoredSearchStore(ctx)
 	if err != nil {
 		return nil, false, err
 	}
-	deadline := time.Now().Add(anchoredSearchTextBudget)
-	collect := func() ([]domain.AnchoredSearchHit, bool, error) {
-		page := &anchoredTextPage{service: s, repo: repo, query: query, found: found, deadline: deadline}
-		return page.collect(reads, store, took)
-	}
-	hits, truncated, err := collect()
+	short := utf8.RuneCountInString(query) < domain.AnchoredSearchTextMin
+	err = s.withSearchPacks(reads, repo, found, func() error {
+		page := &anchoredTextPage{service: s, repo: repo, query: query, found: *found, short: short, deadline: deadline}
+		if short && !page.shortWords(store) {
+			// Commits, branches, pull requests and notes were searched.
+			hits, truncated = nil, true
+			return nil
+		}
+		var err error
+		hits, truncated, err = page.collect(reads, store, took)
+		return err
+	})
+	return hits, truncated, err
+}
+
+// withSearchPacks looks in the conversations with the packs found. When packs
+// were put together since they were listed, it begins again with the ones there
+// are now, and when those cannot be used either, without any.
+func (s *Service) withSearchPacks(ctx context.Context, repo domain.ContentHash, found *anchoredSearchFound, search func() error) error {
+	err := search()
 	if errors.Is(err, errSearchPacks) {
-		// Packs were put together since they were listed: the search begins
-		// again with the ones there are now.
-		packs, readErr := s.searchPacks(reads, repo, found.packs)
+		packs, readErr := s.searchPacks(ctx, repo, found.packs)
 		if readErr != nil {
-			return nil, false, readErr
+			return readErr
 		}
 		if packs != found.packs {
-			found = found.withPacks(packs)
-			hits, truncated, err = collect()
+			*found = found.withPacks(packs)
+			err = search()
 		}
 	}
 	if errors.Is(err, errSearchPacks) {
 		log.Printf("session search: repository %s is searched without its packs: %v", repo, err)
-		found = found.withPacks(nil)
-		hits, truncated, err = collect()
+		*found = found.withPacks(nil)
+		err = search()
 	}
-	return hits, truncated, err
+	return err
+}
+
+// shortWords prepares a query of two characters. Only the packs can answer it:
+// no trigram index serves it, and going through every conversation for it is
+// what overloaded the database.
+func (page *anchoredTextPage) shortWords(store outbound.AnchoredSearchStore) bool {
+	if page.found.packs == nil {
+		return false
+	}
+	words, whole, tells := domain.NewConversationShortQuery(page.query)
+	if tells {
+		page.words, page.packs = whole, newPackedSearch(store.(outbound.SearchPackStore), page, words)
+	}
+	return tells
 }
 
 // collect goes through the conversations until the page is full, and reads
 // what the answer says of the hits.
 func (page *anchoredTextPage) collect(reads context.Context, store outbound.AnchoredSearchStore, took *anchoredSearchTimes) ([]domain.AnchoredSearchHit, bool, error) {
 	s := page.service
-	if page.found.packs != nil {
+	if page.found.packs != nil && !page.short {
 		words, tells := domain.NewConversationWordQuery(page.query)
 		if tells {
 			page.packs = newPackedSearch(store.(outbound.SearchPackStore), page, words)
@@ -138,7 +161,15 @@ type anchoredTextPage struct {
 	service *Service
 	repo    domain.ContentHash
 	query   string
-	found   anchoredSearchFound
+	// words are what is looked for in place of the query, when it is not
+	// looked for as it is: a hit has as many of them as need says at least.
+	// each says that the hits tell which.
+	words []domain.SearchWord
+	need  int
+	each  bool
+	// short says that the query is looked for in the packs alone.
+	short bool
+	found anchoredSearchFound
 	// packs finds the query in the documents the packs hold, and texts in
 	// the others.
 	packs     *packedSearch
@@ -183,7 +214,7 @@ func (p *anchoredTextPage) blocksInOrder() []string {
 func (session *anchoredSearchSession) open(begins, events int, listed []domain.ConversationBlock) []string {
 	var blocks []string
 	for number, block := range listed {
-		if session.view.Body.HoldsEvents(begins+block.FirstEvent, begins+anchoredBlockEnd(listed, number, events)) {
+		if session.holds(begins+block.FirstEvent, begins+anchoredBlockEnd(listed, number, events)) {
 			blocks = append(blocks, block.Hash)
 		}
 	}
@@ -292,7 +323,7 @@ func (p *anchoredTextPage) search(ctx context.Context, number int) (bool, error)
 	// add takes one matching event, and answers false when this session gives
 	// no more hits.
 	add := func(hit anchoredTextHit) bool {
-		if _, _, open := session.view.Body.EventPart(hit.index); !open {
+		if !session.holds(hit.index, hit.index+1) {
 			return true
 		}
 		if kept == domain.AnchoredSearchSessionHits || p.full() {
@@ -320,7 +351,7 @@ func (p *anchoredTextPage) search(ctx context.Context, number int) (bool, error)
 					return p.full(), nil
 				}
 				hit := anchoredTextHit{session: session, doc: part.Doc, index: begins + event, begins: begins, packed: &searchPackPlace{pack: place.pack, event: place.doc.First + event}}
-				if _, _, open := session.view.Body.EventPart(hit.index); !open {
+				if !session.holds(hit.index, hit.index+1) {
 					continue
 				}
 				holds, known, err := p.packs.holds(ctx, number, part.Doc, event, p.full() || time.Now().After(p.deadline))
@@ -336,6 +367,10 @@ func (p *anchoredTextPage) search(ctx context.Context, number int) (bool, error)
 					return p.full(), nil
 				}
 			}
+			continue
+		}
+		if p.short {
+			p.truncated = p.truncated || session.holds(begins, begins+part.Events)
 			continue
 		}
 		blocks, indexed := p.found.blocks[part.Doc]
@@ -358,7 +393,7 @@ func (p *anchoredTextPage) search(ctx context.Context, number int) (bool, error)
 			continue
 		}
 		for number, block := range blocks {
-			if whole && !session.view.Body.HoldsEvents(begins+block.FirstEvent, begins+anchoredBlockEnd(blocks, number, part.Events)) {
+			if whole && !session.holds(begins+block.FirstEvent, begins+anchoredBlockEnd(blocks, number, part.Events)) {
 				continue
 			}
 			if p.full() && !p.texts.ready(block.Hash) || time.Now().After(p.deadline) {
@@ -457,7 +492,7 @@ func (p *anchoredTextPage) readEvents(ctx context.Context, store outbound.Conver
 			return err
 		}
 		for number, event := range events {
-			if event != nil && !strings.Contains(strings.ToLower(event.Text), p.query) {
+			if event != nil && len(p.words) == 0 && !strings.Contains(strings.ToLower(event.Text), p.query) {
 				return fmt.Errorf("%w: an event does not hold the words a pack says it does", errSearchPacks)
 			}
 			p.hits[packedPlaces[number]].event = event
@@ -469,10 +504,29 @@ func (p *anchoredTextPage) readEvents(ctx context.Context, store outbound.Conver
 			p.truncated = true
 			continue
 		}
+		if len(p.words) > 0 {
+			// A pack names more messages than have a run of characters written
+			// without spaces.
+			if hit.words = heldWords(p.words, strings.ToLower(hit.event.Text)); len(hit.words) < p.need || len(hit.words) == 0 {
+				p.truncated = true
+				continue
+			}
+		}
 		held = append(held, hit)
 	}
 	p.hits = held
 	return nil
+}
+
+// heldWords lists those of the words the text, in lower case, has.
+func heldWords(words []domain.SearchWord, text string) []domain.SearchWord {
+	var held []domain.SearchWord
+	for _, word := range words {
+		if word.Held(text) {
+			held = append(held, word)
+		}
+	}
+	return held
 }
 
 // answer says of each hit who spoke, when, and where it is.
@@ -486,7 +540,16 @@ func (p *anchoredTextPage) answer(ctx context.Context) []domain.AnchoredSearchHi
 			speaker = domain.SubSessionSpeaker
 		}
 		segmentNo, rest, _ := view.Body.EventPart(index)
-		snippet, _ := domain.AnchoredSnippet(hit.event.Text, p.query)
+		var snippet string
+		var words []string
+		if len(p.words) > 0 {
+			snippet = domain.SearchWordsSnippet(hit.event.Text, hit.words)
+		} else {
+			snippet, _ = domain.AnchoredSnippet(hit.event.Text, p.query)
+		}
+		if p.each {
+			words = domain.SearchWordTexts(hit.words)
+		}
 		// A hit is dated by when its message was recorded; when that cannot
 		// be read, by the end of the part it is in.
 		at := marks[number].At
@@ -494,7 +557,7 @@ func (p *anchoredTextPage) answer(ctx context.Context) []domain.AnchoredSearchHi
 			at = view.Body.PartEndedAt(segmentNo, rest)
 		}
 		hits[number] = domain.AnchoredSearchHit{Kind: domain.AnchoredHitSegment, Title: speaker(domain.Role(hit.event.Role), marks[number].Agent, marks[number].Author, hit.event.Text),
-			Snippet: snippet, Provider: view.Provider, SessionID: view.SessionID, SegmentNo: segmentNo, Rest: rest, Event: &index, At: at}
+			Snippet: snippet, Provider: view.Provider, SessionID: view.SessionID, SegmentNo: segmentNo, Rest: rest, Event: &index, At: at, Words: words}
 	}
 	return hits
 }

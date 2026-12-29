@@ -233,6 +233,14 @@ func TestPGSessionToolsReadThroughTheIndependentServer(t *testing.T) {
 		if found := whole(theirs, "session_search", map[string]any{"query": marker}); strings.Contains(found, "session-1") {
 			t.Fatalf("a teammate's search: %s", found)
 		}
+		// The words in another order are found as words, and an empty answer
+		// says where was searched.
+		if found := whole(mine, "session_search", map[string]any{"query": "parser add"}); !strings.Contains(found, `"match":"message","words":["parser","add"]`) || !strings.Contains(found, `"title":"Add the parser"`) {
+			t.Fatalf("the uploader's search for words: %s", found)
+		}
+		if found := whole(theirs, "session_search", map[string]any{"query": "parser add"}); !strings.Contains(found, `"hits":[]`) || !strings.Contains(found, `"note":"Nothing you can read in `+repository.OwnerUsername+"/"+repository.Slug+` was found with these words (parser, add)`) {
+			t.Fatalf("a teammate's search for words: %s", found)
+		}
 	}
 	read()
 	// The tool server keeps reading with the API server gone.

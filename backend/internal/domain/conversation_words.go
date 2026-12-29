@@ -202,6 +202,8 @@ type ConversationWordQuery struct {
 	// joints are the lists of joints that an event that holds the query is in,
 	// the ones that tell most first.
 	joints []int
+	// word is looked for in place of the needles, when there is one.
+	word *SearchWord
 	// Whole says that the opposite holds as well: every event that has a word
 	// for the one needle holds the query. Otherwise its text is read.
 	Whole bool

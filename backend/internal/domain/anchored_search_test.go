@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"math/rand/v2"
 	"strings"
 	"testing"
 )
@@ -66,5 +67,40 @@ func TestEventPartPlacesAnEventInTheSessionAsItIsGiven(t *testing.T) {
 	}
 	if segment, _, ok := body.EventPart(1); !ok || segment != 1 {
 		t.Fatalf("an open event: %d %v", segment, ok)
+	}
+}
+
+// The runs of open events hold what EventPart places in the session.
+func TestOpenEventsAreThoseOfTheOpenParts(t *testing.T) {
+	random := rand.New(rand.NewPCG(237, 1))
+	for range 500 {
+		var body AnchoredSessionBody
+		events := 0
+		for range random.IntN(12) {
+			segment := AnchoredSegment{AnchoredRange: AnchoredRange{FirstEvent: events, Events: random.IntN(4)}}
+			events += segment.Events
+			if random.IntN(2) == 0 {
+				segment = AnchoredSegment{Hidden: true}
+			}
+			body.Segments = append(body.Segments, segment)
+		}
+		if random.IntN(2) == 0 {
+			body.Uncommitted = &AnchoredUncommitted{AnchoredRange: AnchoredRange{FirstEvent: events, Events: random.IntN(4)}}
+		}
+		runs := body.OpenEvents()
+		for first := range events + 5 {
+			held := false
+			for end := first + 1; end < events+6; end++ {
+				_, _, open := body.EventPart(end - 1)
+				if held = held || open; runs.Hold(first, end) != held {
+					t.Fatalf("an event from %d to %d is open: %v, want %v; %v of %+v", first, end, !held, held, runs, body)
+				}
+			}
+		}
+		for index := 1; index < len(runs); index++ {
+			if runs[index][0] <= runs[index-1][1] {
+				t.Fatalf("two runs follow one another: %v", runs)
+			}
+		}
 	}
 }

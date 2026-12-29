@@ -99,6 +99,8 @@ function fixture(role: string, reads: string[], withRemote = false) {
         { kind: 'pull', title: 'Fix the parser', pull: 7, branch: 'feature' },
         { kind: 'commit', title: 'Add the parser', commit: sha('a'), at: at(10) },
         { kind: 'segment', title: 'assistant', snippet: 'Fixed the parser.', provider: 'claude', session_id: 'parent-session', segment_no: 2, event: 21 },
+      ] } : searchParams.get('q') === 'parser fixing' ? { truncated: false, match: 'message', words: ['parser', 'fix'], hits: [
+        { kind: 'segment', title: 'assistant', snippet: 'Fixed the parser.', provider: 'claude', session_id: 'parent-session', segment_no: 2, event: 21 },
       ] } : { truncated: false, hits: [] } };
     }
     if (resource === 'remote-git') return { body: withRemote ? remotePages[searchParams.get('before') ?? ''] : { commits: [] } };
@@ -292,6 +294,7 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   const results = page.getByRole('region', { name: 'Found for "parser"' });
   await expect(results.locator('[data-hit] > .ds-b')).toHaveText(['PR', 'Commit', 'Segment']);
   await expect(results).toContainText('Fixed the parser.');
+  await expect(results).not.toContainText('No exact match.');
   await page.reload();
   await expect(box).toHaveValue('parser');
   // A conversation hit leads to its message, read as far as it and brought into view.
@@ -310,6 +313,12 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await box.fill('nothing like it');
   await box.press('Enter');
   await expect(page.getByText('Nothing was found.')).toBeVisible();
+  // What nothing has as a phrase is found by its words: the results say so, and mark each of them.
+  await box.fill('parser fixing');
+  await box.press('Enter');
+  const loose = page.getByRole('region', { name: 'Found for "parser fixing"' });
+  await expect(loose).toContainText('No exact match. Found by separate words.');
+  await expect(loose.locator('mark')).toHaveText(['Fix', 'parser']);
 
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);

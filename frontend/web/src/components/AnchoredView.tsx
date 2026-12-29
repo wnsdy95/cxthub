@@ -372,6 +372,7 @@ function SearchResults({ repo, query, href, index }: { repo: Repo; query: string
       {searchQ.isLoading && <Part shape={<RefsShape rows={8} />} />}
       {searchQ.error && <Failure message={t('anchored.searchFailed')} error={searchQ.error} retry={() => void searchQ.refetch()} />}
       {searchQ.data && hits.length === 0 && <p className="ds-soft anchor-empty">{t('anchored.searchNone')}</p>}
+      {searchQ.data?.match && <p className="anchor-card-meta">{t('anchored.searchWords')}</p>}
       <ul className="anchor-refs anchor-hits">
         {hits.map((hit, at) => {
           const selection = hitSelection(hit);
@@ -405,14 +406,14 @@ function SearchResults({ repo, query, href, index }: { repo: Repo; query: string
               {hit.at && <span className="anchor-hit-time"> · <time dateTime={hit.at}>{when(hit.at, true)}</time></span>}
               {hit.snippet && (
                 <p className="anchor-card-meta">
-                  {anchoredSnippet(hit.snippet, query).map((piece, at) => (piece.found ? <mark key={at}>{piece.text}</mark> : <span key={at}>{piece.text}</span>))}
+                  {anchoredSnippet(hit.snippet, query, searchQ.data?.words).map((piece, at) => (piece.found ? <mark key={at}>{piece.text}</mark> : <span key={at}>{piece.text}</span>))}
                 </p>
               )}
             </li>
           );
         })}
       </ul>
-      {searchQ.data?.truncated && <p className="anchor-card-meta">{t('anchored.searchTruncated')}</p>}
+      {searchQ.data?.truncated && <p className="anchor-card-meta">{t(hits.length > 0 ? 'anchored.searchTruncated' : 'anchored.searchPartly')}</p>}
     </section>
   );
 }

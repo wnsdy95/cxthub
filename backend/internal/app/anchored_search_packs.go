@@ -281,18 +281,27 @@ func (c *packedSearch) read(ctx context.Context, pack int) error {
 }
 
 func (c *packedSearch) match(pack int, lists func(group int) ([]byte, bool)) error {
-	matched, err := c.set.packs[pack].pack.Match(c.needles[pack], func(group int) ([]byte, error) {
+	matched, err := c.set.packs[pack].match(c.needles[pack], lists)
+	if err == nil {
+		c.matched[pack] = matched
+	}
+	return err
+}
+
+// match is the events that have one of the words of each needle, by the
+// groups of lists that were read.
+func (p searchPack) match(needles [][]int, lists func(group int) ([]byte, bool)) (domain.ConversationEvents, error) {
+	matched, err := p.pack.Match(needles, func(group int) ([]byte, error) {
 		list, read := lists(group)
 		if !read {
-			return nil, fmt.Errorf("pack %d is not there any more", c.set.packs[pack].id)
+			return nil, fmt.Errorf("pack %d is not there any more", p.id)
 		}
 		return list, nil
 	})
 	if err != nil {
-		return fmt.Errorf("%w: %w", errSearchPacks, err)
+		return nil, fmt.Errorf("%w: %w", errSearchPacks, err)
 	}
-	c.matched[pack] = matched
-	return nil
+	return matched, nil
 }
 
 // holds reports whether an event that has the words of the query holds the
@@ -358,7 +367,7 @@ func (c *packedSearch) ahead(session *anchoredSearchSession, places []domain.Con
 			continue
 		}
 		for _, event := range c.matched[place.pack].Of(place.doc) {
-			if _, _, open := session.view.Body.EventPart(begins + event); !open {
+			if !session.holds(begins+event, begins+event+1) {
 				continue
 			}
 			next := domain.ConversationEventPlace{Doc: part.Doc, Event: event}

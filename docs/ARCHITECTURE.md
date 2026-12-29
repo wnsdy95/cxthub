@@ -348,13 +348,36 @@ out of date about the documents it holds. A search
    full. When the query has more than one word, it asks the database which of
    the messages the lists name hold the query, up to 192 at a time.
 
+When nothing at all has the query as one phrase, it is looked for by its words
+(`app.searchAnchoredWords`, `domain.NewSearchWords`): every word in one message
+or title, then every word in one segment, then most of them in one message or
+title. The first of these that finds something is the answer. The packs give
+one set of messages for each word, and all three are counted from these sets,
+after what the reader may not read is taken out. This opens no document but
+those of the hits: a conversation that is in no pack is looked through only
+when its texts are in memory, and the answer says when one was left out. One
+search looks for at most 8 words and reads at most 256 groups of message lists:
+what the rare words of a query leave of them is for the frequent ones. When too
+many words begin with one of the query, or with a part of a name
+(`parseConfig`), only the word itself is looked for in the packs, as it was
+asked, without its ending and with the common ones, and the answer says that not
+everything was. The lists of a pack hold the words of all its texts, also of
+those a reader may not read, so each word is counted as up to seven groups more
+than it has, another number for each state of the packs. That blurs where a word
+becomes too frequent; somebody who adds text and asks again many times can still
+estimate it. A word that nothing begins with is looked for inside other words
+and by its parts. The first goes through all words of the packs, so it is done
+for fewer words when the packs are large: for two of a query at 20 MB. The
+search for the phrase and the one for its words end together, 5 seconds after
+the first began. A query of two characters is looked for in the packs alone.
+
 The packs a process reads of one repository take at most 32 MiB. Of a
 repository with more, the newest conversations are in packs, and older ones
 leave them as newer ones come; those are searched as they are stored, which
 takes longer and finds the same.
 
 A pack only proposes. Whether a reader may see a message is decided on the
-stored report when the search runs (`EventPart`), and the text shown is read
+stored report when the search runs (`OpenEvents`), and the text shown is read
 from the document, which the repository must still hold. If a text does not
 hold the query, or a pack cannot be read, the search starts over without
 packs. A wrong or stale pack can therefore cost time and never show anything.

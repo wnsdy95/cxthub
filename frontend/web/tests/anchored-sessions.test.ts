@@ -721,6 +721,16 @@ test('a search snippet is read as text, with each place the query was found set 
   assert.deepEqual(anchoredSnippet('ab', 'a'), [{ text: 'ab', found: false }], 'a query too short to search marks nothing');
 });
 
+test('separate words are marked where a word begins with one, and inside words only when none does', () => {
+  const marked = (snippet: string, words: string[]) => anchoredSnippet(snippet, 'not looked for', words).filter(part => part.found).map(part => part.text);
+  const text = 'The decision was **David\'s**: he decided it, undecided no more.';
+  assert.deepEqual(marked(text, ['david', 'deci']), ['deci', 'David', 'deci']);
+  assert.equal(anchoredSnippet(text, 'x', ['david', 'deci']).map(part => part.text).join(''), 'The decision was David\'s: he decided it, undecided no more.');
+  assert.deepEqual(marked('See tasks_authoritative.', ['authoritative']), ['authoritative']);
+  assert.deepEqual(marked('Parsers parse.', ['pars', 'parse']), ['Parse', 'parse'], 'the longer of two that begin together');
+  assert.deepEqual(marked('A plain text.', ['a', 'none']), [], 'one letter marks nothing');
+});
+
 test('a rebase merge is told from a squash by what the commit kept of the branch\'s newest commit', () => {
   const commit = (letter: string, minute: number, subject: string, authored: number, parents: string[], copies?: string[]): RemoteCommit =>
     ({ sha: sha(letter), parents: parents.map(sha), author_name: 'Dev', authored_at: at(authored), committed_at: at(minute), subject,

@@ -988,7 +988,8 @@ The Sessions tab searches all of this at once: pull request titles, branch
 names, commit subjects and the beginning of commit numbers, the conversations
 and the notes. Each result says which of these it is. A reader is answered
 only from what that reader may read, so a part that is not pushed is found by
-its uploader alone.
+its uploader alone. When nothing has the query as one phrase, the search looks
+for its words separately and says so above the results.
 
 Two commits can be compared in the Sessions tab. One commit is set as the
 base; every commit opened from the list afterwards shows what lies between the

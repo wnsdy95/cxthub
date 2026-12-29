@@ -102,7 +102,7 @@ func TestPGSearchFollowsTheRemote(t *testing.T) {
 	for _, query := range queries {
 		*asked.counted.reads = nil
 		found, err := service.SearchAnchored(lists.reader, lists.repo, query)
-		if err != nil || !reflect.DeepEqual(found, answers[query]) {
+		if err != nil || !reflect.DeepEqual(phraseAnswer(found), phraseAnswer(answers[query])) {
 			t.Fatalf("without marks, %q finds %+v %v, want %+v", query, found, err, answers[query])
 		}
 		if want := []string{"pulls", "branches", "commit search"}; !reflect.DeepEqual(*asked.counted.reads, want) {

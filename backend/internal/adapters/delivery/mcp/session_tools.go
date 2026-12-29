@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -440,7 +441,41 @@ func (s *Server) sessionSearchPage(ctx context.Context, repo domain.Repo, cur pa
 	if err != nil {
 		return "", err
 	}
-	return sessionAnswer(cur, found)
+	if len(found.Hits) > 0 {
+		return sessionAnswer(cur, found)
+	}
+	// An agent often looks in the wrong repository, so an empty answer names
+	// the one that was searched.
+	name := a.Repository
+	if repository, err := s.identity.GetRepository(ctx, repo.RepositoryID); err == nil && repository.OwnerUsername != "" && repository.Slug != "" {
+		name = repository.OwnerUsername + "/" + repository.Slug
+	}
+	return sessionAnswer(cur, struct {
+		domain.AnchoredSearchResult
+		Repository string `json:"repository"`
+		Note       string `json:"note"`
+	}{found, name, nothingFoundNote(name, found)})
+}
+
+// nothingFoundNote says in one sentence why a search found nothing and what to
+// do about it. It says nothing about words the caller may not read.
+func nothingFoundNote(repository string, found domain.AnchoredSearchResult) string {
+	var words string
+	if len(found.Words) > 0 {
+		words = " (" + strings.Join(found.Words, ", ") + ")"
+	}
+	switch found.Nothing {
+	case domain.AnchoredNothingShort:
+		return "Nothing was found in " + repository + ", but not all conversations are searched for so short a query: use three characters or more."
+	case domain.AnchoredNothingInTime:
+		return "Nothing was found in " + repository + " before the time limit of a search: use fewer words that tell more."
+	case domain.AnchoredNothingPart:
+		if len(found.Words) < 2 {
+			return "Nothing was found in " + repository + ", but not all of it could be searched for the word" + words + ": try a longer word, or one that is less common."
+		}
+		return "Nothing was found in " + repository + ", but not all of it could be searched for the separate words" + words + ": try the one word that tells most."
+	}
+	return "Nothing you can read in " + repository + " was found with these words" + words + ": try other words, or another repository."
 }
 
 // sessionToolDefinitions declares the session tools. Every one of them reads,
@@ -485,7 +520,7 @@ func sessionToolDefinitions() []map[string]any {
 			}), "repository"),
 		},
 		{
-			"name": "session_search", "description": "Search pull request titles, branch names, commit subjects and the beginning of commit numbers, the conversations of sessions and manual notes at once. Each hit says which of these it is and where it leads: a commit, a branch, a pull request, or a session with its segment and event. Only what you may read is searched. Bounded JSON fragments as in session_list.",
+			"name": "session_search", "description": "Search pull request titles, branch names, commit subjects and the beginning of commit numbers, the conversations of sessions and manual notes at once. Each hit says which of these it is and where it leads: a commit, a branch, a pull request, or a session with its segment and event. The query is looked for as one phrase first. When nothing holds it, the answer has match: \"message\" (every word, in one message or title), \"segment\" (every word, somewhere in one segment) or \"some\" (most of the words); words lists what was looked for. Such hits are weaker: read them before you rely on them. A few telling words find more than a sentence. An answer without hits names the repository that was searched and says why in note. Only what you may read is searched. Bounded JSON fragments as in session_list.",
 			"annotations": readAnnotations(), "inputSchema": schema(with(map[string]any{
 				"query": map[string]any{"type": "string", "minLength": 2, "maxLength": 256},
 			}), "repository", "query"),

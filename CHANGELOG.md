@@ -57,6 +57,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   advertising by e-mail is asked for apart from it, is never needed to start, and can be
   given and taken back in the account settings. Trials open on 2027-01-07 at 00:00 in
   Seoul, and until then nothing of this shows.
+- A search that finds nothing as one phrase looks for its words separately: all of them
+  in one message, title or note, then in one segment, then most of them. The web says so
+  above the results and marks each word; `session_search` answers `match` and `words`.
+  Common endings do not matter ("uploads" finds "uploading"), nor does a Korean particle
+  behind a word or a number, and "PR #882" finds the pull request.
+- A search for two characters also finds conversations, once the server has prepared
+  them: a Korean word of two syllables, or two letters as a word of their own.
+- When `session_search` finds nothing, the answer names the repository that was searched
+  and says why, and what to try.
 
 ### Changed
 

@@ -514,8 +514,8 @@ export interface AnchoredSearchHit {
   provider?: AnchoredProvider; session_id?: string; segment_no?: number; rest?: boolean; event?: number;
   note_id?: string; target?: AnchoredNoteTarget;
 }
-/** `truncated` is true when more was found than is listed. */
-export interface AnchoredSearchResult { hits: AnchoredSearchHit[]; truncated: boolean }
+/** `truncated` is true when more was found than is listed, or not everything could be searched. `match` is there when nothing has the query as one phrase and it was looked for by `words`. */
+export interface AnchoredSearchResult { hits: AnchoredSearchHit[]; truncated: boolean; match?: 'message' | 'segment' | 'some'; words?: string[] }
 export interface AnchoredCommitSegment { provider: AnchoredProvider; session_id: string; segment_no: number; rule: AnchoredLinkRule; segment: AnchoredSegment }
 interface BranchEvidence { kind: 'registered' | 'hosting-push'; account?: string; source?: string }
 export interface BranchLifetime {

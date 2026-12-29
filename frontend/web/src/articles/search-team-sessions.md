@@ -28,17 +28,17 @@ This works well because you search for something exact. You do not have to guess
 
 ## Way 2: by words, on the web
 
-On CXTHub, the search box of a repository looks through branches, pull requests, commit subjects, conversations and notes. In a conversation it looks at what people and the agent wrote, not at the commands the agent ran or their output. It needs two characters or more, and three or more to look in conversations. We searched for these in our test repository:
+On CXTHub, the search box of a repository looks through branches, pull requests, commit subjects, conversations and notes. In a conversation it looks at what people and the agent wrote, not at the commands the agent ran or their output. It needs two characters or more; in a conversation, two letters are found only as a word of their own. We searched for these in our test repository:
 
 | Search | Result |
 | --- | --- |
 | `blocks our key` | The sentence where the reason was given |
 | `BANK BLOCKS` | The same sentence; capitals make no difference |
 | `199b8a8` | The commit, and the message in which the agent reported it |
-| `hour rejected` | Nothing; the two words are in the sentence, but not next to each other |
-| `retries` | Nothing; people had said “stop trying again” |
+| `hour rejected` | The same sentence; the two words are in it, though not next to each other |
+| `retries` | The commit “Do not retry rejected uploads”, but not the sentence: there people had said “stop trying again” |
 
-The search compares text. It does not know that two words mean the same. Take a short phrase that somebody is likely to have typed: an error code, a file name, the name of a customer’s system.
+The search looks for what you typed as one phrase. When nothing has it, it looks for the words one by one, in any order and with common endings such as “-s” and “-ing” left out, and says so above the results. It compares text: it does not know that two words mean the same. Take one or two words that somebody is likely to have typed: an error code, a file name, the name of a customer’s system.
 
 Entire CLI has `entire search`, which its documentation describes as a search by meaning and by words. It uses Entire’s own service and needs an account there, so we did not test it.
 

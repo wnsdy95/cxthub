@@ -47,8 +47,20 @@ type searchedPull struct {
 	updated     time.Time
 }
 
+func (p searchedPull) hit() domain.AnchoredSearchHit {
+	return domain.AnchoredSearchHit{Kind: domain.AnchoredHitPull, Title: p.title, Pull: p.number, Branch: p.head, At: &p.updated}
+}
+
 // searchedBranch is a branch, and its name in lower case.
 type searchedBranch struct{ name, low, sha string }
+
+func (b searchedBranch) hit() domain.AnchoredSearchHit {
+	return domain.AnchoredSearchHit{Kind: domain.AnchoredHitBranch, Title: b.name, Branch: b.name, Commit: b.sha}
+}
+
+func commitSearchHit(commit domain.RemoteCommitTitle) domain.AnchoredSearchHit {
+	return domain.AnchoredSearchHit{Kind: domain.AnchoredHitCommit, Title: commit.Subject, Commit: commit.SHA, At: &commit.CommittedAt}
+}
 
 // searchedBytes is about how much memory a text and the same in lower case
 // take: one that has no other letters is kept once.
@@ -199,12 +211,12 @@ func readSearchedPulls(ctx context.Context, remote outbound.RemoteGitStore, repo
 
 // searchRemote puts the pull requests, branches and commits of the provider
 // that match the query among what is found, and answers the numbers of those
-// commits.
-func (s *Service) searchRemote(ctx context.Context, repo domain.ContentHash, query string, found *domain.AnchoredSearchResult) (map[string]struct{}, error) {
+// commits, and the lists they are in.
+func (s *Service) searchRemote(ctx context.Context, repo domain.ContentHash, query string, found *domain.AnchoredSearchResult) (map[string]struct{}, *searchedRemote, error) {
 	commits := map[string]struct{}{}
 	remote, lists, err := s.readSearchedRemote(ctx, repo)
 	if err != nil || lists == nil {
-		return commits, err
+		return commits, nil, err
 	}
 	limit := domain.AnchoredSearchKindLimit
 	count := 0
@@ -218,8 +230,7 @@ func (s *Service) searchRemote(ctx context.Context, repo domain.ContentHash, que
 			break
 		}
 		count++
-		updated := pull.updated
-		found.Hits = append(found.Hits, domain.AnchoredSearchHit{Kind: domain.AnchoredHitPull, Title: pull.title, Pull: pull.number, Branch: pull.head, At: &updated})
+		found.Hits = append(found.Hits, pull.hit())
 	}
 	count = 0
 	for _, branch := range lists.branches {
@@ -231,21 +242,20 @@ func (s *Service) searchRemote(ctx context.Context, repo domain.ContentHash, que
 			break
 		}
 		count++
-		found.Hits = append(found.Hits, domain.AnchoredSearchHit{Kind: domain.AnchoredHitBranch, Title: branch.name, Branch: branch.name, Commit: branch.sha})
+		found.Hits = append(found.Hits, branch.hit())
 	}
 	matched, err := lists.matchingCommits(ctx, remote, repo, query, limit+1)
 	if err != nil {
-		return commits, err
+		return commits, nil, err
 	}
 	if len(matched) > limit {
 		matched, found.Truncated = matched[:limit], true
 	}
 	for _, commit := range matched {
-		at := commit.CommittedAt
 		commits[commit.SHA] = struct{}{}
-		found.Hits = append(found.Hits, domain.AnchoredSearchHit{Kind: domain.AnchoredHitCommit, Title: commit.Subject, Commit: commit.SHA, At: &at})
+		found.Hits = append(found.Hits, commitSearchHit(commit))
 	}
-	return commits, nil
+	return commits, lists, nil
 }
 
 // matchingCommits lists the commits SearchRemoteCommits finds, from the list
