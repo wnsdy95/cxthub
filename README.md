@@ -82,8 +82,9 @@ branch. A hook that did not run is made up for by the next one that does.
 - **Archive and remove** — archiving moves a session to the archived list and
   leaves it out of the commits, the search and the summaries; it can be undone,
   and it does not change who can read the session. `cxt remove` makes it
-  unreadable on the server for every reader; its stored data is not purged
-  yet on PostgreSQL servers, and notes and the copies on your computer stay.
+  unreadable on the server for every reader; its stored data stays until the
+  operator's cleanup removes it, and notes and the copies on your computer
+  stay.
   Both are open to its uploader and to whoever manages the repository.
 
 The underlying model follows Git:
@@ -312,8 +313,9 @@ reading it (see the [CLI reference](docs/CLI.md#cxt-segments-push)).
 it spawned, unreadable on the server for every reader, and it is not uploaded
 again until `cxt allow` takes the removal back. Its stored
 data stays in the server's storage until the operator removes data that
-nothing uses, which a PostgreSQL server cannot do yet. Manual notes and
-everything on your computer stay.
+nothing uses: with PostgreSQL a background cleanup does it, only where the
+operator has set `CXT_CHUNK_CLEANUP=delete`. Manual notes and everything on
+your computer stay.
 
 Place exact secret values, one per line, in `.cxtsecrets` in the top folder of
 the clone. `cxt setup` does not create that file: create it yourself, or run
