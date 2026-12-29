@@ -78,7 +78,7 @@ On CXTHub a public repository’s conversations are open to everyone too, but on
 
 ## Cost
 
-Entire CLI is free software. Its [hosted service](https://entire.com/pricing) has a free plan with repository hosting, session storage and search. The review agents that come with it run on free credit; your own need billing set up. On CXTHub, public repositories are free, a private repository has 1 GiB free, and [paid plans](https://cxthub.io/pricing) start at $6 per seat a month.
+Entire CLI is free software. Its [hosted service](https://entire.com/pricing) has a free plan with repository hosting, session storage and search. Agents that review code are billed by use; according to its README, the preset ones run on free credit. On CXTHub, public repositories are free, a private repository has 1 GiB free, and [paid plans](https://cxthub.io/pricing) start at $6 per seat a month.
 
 ## Choose Entire if
 

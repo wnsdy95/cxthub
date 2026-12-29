@@ -63,7 +63,7 @@ cxt doctor
 | Private repositories | A GitHub App; without one the server reads public repositories only |
 | Operations | Backups, rate limits, secret management, monitoring |
 
-The [deployment guide](https://github.com/wnsdy95/cxthub/blob/main/deploy/README.md) has the templates, and [SECURITY.md](https://github.com/wnsdy95/cxthub/blob/main/SECURITY.md) lists what the operator is responsible for. Data from the local trial is not carried over. In a clone you used for the trial, run `cxt remote remove origin`, then `cxt setup` with the new address, and upload again with `cxt push`.
+The [deployment guide](https://github.com/wnsdy95/cxthub/blob/main/deploy/README.md) has the templates, and [SECURITY.md](https://github.com/wnsdy95/cxthub/blob/main/SECURITY.md) lists what the operator is responsible for. Data from the local trial is not carried over. In a clone you used for the trial, run `cxt remote remove origin` and delete the `cxt` entry in `.mcp.json`. Then run `cxt setup` with the new address, and upload again with `cxt push`.
 
 ## Backup and deletion
 
