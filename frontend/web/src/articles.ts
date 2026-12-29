@@ -26,7 +26,7 @@ export const ARTICLES = [
     slug: 'share-claude-code-sessions',
     title: 'How to Share Claude Code Sessions With Your Teammates',
     head: 'How to Share Claude Code Sessions With Your Team',
-    description: 'Export one session, share a cloud session by link, or link every session to its commit. See what two accounts can read before and after a push.',
+    description: 'Export one session, share a cloud session by link, or link every session to its commit. See what a teammate can read before and after a push.',
     published: '2026-12-29',
     updated: '2026-12-29',
   },
