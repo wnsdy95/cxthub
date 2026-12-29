@@ -1,11 +1,12 @@
 // The side menu of the sessions tab: every list of the repository's sessions, its worktrees, branches and pull
 // requests, and what the repository is about.
-import type { CSSProperties, ReactNode } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import type { AnchoredSelection } from '../route';
 import type { AnchoredIndex } from '../anchoredSessions';
 import { laneColor } from '../anchoredGraphStyle';
 import { computerText } from '../computerName';
 import { copiedSetup } from '../telemetry/events';
+import { useUiStore, type MenuGroup } from '../store';
 import { useT } from '../i18n';
 import type { AnchoredReading } from './AnchoredParts';
 import { AppLink } from './AppLink';
@@ -13,6 +14,49 @@ import { CopyButton } from './CopyCommand';
 import { Count, Line, Read } from './Skeleton';
 
 type AnchoredHref = (selection?: AnchoredSelection) => string;
+
+const worktreeKey = (name: string, machine = '') => `${machine}\n${name}`;
+
+/**
+ * A group of the list, which its heading opens and closes. What the person closed stays closed, in every repository. When
+ * the page comes to something of a closed group, the group opens, which is not remembered. It does not close by itself
+ * when the page goes on, since what is under it would move away from the pointer. Closed again over what the page shows,
+ * its heading has the mark of that item.
+ */
+function Group({ name, title, items, chosen, children }: {
+  name: MenuGroup; title: string;
+  /** What the group holds; not given while that is not known, and never for one that is no list. */
+  items?: string[];
+  /** The item of this group the page shows. */
+  chosen?: string;
+  children: ReactNode;
+}) {
+  const t = useT();
+  const kept = useUiStore(state => !state.closedGroups.has(name));
+  const setGroupOpen = useUiStore(state => state.setGroupOpen);
+  const [last, setLast] = useState(chosen);
+  const [openedByPage, setOpenedByPage] = useState(chosen !== undefined);
+  if (last !== chosen) { setLast(chosen); if (chosen !== undefined) setOpenedByPage(true); }
+  const open = kept || openedByPage;
+  const holding = !open && chosen !== undefined && items?.includes(chosen);
+  return (
+    <details open={open} onToggle={event => {
+      const now = event.currentTarget.open;
+      // The browser tells this also when the page opened the group.
+      if (now === open) return;
+      setOpenedByPage(false);
+      setGroupOpen(name, now);
+    }}>
+      <summary className={holding ? 'is-holding' : undefined}>
+        <h2>{title}</h2>
+        {/* An open group shows what it holds. */}
+        {!open && items && <span className="ds-count"><span aria-hidden="true">{items.length}</span><span className="ds-vh">{t('anchored.groupCount', { count: items.length })}</span></span>}
+        {holding && <span className="ds-vh">{t('anchored.groupHolds')}</span>}
+      </summary>
+      {children}
+    </details>
+  );
+}
 
 export function AnchoredMenu({ index, shown, href, member, waiting, countSessions, reading, lanes, setupAddress, details }: {
   index: AnchoredIndex; shown?: AnchoredSelection; href: AnchoredHref; member: boolean;
@@ -40,6 +84,8 @@ export function AnchoredMenu({ index, shown, href, member, waiting, countSession
   const item = (selection: AnchoredSelection, on: boolean, children: ReactNode, more?: { title?: string; nav?: string }) => (
     <AppLink className="app-side-item" href={href(selection)} aria-current={on ? 'page' : undefined} title={more?.title} data-nav={more?.nav}>{children}</AppLink>
   );
+  // What a group holds is known once all that fills it was read; that it holds nothing, only if the sessions were.
+  const known = <T,>(pending: boolean, list: T[], key: (of: T) => string) => (pending || (list.length === 0 && !countSessions) ? undefined : list.map(key));
   return (
     <>
       <section>
@@ -58,8 +104,8 @@ export function AnchoredMenu({ index, shown, href, member, waiting, countSession
         </ul>
       </section>
       {member && (
-        <section>
-          <h2>{t('anchored.worktrees')}</h2>
+        <section><Group name="worktrees" title={t('anchored.worktrees')} items={known(reading.sessions || reading.worktrees, index.worktrees, ({ name, machine }) => worktreeKey(name, machine))}
+          chosen={shown?.kind === 'worktree' ? worktreeKey(shown.name, shown.machine) : undefined}>
           {names(index.worktrees.length === 0 && (reading.sessions || reading.worktrees), ['checkout-service', 'checkout-service-main'], false, <>
           {index.worktrees.length === 0 && countSessions && <p className="app-side-hint">{t('anchored.noWorktrees')}</p>}
           <ul>
@@ -80,10 +126,10 @@ export function AnchoredMenu({ index, shown, href, member, waiting, countSession
               );
             })}
           </ul></>)}
-        </section>
+        </Group></section>
       )}
-      <section>
-        <h2>{t('anchored.branches')}</h2>
+      <section><Group name="branches" title={t('anchored.branches')} items={known(reading.sessions || reading.remote || reading.lifetimes, index.branches, ({ name }) => name)}
+        chosen={shown?.kind === 'branch' ? shown.name : undefined}>
         {names(index.branches.length === 0 && (reading.sessions || reading.remote || reading.lifetimes), ['main', 'retry-queue', 'retry-backoff'], true, <>
         {index.branches.length === 0 && countSessions && <p className="app-side-hint">{t('anchored.noBranches')}</p>}
         <ul>
@@ -104,19 +150,12 @@ export function AnchoredMenu({ index, shown, href, member, waiting, countSession
             );
           })}
         </ul></>)}
-      </section>
-      {index.pulls.length === 0 && reading.remote && (
-        <section>
-          <h2>{t('anchored.pulls')}</h2>
-          <Read page pending className="" shape={<ul>{['Make retries safe', 'Back off between tries', 'Sign webhooks'].map(title => (
+      </Group></section>
+      {(index.pulls.length > 0 || reading.remote) && (
+        <section><Group name="pulls" title={t('anchored.pulls')} items={known(reading.remote, index.pulls, ({ number }) => String(number))} chosen={shown?.kind === 'pull' ? String(shown.number) : undefined}>
+          {index.pulls.length === 0 ? <Read page pending className="" shape={<ul>{['Make retries safe', 'Back off between tries', 'Sign webhooks'].map(title => (
             <li key={title}><span className="app-side-item"><code><Line>#00</Line></code><span className="app-side-name"><Line>{title}</Line></span></span></li>
-          ))}</ul>} />
-        </section>
-      )}
-      {index.pulls.length > 0 && (
-        <section>
-          <h2>{t('anchored.pulls')}</h2>
-          <ul>
+          ))}</ul>} /> : <ul>
             {index.pulls.map(pull => (
               <li key={pull.number}>
                 {item({ kind: 'pull', number: pull.number }, shown?.kind === 'pull' && shown.number === pull.number, (
@@ -124,8 +163,8 @@ export function AnchoredMenu({ index, shown, href, member, waiting, countSession
                 ), { title: pull.title })}
               </li>
             ))}
-          </ul>
-        </section>
+          </ul>}
+        </Group></section>
       )}
       <section>
         <ul>
@@ -133,13 +172,12 @@ export function AnchoredMenu({ index, shown, href, member, waiting, countSession
           {details && <li>{item({ kind: 'details' }, shown?.kind === 'details', <span className="app-side-name">{t('repositorySidebar.title')}</span>)}</li>}
         </ul>
         {setupAddress && (
-          <>
-            <h2>{t('dashboard.setupAddress')}</h2>
+          <Group name="setup" title={t('dashboard.setupAddress')}>
             <p className="app-side-setup setup-address">
               <code>{setupAddress}</code>
               <CopyButton text={setupAddress} label={t('dashboard.setupAddress')} onCopy={copiedSetup('setup_address')} />
             </p>
-          </>
+          </Group>
         )}
       </section>
     </>

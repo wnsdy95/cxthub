@@ -17,6 +17,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Four more articles in English under the guide, eighteen in all: a test of raw context
   against summaries with 336 sessions, why Claude Code forgets a project, how to build
   shared memory for coding agents, and how to search a team's conversations.
+- In the list at the left of a repository's sessions, the worktrees, the branches, the pull
+  requests and the setup address each open and close by their heading. A closed group says how
+  many items it holds, and stays closed in this browser for every repository. When the page
+  comes to an item of a closed group, the group opens, and no group closes by itself while the
+  list is in use. Closed again over the item the page shows, its heading has a bar at the left.
 
 ### Changed
 
@@ -24,6 +29,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   display name, logo or settings in the database: only identifiers, dates and
   who created, owned and deleted it. Migration 0215 does the same for what was
   deleted for good before. It has no rights script.
+- A commit that a coding tool made under its own name, such as "Claude", now names the session
+  that made it, on the commit's page and in the list of commits. A commit without a session of its
+  own takes it from the pull request squashed into it, or from what it was before a rebase;
+  several sessions are counted. Commits under another name, and those of no known session, are as
+  before.
 
 ## [0.7.0] - 2026-12-30
 

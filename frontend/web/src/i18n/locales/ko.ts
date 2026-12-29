@@ -2111,6 +2111,8 @@ export const ko = {
     removedWorktree: '지운 워크트리',
     branches: '브랜치',
     noBranches: '아직 브랜치가 없습니다.',
+    groupCount: '{count}개',
+    groupHolds: '지금 연 페이지 포함',
     earlierUses: '같은 이름의 이전 브랜치 {count}개',
     ownOnly: '내 세션은 전부, 팀원의 세션은 푸시된 만큼 보입니다.',
     openOnly: '세션은 푸시된 만큼 보입니다.',

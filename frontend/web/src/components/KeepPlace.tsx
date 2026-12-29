@@ -4,7 +4,8 @@ import { Component, type RefObject } from 'react';
 const LISTS = [
   { items: '.app-stage a.anchor-commit, .app-stage summary[data-fold]', head: '.anchor-commits-head', picks: true },
   { items: '.app-stage [data-event-index]', head: '.anchor-conversation-bar', picks: false },
-  { items: '.app-side a.app-side-item', head: undefined, picks: false },
+  // Not what is in a closed group: it has no place on the screen.
+  { items: '.app-side :is(section > ul, details[open]) a.app-side-item', head: undefined, picks: false },
 ] as const;
 
 /**

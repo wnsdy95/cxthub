@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   anchoredBranchCommits, anchoredCompare, anchoredKey, anchoredNotesFor, anchoredOpenStarts, anchoredPartIndex, anchoredPartners, anchoredParts, anchoredSegmentCommits, anchoredStart,
-  anchoredHeldClock, anchoredSessionName, anchoredSessionTitle, anchoredSnippet, anchoredStream, buildAnchoredIndex, HELD_STALE_MS,
-  type AnchoredHeld, type AnchoredIndex, type AnchoredRemote,
+  anchoredCommitMakers, anchoredHeldClock, anchoredSessionName, anchoredSessionTitle, anchoredSnippet, anchoredStream, buildAnchoredIndex, HELD_STALE_MS,
+  type AnchoredCommitRow, type AnchoredHeld, type AnchoredIndex, type AnchoredRemote,
 } from '../src/anchoredSessions';
 import type { AnchoredNote, AnchoredSessionBody, AnchoredSessionSummary, BranchLifetime, RemoteCommit } from '../src/types';
 
@@ -942,4 +942,16 @@ test('a version a force-push replaced is joined to the one that came after it on
   // A copy says more than the order of the pushes.
   const copied = commits.map(entry => ({ ...entry, ...(entry.sha === sha('2') ? { copies: [sha('4')] } : entry.sha === sha('4') ? { copies: [sha('2')] } : {}) }));
   assert.deepEqual([build({ commits: copied }).commitBySha.get(sha('2'))!.rebasedAs, build({ commits: copied }).commitBySha.get(sha('2'))!.replacedBy], [sha('4'), undefined]);
+});
+
+test('a commit under a tool\'s name is made by its own sessions, else by those of the pull request squashed into it or of its earlier versions', () => {
+  const link = (session_id: string) => ({ provider: 'claude' as const, session_id, segment_no: 1, rule: 'printed-number' as const });
+  const row = (author: string, more: Partial<AnchoredCommitRow> = {}): AnchoredCommitRow => ({ sha: sha('a'), parents: [], at: '', subject: '', remote: true, heads: [], pulls: [], links: [], author, ...more });
+  assert.deepEqual(anchoredCommitMakers(row('Claude', { links: [link('one'), link('one'), link('two')], mergedSessions: ['claude:three'] })), ['claude:one', 'claude:two']);
+  assert.deepEqual(anchoredCommitMakers(row('claude ', { mergeKind: 'squash', mergedSessions: ['claude:three'], earlierSessions: ['claude:four'] })), ['claude:three']);
+  assert.deepEqual(anchoredCommitMakers(row('Claude', { mergeKind: 'rebase', mergedSessions: ['claude:three', 'claude:four'], earlierSessions: ['claude:four'] })), ['claude:four'], 'the last commit of a rebased pull request holds none of the others');
+  assert.deepEqual(anchoredCommitMakers(row('Claude', { mergedSessions: ['claude:three'] })), [], 'a merge commit was made by none of the sessions of its branch');
+  assert.deepEqual(anchoredCommitMakers(row('Codex', { earlierSessions: ['codex:four'] })), ['codex:four']);
+  assert.deepEqual(anchoredCommitMakers(row('Claude')), [], 'no session is known');
+  assert.deepEqual(anchoredCommitMakers(row('Claude Bernard', { links: [link('one')] })), [], 'a person keeps their name');
 });

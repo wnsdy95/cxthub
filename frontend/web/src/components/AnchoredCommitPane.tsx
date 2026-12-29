@@ -22,7 +22,7 @@ import { leftByPush } from '../branchFolds';
 import { Glyph } from './CommitLanes';
 import { ProviderMark } from './ProviderMark';
 import { AnchoredEvents } from './AnchoredEvents';
-import { CommitRefs, Notes, OriginNote, PullLink, Reading, SessionsKnown, sessionTitle, SessionLinks, type AnchoredHref } from './AnchoredParts';
+import { CommitAuthor, commitMaker, CommitRefs, Notes, OriginNote, PullLink, Reading, SessionsKnown, sessionTitle, SessionLinks, type AnchoredHref } from './AnchoredParts';
 import { Failure } from './Failure';
 import { Markdown } from './Markdown';
 import { ConversationShape, Part, RefsShape, SegmentShape } from './RepositoryShapes';
@@ -72,7 +72,12 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
         <p className="anchor-meta-row">
           <code>{anchoredShortSha(sha)}</code>
           {unread && <Word>Alex · 2026-12-20 12:30</Word>}
-          {commit && (commit.author || commit.at) && <span>{commit.author}{commit.author && commit.at && ' · '}{commit.at && <time dateTime={commit.at}>{when(commit.at)}</time>}</span>}
+          {commit && (commit.author || commit.at) && (
+            <span>
+              <CommitAuthor commit={commit} maker={commitMaker(index, commit, t)} href={href} />
+              {commit.author && commit.at && ' · '}{commit.at && <time dateTime={commit.at}>{when(commit.at)}</time>}
+            </span>
+          )}
           {commit?.heads.map(name => (
             <AppLink key={name} className={`ds-cg-branch${index.before.left.has(name) ? ' left' : ''}`} style={lane === undefined ? undefined : { '--c': laneColor(lane) } as React.CSSProperties} href={href({ kind: 'branch', name })}>
               <span className="ds-vh">{t('anchored.branchTitle')} </span>{name}

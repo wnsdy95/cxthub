@@ -788,6 +788,22 @@ function beforeParts({ commitBySha, folds, foldOf }: FoldedCommits & Pick<Anchor
   return parts.flatMap(sha => [...earlierVersions(commitBySha, sha), ...(folds.get(commit.mergeKind === 'rebase' ? foldOf.get(sha) ?? sha : sha)?.shas ?? [])]);
 }
 
+/** The names a coding tool commits under where it commits as itself, as in its cloud sessions. */
+const TOOL_AUTHORS = ['claude', 'claude code', 'codex'];
+/** Whether a commit's author is only the name of the tool, which says nothing about whose or which session it was. The name decides: the server sends no address. */
+export const anchoredByTool = (commit: Pick<AnchoredCommitRow, 'author'>): boolean => TOOL_AUTHORS.includes(commit.author.trim().toLowerCase());
+/**
+ * The sessions that made a commit whose author is only the tool's name, by key: its own, else for a squash those of the
+ * pull request's commits, which it holds, else those of its earlier versions. The last commit of a rebased pull request
+ * and a merge commit hold none of the others, so the sessions of those are not theirs. Empty for a commit under another
+ * name, and where no session is known.
+ */
+export function anchoredCommitMakers(commit: AnchoredCommitRow): string[] {
+  if (!anchoredByTool(commit)) return [];
+  const own = [...new Set(commit.links.map(link => anchoredKey(link.provider, link.session_id)))];
+  return own.length > 0 ? own : (commit.mergeKind === 'squash' ? commit.mergedSessions : undefined) ?? commit.earlierSessions ?? [];
+}
+
 /**
  * The commits with a session that this one stands for now: its own earlier versions, what no other commit was made from
  * in the fold under it, and for a commit a pull request was merged as what was before the pull request's commits. Those
