@@ -39,6 +39,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A plan you are subscribed to says so: on the price list its button reads "Subscribed"
+  and cannot be pressed, once nothing you manage could still buy it, and leads to where
+  you manage it. Under Settings > Billing an organization that its enterprise covers is
+  shown as subscribed, with where its plan is changed or cancelled, and a plan that was
+  provided without a payment says why there is nothing to cancel. The settings of an
+  organization and of an enterprise name the plan and lead there.
 - The web shows the hour of a limit within a day, in your time zone, not only its date:
   until when an invite link works, a repository's transfer or a request to join an
   enterprise can be answered, uploads go on past a storage limit, an enterprise's

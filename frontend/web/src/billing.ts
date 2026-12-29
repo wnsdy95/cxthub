@@ -232,6 +232,27 @@ export function tierFor(space: Pick<BillingSpace, 'kind' | 'covered_by' | 'publi
 }
 
 /** What one cycle charges for a quantity, in cents. */
+/** Whether a subject can subscribe now: it has no plan, or it cancelled the one whose paid period still runs. */
+export function canSubscribe(space: BillingSpace): boolean {
+  const sub = space.subscription;
+  if (!tierFor(space) || sub?.status === 'SUSPENDED') return false;
+  return space.entitlement.tier === 'free' || (sub?.provider === 'paypal' && sub.status === 'CANCELLED');
+}
+
+/** The subject a tier is bought for first: one without a plan before one that cancelled its own. */
+export function buyerOf(spaces: readonly BillingSpace[], tier: BillingTier): BillingSpace | undefined {
+  const able = spaces.filter((space) => tierFor(space) === tier && canSubscribe(space));
+  return able.find((space) => space.entitlement.tier === 'free') ?? able[0];
+}
+
+/** Whether an account is subscribed to a tier already, and manages nothing else it could buy it for. */
+export function isSubscribed(spaces: readonly BillingSpace[], tier: BillingTier): boolean {
+  return !buyerOf(spaces, tier) && spaces.some((space) => tierFor(space) === tier && space.entitlement.tier === tier);
+}
+
+/** Where a subject's plan stands on the billing page, the one place where a plan is bought, changed and cancelled. */
+export const billingAnchor = ({ subject }: Pick<BillingSpace, 'subject'>): string => `billing-space-${subject.kind}-${subject.id}`;
+
 export function cycleTotal(price: CyclePrice, quantity: number): number {
   if (price.free || quantity <= 0) return 0;
   if (!price.tiers?.length) return quantity * (price.fixed_cents ?? 0);

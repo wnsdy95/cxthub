@@ -5,9 +5,11 @@ import { ACTS, arriveAtSection, wasThere } from '../arrival';
 import { ARTICLES, articlePath } from '../articles';
 import { useListFade, type ListFade } from '../edgeFade';
 import type { GuideList } from '../guide';
+import '../guideHeads';
 import { GUIDE_PAGES, guidePath } from '../guidePages';
 import { useT } from '../i18n';
-import { replacePath } from '../route';
+import { applyPageMeta, pageMeta } from '../pageMeta';
+import { parseRoute, replacePath } from '../route';
 import { AppLink } from './AppLink';
 
 export interface Heading { id: string; title: string; level: 1 | 2 | 3 }
@@ -17,6 +19,8 @@ export interface Heading { id: string; title: string; level: 1 | 2 | 3 }
  * file of the address: who reads it may be further down by now. `another`: that text was of another page.
  */
 export function useArrival(another = false): void {
+  // The app has asked for the head of this page before it was read (App.tsx).
+  useEffect(() => applyPageMeta(pageMeta(parseRoute())), []);
   useEffect(() => {
     if (wasThere() && !another) return;
     const end = arriveAtSection();

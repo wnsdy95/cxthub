@@ -8,8 +8,9 @@
 // The text is English only: it is what search results and link previews show, and the site targets English readers.
 // Analytics and error tracking drop the document title (telemetry/analyticsScrub.ts, telemetry/scrub.ts), so a
 // repository name in a title never reaches them.
-import { ARTICLES, articleOf, articlePath, type Article } from './articles';
-import { GUIDE_PAGES, guidePageOf, guidePath } from './guidePages';
+import { ARTICLES, articlePath, type ArticleSlug } from './articles';
+import type { ArticleHead, PageHead } from './guideHeads';
+import { GUIDE_PAGES, guidePath, type GuideSlug } from './guidePages';
 import type { Route } from './route';
 
 /** The public origin that canonical addresses name. */
@@ -39,7 +40,7 @@ function places(title: string, canonical: string): object {
 }
 
 /** An article, and where it stands on the site. CXTHub is its author: no person is named. */
-function articleData({ title, description, published, updated }: Article, canonical: string): object {
+function articleData({ title, description, published, updated }: ArticleHead, canonical: string): object {
   const organization = { '@type': 'Organization', name: SITE_NAME, url: `${SITE_ORIGIN}/`, logo: `${SITE_ORIGIN}/icon-192.png` };
   return {
     '@context': 'https://schema.org',
@@ -65,11 +66,17 @@ function segment(value: string): string {
   return encodeURIComponent(value);
 }
 
+/** The heads of the guide's pages and of the articles, once guideHeads.ts is read. */
+let heads: { guide: Record<GuideSlug, PageHead>; articles: Record<ArticleSlug, ArticleHead> } | undefined;
+export function knowHeads(known: NonNullable<typeof heads>): void {
+  heads = known;
+}
+
 /**
- * The head of the page an address shows. `signInShown` is true when the sign-in card is drawn in place of the page
+ * The head of the page an address shows, or undefined for a page of the guide whose file is not read yet. `signInShown` is true when the sign-in card is drawn in place of the page
  * (a signed-out visit to a screen that needs an account, or to a repository that cannot be shown).
  */
-export function pageMeta(route: Route, signInShown = false): PageMeta {
+export function pageMeta(route: Route, signInShown = false): PageMeta | undefined {
   if (signInShown) return hidden(`Sign in · ${SITE_NAME}`);
   if (route === null) return indexed('/', DEFAULT_TITLE, DEFAULT_DESCRIPTION);
   switch (route.kind) {
@@ -80,9 +87,10 @@ export function pageMeta(route: Route, signInShown = false): PageMeta {
         'CXTHub pricing: start free and pay only for the people with write access. Everyone who only reads is free, and so are public repositories.',
       );
     case 'guide': {
-      const at = route.page && guidePageOf(route.page);
-      if (at) {
-        const page = indexed(guidePath(at.slug), at.head, at.description);
+      if (route.page) {
+        const at = heads?.guide[route.page];
+        if (!at) return undefined;
+        const page = indexed(guidePath(route.page), at.head, at.description);
         return { ...page, data: { '@context': 'https://schema.org', '@graph': [places(at.head, page.canonical!)] } };
       }
       return indexed(
@@ -92,7 +100,8 @@ export function pageMeta(route: Route, signInShown = false): PageMeta {
       );
     }
     case 'article': {
-      const article = articleOf(route.slug)!;
+      const article = heads?.articles[route.slug];
+      if (!article) return undefined;
       const page = indexed(articlePath(route.slug), article.head, article.description);
       return { ...page, data: articleData(article, page.canonical!) };
     }
@@ -144,8 +153,9 @@ function setMeta(doc: Document, attribute: 'name' | 'property', key: string, con
   el.setAttribute('content', content);
 }
 
-/** Writes the page's head: title, description, canonical link, robots rule, what the page is, and the matching Open Graph and Twitter text. */
-export function applyPageMeta(meta: PageMeta, doc: Document = document): void {
+/** Writes the page's head: title, description, canonical link, robots rule, what the page is, and the matching Open Graph and Twitter text. Without one it leaves the head as it is. */
+export function applyPageMeta(meta: PageMeta | undefined, doc: Document = document): void {
+  if (!meta) return;
   doc.title = meta.title;
   setMeta(doc, 'name', 'description', meta.description);
   setMeta(doc, 'name', 'robots', meta.noindex ? 'noindex' : null);

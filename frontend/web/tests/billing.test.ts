@@ -8,7 +8,7 @@ import { en } from '../src/i18n/locales/en.ts';
 import { ko } from '../src/i18n/locales/ko.ts';
 import { api } from '../src/api.ts';
 import {
-  DEFAULT_CATALOG, ENTERPRISE_FEATURES, chosenQuantity, cycleTotal, isPayPalApproval, legalLinksReady, nextPayment, perPerson, planOf, quantityFor, scheduleFor, storageOf, tierFor, usd,
+  DEFAULT_CATALOG, ENTERPRISE_FEATURES, buyerOf, canSubscribe, chosenQuantity, cycleTotal, isPayPalApproval, isSubscribed, legalLinksReady, nextPayment, perPerson, planOf, quantityFor, scheduleFor, storageOf, tierFor, usd,
   type BillingSpace, type BillingSubscription,
 } from '../src/billing.ts';
 import { parseRoute, accountPath } from '../src/route.ts';
@@ -223,6 +223,25 @@ test('the billing page shows only amounts the server answered', () => {
   const unknown = render(createElement(BillingSettings), [[['billing'], { promotion_until: '2099-01-01T00:00:00Z', spaces: [paid(), space({})] }]]);
   assert.ok(unknown.includes('class="bill-due is-date"'), 'the date stands alone');
   assert.ok(!unknown.includes('$'), 'no amount without the next payment and the list');
+});
+
+test('a tier counts as subscribed only when nothing is left to buy it for', () => {
+  const at = '2026-12-01T00:00:00Z';
+  const held = (over: Partial<BillingSubscription>, more: Partial<BillingSpace> = {}): BillingSpace => space({ subject: { kind: 'namespace', id: 'ns_held' }, slug: 'held', entitlement: { tier: 'pro', quantity: 1, storage_bytes: 10 * GiB },
+    subscription: { provider: 'paypal', subscription_id: 'I-1', subject: { kind: 'namespace', id: 'ns_held' }, created_by: 'u', tier: 'pro', interval: 'monthly', quantity: 1, status: 'ACTIVE', current_period_end: null,
+      promo: false, activated_at: at, shortfall_due_at: null, created_at: at, updated_at: at, ...over }, ...more });
+  const active = held({}), cancelled = held({ status: 'CANCELLED' }), given = held({ provider: 'operator' }), stopped = held({ status: 'SUSPENDED' }, { entitlement: { tier: 'free', quantity: 1, storage_bytes: GiB } });
+  assert.deepEqual([space({}), active, cancelled, given, stopped].map(canSubscribe), [true, false, true, false, false]);
+  assert.equal(isSubscribed([active], 'pro'), true);
+  assert.equal(isSubscribed([given], 'pro'), true, 'a plan the operator gave is one too');
+  assert.equal(isSubscribed([active, space({})], 'pro'), false, 'another space can still buy it');
+  assert.equal(isSubscribed([cancelled], 'pro'), false, 'after cancelling it can be bought again');
+  assert.equal(isSubscribed([stopped], 'pro'), false, 'a plan whose payment failed is not said to run');
+  assert.equal(isSubscribed([active], 'enterprise'), false);
+  assert.equal(isSubscribed([], 'pro'), false);
+  assert.equal(isSubscribed([held({}, { covered_by: 'enterprise', entitlement: { tier: 'enterprise', quantity: 1, storage_bytes: 0 } })], 'pro'), false, 'covered by Enterprise is not Pro');
+  assert.equal(buyerOf([cancelled, space({})], 'pro')?.slug, space({}).slug, 'a space without a plan before one that cancelled its own');
+  assert.equal(buyerOf([cancelled], 'pro'), cancelled);
 });
 
 test('the billing page lists each space with its repositories, enterprises, then repositories owned elsewhere', () => {

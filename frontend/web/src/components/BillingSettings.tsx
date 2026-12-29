@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../api';
-import { nextPayment, sameSubject, tierFor, usd, type BillingInterval, type BillingSpace, type BillingStatus, type BillingSubscription, type PaidTier } from '../billing';
+import { arriveAtSection } from '../arrival';
+import { billingAnchor, buyerOf, canSubscribe, nextPayment, sameSubject, tierFor, usd, type BillingInterval, type BillingSpace, type BillingSubscription, type PaidTier } from '../billing';
 import { useT } from '../i18n';
 import { accountCreationPath, replacePath } from '../route';
 import { errorCategory, track } from '../telemetry/events';
 import { AppLink } from './AppLink';
-import { BillingFailure, StorageMeter } from './BillingParts';
+import { BillingFailure, PlanReason, PlanStatus, StorageMeter } from './BillingParts';
 import { BillingWaiting } from './BillingWaiting';
 import { CancelPlan, CheckoutSheet, PausedPlans, Seats, useArithmetic, useNextSum } from './BillingPlan';
 import { Note } from './Form';
@@ -18,8 +19,6 @@ function isTier(value: string | null): value is PaidTier { return value === 'bas
 function isInterval(value: string | null): value is BillingInterval { return value === 'monthly' || value === 'annual'; }
 
 type Preset = { tier?: PaidTier; interval?: BillingInterval };
-
-const subjectId = (space: BillingSpace) => `billing-space-${space.subject.kind}-${space.subject.id}`;
 
 /** A contract's dates as the contract and its invoices state them: in UTC. */
 export function utcDate(value: string): string {
@@ -59,22 +58,6 @@ function ContractNote({ space }: { space: BillingSpace }) {
   </>;
 }
 
-const STATUS_BADGE: Partial<Record<BillingStatus, string>> = { ACTIVE: ' ds-b-ok', SUSPENDED: ' ds-b-bad', CANCELLED: ' ds-b-warn' };
-
-/** The state of a subject's subscription in words: active, monthly, with the launch offer. */
-function PlanStatus({ space }: { space: BillingSpace }) {
-  const t = useT();
-  const sub = space.subscription;
-  if (!sub || (space.entitlement.tier === 'free' && sub.status !== 'SUSPENDED')) return null;
-  if (space.contract) return <p className="ds-row"><span className="ds-b">{t('billing.contract', { reference: space.contract.reference })}</span></p>;
-  if (sub.provider === 'operator') return <p className="ds-row"><span className="ds-b">{t('billing.operatorGrant')}</span></p>;
-  return <p className="ds-row ds-small">
-    <span className={`ds-b${STATUS_BADGE[sub.status] ?? ''}`}>{t(`billing.status_${sub.status}`)}</span>
-    <span>{t(`billing.interval_${sub.interval}`)}</span>
-    {sub.promo && <span>{t('billing.promoApplied')}</span>}
-  </p>;
-}
-
 /** How many seats or bundles a subscription has. */
 const countOf = (sub: BillingSubscription, t: ReturnType<typeof useT>) => t(sub.tier === 'enterprise' ? 'billing.count_bundles' : 'billing.count_seats', { count: sub.quantity });
 
@@ -108,14 +91,6 @@ function PlanNotes({ space }: { space: BillingSpace }) {
   </>;
 }
 
-/** Why there is nothing to buy for a subject. */
-function NothingToBuy({ space }: { space: BillingSpace }) {
-  const t = useT();
-  if (space.covered_by) return <p className="ds-meta ds-read">{t(`billing.coveredBy_${space.covered_by}`)}</p>;
-  if (space.kind === 'repository' && space.public) return <p className="ds-meta ds-read">{t('billing.publicRepository')}</p>;
-  return null;
-}
-
 const isActive = (space: BillingSpace) => space.subscription?.provider === 'paypal' && space.subscription.status === 'ACTIVE';
 const canCancel = (space: BillingSpace) => space.subscription?.provider === 'paypal' && (space.subscription.status === 'ACTIVE' || space.subscription.status === 'SUSPENDED');
 
@@ -124,10 +99,8 @@ function Subscribe({ space, preset, open, small }: { space: BillingSpace; preset
   const t = useT();
   const arithmetic = useArithmetic();
   const [choosing, setChoosing] = useState(open);
-  const sub = space.subscription;
   const buys = tierFor(space);
-  const paypal = sub?.provider === 'paypal';
-  if (!buys || sub?.status === 'SUSPENDED' || !(space.entitlement.tier === 'free' || (paypal && sub?.status === 'CANCELLED'))) return null;
+  if (!buys || !canSubscribe(space)) return null;
   const plan = t(`pricing.name_${buys}`);
   const sum = arithmetic(buys, 'monthly', space.required_quantity ?? 0);
   return <div className="ds-row">
@@ -144,11 +117,11 @@ function Row({ title, children }: { title: string; children: ReactNode }) {
 /** One repository: its own limit (Free or Basic) unless a plan above covers it, and its Basic. */
 function RepositoryRow({ space, preset, open }: { space: BillingSpace; preset: Preset; open: boolean }) {
   const t = useT();
-  const id = subjectId(space);
+  const id = billingAnchor(space);
   const plan = space.covered_by === 'operator' ? t('billing.operatorGrant') : !space.covered_by && space.public ? t('billing.publicLabel') : t(`pricing.name_${space.covered_by ?? space.entitlement.tier}`);
   return <li className="bill-repo" aria-labelledby={id}>
     <p className="bill-repo-head"><code id={id} tabIndex={-1} className="ds-focus-quiet">{space.slug}</code> <b>{plan}</b></p>
-    <NothingToBuy space={space} />
+    <PlanReason space={space} />
     <PlanStatus space={space} />
     <PlanSum space={space} />
     <PlanNotes space={space} />
@@ -163,13 +136,13 @@ function SpaceCard({ space, repositories, preset, target }: { space: BillingSpac
   const t = useT();
   // Only a repository is covered by an operator's plan; a space shows its own.
   const tier = space.covered_by && space.covered_by !== 'operator' ? space.covered_by : space.entitlement.tier;
-  const id = subjectId(space);
+  const id = billingAnchor(space);
   return <section className="bill-space" aria-labelledby={id}>
     <header>
       <p className="ds-meta">{t(`billing.kind_${space.kind}`)}{' · '}<code>{space.slug}</code></p>
       <h2 id={id} tabIndex={-1} className="ds-focus-quiet">{space.name}: {t(`pricing.name_${tier}`)}</h2>
       <PlanStatus space={space} />
-      <NothingToBuy space={space} />
+      <PlanReason space={space} />
     </header>
     <PlanSum space={space} />
     <PlanNotes space={space} />
@@ -280,6 +253,10 @@ export function BillingSettings() {
     if (id || back || query.has('tier')) replacePath('/settings/billing');
   }, [confirm]);
 
+  // The settings of a space lead to its plan (SpacePlan), once it is there.
+  const { isSuccess } = overview;
+  useEffect(() => (isSuccess ? arriveAtSection() : undefined), [isSuccess]);
+
   if (overview.isPending) return <BillingWaiting />;
   if (overview.isError) {
     const unavailable = overview.error instanceof ApiError && overview.error.code === 'billing_unavailable';
@@ -294,7 +271,7 @@ export function BillingSettings() {
   const elsewhere = spaces.filter((s) => s.kind === 'repository' && (s.elsewhere || !tops.some((top) => s.parent && sameSubject(s.parent, top.subject))));
   // The plan chosen on the pricing page opens the checkout of the first
   // subject that can buy it.
-  const target = preset.tier ? spaces.find((s) => s.entitlement.tier === 'free' && tierFor(s) === preset.tier) : undefined;
+  const target = preset.tier && buyerOf(spaces, preset.tier);
   const missing = preset.tier && !target ? preset.tier : undefined;
   return <div className="bill">
     <div className="bill-notices">
@@ -302,7 +279,7 @@ export function BillingSettings() {
       <BillingFailure error={confirm.error} action="confirm" retry={confirm.variables ? () => confirm.mutate(confirm.variables!) : undefined} />
       {notice === 'confirmed' && <Note level="ok" word="PayPal" role="status"><p>{t('billing.confirmed')}</p></Note>}
       {notice === 'cancelled' && <Note level="info" word="PayPal" role="status"><p>{t('billing.returnCancelled')}</p></Note>}
-      {missing === 'enterprise' && <Note level="info" word={t('pricing.name_enterprise')}><p>{t('billing.noEnterprise')} <AppLink href={accountCreationPath('enterprises')}>{t('billing.createEnterprise')}</AppLink></p></Note>}
+      {missing === 'enterprise' && <Note level="info" word={t('pricing.name_enterprise')}><p>{t(spaces.some((s) => s.kind === 'enterprise') ? 'billing.noFreeEnterprise' : 'billing.noEnterprise')} <AppLink href={accountCreationPath('enterprises')}>{t('billing.createEnterprise')}</AppLink></p></Note>}
       {missing === 'pro' && <Note level="info" word={t('pricing.name_pro')}><p>{t('billing.noFreeSpace')} <AppLink href={accountCreationPath('organizations')}>{t('billing.createOrganization')}</AppLink></p></Note>}
       {missing === 'basic' && <Note level="info" word={t('pricing.name_basic')}><p>{t('billing.noRepository')}</p></Note>}
     </div>

@@ -23,6 +23,7 @@ import { AvatarSpace, AvatarSquare } from './Avatar';
 import { Check, Field, SaveBar, Section, SectionList, Select } from './Form';
 import { PictureUpload } from './PictureUpload';
 import { useAsk } from './Sheet';
+import { SpacePlan, useSpacePlan } from './SpacePlan';
 import { DangerSection, SpaceShell } from './SpaceShell';
 import { AppLink } from './AppLink';
 import { AuditList, downloadAudit, ErrorText, SpaceNotFound } from './SpaceParts';
@@ -90,6 +91,7 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
  const canDelete = role === 'owner' || enterprise.can_delete === true;
  // What the section itself reads: without groups it is not on the page.
  const groups = useQuery({ queryKey: ['enterpriseGroups', enterprise.id], queryFn: () => api.enterpriseGroups(enterprise.id), enabled: tab === 'settings' && canAdmin });
+ const plan = useSpacePlan({ kind: 'enterprise', id: enterprise.id }, tab === 'settings' && role === 'owner');
  const tabs = ENTERPRISE_TABS.filter((item) => canAdmin || (item !== 'audit' && item !== 'settings'));
  const named = (organization: { name: string; slug: string; id: string }) => <div>{memberOf.has(organization.id)
   ? <AppLink className="ds-name" href={`/${encodeURIComponent(organization.slug)}`}>{organization.name}</AppLink>
@@ -141,10 +143,12 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
      ['settings', t('enterprise.settings')], ['domains', t('enterpriseDomains.title')], ['audit-delivery', t('enterpriseAuditSink.title')],
      ['retention', t('enterpriseRetention.title')], ['ip-allowlist', t('enterpriseIPAllowlist.title')], ['scim', t('enterpriseSCIM.title')],
      ...(groups.data?.available === false ? [] : [['groups', t('enterpriseGroups.title')] as const]),
+     ...(plan ? [['plan', t('billing.planTitle')] as const] : []),
      ...(canDelete ? [['danger', t('settings.dangerZone')] as const] : []),
     ]} />
     <EnterpriseSettings enterprise={enterprise} disabled={busy} onSave={(patch) => mutation.mutate(countedRun('enterprise_setting_changed', { setting: 'profile', action: 'configured' }, () => api.updateEnterprise(enterprise.id, patch)))} />
     <EnterpriseDomains id={enterprise.id} owner={role === 'owner'} /><EnterpriseAuditSink id={enterprise.id} owner={role === 'owner'} /><EnterpriseRetention id={enterprise.id} owner={role === 'owner'} /><EnterpriseIPAllowlist id={enterprise.id} /><EnterpriseSCIM id={enterprise.id} owner={role === 'owner'} /><EnterpriseGroups id={enterprise.id} owner={role === 'owner'} organizations={organizations.data ?? []} reading={organizations.isPending} />
+    {plan && <SpacePlan space={plan} />}
     {canDelete && <DangerSection>
      {role === 'owner' && <RenameSpace key={enterprise.slug} kind="enterprise" id={enterprise.id} slug={enterprise.slug} />}
      <DeleteEnterprise enterprise={enterprise} />

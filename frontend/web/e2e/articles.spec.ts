@@ -5,7 +5,8 @@ import { capturePageErrors, installApiFixture } from './api-fixture';
 import { expectNoAxeViolations } from './axe';
 import { siteCsp } from './csp';
 import { spacePagesAnswer } from './space-pages-fixture';
-import { ARTICLES, articlePath } from '../src/articles';
+import { ARTICLES as LIST, articlePath } from '../src/articles';
+import { ARTICLE_HEADS } from '../src/guideHeads';
 import { en } from '../src/i18n/locales/en';
 import { ko } from '../src/i18n/locales/ko';
 
@@ -15,7 +16,8 @@ const PHONE = { width: 390, height: 844 };
 const signedOut = ({ pathname }: { pathname: string }) =>
   pathname === '/api/v1/me' ? { status: 401, body: { error: { message: 'anonymous fixture' } } } : undefined;
 const pageWidth = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth);
-const first = ARTICLES[0], commits = ARTICLES.find(({ slug }) => slug === 'claude-code-git-commits')!;
+const ARTICLES = LIST.map((article) => ({ ...article, ...ARTICLE_HEADS[article.slug] }));
+const first = ARTICLES[0]!, commits = ARTICLES.find(({ slug }) => slug === 'claude-code-git-commits')!;
 
 /** Holds the app's file back until the test lets it go. */
 async function heldApp(page: Page): Promise<() => void> {

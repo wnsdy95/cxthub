@@ -126,6 +126,40 @@ for (const [kind, path, name] of [['organization', organization('settings'), 'ac
   });
 }
 
+test('the settings name the plan and lead to its place on the billing page, which says why nothing can be cancelled', async ({ page }) => {
+  const unexpected = await open(page);
+  for (const [path, reason, anchor] of [
+    [enterprise('settings'), en.billing.grantHow, 'billing-space-enterprise-ent-group'],
+    [organization('settings'), `${en.billing.coveredBy_enterprise} ${en.billing.coveredHow}`, 'billing-space-namespace-ns-acme'],
+  ] as const) {
+    await settled(page, path);
+    const plan = page.getByRole('region', { name: en.billing.planTitle, exact: true });
+    await expect(plan).toContainText('Enterprise');
+    await expect(plan.getByText(en.billing.status_ACTIVE, { exact: true })).toBeVisible();
+    await expect(plan.getByText(reason)).toBeVisible();
+    await expect(plan.getByRole('button')).toHaveCount(0);
+    await plan.getByRole('link', { name: en.billing.planOpen }).click();
+    await expect(page).toHaveURL(new RegExp(`/settings/billing#${anchor}$`));
+    const card = page.locator('section.bill-space', { has: page.locator(`#${anchor}`) });
+    await expect(card.getByText(reason)).toBeVisible();
+    await expect(card.getByText(en.billing.status_ACTIVE, { exact: true })).toBeVisible();
+    await expect(card.getByRole('button')).toHaveCount(0);
+    await expect(page.locator(`#${anchor}`)).toBeInViewport();
+  }
+  expect(unexpected).toEqual([]);
+});
+
+test('who does not run the space sees no plan in its settings', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', (request) => { if (request.url().includes('/api/v1/billing')) asked.push(request.url()); });
+  await open(page, { role: 'member' });
+  for (const path of [enterprise('settings'), organization('settings')]) {
+    await settled(page, path);
+    await expect(page.getByRole('region', { name: en.billing.planTitle, exact: true })).toHaveCount(0);
+  }
+  expect(asked).toEqual([]);
+});
+
 test('a shorter retention period is asked about with what it deletes, and nothing is sent when the content is kept', async ({ page }) => {
   await open(page);
   const saves: unknown[] = [];

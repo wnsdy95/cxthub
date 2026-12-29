@@ -121,7 +121,7 @@ test('coming back from PayPal confirms the subscription once and cleans the addr
   await expect(page.locator('#billing-space-namespace-ns-user')).toHaveText('Alice: Free');
   await expect(card(page, personal).getByRole('button', { name: 'Subscribe to Pro' })).toBeVisible();
   // The organization's Pro covers its repository; the personal one may buy Basic.
-  await expect(row(page, coveredApi)).toContainText('Included in its space\'s Pro; nothing to buy.');
+  await expect(row(page, coveredApi)).toContainText('Included in its space\'s Pro subscription.');
   await expect(row(page, coveredApi).locator('[role="meter"]')).toHaveCount(0);
   await expect(row(page, notes).getByRole('button', { name: 'Subscribe to Basic' })).toBeVisible();
   expect(fixture.calls).toEqual([{ method: 'POST', pathname: '/api/v1/billing/confirm', body: { subscription_id: 'I-TEST1' } }]);

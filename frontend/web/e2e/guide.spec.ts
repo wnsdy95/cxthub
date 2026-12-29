@@ -4,6 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { capturePageErrors, installApiFixture } from './api-fixture';
 import { expectNoAxeViolations } from './axe';
 import { ARTICLES, articlePath } from '../src/articles';
+import { ARTICLE_HEADS, GUIDE_HEADS } from '../src/guideHeads';
 import { GUIDE_PAGES, guidePath, type GuideSlug } from '../src/guidePages';
 import { en } from '../src/i18n/locales/en';
 import { guide as guideEn } from '../src/i18n/locales/guide.en';
@@ -66,10 +67,10 @@ test('the guide opens from the footer, leads to its pages, and from one to the n
   await expect(page.getByRole('contentinfo').getByRole('link', { name: en.landing.guide })).toHaveAttribute('aria-current', 'page');
   const main = page.locator('.doc');
   for (const slug of slugs) await expect(main.getByRole('link', { name: guideEn.pages[slug].title, exact: true })).toHaveAttribute('href', guidePath(slug));
-  for (const { slug, title } of ARTICLES) await expect(main.getByRole('link', { name: title })).toHaveAttribute('href', articlePath(slug));
+  for (const { slug } of ARTICLES) await expect(main.getByRole('link', { name: ARTICLE_HEADS[slug].title })).toHaveAttribute('href', articlePath(slug));
   await main.getByRole('link', { name: 'Set up', exact: true }).click();
   await expect(page).toHaveURL(/\/guide\/setup$/);
-  await expect(page).toHaveTitle(GUIDE_PAGES[1].head);
+  await expect(page).toHaveTitle(GUIDE_HEADS.setup.head);
   await expect(page.getByRole('contentinfo').getByRole('link', { name: en.landing.guide })).not.toHaveAttribute('aria-current');
   await page.getByRole('button', { name: 'Copy: cxt doctor' }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('cxt doctor');
@@ -92,7 +93,7 @@ test('an address from the time of one long page opens the page its section has b
     await expect(page.locator('h1')).toHaveText(guideEn.pages[slug].title);
     await drawn(page);
     await expect.poll(() => y(page)).toBe(0);
-    await expect(page).toHaveTitle(GUIDE_PAGES.find((each) => each.slug === slug)!.head);
+    await expect(page).toHaveTitle(GUIDE_HEADS[slug].head);
   }
   await page.goto('/guide/secrets#remove');
   await expect(page.locator('#remove')).toBeInViewport();
@@ -185,7 +186,7 @@ test('where a band takes room at the edge of the window, the open page and the h
   expect((await listOf(page).boundingBox())!.height).toBeGreaterThan(100);
   await page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight }));
   const read = outline(page).locator('[aria-current="location"]');
-  await expect(read).not.toHaveText(ARTICLES.at(-1)!.title);
+  await expect(read).not.toHaveText(ARTICLE_HEADS[ARTICLES.at(-1)!.slug].title);
   await expect(read).toBeInViewport({ ratio: 1 });
   expect(await bottom(read)).toBeLessThanOrEqual(await bottom(outline(page)) + 1);
 });
@@ -389,7 +390,7 @@ test.describe('without JavaScript', () => {
     test('the guide and its pages are there to read, their screens too', async ({ page }) => {
       await page.goto('/guide');
       await page.locator('.doc').getByRole('link', { name: 'Three people, one week' }).click();
-      await expect(page).toHaveTitle(GUIDE_PAGES.find(({ slug }) => slug === 'three-people-one-week')!.head);
+      await expect(page).toHaveTitle(GUIDE_HEADS['three-people-one-week'].head);
       await expect(page.locator('h1')).toBeVisible();
       await expect(page.locator('.doc-figure').getByText('Count the pair of address and account')).toBeVisible();
       await expect(page.getByRole('button')).toHaveCount(0);

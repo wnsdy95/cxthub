@@ -4,6 +4,7 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ARTICLES, articlePath } from '../src/articles.ts';
+import { ARTICLE_HEADS } from '../src/guideHeads.ts';
 import { GuidePage } from '../src/components/GuidePages';
 import { guideHtml } from '../src/components/StaticPages';
 import type { GuideBlock, GuideFigure, GuideHeading, GuideList, GuideScreen, GuideStep } from '../src/guide.ts';
@@ -140,7 +141,7 @@ for (const slug of slugs) test(`/guide/${slug}: the file of its address holds al
 test('/guide leads to every page and article, and to the page each of its former sections has become', async () => {
   const html = await guideHtml(), words = read(html);
   for (const slug of slugs) assert.ok(html.includes(`<a href="${guidePath(slug)}">`) && words.includes(plain(english.pages[slug].line)), slug);
-  for (const { slug, title, description } of ARTICLES) assert.ok(html.includes(`<a href="${articlePath(slug)}">`) && words.includes(plain(title)) && words.includes(plain(description)), slug);
+  for (const { slug } of ARTICLES) for (const { title, description } of [ARTICLE_HEADS[slug]]) assert.ok(html.includes(`<a href="${articlePath(slug)}">`) && words.includes(plain(title)) && words.includes(plain(description)), slug);
   for (const former of ['keeps', 'setup', 'team', 'day', 'week', 'agents', 'history', 'review', 'secrets', 'habits', 'articles']) assert.equal(html.split(` id="${former}"`).length, 2, former);
 });
 

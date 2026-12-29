@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { pageFile } from '../scripts/page-files.mjs';
 import { ARTICLES, articlePath } from '../src/articles';
+import { ARTICLE_HEADS } from '../src/guideHeads';
 import { GUIDE_PAGES, guidePath } from '../src/guidePages';
 import { parseRoute } from '../src/route';
 import { DEFAULT_DESCRIPTION, DEFAULT_TITLE, FIXED_PAGES, pageMeta, SITE_ORIGIN } from '../src/pageMeta';
 
-const meta = (path: string, search = '', signInShown = false) => pageMeta(parseRoute(path, search), signInShown);
+const meta = (path: string, search = '', signInShown = false) => pageMeta(parseRoute(path, search), signInShown)!;
 
 // Public pages: an English title and description, and a canonical address on cxthub.io without the query.
 assert.deepEqual(meta('/'), { title: DEFAULT_TITLE, description: DEFAULT_DESCRIPTION, canonical: 'https://cxthub.io/', noindex: false });
@@ -74,7 +75,8 @@ for (const [what, changed, named] of [
 ] as const) assert.throws(() => pageFile(changed, meta('/pricing')), named, `${what} in index.html fails the build`);
 
 // What an article is, for a search engine: CXTHub wrote it, and it stands under the guide.
-for (const { slug, title, description } of ARTICLES) {
+for (const { slug } of ARTICLES) {
+  const { title, description } = ARTICLE_HEADS[slug];
   const page = meta(articlePath(slug));
   const [json] = [...pageFile(index, page).matchAll(/<script type="application\/ld\+json">([^<]*)<\/script>/g)].map((match) => match[1]);
   const [article, places] = JSON.parse(json)['@graph'];
