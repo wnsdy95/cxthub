@@ -200,7 +200,7 @@
 .doc .ds-tbl th code { white-space: nowrap; }
 .doc .consent-link { text-decoration: underline; }
 /* In the file of an article: nothing answers these buttons yet, and what the app draws in its place stands on the same lines. */
-.doc-page.is-file .ds-theme { visibility: hidden; }
+.doc-page.is-file :is(.ds-theme, .copy-btn) { visibility: hidden; }
 /* An article: its title and its answer come before its list. Tables and commands may be wider than the text. */
 .doc-article { grid-template-areas: "list head" "list text"; grid-template-rows: auto minmax(0, 1fr); }
 .doc-article > .doc { max-width: var(--layout-width-5); }
