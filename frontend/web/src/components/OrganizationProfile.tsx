@@ -7,7 +7,7 @@ import { InvitationManager } from './CollaborationInvitations';
 import { OrganizationTeams } from './OrganizationTeams';
 import { StorageUsage } from './StorageUsage';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useInfiniteQuery, useIsFetching, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import {
   useOrganizationMembers,
@@ -56,7 +56,11 @@ function roleRank(role: OrganizationRole | undefined): number {
 type OwnOrganization = Pick<Organization, 'id' | 'name' | 'slug' | 'logo'>;
 
 /** An organization's page: to its members with their tabs, to anyone else its name and its public repositories. */
-export function OrganizationProfile({ data }: { data: PublicOrganization }) {
+export function OrganizationProfile({ data, refreshing }: {
+  data: PublicOrganization;
+  /** Whether the name is read again. True already in the first drawing after the sign-in form, before the request is sent. */
+  refreshing: boolean;
+}) {
   const t = useT();
   const account = useMe();
   const me = account.data;
@@ -77,26 +81,26 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
   const organization: Organization | PublicOrganization = joined ?? data;
   const own: OwnOrganization | null = joinedId ? { ...organization, id: joinedId } : null;
   const unread = !joined && privateOrganization.isError;
-  const [tab, setTab] = useState<OrganizationTab>(() => organizationTabFromSearch(location.search));
+  const [asked, setAsked] = useState<OrganizationTab>(() => organizationTabFromSearch(location.search));
   // The member list is read where it is shown, or, from an older server, to learn the role.
-  const members = useOrganizationMembers(joinedId && (!roleFromName || tab === 'people' || tab === 'audit') ? joinedId : null);
+  const members = useOrganizationMembers(joinedId && (!roleFromName || asked === 'people' || asked === 'audit') ? joinedId : null);
   const role = roleFromName ? knownRole || undefined : members.data?.find((member) => member.user_id === me?.id)?.role;
   const canAdmin = roleRank(role) >= roleRank('admin');
   const select = (next: OrganizationTab) => {
-    setTab(next);
+    setAsked(next);
     const address = organizationTabAddress(location.pathname, location.search, next);
     if (address !== `${location.pathname}${location.search}`) replacePath(address);
   };
 
   // A tab the viewer may not open falls back to the repositories tab, once the viewer's role is known.
-  // A signed-out visitor has no organizations to wait for: their list query never runs. The page is
-  // drawn before /me answers, and whether the viewer is signed in is not known until then.
+  // Signed out, the address keeps its tab: it opens for a member who signs in here.
   // After signing in or accepting an invitation the name is read again for the new role: until it answers,
   // the role the page holds may be the signed-out one, and no tab is left on its account.
-  const nameRefreshing = useIsFetching({ queryKey: ['publicNamespace'] }) > 0;
-  const leave = !account.isPending && leaveOrganizationTab(tab, { signedIn: Boolean(me), organizationsLoaded: roleFromName ? !nameRefreshing : !organizations.isPending, joined: Boolean(joinedId), roleLoaded: roleFromName || !members.isPending, canAdmin });
+  const leave = leaveOrganizationTab(asked, { signedIn: Boolean(me), organizationsLoaded: roleFromName ? !refreshing : !organizations.isPending, joined: Boolean(joinedId), roleLoaded: roleFromName || !members.isPending, canAdmin });
   // From an older server: whether the viewer belongs here, and may see an administrators' tab, is still read.
   const unsure = !roleFromName && (account.isPending || (Boolean(me) && (joinedId ? members.isPending : organizations.isPending)));
+  // Whoever is not a member, as far as is known, is shown the repositories, whichever tab the address names.
+  const tab = joinedId || unsure ? asked : 'repositories';
   useEffect(() => {
     if (leave) select('repositories');
   }, [leave]);

@@ -62,7 +62,7 @@ export function UserProfile({ username, onLogin }: { username: string; onLogin?:
       {namespace.isPending ? <HeadShape name={username} /> : !data ? (
         <SpaceNotFound title={t('profile.namespaceNotFound')} detail={username} />
       ) : data.kind === 'organization' ? (
-        <OrganizationProfile data={data} />
+        <OrganizationProfile data={data} refreshing={namespace.isFetching} />
       ) : (
         <ProfileBody data={data} isSelf={Boolean(me && me.username === data.user.username)} me={me ?? null} accountPending={account.isPending} />
       )}

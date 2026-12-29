@@ -254,6 +254,27 @@ test('with a server from before the namespace read, the page asks the two older 
   expect(fixture.unexpected).toEqual([]);
 });
 
+// A link to a member's tab, opened signed out: the page shows what everyone sees, also before /me answers, and keeps
+// the address, so that signing in opens the tab.
+test('a link to a tab of an organization\'s page opens the tab once its member signs in', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const fixture = await profileFixture(page, { viewer: 'anonymous' });
+  fixture.state.meGate = gate();
+  await page.goto('/acme?tab=people');
+  await expect(page.getByRole('main').getByRole('link')).toHaveText('site');
+  expect(fixture.sent).not.toContain('me answered');
+  fixture.state.meGate.open();
+  await page.locator('.app-bar-actions').getByRole('button', { name: en.common.signIn, exact: true }).click();
+  await page.getByLabel(en.auth.emailAria).fill(bob.email);
+  await page.getByLabel(en.auth.nameDevAria).fill(bob.name);
+  await page.locator('form button[type="submit"]').click();
+  await expect(page.locator('.ds-page-tabs a', { hasText: en.organization.people })).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#organization-members')).toBeVisible();
+  await expect(page).toHaveURL(/\/acme\?tab=people$/);
+  expect(errors).toEqual([]);
+  expect(fixture.unexpected).toEqual([]);
+});
+
 // Signing in on an organization's page reads the name again: its answer tells the viewer's role, and the
 // signed-out answer told none. The member's tabs then appear without reloading the page.
 test('signing in on an organization\'s page shows the member\'s tabs', async ({ page }) => {
@@ -297,10 +318,11 @@ for (const viewer of ['anonymous', 'other'] as const) {
       await expect(page.getByRole('button', { name: /, Profile menu$/ })).toBeVisible();
       await expect(signIn).toHaveCount(0);
     }
-    // A tab named in the address is not theirs to open.
+    // A tab named in the address is not theirs to open. Signed out it stays in the address, for a member who signs in.
     await page.goto('/acme?tab=people');
-    await expect(page).toHaveURL(/\/acme$/);
+    await expect(page).toHaveURL(viewer === 'anonymous' ? /\/acme\?tab=people$/ : /\/acme$/);
     await expect(main.getByRole('link')).toHaveText('site');
+    await expect(page.locator('.ds-page-tabs')).toHaveCount(0);
     expect(fixture.sent.filter((entry) => entry.includes('/organizations'))).toEqual([]);
     expect(errors).toEqual([]);
     expect(fixture.unexpected).toEqual([]);

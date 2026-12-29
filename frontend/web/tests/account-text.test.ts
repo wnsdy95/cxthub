@@ -69,7 +69,7 @@ assert.equal(enterpriseTabFromSearch('?tab=other'), 'organizations');
 // A shared `?tab=` link survives loading, and a viewer who may not open the tab lands on repositories.
 const member = { signedIn: true, organizationsLoaded: true, joined: true, roleLoaded: true, canAdmin: false };
 assert.equal(leaveOrganizationTab('repositories', { ...member, signedIn: false }), false);
-assert.equal(leaveOrganizationTab('people', { ...member, signedIn: false, organizationsLoaded: false, joined: false, roleLoaded: false }), true, 'signed out: nothing to wait for');
+assert.equal(leaveOrganizationTab('people', { ...member, signedIn: false, organizationsLoaded: false, joined: false, roleLoaded: false }), false, 'signed out: the tab is there after signing in');
 assert.equal(leaveOrganizationTab('people', { ...member, organizationsLoaded: false, joined: false, roleLoaded: false }), false, 'signed in: wait for the organizations');
 assert.equal(leaveOrganizationTab('people', { ...member, joined: false, roleLoaded: false }), true, 'not a member');
 assert.equal(leaveOrganizationTab('people', member), false);
