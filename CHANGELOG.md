@@ -22,9 +22,17 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   many items it holds, and stays closed in this browser for every repository. When the page
   comes to an item of a closed group, the group opens, and no group closes by itself while the
   list is in use. Closed again over the item the page shows, its heading has a bar at the left.
+- An agent can name a commit in `session_commit` by the first 7 or more digits of its
+  number, as `git blame` prints them. When several commits begin so, the answer lists
+  them. On the web an address with such a short number (`?commit=1a2b3c4d`) opens the
+  search for it instead of the default list.
+- `session_commit` also gives the notes people wrote about the commit, to whoever reads
+  them on the web, and also when no session made the commit.
 
 ### Changed
 
+- The MCP server's instructions begin with the arguments each tool requires. Some
+  clients call a tool before they have read what it needs, and failed.
 - An organization, enterprise or repository that is deleted for good keeps no
   display name, logo or settings in the database: only identifiers, dates and
   who created, owned and deleted it. Migration 0215 does the same for what was

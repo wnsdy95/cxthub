@@ -81,17 +81,11 @@ func (s *Service) SearchAnchored(ctx context.Context, repo domain.ContentHash, r
 	if err != nil {
 		return domain.AnchoredSearchResult{}, err
 	}
-	actor, _ := inbound.RepositoryActor(ctx)
-	leave, err := s.searchTurns.enter(ctx, actor)
+	ctx, leave, err := s.enterSearch(ctx)
 	if err != nil {
 		return domain.AnchoredSearchResult{}, err
 	}
 	defer leave()
-	ctx, release, err := AcquireResources(ctx, ResourceInteractive)
-	if err != nil {
-		return domain.AnchoredSearchResult{}, err
-	}
-	defer release()
 	began := time.Now()
 	var took anchoredSearchTimes
 	found, err := repositoryRead(ctx, s, func(bound context.Context) (anchoredSearchFound, error) {
@@ -111,6 +105,22 @@ func (s *Service) SearchAnchored(ctx context.Context, repo domain.ContentHash, r
 	log.Printf("session search: %d ms (repository %d, of it remote lists %d, reports %d, packs %d, places %d, %d word groups read %d, %d events looked at %d, %d texts read %d, index %d, hits %d, speakers %d), %d sessions, %d hits", time.Since(began).Milliseconds(), listed.Sub(began).Milliseconds(),
 		took.remote.Milliseconds(), took.reports.Milliseconds(), took.packs.Milliseconds(), took.places.Milliseconds(), took.groups, took.words.Milliseconds(), took.looked, took.held.Milliseconds(), took.blocks, took.reading.Milliseconds(), took.matching.Milliseconds(), took.events.Milliseconds(), took.marks.Milliseconds(), len(found.sessions), len(result.Hits))
 	return result, nil
+}
+
+// enterSearch waits for the caller's turn to search, and for a place among
+// what readers wait for. The caller ends both with the function returned.
+func (s *Service) enterSearch(ctx context.Context) (context.Context, func(), error) {
+	actor, _ := inbound.RepositoryActor(ctx)
+	leave, err := s.searchTurns.enter(ctx, actor)
+	if err != nil {
+		return ctx, nil, err
+	}
+	ctx, release, err := AcquireResources(ctx, ResourceInteractive)
+	if err != nil {
+		leave()
+		return ctx, nil, err
+	}
+	return ctx, func() { release(); leave() }, nil
 }
 
 // searchAnchoredRepository answers the hits the provider cache and the
@@ -133,8 +143,7 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 	if err != nil {
 		return found, err
 	}
-	local := []domain.AnchoredSearchHit{}
-	placed := map[string]int{}
+	reported := reportedCommits{listed: commits}
 	for _, report := range directory.reports {
 		view, ok := report.view(actor)
 		if !ok {
@@ -143,29 +152,13 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 		if content := report.session.Body.Content; content != nil {
 			found.sessions = append(found.sessions, anchoredSearchSession{parts: content.Parts, view: view})
 		}
-		// A commit only a report names: one the remote does not hold, or one
-		// of a repository the server has not read.
-		if !strings.Contains(report.commits, query) {
-			continue
-		}
-		for _, segment := range view.Body.Segments {
-			for _, commit := range segment.Commits {
-				if _, listed := commits[commit.SHA]; listed || (!strings.Contains(strings.ToLower(commit.Subject), query) && !strings.HasPrefix(commit.SHA, query)) {
-					continue
-				}
-				at, again := placed[commit.SHA]
-				if !again {
-					placed[commit.SHA] = len(local)
-					local = append(local, domain.AnchoredSearchHit{Kind: domain.AnchoredHitCommit, Title: commit.Subject, Commit: commit.SHA, At: commit.CreatedAt})
-				} else if local[at].At == nil {
-					local[at].At = commit.CreatedAt
-				}
-			}
+		if strings.Contains(report.commits, query) {
+			reported.add(view, func(commit domain.AnchoredCommit) bool {
+				return strings.Contains(strings.ToLower(commit.Subject), query) || strings.HasPrefix(commit.SHA, query)
+			})
 		}
 	}
-	// Reports come in the order of their sessions, and a report names its
-	// commits oldest first: the newest are chosen only when all are known.
-	sort.Slice(local, func(i, j int) bool { return newerSearchHit(local[i], local[j]) })
+	local := reported.newest()
 	if len(local) > limit {
 		local, found.result.Truncated = local[:limit], true
 	}
@@ -191,6 +184,45 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 			NoteID: note.ID, Target: &target, At: &written})
 	}
 	return found, nil
+}
+
+// reportedCommits gathers commits only a report names: one the remote does
+// not hold, or one of a repository the server has not read. listed holds the
+// numbers of those that were found on the remote.
+type reportedCommits struct {
+	listed map[string]struct{}
+	placed map[string]int
+	hits   []domain.AnchoredSearchHit
+}
+
+// add gathers those of a session that are asked for, as the reader may read
+// the session.
+func (c *reportedCommits) add(view domain.AnchoredSession, asked func(domain.AnchoredCommit) bool) {
+	for _, segment := range view.Body.Segments {
+		for _, commit := range segment.Commits {
+			if _, listed := c.listed[commit.SHA]; listed || !asked(commit) {
+				continue
+			}
+			at, again := c.placed[commit.SHA]
+			if !again {
+				if c.placed == nil {
+					c.placed = map[string]int{}
+				}
+				c.placed[commit.SHA] = len(c.hits)
+				c.hits = append(c.hits, domain.AnchoredSearchHit{Kind: domain.AnchoredHitCommit, Title: commit.Subject, Commit: commit.SHA, At: commit.CreatedAt})
+			} else if c.hits[at].At == nil {
+				c.hits[at].At = commit.CreatedAt
+			}
+		}
+	}
+}
+
+// newest lists what was gathered. Reports come in the order of their sessions,
+// and a report names its commits oldest first: the newest are chosen only when
+// all are known.
+func (c *reportedCommits) newest() []domain.AnchoredSearchHit {
+	sort.Slice(c.hits, func(i, j int) bool { return newerSearchHit(c.hits[i], c.hits[j]) })
+	return c.hits
 }
 
 // newerSearchHit puts the newest hit first, as the commits of the remote are

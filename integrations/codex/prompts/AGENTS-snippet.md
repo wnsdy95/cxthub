@@ -12,7 +12,7 @@ The `cxt` MCP server is read-only. It exposes exactly these tools:
 | `repository_list` | List the repositories whose sessions you may read |
 | `session_list` | List the sessions of a repository with the commits each made |
 | `session_read` | Read one session's conversation, or one segment of it |
-| `session_commit` | Explain a commit: the segments that end at it and the summary written there |
+| `session_commit` | Explain a commit: the segments that end at it, the summary written there and the notes about it |
 | `session_summaries` | Read the summaries along a branch, the newest commit first |
 | `session_search` | Search pull requests, branches, commits, conversations and notes |
 

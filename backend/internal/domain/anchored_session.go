@@ -493,6 +493,36 @@ func AcceptsAnchoredSessionID(id string) bool {
 // ValidAnchoredCommitSHA reports whether sha is a full commit number.
 func ValidAnchoredCommitSHA(sha string) bool { return anchoredCommitSHA.MatchString(sha) }
 
+// anchoredCommitBeginning is the beginning of a commit's number, or all of
+// it: seven digits are what Git prints at least.
+var anchoredCommitBeginning = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+
+// NormalizeAnchoredCommit returns a commit's number, or the beginning of one,
+// as it is compared: without surrounding space and in lower case.
+func NormalizeAnchoredCommit(raw string) (string, error) {
+	digits := strings.ToLower(strings.TrimSpace(raw))
+	if !anchoredCommitBeginning.MatchString(digits) {
+		return "", fmt.Errorf("%w: a commit is named by its number, or by the first 7 or more digits of it", ErrValidation)
+	}
+	return digits, nil
+}
+
+// AnchoredCommitMatch is what the beginning of a commit's number names to one
+// reader: a commit, or several, or nothing when both are empty. More says that
+// there are more than Candidates lists, the newest first.
+type AnchoredCommitMatch struct {
+	Commit     string
+	Candidates []AnchoredCommitCandidate
+	More       bool
+}
+
+// AnchoredCommitCandidate is one of the commits whose numbers begin alike.
+type AnchoredCommitCandidate struct {
+	SHA     string     `json:"commit"`
+	Subject string     `json:"subject"`
+	At      *time.Time `json:"at,omitempty"`
+}
+
 func anchoredText(value string, limit int, required bool) bool {
 	if value == "" {
 		return !required

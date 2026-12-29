@@ -120,6 +120,10 @@ func TestPGSessionToolsReadThroughTheIndependentServer(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, err := api.Context.CreateAnchoredNote(own, repo.ID, domain.AnchoredNoteTarget{Kind: domain.AnchoredNoteCommit, Commit: sha}, "Reviewed by hand."); err != nil {
+		t.Fatal(err)
+	}
+
 	handler, err := Handler(mcp, mcp.PublicURL)
 	if err != nil {
 		t.Fatal(err)
@@ -200,8 +204,12 @@ func TestPGSessionToolsReadThroughTheIndependentServer(t *testing.T) {
 		if part, failed := call(mine, "session_read", map[string]any{"provider": "claude", "session": "session-1", "segment": "rest"}); failed || !strings.Contains(part, "What is left?") || strings.Contains(part, marker) {
 			t.Fatalf("the part after the last commit: %s", part)
 		}
-		if commit := whole(mine, "session_commit", map[string]any{"commit": sha}); !strings.Contains(commit, `"session":"session-1"`) || !strings.Contains(commit, `"events":[0,2]`) || !strings.Contains(commit, "Added the parser.") || !strings.Contains(commit, "It reads TOML.") {
+		if commit := whole(mine, "session_commit", map[string]any{"commit": sha}); !strings.Contains(commit, `"session":"session-1"`) || !strings.Contains(commit, `"events":[0,2]`) || !strings.Contains(commit, "Added the parser.") || !strings.Contains(commit, "It reads TOML.") ||
+			!strings.Contains(commit, `"text":"Reviewed by hand."`) || !strings.Contains(commit, `"author":"`+uploader.Username+`"`) {
 			t.Fatalf("the uploader's commit: %s", commit)
+		}
+		if commit := whole(mine, "session_commit", map[string]any{"commit": sha[:8]}); !strings.Contains(commit, `"commit":"`+sha+`"`) || !strings.Contains(commit, `"asked":"`+sha[:8]+`"`) || !strings.Contains(commit, "Added the parser.") {
+			t.Fatalf("the uploader's commit by the beginning of its number: %s", commit)
 		}
 		if along := whole(mine, "session_summaries", map[string]any{"branch": "main"}); !strings.Contains(along, `"summaries":[]`) {
 			t.Fatalf("along a branch of a remote that was never read: %s", along)
@@ -216,8 +224,11 @@ func TestPGSessionToolsReadThroughTheIndependentServer(t *testing.T) {
 		if text, failed := call(theirs, "session_read", map[string]any{"provider": "claude", "session": "session-1"}); !failed || strings.Contains(text, marker) {
 			t.Fatalf("a teammate read the conversation: %s", text)
 		}
-		if commit := whole(theirs, "session_commit", map[string]any{"commit": sha}); !strings.Contains(commit, `"segments":[]`) || strings.Contains(commit, "Added the parser.") {
+		if commit := whole(theirs, "session_commit", map[string]any{"commit": sha}); !strings.Contains(commit, `"segments":[]`) || strings.Contains(commit, "Added the parser.") || strings.Contains(commit, "notes") {
 			t.Fatalf("a teammate's commit: %s", commit)
+		}
+		if text, failed := call(theirs, "session_commit", map[string]any{"commit": sha[:8]}); !failed || !strings.Contains(text, "no commit you can read here begins with "+sha[:8]) {
+			t.Fatalf("a teammate's commit by the beginning of its number: %s", text)
 		}
 		if found := whole(theirs, "session_search", map[string]any{"query": marker}); strings.Contains(found, "session-1") {
 			t.Fatalf("a teammate's search: %s", found)

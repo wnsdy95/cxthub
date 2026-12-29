@@ -81,14 +81,14 @@ read-only tools:
 | `repository_list` | List the repositories whose sessions the signed-in user may read |
 | `session_list` | List the sessions of a repository with the commits each made |
 | `session_read` | Read one session's conversation, or one segment of it |
-| `session_commit` | Explain a commit: the segments that end at it and the summary written there |
+| `session_commit` | Explain a commit: the segments that end at it, the summary written there and the notes about it |
 | `session_summaries` | Read the summaries along a branch, the newest commit first |
 | `session_search` | Search pull requests, branches, commits, conversations and notes |
 
 Every tool except `repository_list` needs an explicit `repository`. A session
 is named by its tool and identifier, a part of it by its segment number, and a
-commit by its full number. You read your own sessions in full and, of another
-account's session, the parts that are pushed.
+commit by its number or the first 7 or more digits of it. You read your own
+sessions in full and, of another account's session, the parts that are pushed.
 
 There are no MCP tools for push, fork, remove, archive, settings or secrets.
 
