@@ -66,7 +66,7 @@ Read for these four things, in the conversation and in the command output:
 3. **Other repositories.** A search across your account can quote private code.
 4. **Remarks about people.** You wrote to a machine. Your teammate will read it as a message.
 
-Masking helps with the first item and little with the others.
+Masking helps with the first item and little with the others. We tested three tools with the same made-up secrets in [How to Prevent Sensitive Data Leaks in AI Agent Memory](https://cxthub.io/guide/agent-memory-privacy).
 
 ## Which way fits your team
 

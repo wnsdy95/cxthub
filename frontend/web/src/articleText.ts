@@ -25,7 +25,7 @@ export function readArticle(source: string): ArticleText {
       continue;
     }
     const section = sections.at(-1);
-    if (!section || !written(block)) throw new Error(`An article cannot be drawn with this: ${JSON.stringify(block).slice(0, 80)}`);
+    if (!section || !written(block) || (block.type === 'list' && block.items.some((item) => item.blocks))) throw new Error(`An article cannot be drawn with this: ${JSON.stringify(block).slice(0, 80)}`);
     section.blocks.push(block);
   }
   return { title: plain(title.children), lead: lead.children, byline: byline.children[0].children, sections };

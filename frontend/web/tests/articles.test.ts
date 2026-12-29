@@ -26,7 +26,7 @@ for (const { slug, title } of ARTICLES) {
     const text = readArticle(source(slug));
     assert.equal(text.title, title);
     assert.ok(plain(text.lead).length > 80);
-    assert.match(plain(text.byline), /^Written by the maker of CXTHub\. Checked on \d{1,2} \w+ \d{4} with /);
+    assert.match(plain(text.byline), /^Written by the maker of CXTHub\. (?:Checked|Tested) on \d{1,2} \w+ \d{4} with /);
     const ids = text.sections.map(({ id }) => id);
     assert.ok(ids.length >= 3 && ids.every((id) => /^[a-z0-9-]+$/.test(id)));
     assert.equal(new Set([...ids, 'article-title', 'doc-toc-title', 'more-articles']).size, ids.length + 3);
@@ -43,6 +43,7 @@ for (const { slug, title } of ARTICLES) {
     assert.ok(!own.some(({ pathname }) => pathname === articlePath(slug)), 'not to itself');
     // The default shell of a Mac runs a comment that is pasted into it, and what follows does not wait for what it asks.
     for (const block of text.sections.flatMap(({ blocks }) => blocks)) if (block.type === 'pre' && block.language === 'bash') assert.doesNotMatch(block.text, /^\s*#/m);
+    for (const block of text.sections.flatMap(({ blocks }) => blocks)) if (block.type === 'pre' && block.language === 'json') assert.doesNotThrow(() => JSON.parse(block.text));
     // An address in code is no link: nobody can follow it.
     assert.doesNotMatch(source(slug), /`\/guide\//);
   });
@@ -69,7 +70,7 @@ for (const { slug, title } of ARTICLES) {
 }
 
 test('a text of another form is refused', () => {
-  for (const wrong of ['', '# A title\n\nAn answer.\n\n## A section\n\nText.', '# A title\n\nAn answer.\n\n*Checked.*\n\nText without a section.', '# A title\n\nAn answer.\n\n*Checked.*\n\n## A section\n\n### A smaller one']) {
+  for (const wrong of ['', '# A title\n\nAn answer.\n\n## A section\n\nText.', '# A title\n\nAn answer.\n\n*Checked.*\n\nText without a section.', '# A title\n\nAn answer.\n\n*Checked.*\n\n## A section\n\n### A smaller one', '# A title\n\nAn answer.\n\n*Checked.*\n\n## A section\n\n- An item\n\n  ```bash\n  cxt status\n  ```']) {
     assert.throws(() => readArticle(wrong), wrong);
   }
   assert.equal(readArticle('# A title\n\nAn answer.\n\n*Checked.*\n\n## It is `one`, isn’t it?\n\nText.').sections[0].id, 'it-is-one-isn-t-it');

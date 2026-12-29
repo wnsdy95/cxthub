@@ -46,6 +46,30 @@ export const ARTICLES = [
     published: '2026-12-29',
     updated: '2026-12-29',
   },
+  {
+    slug: 'ai-code-review-context',
+    title: 'How to Review AI-Generated Code With Its Original Context',
+    head: 'Review AI-Generated Code With Its Context',
+    description: 'Six reviews of one commit, three with the diff and three with the conversation too. See which questions disappeared, which stayed, and which were new.',
+    published: '2026-12-29',
+    updated: '2026-12-29',
+  },
+  {
+    slug: 'coding-agent-handoff',
+    title: 'How to Hand Off an AI Coding Task to Another Developer',
+    head: 'How to Hand Off an AI Coding Task to a Developer',
+    description: "A six-line handoff note to copy, an example, and a test of what the next developer's agent can and cannot find in the code by itself.",
+    published: '2026-12-29',
+    updated: '2026-12-29',
+  },
+  {
+    slug: 'agent-memory-privacy',
+    title: 'How to Prevent Sensitive Data Leaks in AI Agent Memory',
+    head: 'Prevent Sensitive Data Leaks in AI Agent Memory',
+    description: 'We put made-up secrets in an agent session and checked what three tools stored. What masking misses, who can read sessions, and a ten-point checklist.',
+    published: '2026-12-29',
+    updated: '2026-12-29',
+  },
 ] as const satisfies readonly Article[];
 
 export type ArticleSlug = (typeof ARTICLES)[number]['slug'];

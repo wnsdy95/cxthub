@@ -93,4 +93,4 @@ Commit when one question is settled, and start the next question after the commi
 
 **See which session made your last commit.** Run `cxt segments` in a repository you worked on this week. The [install guide](https://cxthub.io/guide#setup) covers the rest.
 
-Next: [How to Share Context Between Claude Code and Codex](https://cxthub.io/guide/claude-code-to-codex)
+Next: [How to Review AI-Generated Code With Its Original Context](https://cxthub.io/guide/ai-code-review-context)
