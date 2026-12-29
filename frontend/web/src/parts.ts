@@ -25,8 +25,11 @@ export const guide = { en: guideIn('en', () => import('./i18n/locales/guide.en')
 const articleTexts: Record<ArticleSlug, () => Promise<{ default: string }>> = {
   'claude-code-shared-memory': () => import('./articles/claude-code-shared-memory.md?raw'),
   'share-claude-code-sessions': () => import('./articles/share-claude-code-sessions.md?raw'),
+  'claude-code-persistent-memory': () => import('./articles/claude-code-persistent-memory.md?raw'),
   'claude-code-git-commits': () => import('./articles/claude-code-git-commits.md?raw'),
   'claude-code-to-codex': () => import('./articles/claude-code-to-codex.md?raw'),
+  'entire-cli-alternative': () => import('./articles/entire-cli-alternative.md?raw'),
+  'self-hosted-claude-code-memory': () => import('./articles/self-hosted-claude-code-memory.md?raw'),
   'ai-code-review-context': () => import('./articles/ai-code-review-context.md?raw'),
   'coding-agent-handoff': () => import('./articles/coding-agent-handoff.md?raw'),
   'agent-memory-privacy': () => import('./articles/agent-memory-privacy.md?raw'),
