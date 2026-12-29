@@ -39,15 +39,12 @@ function Group({ name, title, items, chosen, children }: {
   if (last !== chosen) { setLast(chosen); if (chosen !== undefined) setOpenedByPage(true); }
   const open = kept || openedByPage;
   const holding = !open && chosen !== undefined && items?.includes(chosen);
+  const set = (now: boolean) => { setOpenedByPage(false); setGroupOpen(name, now); };
   return (
-    <details open={open} onToggle={event => {
-      const now = event.currentTarget.open;
-      // The browser tells this also when the page opened the group.
-      if (now === open) return;
-      setOpenedByPage(false);
-      setGroupOpen(name, now);
-    }}>
-      <summary className={holding ? 'is-holding' : undefined}>
+    // The browser tells of a toggle only some time after it, when the page may be gone: a press is remembered at once,
+    // and this is left for what opens the group without one, such as a search in the page.
+    <details open={open} onToggle={event => { if (event.currentTarget.open !== open) set(event.currentTarget.open); }}>
+      <summary className={holding ? 'is-holding' : undefined} onClick={event => { event.preventDefault(); set(!open); }}>
         <h2>{title}</h2>
         {/* An open group shows what it holds. */}
         {!open && items && <span className="ds-count"><span aria-hidden="true">{items.length}</span><span className="ds-vh">{t('anchored.groupCount', { count: items.length })}</span></span>}

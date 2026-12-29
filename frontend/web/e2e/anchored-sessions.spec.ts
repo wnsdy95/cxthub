@@ -767,7 +767,8 @@ test('each group of the list at the left opens and closes by its heading, and st
   await isOpen(page, 'Pull requests', true);
   await expect(heading(page, 'Pull requests').locator('.ds-count')).toHaveCount(0);
   // The setup address has nothing to count.
-  await heading(page, 'Setup address').click();
+  // A press is remembered with the press itself: whoever reloads or leaves right after it finds the list as they left it.
+  expect(await heading(page, 'Setup address').evaluate((summary: HTMLElement) => { summary.click(); return localStorage.getItem('cxt:menu-closed'); })).toBe('branches setup');
   await expect(list.locator('.app-side-setup')).toBeHidden();
   await expect(heading(page, 'Setup address').locator('.ds-count')).toHaveCount(0);
 
