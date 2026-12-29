@@ -104,4 +104,4 @@ This list is practical advice and not legal advice.
 
 **Test it on an empty repository.** Put five made-up secrets in a file, let the agent print it, and search for them in everything your tool stored. Use random values and do not commit the file: `cxt` leaves out words such as `example` and strings that are already in Git.
 
-Next: [How to Share Claude Code Sessions With Your Teammates](https://cxthub.io/guide/share-claude-code-sessions)
+Next: [How to Self-Host a Claude Code Memory System](https://cxthub.io/guide/self-hosted-claude-code-memory)
