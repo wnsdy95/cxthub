@@ -144,6 +144,10 @@ type OrganizationStore interface {
 	) error
 	GetOrganization(ctx context.Context, id string) (domain.Organization, error)
 	GetOrganizationBySlug(ctx context.Context, slug string) (domain.Organization, error)
+	// GetVisibleOrganization answers the organization with this slug if the
+	// viewer ("" for nobody signed in) is a member of it or it has a public
+	// repository, else ErrNotFound, by the same read as for a slug nobody has.
+	GetVisibleOrganization(ctx context.Context, slug, viewerID string) (domain.Organization, error)
 	ListOrganizationsForUser(ctx context.Context, userID string) ([]domain.Organization, error)
 	UpdateOrganization(ctx context.Context, organization domain.Organization) error
 	UpdateOrganizationWithAudit(ctx context.Context, organization domain.Organization, audit domain.OrganizationAuditEvent) error

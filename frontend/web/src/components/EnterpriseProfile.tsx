@@ -64,7 +64,8 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the tab may not be open; select is a new function in every render.
  }, [leave]);
  const assignments = useQuery({ queryKey: ['enterpriseAssignments', enterprise.id], queryFn: () => api.listEnterpriseAssignments(enterprise.id), enabled: canAdmin && tab === 'members' });
- // An organization's page opens only for its members: the others are named, not linked.
+ // To someone who is not a member an organization's page opens only while it has a public repository, which is not
+ // known here: the others are named, not linked.
  const memberOf = useMemo(() => new Set((mine.data ?? []).map((organization) => organization.id)), [mine.data]);
  // The audit log is read a page at a time, newest first; Export saves the pages loaded.
  const audit = useInfiniteQuery({ queryKey: ['enterpriseAudit', enterprise.id, 'pages'], initialPageParam: '', queryFn: ({ pageParam }) => api.enterpriseAuditPage(enterprise.id, pageParam), getNextPageParam: page => page.next_cursor || undefined, enabled: canAdmin && tab === 'audit' });

@@ -283,8 +283,8 @@ func (s *IdentityService) RemoveEnterpriseMember(ctx context.Context, user, id, 
 
 // ListEnterpriseOrganizations lists an enterprise's organizations: all of
 // them for its owners and admins, and for anyone else only those they are a
-// member of. An organization is never shown to someone outside it, the
-// members of the enterprise's other organizations included.
+// member of. The members of the enterprise's other organizations are not told
+// here that it belongs to the enterprise.
 func (s *IdentityService) ListEnterpriseOrganizations(ctx context.Context, user, id string) ([]domain.Organization, error) {
 	if !s.canReadEnterprise(ctx, id, user) {
 		return nil, domain.ErrForbidden

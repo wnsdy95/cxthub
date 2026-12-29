@@ -142,24 +142,34 @@ func (s *IdentityService) mutateUpdateOrganizationProfile(ctx context.Context, a
 	return organizationRecord, nil
 }
 
-// PublicOrganization answers an organization's page by its slug, for its
-// members only: an organization is never shown to anyone outside it, not even
-// with its public repositories, which stay readable at their own addresses.
-// To anyone else it does not exist (domain.ErrNotFound).
-func (s *IdentityService) PublicOrganization(ctx context.Context, slug, viewerID string) (domain.Organization, []domain.Repository, error) {
+// PublicOrganization is an organization's page. Its name, its slug and its
+// public repositories, the oldest first, are for everyone. Record and
+// ViewerRole are set for a member only: what else is known of an organization,
+// now or later, is there and reaches nobody outside it.
+type PublicOrganization struct {
+	Name         string
+	Slug         string
+	Repositories []domain.Repository
+	Record       *domain.Organization
+	// ViewerRole lets a member's page ask the organization's own reads at
+	// once, not after listing every organization the viewer belongs to.
+	ViewerRole domain.OrganizationRole
+}
+
+// PublicOrganization answers an organization's page by its slug. To someone
+// who is not a member, signed in or not, an organization without a public
+// repository does not exist (domain.ErrNotFound).
+func (s *IdentityService) PublicOrganization(ctx context.Context, slug, viewerID string) (PublicOrganization, error) {
 	if s.organization == nil {
-		return domain.Organization{}, nil, domain.ErrNotFound
+		return PublicOrganization{}, domain.ErrNotFound
 	}
-	organizationRecord, err := s.organization.GetOrganizationBySlug(ctx, slug)
+	organizationRecord, err := s.organization.GetVisibleOrganization(ctx, slug, viewerID)
 	if err != nil {
-		return domain.Organization{}, nil, err
-	}
-	if _, ok := s.OrganizationRoleOf(ctx, organizationRecord.ID, viewerID); viewerID == "" || !ok {
-		return domain.Organization{}, nil, domain.ErrNotFound
+		return PublicOrganization{}, err
 	}
 	repositories, err := s.organization.ListRepositoriesForNamespace(ctx, organizationRecord.NamespaceID)
 	if err != nil {
-		return domain.Organization{}, nil, err
+		return PublicOrganization{}, err
 	}
 	public := make([]domain.Repository, 0, len(repositories))
 	for _, repository := range repositories {
@@ -167,7 +177,14 @@ func (s *IdentityService) PublicOrganization(ctx context.Context, slug, viewerID
 			public = append(public, repository)
 		}
 	}
-	return organizationRecord, public, nil
+	page := PublicOrganization{Name: organizationRecord.Name, Slug: organizationRecord.Slug, Repositories: public}
+	if role, ok := s.OrganizationRoleOf(ctx, organizationRecord.ID, viewerID); ok {
+		page.Record, page.ViewerRole = &organizationRecord, role
+	} else if len(public) == 0 {
+		// The last one was made private or deleted between the two reads.
+		return PublicOrganization{}, domain.ErrNotFound
+	}
+	return page, nil
 }
 
 func (s *IdentityService) OrganizationRoleOf(ctx context.Context, organizationID, userID string) (domain.OrganizationRole, bool) {

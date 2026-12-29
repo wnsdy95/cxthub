@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -269,6 +270,26 @@ func (s *FSStore) GetOrganizationBySlug(ctx context.Context, slug string) (domai
 		return domain.Organization{}, err
 	}
 	return s.GetOrganization(ctx, ns.OrganizationID)
+}
+
+func (s *FSStore) GetVisibleOrganization(ctx context.Context, slug, viewerID string) (domain.Organization, error) {
+	organizationRecord, err := s.GetOrganizationBySlug(ctx, slug)
+	if err != nil {
+		return domain.Organization{}, err
+	}
+	if viewerID != "" {
+		if _, err := s.organizationMembership(organizationRecord.ID, viewerID); err == nil {
+			return organizationRecord, nil
+		}
+	}
+	repositories, err := s.ListRepositoriesForNamespace(ctx, organizationRecord.NamespaceID)
+	if err != nil {
+		return domain.Organization{}, err
+	}
+	if !slices.ContainsFunc(repositories, domain.Repository.IsPublic) {
+		return domain.Organization{}, domain.ErrNotFound
+	}
+	return organizationRecord, nil
 }
 
 func (s *FSStore) ListOrganizationsForUser(ctx context.Context, userID string) ([]domain.Organization, error) {
@@ -594,7 +615,7 @@ func (s *FSStore) ListRepositoriesForNamespace(_ context.Context, namespaceID st
 			out = append(out, repositoryRecord)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out, nil
 }
 

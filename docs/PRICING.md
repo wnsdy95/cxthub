@@ -199,8 +199,9 @@ the regular price applies.
 **Enterprise structure.** An organization joins an enterprise only with
 both sides' consent (one side's owner asks, an owner of the other accepts
 within seven days); only the enterprise's owners and admins remove one,
-which then has its own plan (Free without one). An organization is shown
-only to its members; the enterprise's owners and admins see each
+which then has its own plan (Free without one). People who are not members of
+an organization see only its name and public repositories, and nothing of one
+that has none; the enterprise's owners and admins see each
 organization's name, members, repositories and storage (view only) and
 assign the enterprise's members to its organizations; an owner of the
 enterprise may join any of them, which is recorded.

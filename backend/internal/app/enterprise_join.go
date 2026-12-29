@@ -60,7 +60,7 @@ func (s *IdentityService) enterpriseJoinView(ctx context.Context, actor string, 
 		v.CanAnswer = s.speaksForJoinSide(ctx, actor, r, r.Answerer())
 		v.CanCancel = s.speaksForJoinSide(ctx, actor, r, r.AskedBy)
 	}
-	// An organization is shown only to its members, and an enterprise only to
+	// An organization's own reads are for its members, and an enterprise's for
 	// its people. The side that asked shows itself to the side it asks; the
 	// side asked stays hidden from the asker, who keeps only the slug it
 	// typed, until it accepts.

@@ -12,6 +12,7 @@ const bob = { id: 'bob-id', username: 'bob', name: 'Bob', email: 'bob@example.te
 const carol = { id: 'carol-id', username: 'carol', name: 'Carol', email: 'carol@example.test', locale: 'en', show_token_activity: true };
 const publicBob = { name: 'Bob', username: 'bob', created_at: '2026-01-01T00:00:00Z' };
 const repository = { id: 'bob-site', owner_username: 'bob', name: 'site', slug: 'site', visibility: 'public', created_at: '2026-10-01T00:00:00Z' };
+const site = { ...repository, id: 'acme-site', owner_username: 'acme' };
 const organization = { id: 'org-acme', namespace_id: 'ns-acme', name: 'Acme Corporation', slug: 'acme', created_by: bob.id, created_at: '2026-01-01T00:00:00Z' };
 const notFound = { status: 404, body: { error: { code: 'not_found', message: 'not found' } } };
 
@@ -19,8 +20,8 @@ interface Options {
   viewer: 'anonymous' | 'owner' | 'other';
   /** A server from before GET /public/namespaces/{slug}: its router answers that path with a plain 404. */
   olderServer?: boolean;
-  /** The signed-in viewer's role in the organization; member when not given. */
-  organizationRole?: 'member' | 'admin' | 'owner';
+  /** The signed-in viewer's role in the organization, '' for someone who is not a member; member when not given. */
+  organizationRole?: '' | 'member' | 'admin' | 'owner';
 }
 
 /** A gate: the request it holds is answered once the test opens it. */
@@ -68,9 +69,15 @@ async function profileFixture(page: Page, options: Options) {
     if (pathname.startsWith('/api/v1/public/namespaces/')) {
       if (options.olderServer) return { status: 404, contentType: 'text/plain', body: '404 page not found' };
       if (pathname === '/api/v1/public/namespaces/bob') return { body: { kind: 'user', user: publicBob, repositories: [repository] } };
-      if (pathname === '/api/v1/public/namespaces/acme') return { body: { kind: 'organization', ...organization, repositories: [], viewer_role: state.viewer === 'anonymous' ? '' : orgRole } };
+      if (pathname === '/api/v1/public/namespaces/acme') {
+        // Someone who is not a member is told these and nothing else.
+        const everyone = { kind: 'organization', name: organization.name, slug: organization.slug, repositories: [site] };
+        return { body: state.viewer === 'anonymous' || !orgRole ? { ...everyone, viewer_role: '' } : { ...everyone, id: organization.id, created_at: organization.created_at, viewer_role: orgRole } };
+      }
       return notFound;
     }
+    if (pathname === '/api/v1/public/repositories/acme/site') return { body: site };
+    if (pathname === '/api/v1/repos') return { body: [] };
     if (options.olderServer && pathname === '/api/v1/public/users/bob') return { body: { user: publicBob, repositories: [repository] } };
     if (options.olderServer && pathname.startsWith('/api/v1/public/organizations/')) return notFound;
     if (pathname === '/api/v1/public/users/bob/token-activity') {
@@ -266,6 +273,39 @@ test('signing in on an organization\'s page shows the member\'s tabs', async ({ 
   expect(errors).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
 });
+
+// A public repository names its organization. The link opens the organization's page for someone who is not a member
+// too: its name and its public repositories, and nothing of it is asked that they may not read.
+for (const viewer of ['anonymous', 'other'] as const) {
+  test(`the link from a public repository opens its organization's page (${viewer}, not a member)`, async ({ page }) => {
+    const errors = capturePageErrors(page);
+    const fixture = await profileFixture(page, { viewer, organizationRole: '' });
+    await page.goto('/acme/site');
+    await page.locator('.app-bar').getByRole('link', { name: 'acme', exact: true }).click();
+    await expect(page).toHaveURL(/\/acme$/);
+    await expect(page.locator('.acct-cols h1')).toHaveText(organization.name);
+    await expect(page.locator('#organization-repositories .ds-count')).toHaveText('1');
+    const main = page.getByRole('main');
+    await expect(main.getByRole('link')).toHaveText('site');
+    await expect(main.getByRole('link')).toHaveAttribute('href', '/acme/site');
+    // No tab, no way to create, leave or change anything.
+    await expect(page.locator('.ds-page-tabs')).toHaveCount(0);
+    await expect(page.locator('.acct-cols').getByRole('button')).toHaveCount(0);
+    const signIn = page.locator('.app-bar-actions').getByRole('button', { name: en.common.signIn, exact: true });
+    if (viewer === 'anonymous') await expect(signIn).toBeVisible();
+    else {
+      await expect(page.getByRole('button', { name: /, Profile menu$/ })).toBeVisible();
+      await expect(signIn).toHaveCount(0);
+    }
+    // A tab named in the address is not theirs to open.
+    await page.goto('/acme?tab=people');
+    await expect(page).toHaveURL(/\/acme$/);
+    await expect(main.getByRole('link')).toHaveText('site');
+    expect(fixture.sent.filter((entry) => entry.includes('/organizations'))).toEqual([]);
+    expect(errors).toEqual([]);
+    expect(fixture.unexpected).toEqual([]);
+  });
+}
 
 // An owner, told by the name, gets every tab: the administration ones open on the organization's own reads.
 test('an organization\'s owner gets the administration tabs from the name\'s answer', async ({ page }) => {

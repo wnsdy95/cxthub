@@ -64,6 +64,26 @@ for (const [group, paths] of Object.entries(PAGES)) {
   }
 }
 
+for (const locale of ['en', 'ko'] as const) {
+  test.describe(`the browser is in ${locale}`, () => {
+    test.use({ locale });
+    for (const signedOut of [true, false]) test(`the organization page fits and passes axe for ${signedOut ? 'a signed-out visitor' : 'someone signed in who is not a member'}`, async ({ page }) => {
+      const unexpected = await open(page, { signedOut, outside: true });
+      await settled(page, '/acme-labs');
+      await expect(page.getByRole('main').getByRole('listitem')).toHaveCount(2);
+      for (const width of [375, 768, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), `${width}`).toBeLessThanOrEqual(width);
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+          await expectNoAxeViolations(page, `${width}, ${colorScheme}`);
+        }
+      }
+      expect(unexpected).toEqual([]);
+    });
+  });
+}
+
 test('on a phone the bar of a profile names whose it is', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   await open(page);

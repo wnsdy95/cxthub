@@ -10,8 +10,9 @@ import (
 
 // Over the API: an enterprise asks an organization to join and the
 // organization accepts; the organization's page is not found to anyone
-// outside it; the enterprise's owner reads each organization's usage and
-// removes an organization, which the organization's owner cannot.
+// outside it, for it has no public repository; the enterprise's owner reads
+// each organization's usage and removes an organization, which the
+// organization's owner cannot.
 func TestEnterpriseJoinOverHTTP(t *testing.T) {
 	ts := newTestServer(t)
 	defer ts.Close()
