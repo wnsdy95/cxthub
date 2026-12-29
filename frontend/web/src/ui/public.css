@@ -165,7 +165,7 @@
 .pub-foot :is(li a, .consent-link):hover { text-decoration: underline; }
 .pub-foot li a[aria-current] { font-weight: var(--font-weight-bold); }
 
-/* ---- A legal document or the guide: its sections at the left, the text at reading width ---- */
+/* ---- A legal document, the guide or an article: at the left what it holds, the text at reading width ---- */
 .doc-page { min-height: calc(100dvh - var(--consent-height, 0px) - var(--band-height, 0px) - var(--notice-height, 0px)); }
 .doc-body { display: grid; grid-template-columns: var(--layout-menu-width) minmax(0, 1fr); gap: var(--space-7); max-width: calc(var(--layout-max-width-public) + var(--pub-gutter) * 2); margin: 0 auto; padding: var(--space-7) var(--pub-gutter) var(--space-9); }
 .doc-toc { align-self: start; font-size: var(--font-size-13); line-height: var(--line-height-13); }
@@ -177,19 +177,43 @@
 .doc-title + .ds-meta { margin-top: calc(var(--space-4) * -1); }
 .doc-lead { font-size: var(--font-size-16); line-height: var(--line-height-16); }
 .doc section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
-.doc h2 { scroll-margin-top: var(--space-6); }
-.doc section:not(.doc-operator) :is(p, li) { font-size: var(--font-size-14); line-height: var(--line-height-14-read); }
-.doc section ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding-left: var(--space-5); list-style: square; }
+.doc :is(h2, h3) { scroll-margin-top: var(--space-6); }
+.doc section:not(.doc-operator) :is(p, li):not(.doc-figure *) { font-size: var(--font-size-14); line-height: var(--line-height-14-read); }
+.doc section ul:not(.doc-index, .doc-figure *) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding-left: var(--space-5); list-style: square; }
 .doc section h3 { margin-top: var(--space-4); }
 /* A flag or a short command goes to the next line whole; only one wider than the text wraps inside. */
 .doc :is(p, li) > code, .doc :is(p, li) > strong > code { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .doc-command { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
 .doc-shot, .doc-screen { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); margin: var(--space-2) 0; }
-/* As wide as the picture was taken, or the column: the height is known before the picture is there. */
-.doc-shot img { display: block; width: 100%; max-width: var(--wide); height: auto; border: var(--border-width-hairline) solid var(--color-ink); }
-.doc .doc-shot ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding: 0; list-style: none; }
-.doc .doc-shot li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); }
-.doc-point { align-self: start; min-width: var(--space-5); text-align: center; color: var(--color-on-mark); background: var(--color-mark); }
+.doc .doc-shot > figcaption ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding: 0; list-style: none; }
+.doc .doc-shot > figcaption li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); }
+.doc-point { display: inline-block; align-self: start; min-width: var(--space-5); font-family: var(--font-sans); font-size: var(--font-size-14); line-height: var(--line-height-14); font-weight: var(--font-weight-bold); letter-spacing: 0; text-align: center; color: var(--color-on-mark); background: var(--color-mark); }
+/* A screen of the app, drawn as text in the styles of that screen (GuideFigures.tsx). Nothing in it can be pressed. */
+.doc-figure { min-width: 0; border: var(--border-width-hairline) solid var(--color-ink); overflow-wrap: anywhere; }
+.doc-figure :is(.ds-btn, .ds-input) { pointer-events: none; }
+.doc-figure > :last-child, .doc-commits > li:last-child > .anchor-commit-row { border-bottom: 0; }
+.doc-pad { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding: var(--space-5) var(--space-6); }
+.doc-figure .ds-steps > li { row-gap: var(--space-2); }
+.doc-figure .ds-steps > li > :not(:first-child) { grid-column: 2; }
+.doc-pointed { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-2); }
+.doc-figure .doc-pointed > .doc-point { align-self: center; }
+.doc-do, .doc-row, .doc-modes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.doc-do > .doc-point, .doc-modes > .doc-point, .doc-figure .anchor-actions > .doc-point { align-self: center; }
+.doc-row { padding: var(--space-3) 0; border: solid var(--color-hairline); border-width: var(--border-width-hairline) 0; }
+.doc-row > :first-child { flex: 1 1 auto; }
+.doc-link { text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
+.doc-input { display: flex; align-items: center; }
+.doc-segment, .doc-summary { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+.doc-summary { gap: var(--space-2); }
+.doc-summary ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); padding-left: var(--space-5); list-style: square; }
+.doc-figure .anchor-conversation-bar { position: static; }
+.doc-figure .anchor-stream { padding-bottom: var(--space-4); }
+.doc-figure .turn-lead { cursor: auto; }
+/* As .ds-seg: one of these is chosen. */
+.doc-choice { display: inline-flex; flex-wrap: wrap; border: var(--border-width-hairline) solid var(--color-ink); font-size: var(--font-size-12); line-height: var(--line-height-12); }
+.doc-choice > * { padding: var(--space-1) var(--space-3); }
+.doc-choice > * + * { border-left: var(--border-width-hairline) solid var(--color-ink); }
+.doc-choice > b { background: var(--color-ink); color: var(--color-paper); }
 .doc-screen { gap: 0; border: var(--border-width-hairline) solid var(--color-ink); }
 .doc-screen figcaption { padding: var(--space-2) var(--space-3); font-size: var(--font-size-13); line-height: var(--line-height-13); font-weight: var(--font-weight-bold); border-bottom: var(--border-width-hairline) solid var(--color-ink); }
 .doc-screen pre { padding: var(--space-3); font-family: var(--font-mono); font-size: var(--font-size-12); line-height: var(--line-height-12-read); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -199,16 +223,42 @@
 .doc .ds-tbl { min-width: 0; }
 .doc .ds-tbl th code { white-space: nowrap; }
 .doc .consent-link { text-decoration: underline; }
-/* In the file of an article: nothing answers these buttons yet, and what the app draws in its place stands on the same lines. */
+/* In the file of a page: nothing answers these buttons yet, and what the app draws in its place stands on the same lines. */
 .doc-page.is-file :is(.ds-theme, .copy-btn) { visibility: hidden; }
-/* An article: its title and its answer come before its list. Tables and commands may be wider than the text. */
-.doc-article { grid-template-areas: "list head" "list text"; grid-template-rows: auto minmax(0, 1fr); }
+
+/* ---- A page of the guide or an article: its title and its answer come before what is at the left. Commands, screens and tables may be wider than the text ---- */
+.doc-article { grid-template-areas: "side head" "side text"; grid-template-rows: auto minmax(0, 1fr); }
 .doc-article > .doc { max-width: var(--layout-width-5); }
 .doc-article > header { grid-area: head; gap: var(--space-5); }
-.doc-article > .doc-toc { grid-area: list; }
-.doc-article > div { grid-area: text; }
-.doc-article :is(h1, h2, p, ul, ol) { max-width: var(--layout-measure); }
-.doc-article section ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding-left: var(--space-5); list-style: decimal; }
+.doc-article > div.doc { grid-area: text; }
+.doc-article :is(h1, h2, h3, p, ul, ol):not(.doc-figure *, .ds-steps) { max-width: var(--layout-measure); }
+.doc-article section ol:not(.ds-steps, .doc-index, .doc-figure *, figcaption *) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding-left: var(--space-5); list-style: decimal; }
+/* Both parts stay in sight, below the band of a maintenance, and fit the window from the top of the page on. The list gives way: in a low window it scrolls, the page that is open in the middle. What the page holds has half of the room at most. */
+.doc-side { --side-room: calc(100dvh - var(--layout-top-bar-height) - var(--space-7) - var(--space-5) - var(--consent-height, 0px) - var(--band-height, 0px) - var(--notice-height, 0px)); grid-area: side; position: sticky; top: calc(var(--space-6) + var(--band-height, 0px)); display: flex; flex-direction: column; gap: var(--space-6); align-self: start; min-width: 0; max-height: var(--side-room); }
+.doc-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 0 var(--space-2); }
+.doc-list > .ds-lbl { padding: var(--space-1) 0; }
+.doc-list > ul + .ds-lbl { margin-top: var(--space-4); }
+.doc-list.is-after { display: none; }
+.doc-outline { flex: none; max-height: calc(var(--side-room) / 2); overflow-y: auto; padding: var(--space-4) 0 0; border-top: var(--border-width-hairline) solid var(--color-ink); font-size: var(--font-size-13); line-height: var(--line-height-13); }
+.doc-outline ol { margin-top: var(--space-2); }
+/* A dash for each heading, shorter for a smaller one. The one that is read has a strong dash. */
+.doc-outline a { position: relative; display: block; padding: var(--space-1) 0 var(--space-1) var(--space-7); color: var(--color-ink-soft); text-decoration: none; }
+.doc-outline a:hover { color: var(--color-ink); text-decoration: underline; }
+.doc-outline a::before { content: ""; position: absolute; top: calc(var(--space-1) + var(--line-height-13) / 2); left: 0; width: var(--space-5); border-top: var(--border-width-hairline) solid var(--color-ink-muted); }
+.doc-outline [data-level="2"] > a::before { width: var(--space-4); }
+.doc-outline [data-level="3"] > a { padding-left: var(--space-8); }
+.doc-outline [data-level="3"] > a::before { width: var(--space-2); }
+.doc-outline a[aria-current] { color: var(--color-ink); }
+.doc-outline a[aria-current]::before { width: var(--space-6); border-top: var(--border-width-edge) solid var(--color-ink); transform: translateY(-50%); }
+/* The list of all pages, each with what it answers. */
+.doc-index { display: grid; grid-template-columns: minmax(0, 1fr); list-style: none; border-top: var(--border-width-hairline) solid var(--color-ink); }
+.doc-index > li { scroll-margin-top: var(--space-6); padding: var(--space-3) 0; border-bottom: var(--border-width-hairline) solid var(--color-hairline); }
+.doc-index a { font-weight: var(--font-weight-bold); }
+.doc-index p { color: var(--color-ink-soft); }
+.doc-turn { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-4) var(--space-6); max-width: var(--layout-measure); padding-top: var(--space-5); border-top: var(--border-width-hairline) solid var(--color-ink); }
+.doc-turn a { display: grid; grid-template-columns: minmax(0, 1fr); text-decoration: none; }
+.doc-turn a:hover b { text-decoration: underline; }
+.doc-turn a[rel="next"] { margin-left: auto; text-align: right; }
 .doc-article section > :is(.ds-cmd, .doc-screen, .ds-wide-tbl) { margin: var(--space-2) 0; }
 .doc-article .ds-tbl :is(th, td) { min-width: var(--space-11); }
 .doc-article .ds-tbl.is-wide { min-width: var(--layout-width-5); }
@@ -219,8 +269,6 @@
 .doc-article .ds-cmd > pre { min-width: 0; }
 .doc-article .ds-cmd > pre > code { display: block; }
 .doc-article .ds-tbl :is(th, td) code { white-space: normal; overflow-wrap: anywhere; text-transform: none; }
-.doc-article div > nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding-top: var(--space-6); border-top: var(--border-width-hairline) solid var(--color-ink); }
-.doc-article div > nav li { padding: var(--space-1) 0; font-size: var(--font-size-14); line-height: var(--line-height-14-read); }
 
 @media (max-width: 1199px) {
   .pub-bar-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--space-1); }
@@ -240,7 +288,13 @@
 }
 @media (max-width: 960px) {
   .doc-body { grid-template-columns: minmax(0, 1fr); }
-  .doc-article { grid-template-areas: "head" "list" "text"; grid-template-rows: none; }
+  /* What the page holds stands before the text, the list of all pages after it. */
+  .doc-article { grid-template-areas: none; grid-template-rows: none; }
+  .doc-article > :is(header, .doc-side, div.doc) { grid-area: auto; }
+  .doc-side { position: static; max-height: none; }
+  .doc-side > .doc-list { display: none; }
+  .doc-list.is-after { display: block; overflow: visible; padding-top: var(--space-5); border-top: var(--border-width-hairline) solid var(--color-ink); }
+  .doc-outline { max-height: none; overflow: visible; padding-top: 0; border-top: 0; }
   .pub-steps ol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pub-cell:nth-child(n) { border-right: var(--border-width-hairline) solid var(--color-ink); border-bottom: var(--border-width-hairline) solid var(--color-ink); }
   .pub-cell:nth-child(2n) { border-right: 0; }
@@ -280,10 +334,10 @@
   .pub-list li { padding-left: var(--space-5); }
 }
 @media (max-width: 600px) {
-  .doc-shot img { max-width: var(--phone); }
+  .doc-pad { padding: var(--space-4); }
 }
 @media print {
-  .doc-page > .app-bar, .doc-toc, .pub-foot { display: none; }
+  .doc-page > .app-bar, .doc-toc, .doc-side, .doc-list.is-after, .doc-turn, .pub-foot { display: none; }
   .doc-body { display: block; padding: 0; }
-  .doc-article div > nav, .doc-article .copy-btn { display: none; }
+  .doc-article .copy-btn { display: none; }
 }

@@ -61,7 +61,7 @@ test.describe('without JavaScript', () => {
   test.use({ javaScriptEnabled: false, viewport: PHONE });
   test('an article is there to read, and the guide leads to each', async ({ page }) => {
     await page.goto('/guide');
-    for (const { slug, title } of ARTICLES) await expect(page.getByRole('link', { name: title })).toHaveAttribute('href', articlePath(slug));
+    for (const { slug, title } of ARTICLES) await expect(page.getByRole('link', { name: title, exact: true })).toHaveAttribute('href', articlePath(slug));
     await page.getByRole('link', { name: commits.title }).click();
     await expect(page).toHaveTitle(commits.head);
     await expect(page.locator('h1')).toHaveText(commits.title);
@@ -231,14 +231,18 @@ test('the site\'s own rules let an article say what it is to a search engine, an
   await expect(data).toHaveCount(1);
   expect(JSON.parse((await data.textContent())!)['@graph'].map((each: { '@type': string }) => each['@type'])).toEqual(['Article', 'BreadcrumbList']);
   // To another article, in the same page.
-  await page.getByRole('navigation', { name: en.article.more }).getByRole('link', { name: commits.title }).click();
+  await page.getByRole('navigation', { name: en.landing.guide }).getByRole('link', { name: commits.name }).click();
   await expect(page).toHaveTitle(commits.head);
   await expect(page.locator('h1')).toHaveText(commits.title);
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
   expect(JSON.parse((await data.textContent())!)['@graph'][0].headline).toBe(commits.title);
   await page.getByRole('navigation', { name: en.common.currentLocation }).getByRole('link', { name: en.landing.guide }).click();
   await expect(page).toHaveURL(/\/guide$/);
+  // The list of all pages is no article and stands under nothing.
   await expect(data).toHaveCount(0);
+  await page.locator('.doc').getByRole('link', { name: 'Set up', exact: true }).click();
+  await expect(data).toHaveCount(1);
+  expect(JSON.parse((await data.textContent())!)['@graph'].map((each: { '@type': string }) => each['@type'])).toEqual(['BreadcrumbList']);
   expect(refused).toEqual([]);
 });
 

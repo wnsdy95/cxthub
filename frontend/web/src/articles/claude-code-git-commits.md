@@ -91,6 +91,6 @@ The first `cxt setup` ends as not complete and names the page where you pair the
 
 Commit when one question is settled, and start the next question after the commit. The conversation then splits where a reader would split it. Ask Claude Code to do it: “Commit only this change, then wait.”
 
-**See which session made your last commit.** Run `cxt segments` in a repository you worked on this week. The [install guide](https://cxthub.io/guide#setup) covers the rest.
+**See which session made your last commit.** Run `cxt segments` in a repository you worked on this week. The [install guide](https://cxthub.io/guide/setup) covers the rest.
 
 Next: [How to Review AI-Generated Code With Its Original Context](https://cxthub.io/guide/ai-code-review-context)

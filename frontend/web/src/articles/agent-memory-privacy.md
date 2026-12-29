@@ -51,7 +51,7 @@ With its default setting, cxt masked the fewest of these values. Turn the questi
 
 The last three rows are the important ones. No tool can know that “maple river lantern” is a passphrase or that a name belongs to a customer. E-mail addresses and phone numbers are easier to recognize. Entire CLI has a setting for them, off by default. With it on, it masked both in our test and left the name.
 
-To get the second column, run this in each clone that is [connected to CXTHub](https://cxthub.io/guide#setup). The setting is not shared with your team:
+To get the second column, run this in each clone that is [connected to CXTHub](https://cxthub.io/guide/setup). The setting is not shared with your team:
 
 ```bash
 cxt secrets suspected --count

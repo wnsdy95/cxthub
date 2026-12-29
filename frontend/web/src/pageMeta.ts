@@ -9,6 +9,7 @@
 // Analytics and error tracking drop the document title (telemetry/analyticsScrub.ts, telemetry/scrub.ts), so a
 // repository name in a title never reaches them.
 import { ARTICLES, articleOf, articlePath, type Article } from './articles';
+import { GUIDE_PAGES, guidePageOf, guidePath } from './guidePages';
 import type { Route } from './route';
 
 /** The public origin that canonical addresses name. */
@@ -19,7 +20,7 @@ export const DEFAULT_DESCRIPTION =
   'CXTHub keeps each Claude Code and Codex session with the Git commits it produced, so your team reads the conversation behind every pushed commit, right beside the code.';
 
 /** The public pages with a fixed address besides the landing page. Each gets a file of its own in the build, and stands in public/sitemap.xml. */
-export const FIXED_PAGES = ['/pricing', '/guide', ...ARTICLES.map(({ slug }) => articlePath(slug)), '/legal/terms', '/legal/refund', '/legal/privacy'];
+export const FIXED_PAGES = ['/pricing', '/guide', ...GUIDE_PAGES.map(({ slug }) => guidePath(slug)), ...ARTICLES.map(({ slug }) => articlePath(slug)), '/legal/terms', '/legal/refund', '/legal/privacy'];
 
 export interface PageMeta {
   title: string;
@@ -31,10 +32,15 @@ export interface PageMeta {
   data?: object;
 }
 
+/** Where a page under the guide stands on the site. */
+function places(title: string, canonical: string): object {
+  const list = [[SITE_NAME, `${SITE_ORIGIN}/`], ['Guide for teams', `${SITE_ORIGIN}/guide`], [title, canonical]];
+  return { '@type': 'BreadcrumbList', itemListElement: list.map(([name, item], at) => ({ '@type': 'ListItem', position: at + 1, name, item })) };
+}
+
 /** An article, and where it stands on the site. CXTHub is its author: no person is named. */
 function articleData({ title, description, published, updated }: Article, canonical: string): object {
   const organization = { '@type': 'Organization', name: SITE_NAME, url: `${SITE_ORIGIN}/`, logo: `${SITE_ORIGIN}/icon-192.png` };
-  const places = [[SITE_NAME, `${SITE_ORIGIN}/`], ['Guide for teams', `${SITE_ORIGIN}/guide`], [title, canonical]];
   return {
     '@context': 'https://schema.org',
     '@graph': [
@@ -42,7 +48,7 @@ function articleData({ title, description, published, updated }: Article, canoni
         '@type': 'Article', '@id': `${canonical}#article`, headline: title, description, inLanguage: 'en', image: `${SITE_ORIGIN}/link-preview.png`,
         datePublished: published, dateModified: updated, author: organization, publisher: organization, mainEntityOfPage: canonical,
       },
-      { '@type': 'BreadcrumbList', itemListElement: places.map(([name, item], at) => ({ '@type': 'ListItem', position: at + 1, name, item })) },
+      places(title, canonical),
     ],
   };
 }
@@ -73,12 +79,18 @@ export function pageMeta(route: Route, signInShown = false): PageMeta {
         `Pricing · ${SITE_NAME}`,
         'CXTHub pricing: start free and pay only for the people with write access. Everyone who only reads is free, and so are public repositories.',
       );
-    case 'guide':
+    case 'guide': {
+      const at = route.page && guidePageOf(route.page);
+      if (at) {
+        const page = indexed(guidePath(at.slug), at.head, at.description);
+        return { ...page, data: { '@context': 'https://schema.org', '@graph': [places(at.head, page.canonical!)] } };
+      }
       return indexed(
         '/guide',
         `Guide: Claude Code and Codex in a team · ${SITE_NAME}`,
         'How a team shares the context of its Claude Code and Codex sessions with CXTHub: set-up, a day in a team, the MCP tools, reviews, hand-overs and secrets.',
       );
+    }
     case 'article': {
       const article = articleOf(route.slug)!;
       const page = indexed(articlePath(route.slug), article.head, article.description);

@@ -34,39 +34,6 @@ for (const locale of ['en', 'ko'] as const) {
   });
 }
 
-test('the guide opens from the footer, its contents lead to its sections, and a command is copied as it is written', async ({ page, context, baseURL }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseURL });
-  const unexpected = await installApiFixture(page, signedOut);
-  await page.goto('/pricing');
-  await page.getByRole('contentinfo').getByRole('link', { name: en.landing.guide }).click();
-  await expect(page).toHaveURL(/\/guide$/);
-  await expect(page.locator('h1')).toHaveText(guideEn.title);
-  await expect(page.getByRole('contentinfo').getByRole('link', { name: en.landing.guide })).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('.doc h2')).toHaveText(guideEn.sections.map(({ title }) => title));
-  await page.getByRole('navigation', { name: guideEn.contents }).getByRole('link', { name: 'Secrets, and taking a session out' }).click();
-  await expect(page.locator('#secrets')).toBeInViewport();
-  await page.getByRole('button', { name: 'Copy: cxt doctor' }).click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('cxt doctor');
-  await page.goto('/guide#habits');
-  await expect(page.locator('#habits')).toBeInViewport();
-  expect(unexpected).toEqual([]);
-});
-
-for (const width of [320, 375, 390]) test(`at ${width} px no command inside a sentence of the guide is cut in two`, async ({ page }) => {
-  await installApiFixture(page, signedOut);
-  await page.setViewportSize({ width, height: 812 });
-  await page.goto('/guide');
-  await expect(page.locator('h1')).toHaveText(guideEn.title);
-  // The lines each one takes, by the boxes of its text.
-  const cut = await page.locator('.doc :is(p, li) > code').evaluateAll((codes) => codes.filter((code) => {
-    const range = document.createRange();
-    range.selectNodeContents(code);
-    return new Set([...range.getClientRects()].map((box) => Math.round(box.top))).size > 1;
-  }).map((code) => code.textContent));
-  expect(cut).toEqual([]);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-});
-
 test('the contents of a legal page lead to its sections, from the keyboard and from an address', async ({ page }) => {
   await installApiFixture(page, signedOut);
   await page.goto('/legal/terms');
@@ -145,32 +112,3 @@ for (const locale of ['en', 'ko'] as const) {
     });
   });
 }
-
-for (const [width, size] of [[320, 'phone'], [375, 'phone'], [1440, 'wide']] as const) test(`at ${width} px the guide loads a picture only near the screen, in the colours of the page, and nothing moves for it`, async ({ page }) => {
-  await installApiFixture(page, signedOut);
-  await page.setViewportSize({ width, height: 800 });
-  await page.emulateMedia({ colorScheme: 'light' });
-  const asked: string[] = [];
-  page.on('request', (request) => { if (request.url().endsWith('.webp') || request.url().includes('.webp?')) asked.push(request.url()); });
-  await page.goto('/guide');
-  await expect(page.locator('h1')).toHaveText(guideEn.title);
-  const pictures = page.locator('.doc-shot img'), count = await pictures.count();
-  expect(count).toBeGreaterThan(10);
-  await page.waitForLoadState('networkidle');
-  expect(asked.length).toBeLessThan(count);
-  const height = () => page.evaluate(() => document.documentElement.scrollHeight);
-  const before = await height();
-  for (let at = 0; at < count; at++) {
-    await pictures.nth(at).scrollIntoViewIfNeeded();
-    await expect.poll(() => pictures.nth(at).evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
-    // Shown as large as it was taken, at two pixels each: smaller, its small words are hard to read. 320 px has less room.
-    if (width === 375) expect(await pictures.nth(at).evaluate((image: HTMLImageElement) => image.currentSrc && image.getBoundingClientRect().width * 2 / image.naturalWidth)).toBeCloseTo(1, 2);
-  }
-  expect(await height()).toBe(before);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-  // One of the two sizes, one of the two themes, and no picture twice.
-  expect(asked.every((url) => url.includes(`-light-${size}`))).toBe(true);
-  expect(new Set(asked).size).toBe(asked.length);
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await expect.poll(() => pictures.last().evaluate((image: HTMLImageElement) => image.currentSrc)).toContain(`-dark-${size}`);
-});

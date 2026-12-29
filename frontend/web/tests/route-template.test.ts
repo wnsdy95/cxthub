@@ -31,6 +31,7 @@ const cases: Array<[string, string]> = [
   ['/connect/mcp?request=req_0123', '/connect/mcp'],
   ['/pricing', '/pricing'],
   ['/guide', '/guide'],
+  ['/guide/setup?utm_source=x#repository', '/guide/setup'],
   ['/guide/claude-code-to-codex?utm_source=x#attach-by-hand', '/guide/claude-code-to-codex'],
   ['/guide/no-such-article', UNMATCHED_ROUTE],
   ['/legal/terms', '/legal/terms'],

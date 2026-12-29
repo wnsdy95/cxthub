@@ -1,7 +1,8 @@
 // A file for each public page whose address is fixed: the same page as index.html, with its own title, description and
 // canonical address in it. src/pageMeta.ts writes them again when the app runs; these files are for those that read a page
-// without running it, which is every chat and network that shows a preview of a link. The file of an article holds its whole
-// text too (src/components/ArticleStatic.tsx): it is read before the app is there, and by those that never run it.
+// without running it, which is every chat and network that shows a preview of a link. The file of an article or of
+// a page of the guide holds its whole text too (src/components/StaticPages.tsx): it is read before the app is there, and by
+// those that never run it.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -9,10 +10,9 @@ const escaped = (text) => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;'
 
 /**
  * index.html with the head of another page. A line of the head that is not there, or is there twice, fails the build. `body` is
- * what stands in the page until the app is drawn, in place of the short text for readers without JavaScript; `links` are added
- * to the links of that text, as `[address, title]`.
+ * what stands in the page until the app is drawn, in place of the short text for readers without JavaScript.
  */
-export function pageFile(html, { title, description, canonical, data }, { body, links = [] } = {}) {
+export function pageFile(html, { title, description, canonical, data }, { body } = {}) {
   const put = (page, pattern, text) => {
     const found = page.split(pattern).length - 1;
     if (found !== 1) throw new Error(`index.html has ${found} times what each page writes for itself: ${pattern}`);
@@ -30,7 +30,6 @@ export function pageFile(html, { title, description, canonical, data }, { body, 
       // Drawn at once, so as the app will draw it from the start; and no button that only the app answers without it.
       [/(?=\n {2}<\/head>)/, '\n    <script src="/before-text.js"></script>\n    <noscript><style>.copy-btn{display:none}</style></noscript>'],
     ] : []),
-    ...(links.length ? [[/(?<=\n *<li><a href="\/guide">[^<]*<\/a><\/li>)/, links.map(([address, name]) => `\n        <li><a href="${escaped(address)}">${escaped(name)}</a></li>`).join('')]] : []),
   ];
   const page = lines.reduce((written, [pattern, text]) => put(written, pattern, text), html);
   for (const own of ['rel="canonical"', 'property="og:url"']) {

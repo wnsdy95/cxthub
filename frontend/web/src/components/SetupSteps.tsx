@@ -3,9 +3,9 @@ import { copiedCommand, copiedSetup } from '../telemetry/events';
 import { CopyCommand } from './CopyCommand';
 
 /** How cxt is installed, as the README and the landing page give it. */
-const CXT_INSTALL = 'curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh';
+export const CXT_INSTALL = 'curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh';
 /** The same on Windows, in PowerShell. */
-const CXT_INSTALL_WINDOWS = 'irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex';
+export const CXT_INSTALL_WINDOWS = 'irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex';
 
 /** From nothing to the first upload: install cxt, then connect a clone. `place` is the page, as analytics names it. */
 export function SetupSteps({ address, place }: { address: string; place: Parameters<typeof copiedSetup>[0] }) {

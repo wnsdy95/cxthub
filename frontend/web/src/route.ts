@@ -1,6 +1,7 @@
 // Canonical product routes are /{owner}/{repository}?tab=.... Exact legacy
 // connection paths are resolved by the server, never guessed from tab names.
 import { articleOf, type ArticleSlug } from './articles';
+import { guidePageOf, type GuideSlug } from './guidePages';
 import type { Repo, Repository } from './types';
 import type { Locale } from './i18n';
 import type { LegalDocument } from './legal';
@@ -56,7 +57,7 @@ export type Route =
  /** Where the link of an account e-mail leads: a new password, or an address that is confirmed. */
  | { kind: 'accountEmail'; code: string; forPassword: boolean }
  | { kind: 'mcpConsent'; request: string }
- | { kind: 'pricing' } | { kind: 'guide' } | { kind: 'article'; slug: ArticleSlug }
+ | { kind: 'pricing' } | { kind: 'guide'; /** One of its pages; without it, the list of them. */ page?: GuideSlug } | { kind: 'article'; slug: ArticleSlug }
  /** `lang` shows the document in that language, whatever the browser's is; no other page reads it. */
  | { kind: 'legal'; doc: LegalDocument; lang?: Locale }
  | { kind: 'notFound' }
@@ -168,8 +169,11 @@ export function parseRoute(pathname: string = location.pathname, search: string 
  }
  if (segments[0] === 'pricing' && segments.length === 1) return { kind: 'pricing' };
  if (segments[0] === 'guide' && segments.length === 1) return { kind: 'guide' };
- const article = segments[0] === 'guide' && segments.length === 2 ? articleOf(segments[1]) : undefined;
- if (article) return { kind: 'article', slug: article.slug };
+ if (segments[0] === 'guide' && segments.length === 2) {
+  const page = guidePageOf(segments[1]), article = articleOf(segments[1]);
+  if (page) return { kind: 'guide', page: page.slug };
+  if (article) return { kind: 'article', slug: article.slug };
+ }
  if (segments[0] === 'legal' && segments.length === 2 && (segments[1] === 'terms' || segments[1] === 'refund' || segments[1] === 'privacy')) {
   const lang = query.get('lang');
   return { kind: 'legal', doc: segments[1], ...(lang === 'ko' || lang === 'en' ? { lang } : {}) };

@@ -1,13 +1,14 @@
 // The text of an article: the page draws it (Article.tsx), and so does the build, into the file of its address
-// (ArticleStatic.tsx), so that a reader and a search engine have the text before the app is there.
-import type { ReactNode } from 'react';
+// (StaticPages.tsx), so that a reader and a search engine have the text before the app is there.
+import { useMemo, type ReactNode } from 'react';
 import type { ArticleBlock, ArticleText as Text } from '../articleText';
-import { ARTICLES, articlePath } from '../articles';
-import { useT } from '../i18n';
+import { articlePath, type ArticleSlug } from '../articles';
+import type { GuideList } from '../guide';
 import type { MarkdownInline } from '../markdownPresentation';
 import { SITE_ORIGIN } from '../pageMeta';
 import { AppLink } from './AppLink';
 import { CopyCommand } from './CopyCommand';
+import { GuideFrame, type Heading } from './GuideFrame';
 import { OutMark } from './OutMark';
 import { TerminalText } from './TerminalText';
 import { WideTable } from './WideTable';
@@ -32,6 +33,7 @@ const TYPED: readonly (string | undefined)[] = ['bash', 'markdown', 'json'];
 function Block({ block, name }: { block: ArticleBlock; name: string }): ReactNode {
   switch (block.type) {
     case 'paragraph': return <p>{inline(block.children)}</p>;
+    case 'under': return <h3 id={block.id}>{block.title}</h3>;
     case 'pre': return TYPED.includes(block.language) ? <CopyCommand lines text={block.text} /> : <div className="doc-screen"><TerminalText text={block.text} /></div>;
     case 'list': {
       const Tag = block.ordered ? 'ol' : 'ul';
@@ -52,33 +54,20 @@ function Block({ block, name }: { block: ArticleBlock; name: string }): ReactNod
   }
 }
 
+const TITLE = 'article-title';
+
 /** The articles are in English; the words around them are in the reader's language. */
-export function ArticleText({ slug, text }: { slug: string; text: Text }) {
-  const t = useT();
+export function ArticleText({ slug, text, list }: { slug: ArticleSlug; text: Text; list: GuideList }) {
+  const headings = useMemo((): Heading[] => [{ id: TITLE, title: text.title, level: 1 }, ...text.sections.flatMap(({ id, title, blocks }): Heading[] => [
+    { id, title, level: 2 },
+    ...blocks.flatMap((block) => (block.type === 'under' ? [{ id: block.id, title: block.title, level: 3 as const }] : [])),
+  ])], [text]);
   return (
-    <main className="doc-body doc-article" aria-labelledby="article-title">
-      <header className="doc" lang="en">
-        <h1 id="article-title" className="doc-title">{text.title}</h1>
-        <p className="doc-lead">{inline(text.lead)}</p>
-        <p className="ds-meta">{inline(text.byline)}</p>
-      </header>
-      <nav className="doc-toc" aria-labelledby="doc-toc-title">
-        <h2 id="doc-toc-title" className="ds-lbl">{t('article.contents')}</h2>
-        <ol lang="en">{text.sections.map(({ id, title }) => <li key={id}><a href={`#${id}`}>{title}</a></li>)}</ol>
-      </nav>
-      <div className="doc">
-        {text.sections.map(({ id, title, blocks }) => <section key={id} lang="en">
-          <h2 id={id}>{title}</h2>
-          {blocks.map((block, at) => <Block key={at} block={block} name={title} />)}
-        </section>)}
-        <nav aria-labelledby="more-articles">
-          <h2 id="more-articles">{t('article.more')}</h2>
-          <ul>
-            {ARTICLES.filter((article) => article.slug !== slug).map((article) => <li key={article.slug}><AppLink href={articlePath(article.slug)} lang="en">{article.title}</AppLink></li>)}
-            <li><AppLink href="/guide">{t('landing.guide')}</AppLink></li>
-          </ul>
-        </nav>
-      </div>
-    </main>
+    <GuideFrame list={list} here={articlePath(slug)} headings={headings} lang="en" lead={<><p className="doc-lead">{inline(text.lead)}</p><p className="ds-meta">{inline(text.byline)}</p></>}>
+      {text.sections.map(({ id, title, blocks }) => <section key={id} lang="en">
+        <h2 id={id}>{title}</h2>
+        {blocks.map((block, at) => <Block key={at} block={block} name={title} />)}
+      </section>)}
+    </GuideFrame>
   );
 }

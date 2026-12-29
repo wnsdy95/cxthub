@@ -35,7 +35,7 @@ Ask Claude Code for exactly these five lines before you close the session, save 
 
 ## Rebuild the conversation as a Codex session
 
-When the note is too thin, `cxt`, the command-line tool of CXTHub, can write the conversation as a new Codex session on your computer. It reads the conversation from the server, so [install cxt and connect the repository](https://cxthub.io/guide#setup) first. A session that ended before you did that is not on the server yet: upload it with `cxt push claude <session id>`. With the session on the server, run:
+When the note is too thin, `cxt`, the command-line tool of CXTHub, can write the conversation as a new Codex session on your computer. It reads the conversation from the server, so [install cxt and connect the repository](https://cxthub.io/guide/setup) first. A session that ended before you did that is not on the server yet: upload it with `cxt push claude <session id>`. With the session on the server, run:
 
 ```bash
 cxt fork claude <session id> --to codex

@@ -3,7 +3,7 @@
 // reader does something.
 
 /** What a reader does. From then on nothing but them moves the page. */
-const ACTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+export const ACTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
 const LONGEST_MS = 10_000;
 
 /** Brings `node` to the top of the window and keeps it there. The answer ends it early. */
@@ -35,9 +35,13 @@ const NEAR = 64;
 let there = false;
 /** Read before the app is drawn in the place of that text. A reader who has gone on from the section of the address stays where they are. */
 export function noteText(root: Element): void {
+  const text = root.querySelector('main');
   const section = location.hash ? document.getElementById(location.hash.slice(1)) : null;
   const gone = section !== null && scrollY > 0 && Math.abs(section.getBoundingClientRect().top) > NEAR;
-  there = root.querySelector('main') !== null && (section === null || gone);
+  // A text in another language than the reader's is not shown (index.html), so nobody has read on in it. But whoever loads
+  // the page again, or goes back to it, is brought by the browser to where they were.
+  const again = performance.getEntriesByType('navigation').some((entry) => ['reload', 'back_forward'].includes((entry as PerformanceNavigationTiming).type));
+  there = text !== null && (again || getComputedStyle(text).visibility === 'visible') && (section === null || gone);
 }
 /** The same, until the first page is drawn: whoever comes to a page later begins at its top. */
 export function wasThere(): boolean {
