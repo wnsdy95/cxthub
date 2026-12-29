@@ -2,7 +2,7 @@
 
 Keep secrets away from the agent in the first place. Everything it reads or prints ends up in the session file, and from there in any tool that stores or shares sessions. Masking helps with keys that have a known format. It does not recognize a customer’s name or a password in a sentence, so test your tool with made-up data before you connect a real project.
 
-*Written by the maker of CXTHub. Tested on 28 December 2026 with Claude Code 2.1.358, cxt 0.6.1, Entire CLI 0.14.1 and SpecStory CLI 1.13.0. All secrets below were made up.*
+*Written by the maker of CXTHub. Tested on 28 and 29 December 2026 with Claude Code 2.1.358, cxt 0.6.1, Entire CLI 0.14.1 and SpecStory CLI 2.17.1. All secrets below were made up.*
 
 ## What gets collected
 
@@ -34,18 +34,22 @@ The rule stops the direct way and not the indirect one. So also give the agent t
 
 ## Step 2: know what masking catches
 
-We printed a file with made-up values in one session, wrote others in the chat, and looked at what each tool stored.
+We printed files with random made-up values in Claude Code sessions and looked at what each tool stored. Every tool saw each kind of value at least three times, and the result was the same each time.
 
 | Value | cxt, default | cxt, asking about suspected secrets | Entire CLI, default | SpecStory CLI, default |
 | --- | --- | --- | --- | --- |
-| AWS key ID, GitHub token, password in a database address | Masked | Masked | Masked | Kept |
-| `DB_PASSWORD=...` in a command’s output | Kept | Masked until you answer | Masked | Kept |
-| `api_key: "..."` in a settings file | Kept | Masked until you answer | Masked | Kept |
+| GitHub token, password in a database address | Masked | Masked | Masked | Masked |
+| AWS access key ID | Masked | Masked | Masked | Masked only next to its secret key |
+| AWS secret access key | Kept | Masked until you answer | Masked | Kept |
+| `DB_PASSWORD=...` in a command’s output | Kept | Masked until you answer | Masked | Masked |
+| `api_key: "..."` in a settings file | Kept | Masked until you answer | Masked | Masked |
 | A passphrase in a normal sentence | Kept | Kept | Kept | Kept |
 | A customer’s name, e-mail address and phone number | Kept | Kept | Kept | Kept |
 | The address of an internal server | Kept | Kept | Kept | Kept |
 
-The last three rows are the important ones. No tool can know that “maple river lantern” is a passphrase or that a name belongs to a customer. E-mail addresses and phone numbers are easier to recognize: Entire CLI has a setting for them, off by default, which we did not test.
+With its default setting, cxt masked the fewest of these values. Turn the questions on if your sessions can hold keys.
+
+The last three rows are the important ones. No tool can know that “maple river lantern” is a passphrase or that a name belongs to a customer. E-mail addresses and phone numbers are easier to recognize. Entire CLI has a setting for them, off by default. With it on, it masked both in our test and left the name.
 
 To get the second column, run this in each clone that is [connected to CXTHub](https://cxthub.io/guide#setup). The setting is not shared with your team:
 

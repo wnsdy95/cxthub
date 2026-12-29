@@ -26,7 +26,7 @@ for (const { slug, title } of ARTICLES) {
     const text = readArticle(source(slug));
     assert.equal(text.title, title);
     assert.ok(plain(text.lead).length > 80);
-    assert.match(plain(text.byline), /^Written by the maker of CXTHub\. (?:Checked|Tested) on \d{1,2} \w+ \d{4} with /);
+    assert.match(plain(text.byline), /^Written by the maker of CXTHub\. (?:Checked|Tested) on \d{1,2}(?: and \d{1,2})? \w+ \d{4} with /);
     const ids = text.sections.map(({ id }) => id);
     assert.ok(ids.length >= 3 && ids.every((id) => /^[a-z0-9-]+$/.test(id)));
     assert.equal(new Set([...ids, 'article-title', 'doc-toc-title', 'more-articles']).size, ids.length + 3);

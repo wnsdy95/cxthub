@@ -2,7 +2,7 @@
 
 To hand over one local session, type `/export notes.txt` and send the file. To share a cloud session, use its **Share** button. If your team shares sessions every week, link them to Git commits instead, so nobody has to remember to send anything.
 
-*Written by the maker of CXTHub. Checked on 28 December 2026 with Claude Code 2.1.358, Entire CLI 0.14.1, SpecStory CLI 1.13.0 and cxt 0.6.1.*
+*Written by the maker of CXTHub. Checked on 28 and 29 December 2026 with Claude Code 2.1.358, Entire CLI 0.14.1, SpecStory CLI 2.17.1 and cxt 0.6.1.*
 
 ## Pick a way to share
 
@@ -10,7 +10,7 @@ To hand over one local session, type `/export notes.txt` and send the file. To s
 | --- | --- | --- | --- |
 | `/export` | Any session in the terminal | A plain text file | You choose the file, the moment and the channel each time |
 | **Share** button | Cloud and Remote Control sessions | A link to the conversation, including later messages | Who can open it depends on your plan |
-| Markdown files in the repository (SpecStory) | Local sessions of many agents | One readable file per session | Keys and names are written as they were |
+| Markdown files in the repository (SpecStory) | Local sessions of many agents | One readable file per session | Many keys are masked, but not all; names stay as they were |
 | Git refs beside your code (Entire CLI) | Local sessions of many agents | The transcript behind each commit, through Git | Anyone who can fetch the repository can read it |
 | A page beside each commit (CXTHub) | Claude Code and Codex | The part of the session that led to the commit | GitHub.com repositories only |
 
