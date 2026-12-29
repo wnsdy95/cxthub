@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { changeLanguage, capturePageErrors, installApiFixture } from './api-fixture';
+import { changeLanguage, capturePageErrors, installApiFixture, type ApiRequest } from './api-fixture';
+import { expectNoAxeViolations } from './axe';
+import { en } from '../src/i18n/locales/en';
 import { ko } from '../src/i18n/locales/ko';
 
 const origin = 'http://127.0.0.1:4174';
@@ -724,6 +726,232 @@ test('the graph holds commits no session made, and a note can be written where n
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);
 });
+
+// The groups of the list at the left: worktrees, branches, pull requests and the setup address.
+const sideGroup = (page: Page, name: string) => page.locator('.app-side details').filter({ has: page.getByRole('heading', { level: 2, name, exact: true }) });
+const heading = (page: Page, name: string) => sideGroup(page, name).locator('summary');
+const isOpen = (page: Page, name: string, open: boolean) => expect(sideGroup(page, name)).toHaveJSProperty('open', open);
+/** Two repositories whose lists hold the same: two worktrees, three branches and a pull request. */
+const twoRepositories = (request: ApiRequest) => (request.method === 'GET' && request.pathname === '/api/v1/repositories'
+  ? { body: ['app', 'tool'].map((name) => ({ id: name === 'app' ? 'repository' : name, name, slug: name, owner_username: 'alice', visibility: 'private', effective_role: 'member' })) }
+  : request.pathname === '/api/v1/repositories/tool/members' ? { body: [] } : fixture('member', [], true)(request));
+
+test('each group of the list at the left opens and closes by its heading, and stays as it was left for every repository', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const errors = capturePageErrors(page);
+  const unexpected = await installApiFixture(page, twoRepositories);
+  const list = page.locator('.app-side');
+  await page.goto('/alice/app?tab=sessions&show=all');
+  // All are open at first, and what a list shows is not counted beside its heading.
+  for (const name of ['Worktrees', 'Branches', 'Pull requests', 'Setup address']) await isOpen(page, name, true);
+  await expect(list.getByRole('link', { name: /^quiet/ })).toBeVisible();
+  await expect(list.locator('summary .ds-count')).toHaveCount(0);
+
+  await heading(page, 'Branches').click();
+  await isOpen(page, 'Branches', false);
+  await expect(list.getByRole('link', { name: /^quiet/ })).toBeHidden();
+  await expect(heading(page, 'Branches').locator('.ds-count [aria-hidden]')).toHaveText('3');
+  await expect(heading(page, 'Branches').locator('.ds-count')).toContainText('3 items');
+  for (const name of ['Worktrees', 'Pull requests', 'Setup address']) await isOpen(page, name, true);
+
+  // By keyboard: Tab goes from the closed group to the next heading, Enter and Space close and open.
+  await expect(heading(page, 'Branches')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(heading(page, 'Pull requests')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await isOpen(page, 'Pull requests', false);
+  await expect(heading(page, 'Pull requests').locator('.ds-count')).toContainText('1 item');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Space');
+  await isOpen(page, 'Pull requests', true);
+  await expect(heading(page, 'Pull requests').locator('.ds-count')).toHaveCount(0);
+  // The setup address has nothing to count.
+  await heading(page, 'Setup address').click();
+  await expect(list.locator('.app-side-setup')).toBeHidden();
+  await expect(heading(page, 'Setup address').locator('.ds-count')).toHaveCount(0);
+
+  const left = async () => {
+    await expect(list.getByRole('link', { name: /^All sessions/ })).toBeVisible();
+    for (const [name, open] of [['Worktrees', true], ['Branches', false], ['Pull requests', true], ['Setup address', false]] as const) await isOpen(page, name, open);
+  };
+  await page.reload();
+  await left();
+  await page.goto('/alice/tool?tab=sessions&show=all');
+  await left();
+  await heading(page, 'Branches').click();
+  await expect(list.getByRole('link', { name: /^quiet/ })).toBeVisible();
+  await page.goto('/alice/app?tab=sessions&show=all');
+  await isOpen(page, 'Branches', true);
+  await isOpen(page, 'Setup address', false);
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('a closed group opens for the item of it the page shows, and says that it holds it once it is closed again', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const unexpected = await installApiFixture(page, twoRepositories);
+  const list = page.locator('.app-side');
+  await page.goto('/alice/app?tab=sessions&show=all');
+  for (const name of ['Worktrees', 'Branches', 'Pull requests']) await heading(page, name).click();
+  // A mark at its left that is a shape, not a color, and words for a screen reader.
+  const holds = async (name: string, marked: boolean) => {
+    await expect(heading(page, name)).toHaveCSS('border-left-width', marked ? '3px' : '0px');
+    await expect(heading(page, name).getByText('holds the open page', { exact: true })).toHaveCount(marked ? 1 : 0);
+  };
+
+  // An address of a branch opens the branches, and no other group.
+  await page.goto('/alice/app?tab=sessions&branch=feature');
+  await isOpen(page, 'Branches', true);
+  await expect(list.getByRole('link', { name: /^feature/ })).toHaveAttribute('aria-current', 'page');
+  await isOpen(page, 'Worktrees', false);
+  await holds('Branches', false);
+  // Closed again, it stays closed and says what it holds; nothing on the page changes.
+  await heading(page, 'Branches').click();
+  await isOpen(page, 'Branches', false);
+  await holds('Branches', true);
+  await holds('Worktrees', false);
+  await expect(page).toHaveURL(/branch=feature$/);
+
+  // A link in the page to a pull request or a worktree does the same for theirs.
+  const detail = page.getByRole('region', { name: 'Selected item' });
+  await detail.getByRole('link', { name: /#7/ }).first().click();
+  await expect(page).toHaveURL(/pull=7$/);
+  await isOpen(page, 'Pull requests', true);
+  await isOpen(page, 'Branches', false);
+  await holds('Branches', false);
+  // Back on the branch, its group opens again, and the group of the pull request does not close by itself.
+  await list.getByRole('link', { name: /^#7/ }).focus();
+  await page.goBack();
+  await expect(page).toHaveURL(/branch=feature$/);
+  await isOpen(page, 'Branches', true);
+  await isOpen(page, 'Pull requests', true);
+  await expect(list.getByRole('link', { name: /^#7/ })).toBeFocused();
+  // Closed by hand while the page shows something else, it opens again when the page comes back to the pull request.
+  await heading(page, 'Pull requests').click();
+  await isOpen(page, 'Pull requests', false);
+  await holds('Pull requests', false);
+  await page.goForward();
+  await isOpen(page, 'Pull requests', true);
+  await page.goto('/alice/app?tab=sessions&worktree=scratch&machine=laptop');
+  await isOpen(page, 'Worktrees', true);
+
+  // None of it changed what is remembered, and opening one by hand does.
+  await list.getByRole('link', { name: /^All sessions/ }).click();
+  await expect(page).toHaveURL(/show=all$/);
+  for (const [name, open] of [['Worktrees', true], ['Branches', false], ['Pull requests', false]] as const) { await isOpen(page, name, open); await holds(name, false); }
+  await page.reload();
+  for (const name of ['Worktrees', 'Branches', 'Pull requests']) await isOpen(page, name, false);
+  await heading(page, 'Worktrees').click();
+  await page.reload();
+  await isOpen(page, 'Worktrees', true);
+  await isOpen(page, 'Branches', false);
+  expect(unexpected).toEqual([]);
+});
+
+test('nothing in the list at the left moves when the page goes on from an item of a closed group, with many items over the pressed one and few under it', async ({ page }) => {
+  // As in a browser that does not keep the place of what is seen by itself.
+  await page.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => { document.head.append(Object.assign(document.createElement('style'), { textContent: '* { overflow-anchor: none !important; }' })); });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installApiFixture(page, (request) => (request.pathname.endsWith('/remote-git') ? { body: { ...remotePages[''] as object, next: undefined,
+    branches: Array.from({ length: 25 }, (_, i) => ({ name: `branch-${i}`, sha: sha('e') })), pulls: [1, 2].map((number) => ({ number, title: `Change ${number}`, state: 'open', head_ref: 'feature', head_sha: sha('c'), base_ref: 'main', commits: [], updated_at: at(50) })) } }
+    : fixture('member', [], true)(request)));
+  await page.goto('/alice/app?tab=sessions&show=all');
+  await heading(page, 'Branches').click();
+  await page.goto('/alice/app?tab=sessions&branch=branch-3');
+  await isOpen(page, 'Branches', true);
+  const pull = page.locator('.app-side').getByRole('link', { name: /Change 1/ });
+  await pull.scrollIntoViewIfNeeded();
+  const top = async () => {
+    await page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
+    return Math.round(await pull.evaluate((element) => element.getBoundingClientRect().top));
+  };
+  const before = await top();
+  await pull.click();
+  await expect(pull).toHaveAttribute('aria-current', 'page');
+  expect(await top()).toBe(before);
+  await page.goBack();
+  await expect(page.locator('.app-side').getByRole('link', { name: 'branch-3', exact: true })).toHaveAttribute('aria-current', 'page');
+  expect(await top()).toBe(before);
+  await expect(pull).toBeFocused();
+  // The group stays open until it is closed, and is still remembered as closed.
+  await page.locator('.app-side').getByRole('link', { name: /^All sessions/ }).click();
+  await expect(page).toHaveURL(/show=all$/);
+  await isOpen(page, 'Branches', true);
+  await page.reload();
+  await isOpen(page, 'Branches', false);
+});
+
+test('a group closed in one tab is not opened again by another tab that was open before', async ({ page, context }) => {
+  const other = await context.newPage();
+  for (const tab of [page, other]) {
+    await installApiFixture(tab, twoRepositories);
+    await tab.goto('/alice/app?tab=sessions&show=all');
+    await isOpen(tab, 'Branches', true);
+  }
+  await heading(page, 'Worktrees').click();
+  await heading(other, 'Branches').click();
+  // What the other tab shows does not change by itself.
+  await isOpen(other, 'Worktrees', true);
+  await isOpen(page, 'Branches', true);
+  await page.reload();
+  await isOpen(page, 'Worktrees', false);
+  await isOpen(page, 'Branches', false);
+});
+
+test('without storage in the browser the groups of the list at the left still open and close', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  await page.addInitScript(() => { Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } }); });
+  await installApiFixture(page, twoRepositories);
+  await page.goto('/alice/app?tab=sessions&show=all');
+  await heading(page, 'Branches').click();
+  await heading(page, 'Worktrees').click();
+  await page.locator('.app-side').getByRole('link', { name: /^On Hold/ }).click();
+  await expect(page).toHaveURL(/show=held$/);
+  await isOpen(page, 'Branches', false);
+  await isOpen(page, 'Worktrees', false);
+  expect(errors).toEqual([]);
+});
+
+for (const [locale, words] of [['en', en], ['ko', ko]] as const) {
+  test.describe(`the list at the left in ${locale}`, () => {
+    test.use({ locale });
+    test(`in ${locale} the headings of its groups are targets as wide as the list, on a phone too, and hold in both color schemes`, async ({ page }) => {
+      await installApiFixture(page, twoRepositories);
+      const { worktrees, branches, pulls } = words.anchored;
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto('/alice/app?tab=sessions&branch=feature');
+        const list = page.locator('.app-side');
+        const button = page.locator('#side-menu-button');
+        if (width < 1200) await button.click();
+        await expect(list.locator('summary')).toHaveCount(4);
+        await heading(page, branches).click();
+        await isOpen(page, branches, false);
+        await expect(heading(page, branches)).toContainText(words.anchored.groupHolds);
+        await heading(page, pulls).click();
+        // The place of an item, its ends and the height of a row.
+        const box = (locator: Locator) => locator.evaluate((element) => { const { left, right, height } = element.getBoundingClientRect(); return { left, right, height }; });
+        const row = await box(list.getByRole('link', { name: /^scratch/ }));
+        for (const name of [worktrees, branches, pulls, words.dashboard.setupAddress]) expect(await box(heading(page, name)), name).toEqual(row);
+        expect(row.height).toBeGreaterThanOrEqual(24);
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+          await expectNoAxeViolations(page, `the list with open and closed groups, ${locale}, ${colorScheme}, ${width}`);
+        }
+        if (width >= 1200) { await heading(page, pulls).click(); await list.getByRole('link', { name: /^main/ }).waitFor({ state: 'hidden' }); continue; }
+        // A heading is no link: the drawer stays open, and Escape closes it as before.
+        await expect(list).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(list).toBeHidden();
+        await expect(button).toBeFocused();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      }
+    });
+  });
+}
 
 test.describe('on a phone', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 360, height: 740 } });

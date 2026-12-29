@@ -6,12 +6,18 @@ import { create } from 'zustand';
 import type { EnterpriseAccessRefusal } from './api';
 import { splitFromStored } from './panes';
 
+/** The groups of the side menu that open and close by their headings. */
+export type MenuGroup = 'worktrees' | 'branches' | 'pulls' | 'setup';
+
 interface UiState {
   selectedRepositoryId: string | null;
   selectRepository: (id: string | null) => void;
   /** The side menu of the sessions tab beside the content, as the person left it; open until they close it. */
   menuOpen: boolean;
   setMenuOpen: (open: boolean) => void;
+  /** The groups of that menu the person closed, in every repository; the others are open. */
+  closedGroups: ReadonlySet<string>;
+  setGroupOpen: (group: MenuGroup, open: boolean) => void;
   /** The same menu over the page on a narrow screen. It is closed at first, and that is not kept. */
   drawerOpen: boolean;
   setDrawerOpen: (open: boolean) => void;
@@ -33,7 +39,14 @@ function write(key: string, value: string): void {
   try { localStorage.setItem(key, value); } catch {}
 }
 
-export const useUiStore = create<UiState>((set) => ({
+const storedGroups = (): ReadonlySet<string> => new Set(read('cxt:menu-closed')?.split(' ').filter(Boolean));
+function withGroup(closed: ReadonlySet<string>, group: MenuGroup, open: boolean): ReadonlySet<string> {
+  const next = new Set(closed);
+  if (open) next.delete(group); else next.add(group);
+  return next;
+}
+
+export const useUiStore = create<UiState>((set, get) => ({
   selectedRepositoryId: null,
   enterpriseAccess: null,
   setEnterpriseAccess: (refusal) => set({ enterpriseAccess: refusal }),
@@ -42,6 +55,12 @@ export const useUiStore = create<UiState>((set) => ({
   selectRepository: (id) => set({ selectedRepositoryId: id }),
   menuOpen: read('cxt:menu') !== 'closed',
   setMenuOpen: (open) => { write('cxt:menu', open ? 'open' : 'closed'); set({ menuOpen: open }); },
+  closedGroups: storedGroups(),
+  setGroupOpen: (group, open) => {
+    // What another tab stored since this one was opened is kept: only this group changes.
+    write('cxt:menu-closed', [...withGroup(storedGroups(), group, open)].join(' '));
+    set({ closedGroups: withGroup(get().closedGroups, group, open) });
+  },
   drawerOpen: false,
   setDrawerOpen: (open) => set({ drawerOpen: open }),
   split: splitFromStored(read('cxt:split')),

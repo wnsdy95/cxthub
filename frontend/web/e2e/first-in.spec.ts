@@ -402,6 +402,41 @@ for (const locale of ['en', 'ko']) for (const width of [1440, 390]) {
   });
 }
 
+test('a group of the side menu that was closed is closed in the first paint, moves nothing, and says no number before it was read', async ({ page }) => {
+  const group = (name: string) => menu(page).locator('details').filter({ has: page.getByRole('heading', { level: 2, name, exact: true }) });
+  await installApiFixture(page, full);
+  await page.goto('/alex/app?tab=sessions&show=all');
+  for (const name of ['Worktrees', 'Branches']) await group(name).locator('summary').click();
+  await expect(group('Branches').locator('.ds-count [aria-hidden]')).toHaveText('3');
+  await page.unrouteAll();
+  // Every heading whose group was open at any moment while the page was built.
+  await page.addInitScript(() => {
+    const seen = new Set<string>();
+    Object.assign(window, { seen });
+    new MutationObserver(() => { for (const heading of document.querySelectorAll('.app-side details[open] h2')) seen.add(heading.textContent!); }).observe(document, { subtree: true, childList: true, attributes: true });
+  });
+  const { release } = await hold(page, ['repos', 'remote-git', 'anchored-sessions'], full);
+  await page.goto('/alex/app?tab=sessions&show=all');
+  await expect(menu(page).locator('.ds-sk').first()).toBeAttached();
+  const waiting = (await room(page)).menu;
+  expect(waiting).toHaveLength(4);
+  await expect(menu(page).locator('summary .ds-count')).toHaveCount(0);
+  release('repos');
+  release('anchored-sessions');
+  await expect(menu(page).getByRole('link', { name: /^All sessions/ })).toContainText('1');
+  // The sessions name branches, but not all of them.
+  await expect(group('Branches').locator('.ds-count')).toHaveCount(0);
+  release('remote-git');
+  await expect(group('Branches').locator('.ds-count [aria-hidden]')).toHaveText('3');
+  await expect(group('Worktrees').locator('.ds-count [aria-hidden]')).toHaveText('0');
+  // Pull requests, of which there are none, go; what stands above them stays where it was.
+  expect((await room(page)).menu.slice(0, 2)).toEqual(waiting.slice(0, 2));
+  expect((await page.evaluate(() => [...(window as unknown as { seen: Set<string> }).seen])).sort()).toEqual(['Pull requests', 'Setup address']);
+  // A group that holds nothing says so when it is open, as before.
+  await group('Worktrees').locator('summary').click();
+  await expect(group('Worktrees')).toContainText('No worktree holds an uncommitted conversation.');
+});
+
 test('the sessions of a commit row stay on one line, and have their own at 600 px and below', async ({ page }) => {
   const name = 'A session with a very long name that no row of the list has the room for, however wide the pane is made by its reader';
   await installApiFixture(page, (request) => (request.pathname.endsWith('/anchored-sessions') ? { body: [{ ...sessions[0], summary: name, origin: { kind: 'cloud' },

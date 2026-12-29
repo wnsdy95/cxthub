@@ -135,7 +135,16 @@
 .app-side-close, .app-scrim { display: none; }
 .app-side section { padding: var(--space-4) var(--space-5); border-bottom: var(--border-width-hairline) solid var(--color-hairline); }
 .app-side section:last-child { border-bottom: 0; }
-.app-side h2 { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); font-family: var(--font-mono); font-size: var(--font-size-11); line-height: var(--line-height-label); font-weight: var(--font-weight-bold); letter-spacing: var(--letter-spacing-label); text-transform: uppercase; }
+/* The heading of a group opens and closes it (section 20 of SPEC.md). It is as wide and as high as an item; its margins take
+   back what that adds around the words. The triangle stands over the branches' swatches and the words over their names. */
+.app-side summary { display: flex; align-items: center; min-height: var(--size-control); margin: calc((var(--line-height-label) - var(--size-control)) / 2) calc(var(--space-2) * -1); padding: 0 var(--space-2); }
+.app-side details[open] > summary { margin-bottom: calc(var(--space-2) + (var(--line-height-label) - var(--size-control)) / 2); }
+.app-side summary::before { flex: none; margin-right: var(--space-2); }
+.app-side summary:hover h2 { text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
+.app-side summary > .ds-count { margin-left: auto; }
+/* Closed over the item that is open: the bar of that item. An edge, so that high contrast draws it too. */
+.app-side summary.is-holding { padding-left: calc(var(--space-2) - var(--border-width-edge)); border-left: var(--border-width-edge) solid var(--color-ink); }
+.app-side h2 { font-family: var(--font-mono); font-size: var(--font-size-11); line-height: var(--line-height-label); font-weight: var(--font-weight-bold); letter-spacing: var(--letter-spacing-label); text-transform: uppercase; }
 /* Hangul has no capitals, and the monospace face has no Hangul: the spaced label only opens gaps inside words. */
 :lang(ko) .app-side h2, :lang(ko) .ds-lbl, :lang(ko) .ds-segsw-title { font-family: var(--font-sans); font-size: var(--font-size-12); letter-spacing: 0; }
 .app-side-item { display: flex; align-items: baseline; gap: var(--space-2); min-height: var(--size-control); margin: 0 calc(var(--space-2) * -1); padding: var(--space-1) var(--space-2); font-size: var(--font-size-13); line-height: var(--line-height-13); text-decoration: none; }
@@ -148,7 +157,7 @@
 .app-side-swatch { flex: none; align-self: center; width: var(--size-mark); height: var(--size-mark); background: var(--c, var(--color-ink-muted)); }
 .app-side-item[aria-current] .app-side-swatch { box-shadow: 0 0 0 var(--border-width-hairline) var(--color-on-mark); }
 .app-side-hint { margin-bottom: var(--space-2); font-size: var(--font-size-12); line-height: var(--line-height-12); color: var(--color-ink-soft); }
-.app-side ul + h2 { margin-top: var(--space-4); }
+.app-side ul + details { margin-top: var(--space-4); }
 .app-side-setup { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .app-side-setup code { min-width: 0; font-size: var(--font-size-11); line-height: var(--line-height-11); overflow-wrap: anywhere; }
 

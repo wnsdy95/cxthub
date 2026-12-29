@@ -2108,6 +2108,8 @@ export const en: Messages = {
     removedWorktree: 'removed worktree',
     branches: 'Branches',
     noBranches: 'No branches yet.',
+    groupCount: '{count} item|{count} items',
+    groupHolds: 'holds the open page',
     earlierUses: '{count} earlier branch|{count} earlier branches',
     ownOnly: 'Your sessions are shown in full; a teammate\'s, as far as it is pushed.',
     openOnly: 'Sessions are shown as far as they are pushed.',
