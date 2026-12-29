@@ -29,6 +29,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   display name, logo or settings in the database: only identifiers, dates and
   who created, owned and deleted it. Migration 0215 does the same for what was
   deleted for good before. It has no rights script.
+- A commit that a coding tool made under its own name, such as "Claude", now names the session
+  that made it, on the commit's page and in the list of commits. A commit without a session of its
+  own takes it from the pull request squashed into it, or from what it was before a rebase;
+  several sessions are counted. Commits under another name, and those of no known session, are as
+  before.
 
 ## [0.7.0] - 2026-12-30
 

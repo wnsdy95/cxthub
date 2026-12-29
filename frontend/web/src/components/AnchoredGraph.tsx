@@ -12,7 +12,7 @@ import { useLocale, useT } from '../i18n';
 import { AppLink } from './AppLink';
 import { FoldLanesBeside, Glyph, Lanes, type RowFolds } from './CommitLanes';
 import { Count, Word } from './Skeleton';
-import { sessionTitle } from './AnchoredParts';
+import { CommitAuthor, commitMaker, sessionTitle } from './AnchoredParts';
 import { ProviderMark } from './ProviderMark';
 import { WorkedIn } from './WorkedIn';
 
@@ -88,7 +88,11 @@ function CommitRow({ commit, rail, width, lane, pending, of }: {
   // often named after its newest commit, and at that commit the row says those words already.
   const [only, ...others] = [...new Set(commit.links.map(link => anchoredKey(link.provider, link.session_id)))];
   const named = only && others.length === 0 && worked.kinds.includes('cloud') ? sessionTitle(index, index.sessions.get(only), t) : undefined;
-  const cloudTitle = named === commit.subject ? undefined : named;
+  // Where the session stands in place of the author already, it is not named a second time.
+  const maker = commitMaker(index, commit, t);
+  const cloudTitle = maker || named === commit.subject ? undefined : named;
+  // Several sessions that the right side of the row counts already are not counted a second time in the author's place.
+  const counted = maker !== undefined && maker.session === undefined && through + earlier > 0;
   const providers = worked.kinds.length ? [] : [...new Set(commit.links.map(link => link.provider))];
   const related = Boolean(commit.rebasedAs || commit.replacedBy || commit.pickedAs?.length || commit.pickedFrom);
   const tags = commit.heads.length > 0 || commit.merged !== undefined || commit.pullHead !== undefined || commit.sha === base || missing || highlighted;
@@ -121,11 +125,11 @@ function CommitRow({ commit, rail, width, lane, pending, of }: {
             {highlighted && <span className="ds-b">{t('anchored.sameSegment')}<Comma /></span>}
           </span>
         )}
-        <span className="anchor-commit-meta">
+        <span className={`anchor-commit-meta${maker && !counted ? ' made' : ''}`}>
           <span>
-            {commit.author}{commit.author && commit.at && ' · '}
+            {!counted && <><CommitAuthor commit={commit} maker={maker} />{commit.author && commit.at && ' · '}</>}
             {commit.at && <time dateTime={commit.at}>{when(commit.at, true)}</time>}
-            {commit.partOf !== undefined && <>{(commit.author || commit.at) && ' · '}<span data-part-of={commit.partOf}>{t('anchored.partOfPull', { number: commit.partOf })}</span></>}
+            {commit.partOf !== undefined && <>{((commit.author && !counted) || commit.at) && ' · '}<span data-part-of={commit.partOf}>{t('anchored.partOfPull', { number: commit.partOf })}</span></>}
           </span><Comma />
           <span className="anchor-commit-held">
             {commit.links.length > 0 && <span>{t('anchored.segmentCount', { count: commit.links.length })}</span>}

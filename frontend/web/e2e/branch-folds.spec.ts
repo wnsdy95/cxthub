@@ -528,3 +528,67 @@ test.describe('in Korean', () => {
     await expect(row(page, 'b6').locator('[data-part-of]')).toHaveText('#42\uC758 \uC77C\uBD80');
   });
 });
+
+test('a commit a tool made under its own name goes by the session that made it, in the list and on its page', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  // Every commit but one of mina's was made by the tool itself, which commits as "Claude".
+  const byTool = { ...remote, commits: remote.commits.map((entry) => (entry.author_name === 'mina' ? entry : { ...entry, author_name: 'Claude' })) };
+  await repository(page, () => byTool);
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route('**/api/v1/repos/repo/anchored-sessions', async (route) => { await held; await route.fallback(); });
+  await page.setViewportSize({ width: 1440, height: 2400 });
+  await page.goto('/alice/app?tab=sessions');
+  const maker = (name: string) => row(page, name).locator('.anchor-commit-meta > :first-child');
+  // Until the sessions are read, the tool's name is not shown only to be replaced.
+  await expect(maker('50')).toContainText('mina · ');
+  await expect(maker('20').locator('.ds-sk')).toHaveCount(1);
+  answer();
+  await expect(maker('b6')).toContainText('Session Mask secrets in the delivery log · ');
+  // At the commit that names the session, its short identifier says which session it is.
+  await expect(maker('20')).toContainText('Session fourth · ');
+  // A squash says at its right how many sessions its pull request had, and does not say it twice.
+  await expect(maker('30')).toHaveText(/^[0-9: -]+$/);
+  await expect(row(page, '30').locator('.anchor-through')).toContainText('3 sessions');
+  // The last commit of a rebased pull request was not made by the sessions of the others.
+  await expect(maker('e2')).toContainText('Claude · ');
+  await expect(maker('b5')).toContainText('Session first · ');
+  // A person stays, and so does the tool's name where no session is known.
+  await expect(maker('50')).toContainText('mina · ');
+  await expect(maker('10')).toContainText('Claude · ');
+  // The name is cut before the time is, also in a narrow list.
+  for (const width of [1440, 1100, 1024, 900, 375]) {
+    await page.setViewportSize({ width, height: 2400 });
+    expect((await maker('b6').locator('> :first-child').boundingBox())!.width, `the name at ${width}`).toBeGreaterThan(70);
+    const cut = await maker('b6').evaluate((el) => { const box = el.getBoundingClientRect(), time = el.querySelector('time')!.getBoundingClientRect(); return { inside: time.right <= box.right + 0.5, lines: el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight) }; });
+    expect(cut.inside, `${width}`).toBe(true);
+    expect(cut.lines, `${width}`).toBeLessThan(1.5);
+  }
+  await page.setViewportSize({ width: 1440, height: 2400 });
+  await row(page, 'b6').locator('a').first().click();
+  const head = page.locator('.anchor-commit-pane > header');
+  await expect(head.locator('.anchor-commit-title')).toHaveText(REJECT);
+  await expect(head.getByRole('link', { name: 'Session Mask secrets in the delivery log' })).toHaveAttribute('href', '/alice/app?tab=sessions&session=claude%3Afourth');
+  await expect(head).not.toContainText('Claude');
+  await row(page, '30').locator('a').first().click();
+  await expect(head.locator('.anchor-meta-row')).toContainText('3 sessions · ');
+  await row(page, '10').locator('a').first().click();
+  await expect(head.locator('.anchor-meta-row')).toContainText('Claude · ');
+  await expectNoAxeViolations(page, 'a commit made by the tool itself');
+  expect(errors).toEqual([]);
+});
+
+test('where the sessions could not be read, the tool\'s name stays while they are read again', async ({ page }) => {
+  await repository(page, () => ({ ...remote, commits: remote.commits.map((entry) => ({ ...entry, author_name: 'Claude' })) }));
+  let answer = () => {}, asked = 0;
+  const held = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route('**/api/v1/repos/repo/anchored-sessions', async (route) => { if (++asked > 1) await held; await route.fulfill({ status: 500, json: { error: 'no answer' } }); });
+  await page.goto('/alice/app?tab=sessions');
+  const maker = row(page, '10').locator('.anchor-commit-meta > :first-child');
+  await expect(maker).toContainText('Claude · ');
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect.poll(() => asked).toBeGreaterThan(1);
+  await expect(maker.locator('.ds-sk')).toHaveCount(0);
+  await expect(maker).toContainText('Claude · ');
+  answer();
+});

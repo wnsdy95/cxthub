@@ -7,7 +7,7 @@ import { createContext, useContext, useState, type ReactNode } from 'react';
 import type { AnchoredSelection } from '../route';
 import type { AnchoredNote, AnchoredNoteTarget, AnchoredSessionSummary, PushCollector, RemotePull, Repo } from '../types';
 import { useDeleteAnchoredNote, useMe, useSaveAnchoredNote } from '../hooks';
-import { ANCHORED_PROVIDERS, anchoredKey, anchoredNotesFor, anchoredParent, anchoredSessionName, anchoredShortId, anchoredShortSha, anchoredSpawnedWithin, promptLead, type AnchoredIndex } from '../anchoredSessions';
+import { ANCHORED_PROVIDERS, anchoredByTool, anchoredCommitMakers, anchoredKey, anchoredNotesFor, anchoredParent, anchoredSessionName, anchoredShortId, anchoredShortSha, anchoredSpawnedWithin, promptLead, type AnchoredCommitRow, type AnchoredIndex } from '../anchoredSessions';
 import { computerText } from '../computerName';
 import { mayRename, originNoteState, type CommitOrigin } from '../pushOrigins';
 import { when } from '../timeFormat';
@@ -16,6 +16,7 @@ import { AppLink } from './AppLink';
 import { ProviderMark } from './ProviderMark';
 import { CollectorName, CollectorNaming, useCollectorText } from './CollectorWaiting';
 import { Failure } from './Failure';
+import { Word } from './Skeleton';
 
 export type AnchoredHref = (selection?: AnchoredSelection) => string;
 /** Whether the reader is a member: one who has sessions and worktrees of their own and may write notes. */
@@ -23,7 +24,15 @@ export const Member = createContext(true);
 /** Whether the sessions were read. Until then no commit, branch or worktree is said to have none. */
 export const SessionsKnown = createContext(true);
 /** What is being read for the first time. Until it is there, nothing is said to be missing that it could still bring. */
-export interface AnchoredReading { sessions: boolean; remote: boolean; lifetimes: boolean; worktrees: boolean; origins: boolean }
+export interface AnchoredReading {
+  sessions: boolean;
+  /** The sessions, before any answer: after one that failed, reading them again takes no author away. */
+  authors?: boolean;
+  remote: boolean;
+  lifetimes: boolean;
+  worktrees: boolean;
+  origins: boolean;
+}
 export const Reading = createContext<AnchoredReading>({ sessions: false, remote: false, lifetimes: false, worktrees: false, origins: false });
 
 /** A session's name in a list: what it is about, as its report says, when it says anything. */
@@ -31,6 +40,36 @@ export function sessionTitle(index: AnchoredIndex, summary: AnchoredSessionSumma
   return anchoredSessionName(index, summary, {
     within: (no, subject) => t('anchored.withinSegment', { no, subject }), notCommitted: place => t('anchored.notCommittedYet', { place }),
   });
+}
+
+/** Who made a commit: the session that did, when it is known, or how many of them did. */
+interface CommitMaker { name: string; session?: AnchoredSessionSummary; titled?: boolean }
+/**
+ * What stands in place of the author of a commit a coding tool made under its own name: the session that made it, by its
+ * name, or how many there are. A session is often named after its newest commit; at that commit its short identifier says
+ * which one it is, since the commit's own title says those words already. Undefined where the author is a person or no
+ * session is known: then the author stays.
+ */
+export function commitMaker(index: AnchoredIndex, commit: AnchoredCommitRow, t: ReturnType<typeof useT>): CommitMaker | undefined {
+  const [only, ...others] = anchoredCommitMakers(commit);
+  if (others.length > 0) return { name: t('anchored.throughCount', { count: others.length + 1 }) };
+  const session = only ? index.sessions.get(only) : undefined;
+  if (!session) return undefined;
+  const name = sessionTitle(index, session, t);
+  // GitHub puts the pull request's number after the title of a squash.
+  const says = !name || name === commit.subject.replace(/ \(#\d+\)$/, '');
+  return says ? { name: `${t('anchored.sessionLabel')} ${anchoredShortId(session.session_id)}`, session } : { name, session, titled: true };
+}
+
+/** A commit's author, or the session in place of the tool's name: a link to it where `href` is given. While the sessions are being read, the tool's name is not shown only to be replaced. */
+export function CommitAuthor({ commit, maker, href }: { commit: AnchoredCommitRow; maker?: CommitMaker; href?: AnchoredHref }) {
+  const t = useT();
+  const { authors: reading } = useContext(Reading);
+  if (!maker) return reading && anchoredByTool(commit) ? <Word>{commit.author}</Word> : commit.author;
+  const { name, session, titled } = maker;
+  // A session's name can be another commit's title: a screen reader hears that it is a session.
+  const said = <>{titled && <span className="ds-vh">{t('anchored.sessionLabel')} </span>}{name}</>;
+  return href && session ? <AppLink href={href({ kind: 'session', provider: session.provider, id: session.session_id })}>{said}</AppLink> : <span title={name}>{said}</span>;
 }
 
 /** What the part after a session's last commit is called; a session that made none has only that part. */
