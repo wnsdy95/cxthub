@@ -339,28 +339,32 @@ See [Render's manual deployment documentation](https://render.com/docs/deploys#m
 ### Cloudflare frontend
 
 A Worker connected to `wnsdy95/cxthub-frontend` builds each generated push to
-`main` by itself, as Vercel does; the publisher has no Cloudflare token either.
-See [the web on Cloudflare Workers](../deploy/CLOUDFLARE.md). `cloudflare/site.json`
-is written by that build and is not in the mirror.
+`main` by itself, with the owner's approval; the mirror's CI and the publisher have
+no deployment step and no Cloudflare token. It does not wait for the other mirrors:
+keep frontend changes compatible with the deployed API and MCP. The source PR and a
+successful CI run on the source's `main` remain the publication gates. For a manual
+retry, build the recorded new `cxthub-frontend` commit, not a failed build of an
+older one. See [the web on Cloudflare Workers](../deploy/CLOUDFLARE.md).
+`cloudflare/site.json` is written by that build and is not in the mirror.
 
-### Vercel frontend
+### Vercel, the other possible host
 
-The existing Vercel project is connected to `wnsdy95/cxthub-frontend`, with
-production branch `main` and automatic Git deployment approved by the owner.
-The mirror's CI and repository publisher have no Vercel deployment step or token.
-Vercel reacts to the generated Git push independently; it does not wait for the
-other mirrors. Keep frontend changes compatible with the deployed API/MCP.
-The source PR and successful source-main CI remain publication gates.
+Vercel served the web until December 27, 2026. Its project is not connected to the
+mirror any more and no domain points to it, so it builds nothing. The mirror still
+carries what a build there needs. To use Vercel again:
 
-For a manual retry, use the recorded new `cxthub-frontend` commit, not a failed
-deployment of an older commit. Use the existing Vercel project, repository root `.`,
-`npm run build`, and output `dist`. Preserve the root `vercel.mjs` byte-for-byte
-from `frontend/web/vercel.mjs`, including rewrite order and security headers.
-Use the existing environment settings from [deploy/RENDER.md](../deploy/RENDER.md):
-distinct `CXT_API_ORIGIN` and `CXT_MCP_ORIGIN`, the three Firebase web settings,
-and no `VITE_API_BASE` override for the same-origin setup. Never store service
-secrets in browser-exposed `VITE_*` variables. The public frontend origin,
-Firebase authorized domains, and API/MCP identity must stay consistent.
+1. Connect the project to `wnsdy95/cxthub-frontend`: production branch `main`,
+   repository root `.`, `npm run build`, output `dist`. A push then builds there too.
+2. Set the values of [deploy/RENDER.md](../deploy/RENDER.md): distinct
+   `CXT_API_ORIGIN` and `CXT_MCP_ORIGIN`, the three Firebase web settings, and no
+   `VITE_API_BASE` override for the same-origin setup. Never store service secrets
+   in browser-exposed `VITE_*` variables. The public frontend origin, Firebase's
+   authorized domains and the API's and MCP's identity must stay consistent.
+3. Check the new build, and only then point the domain's records to it.
+
+Preserve the root `vercel.mjs` byte-for-byte from `frontend/web/vercel.mjs`,
+including rewrite order and security headers: the build for Cloudflare reads the
+same file.
 
 Keep environment-dependent configuration behind the `createVercelConfig()`
 factory rather than an exported object literal containing computed destinations.
@@ -603,7 +607,8 @@ live rollout:
   default branch `main`; initial publication and target CI passed.
 - [x] Dedicated App installed with access to only the four target repositories;
   source-only App settings registered and automatic synchronization enabled.
-- [x] Owner approved automatic Vercel frontend Git deployment.
+- [x] Owner approved automatic Git deployment of the frontend (Vercel at first, now
+  Cloudflare).
 
 PR #500 merged after source CI passed, and its initial four-repository release
 set was verified. Each later source revision must pass the same source and
@@ -618,7 +623,7 @@ Release gates and remaining deployment work:
 - [x] Dedicated App installation, source-only credentials, and synchronization
   opt-in configured after owner approval.
 - [ ] Keep Render Auto-Deploy Off and Blueprint Auto Sync No when provisioning;
-  frontend Vercel Git deployment is separately authorized and enabled.
+  the frontend's Git deployment is separately authorized and enabled.
 - [x] Publish and verify the initial four heads; repeat verification for every
   new release set and collect CI on each exact destination commit.
 - [ ] Owner approves the manual service/repository handoff without creating or

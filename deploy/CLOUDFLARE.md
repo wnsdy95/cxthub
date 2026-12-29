@@ -122,9 +122,12 @@ the web after it, so that each step can be taken back alone.
 **To go back:** change the domain's record to **DNS only** again. The earlier host
 answers within minutes, so leave its project and the record's value as they are
 until the Worker has run for a few days. Then disconnect the project from the
-repository, change the record to the placeholder `AAAA` `100::`, still proxied,
+repository, change the record to a placeholder that leads nowhere, still proxied
+(`A` `192.0.2.0`, or `AAAA` `100::`; `www` can be a `CNAME` to the domain itself),
 and, if DNSSEC was on, turn it on in Cloudflare under **DNS > Settings** and enter
 the `DS` record it shows at the registrar.
+From then on, going back also takes the project connected again and a new build of it:
+see [Vercel, the other possible host](../docs/REPOSITORY_DISTRIBUTION.md#vercel-the-other-possible-host).
 
 ## What to know
 

@@ -91,17 +91,16 @@ encrypted secrets. It excludes derived indexes, SQL/TOAST overhead, and
 bandwidth; it is not total database disk usage. Archiving a session does not
 remove the retained bytes. No billing process deletes sessions.
 
-Existing and new namespaces start in **metering** state with no activated price
-or quota. **Current operation is free:** keep this default and do not provision
-production commercial entitlements. Accounting does not create an invoice and
-free-period usage must not be billed later. Free/Team/Enterprise are draft plan
-names; prices and allowances will follow customer usage research. The earlier
-storage-price proposals are preserved only in [Pricing status](../docs/PRICING.md).
+Existing and new namespaces start in **metering** state with no quota of their own.
+The plans, their prices and their limits are in [Pricing status and
+plans](../docs/PRICING.md); billing sets the limit of a repository or a space by
+its plan, and accounting by itself sends no invoice.
 
-The inactive entitlement foundation below is available for development tests
-and a future, separately approved paid rollout. Its Enterprise candidate includes
-50 GiB and excess metering. Repository count is unrestricted; request and payload
-limits still apply. Customer REST and MCP routes cannot assign or upgrade plans.
+The foundation below is older than those plans. With it an operator sets one
+namespace's policy by hand, with the plan names `free`, `team` and `enterprise`, and
+billing never changes a `team` or `enterprise` policy set that way. Repository count
+is unrestricted; request and payload limits still apply. Customer REST and MCP
+routes cannot assign or upgrade a policy.
 
 Operators use a separate tool with the deployment database credential. A policy
 file has `plan`, `included_bytes`, `pay_as_you_go`, `max_bytes`, `grace_bytes`, and
