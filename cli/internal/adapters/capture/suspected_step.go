@@ -65,8 +65,8 @@ var errSuspectedStore = errors.New("the suspected strings of this clone cannot b
 type SuspectedMode struct {
 	// Ask masks and asks about strings not met before.
 	Ask bool
-	// Active says the step runs: it asks, or strings are held masked that
-	// nobody released, which turning the setting off does not do.
+	// Active says the step runs: it asks, or a person answered or was asked
+	// about a string, which turning the setting off does not take back.
 	Active bool
 	State  domain.SuspectedState
 	found  SuspectedStateFound
@@ -96,7 +96,7 @@ func LoadSuspectedMode(repoRoot string) (SuspectedMode, error) {
 		opt.Suspected == SuspectedUnknown && found == SuspectedStateRead:
 		mode.Ask = true
 	}
-	mode.Active = mode.Ask || state.HoldsAny()
+	mode.Active = mode.Ask || state.HoldsAny() || state.ReleasedDigest() != ""
 	return mode, nil
 }
 
@@ -253,6 +253,9 @@ type suspectedFind struct {
 	event  int
 	at     int
 	looked bool
+	// named says that the scrub masks it by its name, whose rules say
+	// themselves what stands for a value rather than being one.
+	named bool
 }
 
 // Part scrubs a part of the conversation up to this step and looks through
@@ -263,25 +266,25 @@ type suspectedFind struct {
 // been, and is marked so (SuspectedString.MaybeSent).
 func (r *SuspectedReading) Part(doc domain.CIRDocument, always func(event int) bool) *SuspectedPart {
 	part := &SuspectedPart{Events: r.scrub(doc), found: map[string]suspectedFind{}}
-	found, at := map[string]SuspectedKind{}, map[string]int{}
+	found, places := map[string]SuspectedKind{}, map[string]suspectedPlace{}
+	look := masks{media: func(s string) string { return s }}
+	look.text = func(s string) string {
+		if suspectedMayFind(s) {
+			finder := suspectedFinder{found: found, places: places}
+			finder.look(s)
+			finder.end()
+		}
+		return s
+	}
+	look.named = func(name, value string) string {
+		finder := suspectedFinder{found: found, places: places}
+		finder.key(name, value)
+		return value
+	}
 	for index := range part.Events {
 		clear(found)
-		clear(at)
-		eachSuspectedText(part.Events[index:index+1], func(s string) {
-			if !suspectedMayFind(s) {
-				return
-			}
-			before := len(found)
-			FindSuspected(s, found)
-			if len(found) == before {
-				return
-			}
-			for value := range found {
-				if _, placed := at[value]; !placed {
-					at[value] = strings.Index(s, value)
-				}
-			}
-		})
+		clear(places)
+		scrubEvents(part.Events[index:index+1], look)
 		if len(found) == 0 {
 			continue
 		}
@@ -289,11 +292,12 @@ func (r *SuspectedReading) Part(doc domain.CIRDocument, always func(event int) b
 		for value, kind := range found {
 			seen, ok := part.found[value]
 			if !ok || looked && !seen.looked {
-				seen.event, seen.at, seen.looked = index, at[value], looked
+				seen.event, seen.at, seen.looked = index, places[value].at, looked
 			}
 			if !ok || suspectedRank(kind) < suspectedRank(seen.kind) {
 				seen.kind = kind
 			}
+			seen.named = seen.named || places[value].named
 			part.found[value] = seen
 		}
 	}
@@ -371,7 +375,7 @@ func (r *SuspectedReading) decide(ctx context.Context, parts []*SuspectedPart) s
 				}
 				continue
 			}
-			if !find.looked || r.passed[sum] || SuspectedPlaceholder(value) {
+			if !find.looked || r.passed[sum] || !find.named && SuspectedPlaceholder(value) {
 				continue
 			}
 			first, seen := d.fresh[value]
@@ -595,7 +599,9 @@ func openSuspected(state *domain.SuspectedState, session, sum, kind string, leng
 type suspectedMet struct{ part, event, at int }
 
 // maskParts masks the values in every text of the parts, several parts at a
-// time, and applies the strict tier's patterns to what is left.
+// time, and applies the strict tier's patterns and the rule for named secrets
+// to what is left: the step masks what a scrub without it masks, but for the
+// values a person said are no secrets.
 func (r *SuspectedReading) maskParts(parts []*SuspectedPart, mask, released map[string]string) map[string]suspectedMet {
 	masker := newSuspectedMasker(mask)
 	var keep []string
@@ -620,10 +626,8 @@ func (r *SuspectedReading) maskParts(parts []*SuspectedPart, mask, released map[
 			strict := func(s string) string { return s }
 			if r.tier == ScrubStrict {
 				strict = func(s string) string { return maskStrictBut(s, keep) }
-			} else if len(mask) == 0 {
-				continue
 			}
-			out := scrubEvents(part.Events[at:at+1], masks{text: func(s string) string { return strict(text(s)) }, media: strict})
+			out := scrubEvents(part.Events[at:at+1], masks{text: func(s string) string { return strict(text(s)) }, media: strict}.withNamed(keep))
 			part.Events[at] = out[0]
 		}
 	}
@@ -751,14 +755,24 @@ func maskStrictBut(s string, keep []string) string {
 	})
 }
 
+// replaceUnlessSuspected is re.ReplaceAllString for a pattern of the strict
+// tier, but that it leaves the marks of this step and of maskNamed, so that
+// text masked before stays as it is.
 func replaceUnlessSuspected(re *regexp.Regexp, repl, s string) string {
 	var b strings.Builder
 	from := 0
 	for _, at := range re.FindAllStringSubmatchIndex(s, -1) {
 		b.WriteString(s[from:at[0]])
-		if strings.HasPrefix(s[at[5]:at[1]], suspectedMark) {
+		value := s[at[5]:at[1]]
+		behind, held := strings.CutPrefix(value, suspectedMark)
+		after, named := strings.CutPrefix(value, namedMark)
+		switch {
+		case held && holdsText(behind):
+			// What the pattern takes behind the string asked about goes as well.
+			b.WriteString(s[at[0]:at[5]] + suspectedMark + scrubMark + "env»")
+		case held, named && (after == "" || !wordByte(after[0])):
 			b.WriteString(s[at[0]:at[1]])
-		} else {
+		default:
 			b.Write(re.ExpandString(nil, repl, s, at))
 		}
 		from = at[1]

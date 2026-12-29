@@ -220,8 +220,9 @@ func ListedSecrets(repoRoot string) (holds func(raw []byte) bool, err error) {
 
 // listedForms are the bytes replaced for the listed values, in the order they
 // are replaced in: each value as it is and, where that differs, as JSON
-// escapes it. A value shorter than minLen (4 when it is not set) is left out,
-// so that not every other word is replaced.
+// escapes it, with an & < or > in it as it is, as the tools write them, and
+// escaped, as some programs do. A value shorter than minLen (4 when it is not
+// set) is left out, so that not every other word is replaced.
 func listedForms(secrets []string, minLen int) [][]byte {
 	if minLen <= 0 {
 		minLen = 4
@@ -236,9 +237,16 @@ func listedForms(secrets []string, minLen int) [][]byte {
 			continue
 		}
 		forms = append(forms, []byte(v))
-		if enc, err := json.Marshal(v); err == nil {
-			if e := string(enc[1 : len(enc)-1]); e != v { // Remove quotes from JSON escaped string
-				forms = append(forms, []byte(e))
+		for _, escape := range []bool{false, true} {
+			var out bytes.Buffer
+			encoder := json.NewEncoder(&out)
+			encoder.SetEscapeHTML(escape)
+			if encoder.Encode(v) != nil {
+				continue
+			}
+			line := bytes.TrimSuffix(out.Bytes(), []byte("\n"))
+			if form := line[1 : len(line)-1]; !bytes.Equal(form, forms[len(forms)-1]) { // Without the quotes around it.
+				forms = append(forms, form)
 			}
 		}
 	}

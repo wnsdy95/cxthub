@@ -14,7 +14,8 @@ type ScrubTier string
 const (
 	// ScrubOff does not perform scrubbing (local trusted environment only).
 	ScrubOff ScrubTier = "off"
-	// ScrubStandard masks known key formats + URL qualifications + PEM/JWT/Bearer.
+	// ScrubStandard masks known key formats + URL qualifications + PEM/JWT/Bearer,
+	// and the value that stands after the name of a secret (maskNamed).
 	// Default value for auto hooks.
 	ScrubStandard ScrubTier = "standard"
 	// ScrubStrict adds standard + entropy heuristic + secret env-var substitution masking.
@@ -32,12 +33,24 @@ var scrubStandardPatterns = []struct {
 	// PEM private key block (multi-line) — first (before partial matching by other patterns).
 	{regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----`), "«redacted:private-key»"},
 	{regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), "«redacted:aws-key»"},
+	{regexp.MustCompile(`\bASIA[0-9A-Z]{16}\b`), "«redacted:aws-key»"},
 	{regexp.MustCompile(`\bcxt_up_[0-9a-f]{64}\b`), "«redacted:cxthub-upload-token»"},
 	{regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{22,}\b`), "«redacted:github-token»"},
 	{regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36,}\b`), "«redacted:github-token»"},
 	{regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}\b`), "«redacted:api-key»"},
-	{regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}\b`), "«redacted:slack-token»"},
+	{regexp.MustCompile(`\bxox[abeprs](?:\.xox[bp])?-[A-Za-z0-9-]{10,}\b`), "«redacted:slack-token»"},
+	{regexp.MustCompile(`\bxapp-[0-9]-[A-Za-z0-9-]{10,}\b`), "«redacted:slack-token»"},
 	{regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`), "«redacted:jwt»"},
+	{regexp.MustCompile(`\bsk_(?:(?:org_)?(?:live|test|prod)|org)_[A-Za-z0-9]{16,}\b`), "«redacted:stripe-key»"},
+	{regexp.MustCompile(`\brk_(?:live|test|prod)_[A-Za-z0-9]{16,}\b`), "«redacted:stripe-key»"},
+	{regexp.MustCompile(`\bwhsec_[A-Za-z0-9+/=]{24,}`), "«redacted:stripe-key»"},
+	{regexp.MustCompile(`\bAIza[A-Za-z0-9_-]{35,}`), "«redacted:google-key»"},
+	{regexp.MustCompile(`\bAQ\.[A-Za-z0-9_-]{30,}`), "«redacted:google-key»"},
+	{regexp.MustCompile(`\bGOCSPX-[A-Za-z0-9_-]{20,}`), "«redacted:google-key»"},
+	{regexp.MustCompile(`\bgl(?:pat|dt|rt|rtr|cbt|ptt|ft|imt|agent|wt|oas|soat|ffct)-[A-Za-z0-9_-]{20,}(?:\.[0-9a-z]{2}\.?[0-9a-z]{7,9}\b)?`), "«redacted:gitlab-token»"},
+	{regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36,}\b`), "«redacted:npm-token»"},
+	{regexp.MustCompile(`\bpypi-AgE[A-Za-z0-9_-]{50,}`), "«redacted:pypi-token»"},
+	{regexp.MustCompile(`\bhf_[A-Za-z0-9]{30,}\b`), "«redacted:huggingface-token»"},
 	{regexp.MustCompile(`(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{16,}`), "${1}«redacted:bearer»"},
 	// URL credentials: scheme://user:password@host → only masks password.
 	{regexp.MustCompile("\\b([a-z][a-z0-9+.-]*://[^/\\s:@\"'`]+:)[^@/\\s\"'`]+@"), "${1}«redacted:password»@"},
@@ -98,6 +111,9 @@ func scrubWith(cir domain.CIRDocument, tier ScrubTier, paths *domain.UploadPaths
 	if paths != nil {
 		m.text = func(s string) string { return secrets(hidePaths(paths, s)) }
 	}
+	if tier != ScrubOff {
+		m = m.withNamed(nil)
+	}
 	out := cir
 	out.Events = scrubEvents(cir.Events, m)
 	return out
@@ -108,6 +124,18 @@ func scrubWith(cir domain.CIRDocument, tier ScrubTier, paths *domain.UploadPaths
 // scrub hides is never looked for in them.
 type masks struct {
 	text, media func(string) string
+	// named, where it is given, is what a scrub does after text to a string
+	// that stands under a name, as in the input of a tool.
+	named func(name, value string) string
+}
+
+// withNamed also masks the named secrets, as the last step, but for the
+// values in keep.
+func (m masks) withNamed(keep []string) masks {
+	text := m.text
+	m.text = func(s string) string { return maskNamed(text(s), keep) }
+	m.named = func(name, value string) string { return maskNamedValue(name, value, keep) }
+	return m
 }
 
 // hidePaths hides the local paths in s, except in a data: URL, whose bytes
@@ -249,7 +277,7 @@ func maskString(s string, tier ScrubTier) string {
 	if tier == ScrubStrict {
 		for _, p := range scrubStrictPatterns {
 			if p.re.MatchString(s) {
-				s = p.re.ReplaceAllString(s, p.repl)
+				s = replaceUnlessSuspected(p.re, p.repl, s)
 			}
 		}
 		s = entropyRunRe.ReplaceAllStringFunc(s, func(run string) string {
@@ -312,12 +340,16 @@ func maskValue(v interface{}, m masks) interface{} {
 		_, media := t["media_type"]
 		out := make(map[string]interface{}, len(t))
 		for k, vv := range t {
-			if data, ok := vv.(string); ok && media && k == "data" {
+			text, ok := vv.(string)
+			if ok && media && k == "data" {
 				// The bytes of an image or a document (base64).
-				out[k] = m.media(data)
+				out[k] = m.media(text)
 				continue
 			}
 			out[k] = maskValue(vv, m)
+			if ok && m.named != nil {
+				out[k] = m.named(k, out[k].(string))
+			}
 		}
 		return out
 	case []interface{}:

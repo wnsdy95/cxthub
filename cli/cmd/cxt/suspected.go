@@ -105,7 +105,7 @@ func suspectedSetting() *delivcli.SuspectedSetting {
 		Get: remotecfg.SecretsSuspected,
 		InUse: func(cwd string) (bool, error) {
 			mode, err := capture.LoadSuspectedMode(cwd)
-			return mode.Active, err
+			return mode.Ask || mode.State.HoldsAny(), err
 		},
 		On: func(ctx context.Context, cwd string) error {
 			uploaded, err := uploadedUntil(ctx, cwd)

@@ -35,7 +35,7 @@ func ScrubNativeMemory(root string, native domain.NativeMemory) (domain.NativeMe
 		if tier == ScrubOff {
 			return clean
 		}
-		return maskString(clean, tier)
+		return maskNamed(maskString(clean, tier), nil)
 	}
 	out := native
 	out.Text = mask(out.Text)

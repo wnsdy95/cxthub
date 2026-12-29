@@ -251,6 +251,262 @@ func TestSuspectedStepOffChangesNothing(t *testing.T) {
 	}
 }
 
+// The value after the name of a secret is masked whether the setting is on or
+// off, also where a tracked file holds it and nobody is asked. What a person
+// said is no secret is uploaded as written after such a name too.
+func TestNamedSecretsAreMaskedByDefaultAndReleasedByAnAnswer(t *testing.T) {
+	f := newSuspectedFixture(t)
+	const named = "«redacted:secret»"
+	tracked, value := suspectedValue("named tracked", 24), suspectedValue("named", 24)
+	if err := os.WriteFile(filepath.Join(f.repo, "compose.yaml"), []byte("pass"+"word: "+tracked+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.git("add", "compose.yaml")
+	f.git("commit", "-m", "compose")
+	records, ids := f.session("s", "[DB_"+"PASSWORD="+value+"]", "pass"+"word: "+tracked)
+	read := func() string {
+		return suspectedJSON(t, f.read(NewClaudeContent(), records, ids, domain.SessionPartResume{}).Parts)
+	}
+	f.opt.Suspected = ""
+	if out := read(); strings.Contains(out, value) || strings.Contains(out, tracked) || strings.Count(out, named) != 2 {
+		t.Fatalf("by default:\n%s", out)
+	}
+	f.opt.Suspected = capture.SuspectedAsk
+	if out := read(); strings.Contains(out, value) || strings.Contains(out, tracked) || strings.Count(out, named) != 1 || strings.Count(out, suspectedMark) != 1 {
+		t.Fatalf("asked about:\n%s", out)
+	}
+	if state := f.state(); state.Open() != 1 || len(state.Passed) != 1 {
+		t.Fatalf("state = %+v", state)
+	}
+	f.answer(value, domain.SuspectedNotSecret)
+	if out := read(); !strings.Contains(out, value) || strings.Contains(out, tracked) || strings.Count(out, named) != 1 {
+		t.Fatalf("released:\n%s", out)
+	}
+	f.opt.Tier = capture.ScrubOff
+	if out := read(); !strings.Contains(out, value) || !strings.Contains(out, tracked) {
+		t.Fatalf("without a scrub:\n%s", out)
+	}
+}
+
+// A named secret is asked about however it is written, all of it, and the
+// answer holds for it without its name too.
+func TestNamedSecretsAreAskedAboutHoweverTheyAreWritten(t *testing.T) {
+	pass, key := "pass"+"word", "k"+"ey"
+	for _, text := range []string{"db_" + pass + " = \"%s\"", "aws_sec" + "ret_access_" + key + " = %s", `{\"` + pass + `\": \"%s\"}`, "signing_" + key + ": %s", "DB_PASS" + "WORD: %s", "pass" + "phrase: %s"} {
+		f := newSuspectedFixture(t)
+		value := suspectedValue("asked "+text, 24)
+		records, ids := f.session("s", fmt.Sprintf(text, value), "and again "+value)
+		read := func() string {
+			return suspectedJSON(t, f.read(NewClaudeContent(), records, ids, domain.SessionPartResume{}).Parts)
+		}
+		if out := read(); strings.Contains(out, value) || strings.Count(out, suspectedMark) != 2 || f.state().Open() != 1 {
+			t.Errorf("%s: %d open:\n%s", text, f.state().Open(), out)
+			continue
+		}
+		f.answer(value, domain.SuspectedNotSecret)
+		if out := read(); strings.Count(out, value) != 2 {
+			t.Errorf("%s: released:\n%s", text, out)
+		}
+	}
+	// A phrase and a value with a ; in it are not cut short.
+	f := newSuspectedFixture(t)
+	phrase, mixed := "correct horse battery staple", "hunter2abc,Xk9;rest-of-it"
+	records, ids := f.session("s", "DB_PASS"+"WORD=\""+phrase+"\"", "\""+pass+"\": \""+mixed+"\"")
+	out := suspectedJSON(t, f.read(NewClaudeContent(), records, ids, domain.SessionPartResume{}).Parts)
+	if strings.Contains(out, "horse") || strings.Contains(out, "rest-of") || f.state().Open() != 2 {
+		t.Errorf("%d open:\n%s", f.state().Open(), out)
+	}
+}
+
+// The question is about the value alone, whatever is written behind it and
+// whatever characters it holds: it is masked where it stands without its name,
+// and once it is released it stays as written, also with the setting off.
+func TestNamedSecretsAreAskedAboutAsTheScrubMasksThem(t *testing.T) {
+	name, plain := "DB_PASS"+"WORD=", suspectedValue("asked alone", 13)
+	left, right := suspectedValue("asked left", 6), suspectedValue("asked right", 6)
+	for _, each := range []struct{ text, value string }{
+		{"I set `" + name + "%s` in .env", plain},
+		{"I set " + name + "%s, then restarted.", plain},
+		{"The staging one (" + name + "%s) works", plain},
+		{name + "`%s`", plain},
+		{`{"stdout":"` + name + `%s\nDB_HOST=localhost\n"}`, plain},
+		{"curl 'https://x.invalid/v1?api_" + "key=%s&city=Seoul'", plain},
+		{"TOK" + "EN:=%s", plain},
+		{name + "%s", left + "$" + right + "*x"},
+		{"\"pass" + "word\": \"%s\"", left + "(3)" + right},
+	} {
+		f := newSuspectedFixture(t)
+		records, ids := f.session("s", fmt.Sprintf(each.text, each.value), "log in with "+each.value+" as admin")
+		read := func() string {
+			return suspectedJSON(t, f.read(NewClaudeContent(), records, ids, domain.SessionPartResume{}).Parts)
+		}
+		if out := read(); strings.Contains(out, each.value) || f.state().Open() != 1 {
+			t.Errorf("%s: %d open:\n%s", each.text, f.state().Open(), out)
+			continue
+		}
+		f.answer(each.value, domain.SuspectedNotSecret)
+		if out := read(); strings.Count(out, each.value) != 2 || f.state().Open() != 0 {
+			t.Errorf("%s: released, %d open:\n%s", each.text, f.state().Open(), out)
+		}
+		f.anotherProcess()
+		f.opt.Suspected = ""
+		if out := read(); strings.Count(out, each.value) != 2 {
+			t.Errorf("%s: with the setting off:\n%s", each.text, out)
+		}
+	}
+}
+
+// With both, strict masks behind a string that is asked about what it masks
+// alone.
+func TestStrictMasksWhatFollowsASuspectedString(t *testing.T) {
+	f := newSuspectedFixture(t)
+	f.opt.Tier = capture.ScrubStrict
+	value, other := suspectedValue("strict value", 13), suspectedValue("strict other", 13)
+	records, ids := f.session("s", "run DB_PASS"+"WORD="+value+",OTHER="+other+" now")
+	if out := suspectedJSON(t, f.read(NewClaudeContent(), records, ids, domain.SessionPartResume{}).Parts); strings.Contains(out, value) || strings.Contains(out, other) || !strings.Contains(out, suspectedMark) {
+		t.Errorf("%s", out)
+	}
+}
+
+// What a tool was given under the name of a secret is asked about, masked where
+// it is repeated, and once released stays, whichever way the session is read.
+func TestANamedValueInTheInputOfAToolIsAskedAbout(t *testing.T) {
+	f := newSuspectedFixture(t)
+	value, pad := suspectedValue("tool input", 13), strings.Repeat("plain words ", 40)
+	path := filepath.Join(f.dir, "s.jsonl")
+	line := func(record, kind, content string) string {
+		return fmt.Sprintf(`{"type":"%s","uuid":"%s","sessionId":"s","timestamp":"2031-01-02T03:00:01.000Z","message":{"role":"%s","content":%s}}`, kind, record, kind, content) + "\n"
+	}
+	raw := line("r0", "user", `"`+pad+`"`) + line("r1", "user", `"it is `+value+` `+pad+`"`) +
+		line("r2", "assistant", `[{"type":"tool_use","id":"c1","name":"mcp__db__connect","input":{"host":"db.test","pass`+`word":"`+value+`"}}]`)
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"r0", "r1", "r2"}
+	records := domain.SessionRecordRanges{Provider: domain.ProviderClaude, ID: "s", Source: path, Ranges: [][]string{ids}}
+	reader := NewClaudeContent()
+	reader.partBytes = 400
+	whole := f.read(reader, records, ids, domain.SessionPartResume{})
+	if out := suspectedJSON(t, whole.Parts); strings.Contains(out, value) || strings.Count(out, suspectedMark) != 2 || f.state().Open() != 1 {
+		t.Fatalf("%d open:\n%s", f.state().Open(), out)
+	}
+	f.answer(value, domain.SuspectedNotSecret)
+	whole = f.read(reader, records, ids, domain.SessionPartResume{})
+	if out := suspectedJSON(t, whole.Parts); strings.Count(out, value) != 2 {
+		t.Fatalf("released:\n%s", out)
+	}
+	for kept := 1; kept < len(whole.Parts); kept++ {
+		from, held := claudePartsAfter(whole, kept)
+		from.Suspected = whole.Suspected
+		if read := f.read(reader, records, ids[held:], from); read.Again || !reflect.DeepEqual(read.Parts, whole.Parts[kept:]) {
+			t.Errorf("after %d of %d parts the read differs (again %v)", kept, len(whole.Parts), read.Again)
+		}
+	}
+}
+
+// A released word is no reason to upload a longer secret that begins with it.
+func TestAReleasedValueReleasesNoLongerOne(t *testing.T) {
+	f := newSuspectedFixture(t)
+	word, name := "postgres", "PASS"+"WORD="
+	records, ids := f.session("s", "POSTGRES_"+name+word)
+	f.read(NewClaudeContent(), records, ids, domain.SessionPartResume{})
+	f.answer(word, domain.SuspectedNotSecret)
+	records, ids = f.session("later", "POSTGRES_"+name+word+"\nREPLICA_"+name+word+"-9Qx", "PROD_"+name+word+"$!\nTEST_"+name+word+"*7Kq")
+	for _, setting := range []string{capture.SuspectedAsk, ""} {
+		f.opt.Suspected = setting
+		out := suspectedJSON(t, f.read(NewClaudeContent(), records, ids, domain.SessionPartResume{}).Parts)
+		if !strings.Contains(out, "POSTGRES_"+name+word) || strings.Count(out, word) != 1 || strings.Contains(out, "9Qx") || strings.Contains(out, "$!") || strings.Contains(out, "7Kq") {
+			t.Errorf("setting %q:\n%s", setting, out)
+		}
+	}
+}
+
+// A key with a long part behind a dot is one string, and free as one.
+func TestAKeyWithALongPartIsAskedAboutOnce(t *testing.T) {
+	f := newSuspectedFixture(t)
+	value := "S" + "G." + suspectedValue("first part", 22) + "." + suspectedValue("second part", 43)
+	records, ids := f.session("s", "SENDGRID_API_"+"KEY="+value)
+	read := func() string {
+		return suspectedJSON(t, f.read(NewClaudeContent(), records, ids, domain.SessionPartResume{}).Parts)
+	}
+	if out := read(); strings.Contains(out, value[40:]) || f.state().Open() != 1 {
+		t.Fatalf("%d open:\n%s", f.state().Open(), out)
+	}
+	f.answer(value, domain.SuspectedNotSecret)
+	if out := read(); !strings.Contains(out, value) {
+		t.Fatalf("released:\n%s", out)
+	}
+}
+
+// The question names where the rule found the string, not where the same text
+// stands before that, on its own or as the beginning of a longer secret.
+func TestASuspectedStringIsPlacedWhereItsNameIs(t *testing.T) {
+	f := newSuspectedFixture(t)
+	name, word, long := "PASS"+"WORD", "postgres", suspectedValue("placed", 12)
+	text := "POSTGRES_USER=" + word + "\nPOSTGRES_" + name + "=" + word + "\nDB_" + name + "=" + long + "\nDB_" + name + "_OLD=" + long[:8] + "\n"
+	records, ids := f.session("s", text)
+	f.read(NewClaudeContent(), records, ids, domain.SessionPartResume{})
+	state := f.state()
+	for value, before := range map[string]string{word: "_" + name + "=", long: "DB_" + name + "=", long[:8]: "_OLD="} {
+		held, want := state.String(state.Of(value)), strings.Index(text, before)+len(before)
+		if held == nil || len(held.Places) != 1 || held.Places[0].At != want {
+			t.Errorf("%d characters: %+v, want it at %d", len(value), held, want)
+		}
+	}
+}
+
+// A part sealed before that holds the string is found, though the tools write
+// a \ or " in it escaped and the & as it is.
+func TestAStringThatIsEscapedInPartIsFoundInASealedPart(t *testing.T) {
+	pad := strings.Repeat("plain words ", 40)
+	left, right := suspectedValue("sealed left", 6), suspectedValue("sealed right", 6)
+	for _, value := range []string{left + `\` + right + "&x", left + `"` + right + "&x", left + `\` + right, left + "&" + right} {
+		f := newSuspectedFixture(t)
+		records, ids := f.session("s", pad+"log in with "+value, pad, pad+"\nDB_PASS"+"WORD='"+value+"'")
+		raw, err := os.ReadFile(records.Source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(records.Source, []byte(strings.ReplaceAll(string(raw), `\u0026`, "&")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		reader := NewClaudeContent()
+		reader.partBytes = 400
+		early := f.read(reader, records, ids[:2], domain.SessionPartResume{})
+		from, held := claudePartsAfter(early, len(early.Parts)-1)
+		from.Suspected = early.Suspected
+		if !f.read(reader, records, ids[held:], from).Again {
+			t.Errorf("%q: the sealed part is not read again", value)
+		}
+	}
+}
+
+// What a person said is no secret stays as written once the setting is off,
+// though its name would mask it, and that builds nothing again.
+func TestAReleasedNamedSecretStaysOnceTheSettingIsOff(t *testing.T) {
+	f := newSuspectedFixture(t)
+	value := suspectedValue("released named", 24)
+	records, ids := f.session("s", "DB_PASS"+"WORD="+value)
+	f.read(NewClaudeContent(), records, ids, domain.SessionPartResume{})
+	f.answer(value, domain.SuspectedNotSecret)
+	on, err := capture.ScrubPolicyFingerprint(f.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, setting := range []string{capture.SuspectedOff, ""} {
+		f.anotherProcess()
+		f.opt.Suspected = setting
+		later, laterIDs := f.session("later", "DB_PASS"+"WORD="+value, "it is "+suspectedValue("fresh", 48))
+		out := suspectedJSON(t, f.read(NewClaudeContent(), later, laterIDs, domain.SessionPartResume{}).Parts)
+		if !strings.Contains(out, value) || strings.Contains(out, suspectedMark) {
+			t.Errorf("setting %q:\n%s", setting, out)
+		}
+		if off, err := capture.ScrubPolicyFingerprint(f.repo); err != nil || off != on {
+			t.Errorf("setting %q: the fingerprint changed: %v", setting, err)
+		}
+	}
+}
+
 // Turned off after strings were masked, those stay masked, in this process
 // and in one that knows none of them, and new ones are not asked about.
 func TestSuspectedStringsStayMaskedOnceTheSettingIsOff(t *testing.T) {
@@ -496,8 +752,9 @@ func TestAConvertedCodexThreadIsLookedThroughWhole(t *testing.T) {
 		return codexContentInsert("lead", turn, id, ordinal, map[string]any{"type": "userMessage", "content": []any{map[string]any{"type": "text", "text": text}}})
 	}
 	missed, plain, sent, late := suspectedValue("converted missed", 44), "nothing here", suspectedValue("converted sent", 44), suspectedValue("converted late", 44)
-	home := codexContentHome(t, message("rollout-2", "item-1", 1, "DB_"+"PASSWORD="+missed)+message("rollout-4", "item-2", 2, plain)+
-		message("turn-b", "m1", 3, "API_"+"KEY="+sent)+message("turn-b", "m2", 4, "API_"+"KEY="+late))
+	// Without a name before them: with one they are masked by default.
+	home := codexContentHome(t, message("rollout-2", "item-1", 1, "one is "+missed)+message("rollout-4", "item-2", 2, plain)+
+		message("turn-b", "m1", 3, "one is "+sent)+message("turn-b", "m2", 4, "one is "+late))
 	thread := domain.SessionRecordRanges{Provider: domain.ProviderCodex, ID: "lead"}
 	ids := []string{"rollout-2/item-1", "rollout-4/item-2", "turn-b/m1", "turn-b/m2"}
 	read := func(partBytes int) string {

@@ -396,16 +396,16 @@ func (r *strictReader) textOrNull(out *strictText) bool {
 }
 
 // strictTexts passes on every text the scrub masks in a value that is
-// decoded as it is (maskValue): every string but the names of fields and the
-// data of an object with a media type.
-func (r *strictReader) strictTexts(depth int, do func(strictText) bool) bool {
+// decoded as it is (maskValue), with the name of its field where it is one:
+// every string but those names and the data of an object with a media type.
+func (r *strictReader) strictTexts(depth int, name string, do func(name string, text strictText) bool) bool {
 	if depth > strictDepth {
 		return false
 	}
 	switch r.next() {
 	case '"':
 		t, ok := r.text()
-		return ok && do(t)
+		return ok && do(name, t)
 	case '{':
 		r.i++
 		if r.at('}') {
@@ -432,7 +432,7 @@ func (r *strictReader) strictTexts(depth int, do func(strictText) bool) bool {
 				if data, ok = r.text(); !ok {
 					return false
 				}
-			} else if !r.strictTexts(depth+1, do) {
+			} else if !r.strictTexts(depth+1, string(r.b[key.from:key.to]), do) {
 				return false
 			}
 			if r.at(',') {
@@ -443,14 +443,14 @@ func (r *strictReader) strictTexts(depth int, do func(strictText) bool) bool {
 			}
 			break
 		}
-		return media || !data.there || do(data)
+		return media || !data.there || do("data", data)
 	case '[':
 		r.i++
 		if r.at(']') {
 			return true
 		}
 		for {
-			if !r.strictTexts(depth+1, do) {
+			if !r.strictTexts(depth+1, "", do) {
 				return false
 			}
 			if r.at(',') {
@@ -728,17 +728,19 @@ func (r *strictReader) blocks(out *claudeParsedLine, said *strictMessageRead, su
 	// read.
 	person := out.entry.Type == "user" && !summary
 	look.begin(out)
-	// take looks through one text of the event opened last.
-	take := func(t strictText) bool {
+	// takeNamed looks through one text of the event opened last and what name
+	// before it says of it, take through one without a name.
+	takeNamed := func(name string, t strictText) bool {
 		if !t.there || !look.wants(out) {
 			return true
 		}
 		text, ok := r.borrow(t)
 		if ok {
-			look.text(out, text)
+			look.text(out, name, text)
 		}
 		return ok
 	}
+	take := func(t strictText) bool { return takeNamed("", t) }
 	takeMessage := func(t strictText, person bool) bool {
 		event := message
 		if person {
@@ -774,12 +776,12 @@ func (r *strictReader) blocks(out *claudeParsedLine, said *strictMessageRead, su
 		switch read.Type {
 		case "tool_use":
 			look.open(out, claudeLookedEvent{kind: domain.EventToolCall, call: read.ID, tool: codec.CanonicalToolName(read.Name)})
-			ok = r.input(&read, block, look.wants(out), take)
+			ok = r.input(&read, block, look.wants(out), takeNamed)
 		case "tool_result":
 			look.open(out, claudeLookedEvent{kind: domain.EventToolResult, call: read.ToolUseID})
-			ok = r.result(&read, block, look.wants(out), take, func(text string) {
+			ok = r.result(&read, block, look.wants(out), takeNamed, func(text string) {
 				if look.wants(out) {
-					look.text(out, text)
+					look.text(out, "", text)
 				}
 			})
 		case "thinking":
@@ -800,7 +802,7 @@ func (r *strictReader) blocks(out *claudeParsedLine, said *strictMessageRead, su
 
 // input reads the input of a call: what the record reader keeps of it, and
 // its texts.
-func (r *strictReader) input(out *claudeBlock, block *strictBlock, looks bool, do func(strictText) bool) bool {
+func (r *strictReader) input(out *claudeBlock, block *strictBlock, looks bool, do func(string, strictText) bool) bool {
 	if block.input[1] == 0 {
 		return true
 	}
@@ -828,7 +830,7 @@ func (r *strictReader) input(out *claudeBlock, block *strictBlock, looks bool, d
 		out.Input.File = texts[2]
 	}
 	of.i = block.input[0]
-	return !looks || of.strictTexts(0, do)
+	return !looks || of.strictTexts(0, "", do)
 }
 
 // strictTokens reads the commit-number candidates of a text into memory of
@@ -843,7 +845,7 @@ func strictTokens(text string) []string {
 
 // result reads what a tool returned: the numbers that can be a commit's, and
 // its texts. whole is given what it returned when that is one text.
-func (r *strictReader) result(out *claudeBlock, block *strictBlock, looks bool, do func(strictText) bool, whole func(string)) bool {
+func (r *strictReader) result(out *claudeBlock, block *strictBlock, looks bool, do func(string, strictText) bool, whole func(string)) bool {
 	if !block.hasContent {
 		return true
 	}
@@ -890,5 +892,5 @@ func (r *strictReader) result(out *claudeBlock, block *strictBlock, looks bool, 
 		return false
 	}
 	of.i = block.content[0]
-	return !looks || of.strictTexts(0, do)
+	return !looks || of.strictTexts(0, "", do)
 }

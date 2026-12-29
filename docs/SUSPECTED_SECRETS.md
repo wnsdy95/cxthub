@@ -19,13 +19,15 @@ It covers Claude Code and Codex. Gemini CLI is out of scope.
 ## Contract
 
 - **Off by default.** The step runs only in a repository where
-  `cxt config secrets.suspected ask` was set. Off, every upload is what it is
-  today, byte for byte, and so is the masking policy's fingerprint.
+  `cxt config secrets.suspected ask` was set. Off, every upload is what the
+  steps before it make of it, and so is the masking policy's fingerprint.
 - **Registered keys are never asked about.** A value in `.cxtsecrets` is
-  masked as today. So is everything the standard patterns mask.
+  masked as today. So is everything the patterns of the standard tier mask by
+  their format. A [named secret](#named-secrets) is asked about: the answer masks
+  it wherever it stands, or releases it.
 - **Commit subjects are outside it.** In the subject of a commit that a report
-  names, only those two are masked; a suspected string there is neither masked
-  nor asked about.
+  names, only registered values and the known formats are masked; a named secret or
+  a suspected string there is neither masked nor asked about.
 - **Nothing is blocked.** Git and the agent run as today. The step changes
   what is uploaded, never whether a command or a turn completes.
 - **No answer means masked.** A suspected string leaves the computer only
@@ -44,17 +46,23 @@ What the pattern scrub masks today
 | Tier | Masks |
 |---|---|
 | `off` | No patterns. Local paths are still hidden. |
-| `standard` (default) | Private key blocks, AWS access keys (`AKIA…`), CXTHub upload tokens (`cxt_up_…`), GitHub tokens (`github_pat_…`, `ghp_` and its kin), `sk-…` keys, Slack tokens (`xox…`), JWTs, `Bearer …` values, and the password in `scheme://user:password@host`. |
+| `standard` (default) | Private key blocks, AWS access keys (`AKIA…`, `ASIA…`), CXTHub upload tokens (`cxt_up_…`), GitHub tokens (`github_pat_…`, `ghp_` and its kin), `sk-…` keys, Slack tokens (`xox…`, `xapp-…`), Stripe keys (`sk_live_…`, `rk_live_…`, their test keys, `whsec_…`), Google keys (`AIza…`, `AQ.…`, `GOCSPX-…`), GitLab tokens (`glpat-…` and its kin), npm, PyPI and Hugging Face tokens (`npm_…`, `pypi-…`, `hf_…`), JWTs, `Bearer …` values, the password in `scheme://user:password@host`, and [named secrets](#named-secrets). |
 | `strict` | `standard`, plus `NAME=value` where an upper-case name holds SECRET, TOKEN, PASSWORD, PASSWD, APIKEY, API_KEY, PRIVATE_KEY or CREDENTIAL and the value has six characters or more, plus runs of 40 or more characters of `[A-Za-z0-9+/_=-]` that hold upper case, lower case and digits, are not plain hexadecimal, and have a Shannon entropy of at least 4.2 bits per character. |
 
-**Decided:** the automatic scrub stays as it is, and only the uncertain
-middle is asked about. A string is suspected when it is:
+**Decided:** only the uncertain middle is asked about. The first version left the
+automatic scrub as it was. Since 2026-12-29 the scrub also masks what is a key by its
+name or its format; a random-looking string without a name stays as written unless
+the step is on. A string is suspected when it is:
 
 1. the value of a secret-named `NAME=value` (the `strict` rule);
 2. a high-entropy run (the `strict` rule);
 3. the value of a settings-style assignment: `password: …`, `"api_key": "…"`,
    `token = …`, `client_secret=…` and their kin, in any case, when the value
-   has eight characters or more and holds both letters and digits.
+   has eight characters or more and holds both letters and digits;
+4. any other [named secret](#named-secrets). Where 1 or 3 find one too, the string asked
+   about is the value as the scrub masks it, without a bracket, the rest of an address or
+   an escaped line end that stands around it. In the middle of a line it goes on past a
+   `;`, a `,` or a quote with text behind it, which may be of it.
 
 With `secrets.suspected ask` these are masked until answered, whatever the
 tier. With `secrets.scrub strict` they were masked already; the step lets the
@@ -65,7 +73,8 @@ A candidate is not asked about when it:
 
 - looks like a path (two or more `/`);
 - is a placeholder (`xxxx`, `example`, `changeme`, `<…>`, `${…}`, `$NAME`, a
-  call such as `getenv(…)`);
+  call such as `getenv(…)`), but not a named secret that only holds a `$`, a `*` or a
+  bracket;
 - is a random-looking name made of words (see
   [Names made of words](#names-made-of-words));
 - is a random-looking string that is, as a whole, `sha256-`, `sha384-` or
@@ -131,6 +140,73 @@ name (`TestSuspectedWordyLeavesNamesAndCatchesKeys` prints them with
 | Name: generated classes, `Name-module__part__hash` | 0 of 5,000 (0.00 %) |
 
 It does not catch a passphrase made of words that no secret name stands before.
+
+### Named secrets
+
+A value that stands after the name of a secret is masked by default, where it stands,
+as `«redacted:secret»` (`cli/internal/adapters/capture/named_secret.go`). It is the
+last thing the scrub does, in conversations and in the tool's own memory, at the
+`standard` and `strict` tiers.
+
+The name is the word before `=`, `:`, `:=` or `=>`, in quotes or not, or the key of a
+tool's input. Its last words say what it is, in any spelling (`DB_PASSWORD`,
+`dbPassword`, `db-password`):
+
+- a password, a passphrase, or the secret of something (`client_secret`);
+- an API, access, private, secret, signing, encryption, master, auth or account key;
+- a token, after a word that makes it a credential (`access_token`, `authToken`), or
+  after any word in capitals (`NPM_TOKEN`), so not `nextPageToken` or `max_tokens`;
+- `token` or `secret` alone, unless the value is made of words, as the name of a
+  design token or of a Kubernetes secret is.
+
+The value has eight characters or more and holds a letter and a digit. After the
+capital name of a password or a secret, as in `DB_PASSWORD=sunshine`, six characters of
+any kind are enough. Left as written are stand-ins (`your-api-key`, `changeme`, `xxxx`),
+places a value is taken from (`$NAME`, `${…}`, `{{ … }}`, `process.env.…`, `arn:…`),
+paths, names of files, addresses, names and calls in code, the pattern of a format or of a
+search, and `PWD=`, the folder a shell is in.
+
+A value in quotes ends with them. Without quotes it ends at white space, and at a `;`, a
+`,`, a `<`, a `>` or a quote, also where JSON holds them escaped. A password can hold
+those: where `NAME=value` has its line, or the quotes around it, for itself, the value
+goes on to their end, unless another `name=value` follows a `;` or a `,`. It has its line
+also behind the line number, the file name or the `+` that a tool prints before it. Where
+an earlier step masked a part of a value (a listed value, a string that `strict` or the
+asking step found), what it left goes as well.
+
+What this cannot do:
+
+- a password in a sentence, and an option such as `--password VALUE`, have no such name;
+- nor have `ENV NAME value`, `setx NAME value`, `define("NAME", "value")` and XML;
+- a value in YAML's block form (`password: |`) stands on another line;
+- a short or plain word after `password:` stays, and so do a password with a space, but for
+  `NAME="two words"`, one that reads as names in code (`password=SunnyDay2024`) or as a
+  variable (`$ecr3t`), one that begins with a bracket and has no quotes, and one that holds
+  a stand-in such as `example`;
+- a password that holds a `;`, a `>` or a quote in the middle of a line is masked up to it;
+- beside a replacement text of your own (`secrets.redact`) the rest of a value may stay.
+
+Where a value is masked after its name, it stays as written elsewhere in the
+conversation; `secrets.suspected ask` masks it everywhere, but for a value it does not ask
+about (a tracked one, a stand-in). Test passwords are masked too, also those a tracked file
+holds. List what matters in `.cxtsecrets`: that is masked wherever it stands.
+
+Measured on 2026-12-29:
+
+| Text | Size | Places masked |
+|---|---:|---|
+| Claude Code sessions in which cxthub was built | 549 MB | 32, all test values and patterns of formats |
+| This repository's text files | 26 MB | 8, all test values and examples |
+| Type definitions, documents and settings of its npm packages | 45 MB | 1, a token in an address |
+| Go's standard library and modules | 267 MB | 25, nearly all keys and tokens of tests and examples |
+
+The same sessions held no named value that a person would call a key and that was left.
+On one core it takes two to six seconds for a gigabyte.
+
+What was uploaded before is not built again by itself: the masking policy's fingerprint is
+the same. A conversation that goes on is masked by these rules in what is read of it again,
+and `cxt push` uploads the conversations whose records are still on the computer again. A
+real key that was uploaded as written is to be changed all the same.
 
 ### Paths
 
@@ -303,7 +379,8 @@ same document, so chunks the server holds are not sent again.
   the conversations are uploaded again also while the setting is off, and the
   question says that an earlier upload may hold it as written.
 - Turned off, the setting asks about and masks nothing new, and what was masked
-  stays so. Turning it off takes a person's terminal, and so does
+  stays so. A string said to be no secret stays as written, also after the name of a
+  secret, where the scrub would mask it. Turning it off takes a person's terminal, and so does
   `secrets.scrub off` meanwhile.
 - A state file that is lost or broken is replaced by a new one, and everything
   that looks like a secret is masked and asked about again. While it cannot be
@@ -669,8 +746,11 @@ together in one offline window, then the web app, then cxt.
 
 ## Tests
 
-- Off: uploads and the policy fingerprint are unchanged; every existing masking
-  test passes.
+- Off: uploads are what the scrub makes of them, and the policy fingerprint is
+  unchanged; every existing masking test passes.
+- Named secrets: each way a name and its value are written; what is no secret; text
+  masked twice; a value of which another step masked a part; a released value, with the
+  setting on and off; what is asked about; tool input; memory.
 - On: each kind is masked as `«redacted:suspected»`; the standard patterns
   still mask as before; each filter; the same input and answers give the same
   document.
@@ -716,7 +796,8 @@ The text for the later web setting:
    real sessions before anything is masked. Built: it reads Claude Code and
    Codex sessions through the readers `cxt segments` uses, with `.cxtsecrets`
    and local paths masked as on upload, and looks for suspected strings after
-   the standard patterns, so what it counts is what the step would ask about.
+   the standard patterns, so what it counts is what the step would ask about,
+   named secrets among it.
    A value that holds a mark of the standard scrub (`API_TOKEN=«redacted:…»`)
    is masked already and not counted. Values `.cxtsecrets` lists are masked
    before it looks, so the `listed` column is normally zero; it counts only a

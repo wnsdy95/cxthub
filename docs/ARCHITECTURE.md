@@ -213,7 +213,7 @@ Conversations are masked before they leave the computer: first the values
 listed in `.cxtsecrets`, then the local paths (a path in a checkout of the
 repository is written relative to it, any other path under the home folder as
 `~/...`, unless `segments.hide_paths` is off), then the pattern scrub of the
-configured tier. Paths are hidden whatever the tier. All three steps run in
+configured tier, which also masks the value after the name of a secret. Paths are hidden whatever the tier. All three steps run in
 `capture.ScrubDoc` for Claude Code and Codex alike.
 
 Where `secrets.suspected` is `ask`, `capture.SuspectedReading` runs in place of

@@ -98,13 +98,17 @@ func (l *claudeLook) leave(out *claudeParsedLine) { out.looked = claudeLooked{} 
 // wants says whether the texts of the event opened last are looked through.
 func (l *claudeLook) wants(out *claudeParsedLine) bool { return l != nil && out.looked.whole }
 
-// text looks through one text of the event opened last.
-func (l *claudeLook) text(out *claudeParsedLine, text string) {
+// text looks through one text of the event opened last. name is the key it
+// stands under in what a tool took or gave, where it has one.
+func (l *claudeLook) text(out *claudeParsedLine, name, text string) {
 	event := &out.looked.events[len(out.looked.events)-1]
 	if event.found == nil {
 		event.found = map[string]capture.SuspectedKind{}
 	}
 	l.looker.Text(text, event.found)
+	if name != "" {
+		l.looker.Named(name, text, event.found)
+	}
 }
 
 // close drops the event opened last when it says nothing: only a call names

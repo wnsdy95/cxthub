@@ -319,8 +319,9 @@ Place exact secret values, one per line, in `.cxtsecrets` in the top folder of
 the clone. `cxt setup` does not create that file: create it yourself, or run
 `cxt init` once in that folder, which, when the file does not exist yet, fills
 it with the values of 4 or more characters from the folder's `.env`. The CLI
-masks those values, and then applies the pattern scrub of the configured tier,
-before a conversation is uploaded. With `cxt config secrets.suspected ask` it
+masks those values, and then applies the pattern scrub of the configured tier
+(known formats of keys and tokens, and the value after the name of a secret, as in
+`DB_PASSWORD=…`), before a conversation is uploaded. With `cxt config secrets.suspected ask` it
 also masks text that only looks like a secret, until you say what it is, when your
 agent asks you or in a terminal (`cxt secrets suspected`); there you can also add
 it to the team's keys. Save the file as UTF-8 (a byte order mark

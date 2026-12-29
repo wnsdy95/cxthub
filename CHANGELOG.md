@@ -50,6 +50,17 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   shown as subscribed, with where its plan is changed or cancelled, and a plan that was
   provided without a payment says why there is nothing to cancel. The settings of an
   organization and of an enterprise name the plan and lead there.
+- cxt masks more by default before it uploads: the value after the name of a secret, as in
+  `DB_PASSWORD=…`, `"api_key": "…"` or `aws_secret_access_key = …`, and the keys and tokens
+  of Stripe, Google, GitLab, npm, PyPI and Hugging Face, temporary AWS keys and Slack's app
+  tokens. A random-looking string without a name is left as before, unless
+  `secrets.suspected ask` is on. What is uploaded already is not built again by itself;
+  `cxt push` uploads the conversations whose records are still on your computer again,
+  masked this way. Change a real key all the same. The formats are masked in notes typed on
+  the web, too.
+- `cxt secrets suspected` asks about every value cxt masks by its name, however it is
+  written, and about all of it. A string you said is no secret stays as written once
+  `secrets.suspected` is off again.
 - The web shows the hour of a limit within a day, in your time zone, not only its date:
   until when an invite link works, a repository's transfer or a request to join an
   enterprise can be answered, uploads go on past a storage limit, an enterprise's
@@ -101,6 +112,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `GET /repos/{id}/remote-git`). A version a force-push replaced with a changed subject or
   author time leads to the one that took its place, and the last commit of a pull request
   that is not merged says that it is open or was closed.
+- A value listed in `.cxtsecrets` is masked also when it holds a `"` or a `\` together with
+  an `&`, a `<` or a `>`. Such a value was uploaded as written.
 - The operator is told when PayPal reports a payment of a subscription that had already
   ended, or that a deletion is stopping at that moment, so that it can be refunded.
 - A checkout is recorded with its PayPal environment from the moment it is opened, not
