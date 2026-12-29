@@ -4,7 +4,8 @@ import { browserLocale, loadLegal, loadLocale, type Locale } from './i18n/messag
 import './billingPart';
 import { drawHangul } from './hangul';
 import { warm } from './onDemand';
-import './parts';
+import { articles } from './parts';
+import { parseRoute } from './route';
 import { reportStartError } from './telemetry/errorTracking';
 import './ui/index.css';
 
@@ -13,13 +14,19 @@ const page = document.documentElement;
 page.dataset.start = 'begun';
 
 /**
- * A legal page begins with its document, in the language it is asked for in, whatever the reader's is. If the document
- * cannot be read, the page says so itself.
+ * A legal page begins with its document, in the language it is asked for in, whatever the reader's is; an article with its
+ * text. If that cannot be read, the page says so itself. But the text of an article may be on the page before the app: then
+ * it stays, and the app does not begin without what it draws in its place.
  */
 async function asked(language: Locale): Promise<void> {
-  if (!location.pathname.startsWith('/legal/')) return;
-  const lang = new URLSearchParams(location.search).get('lang');
-  await loadLegal(lang === 'ko' || lang === 'en' ? lang : language).catch(() => undefined);
+  const route = parseRoute(location.pathname, location.search);
+  if (route?.kind === 'legal') await loadLegal(route.lang ?? language).catch(() => undefined);
+  if (route?.kind !== 'article') return;
+  try {
+    await articles.find(({ slug }) => slug === route.slug)?.file.load();
+  } catch (error) {
+    if (document.querySelector('#root main')) throw error;
+  }
 }
 
 async function start(language: Locale): Promise<void> {

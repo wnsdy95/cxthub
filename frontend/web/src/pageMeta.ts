@@ -1,12 +1,14 @@
 // The document title, meta description, canonical address and robots rule of each page, set on every navigation.
 //
-// Public pages (the landing page, pricing, the guide, the legal pages, profiles and public repository pages) get an English title,
-// description and canonical address, since search engines and link previews read them. Every other screen is for a
-// signed-in person or one visit (settings, invitations, device sign-in, consent, not found) and is marked noindex.
+// Public pages (the landing page, pricing, the guide and its articles, the legal pages, profiles and public repository
+// pages) get an English title, description and canonical address, since search engines and link previews read them. Every
+// other screen is for a signed-in person or one visit (settings, invitations, device sign-in, consent, not found) and is
+// marked noindex.
 //
 // The text is English only: it is what search results and link previews show, and the site targets English readers.
 // Analytics and error tracking drop the document title (telemetry/analyticsScrub.ts, telemetry/scrub.ts), so a
 // repository name in a title never reaches them.
+import { ARTICLES, articleOf, articlePath, type Article } from './articles';
 import type { Route } from './route';
 
 /** The public origin that canonical addresses name. */
@@ -17,7 +19,7 @@ export const DEFAULT_DESCRIPTION =
   'CXTHub keeps each Claude Code and Codex session with the Git commits it produced, so your team reads the conversation behind every pushed commit, right beside the code.';
 
 /** The public pages with a fixed address besides the landing page. Each gets a file of its own in the build, and stands in public/sitemap.xml. */
-export const FIXED_PAGES = ['/pricing', '/guide', '/legal/terms', '/legal/refund', '/legal/privacy'];
+export const FIXED_PAGES = ['/pricing', '/guide', ...ARTICLES.map(({ slug }) => articlePath(slug)), '/legal/terms', '/legal/refund', '/legal/privacy'];
 
 export interface PageMeta {
   title: string;
@@ -25,6 +27,24 @@ export interface PageMeta {
   /** The canonical address, or null for a page that is not indexed. */
   canonical: string | null;
   noindex: boolean;
+  /** What the page is, in the words of schema.org, as search engines read it. */
+  data?: object;
+}
+
+/** An article, and where it stands on the site. CXTHub is its author: no person is named. */
+function articleData({ title, description, published, updated }: Article, canonical: string): object {
+  const organization = { '@type': 'Organization', name: SITE_NAME, url: `${SITE_ORIGIN}/`, logo: `${SITE_ORIGIN}/icon-192.png` };
+  const places = [[SITE_NAME, `${SITE_ORIGIN}/`], ['Guide for teams', `${SITE_ORIGIN}/guide`], [title, canonical]];
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'Article', '@id': `${canonical}#article`, headline: title, description, inLanguage: 'en', image: `${SITE_ORIGIN}/link-preview.png`,
+        datePublished: published, dateModified: updated, author: organization, publisher: organization, mainEntityOfPage: canonical,
+      },
+      { '@type': 'BreadcrumbList', itemListElement: places.map(([name, item], at) => ({ '@type': 'ListItem', position: at + 1, name, item })) },
+    ],
+  };
 }
 
 function indexed(path: string, title: string, description: string): PageMeta {
@@ -59,6 +79,11 @@ export function pageMeta(route: Route, signInShown = false): PageMeta {
         `Guide: Claude Code and Codex in a team · ${SITE_NAME}`,
         'How a team shares the context of its Claude Code and Codex sessions with CXTHub: set-up, a day in a team, the MCP tools, reviews, hand-overs and secrets.',
       );
+    case 'article': {
+      const article = articleOf(route.slug)!;
+      const page = indexed(articlePath(route.slug), article.head, article.description);
+      return { ...page, data: articleData(article, page.canonical!) };
+    }
     case 'legal':
       if (route.doc === 'privacy') return indexed('/legal/privacy', `Privacy Policy · ${SITE_NAME}`, 'The privacy policy of CXTHub, the hosted service at cxthub.io.');
       return route.doc === 'terms'
@@ -107,7 +132,7 @@ function setMeta(doc: Document, attribute: 'name' | 'property', key: string, con
   el.setAttribute('content', content);
 }
 
-/** Writes the page's head: title, description, canonical link, robots rule and the matching Open Graph and Twitter text. */
+/** Writes the page's head: title, description, canonical link, robots rule, what the page is, and the matching Open Graph and Twitter text. */
 export function applyPageMeta(meta: PageMeta, doc: Document = document): void {
   doc.title = meta.title;
   setMeta(doc, 'name', 'description', meta.description);
@@ -117,6 +142,12 @@ export function applyPageMeta(meta: PageMeta, doc: Document = document): void {
   setMeta(doc, 'property', 'og:url', meta.canonical);
   setMeta(doc, 'name', 'twitter:title', meta.title);
   setMeta(doc, 'name', 'twitter:description', meta.description);
+  const data = doc.head.querySelector('script[type="application/ld+json"]');
+  if (!meta.data) data?.remove();
+  else {
+    const written = data ?? doc.head.appendChild(Object.assign(doc.createElement('script'), { type: 'application/ld+json' }));
+    written.textContent = JSON.stringify(meta.data);
+  }
   let link = doc.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
   if (meta.canonical === null) {
     link?.remove();

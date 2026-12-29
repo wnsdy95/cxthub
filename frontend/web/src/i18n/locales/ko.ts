@@ -1595,6 +1595,10 @@ export const ko = {
     leaveDo: '저장하지 않고 나가기',
     leaveStay: '여기 남기',
   },
+  article: {
+    contents: '이 페이지의 내용',
+    more: '다른 글',
+  },
   landing: {
     navLabel: '랜딩페이지 탐색',
     navWorkflow: '커밋 기준 세션',

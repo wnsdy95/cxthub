@@ -433,5 +433,13 @@ The server takes none of these sessions again until it is allowed again, one ses
         ] },
       ],
     },
+    {
+      id: 'articles',
+      title: '다른 글',
+      blocks: [
+        '질문 하나에 하나씩 답하는 글입니다. 직접 해 본 예시가 들어 있고, 영어로 쓰여 있습니다.',
+        { articles: 'all' },
+      ],
+    },
   ],
 };

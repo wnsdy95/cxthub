@@ -5,8 +5,8 @@
 //   npm run check:styles
 //
 // Read: every sheet in src/ui, and the inline styles and drawings in the components. It follows scripts/layers.mjs of
-// the design system. Not raw: 0, percentages, fr, viewport units, unitless numbers and a media query at a breakpoint of
-// design-system/tokens.css. A drawing's geometry (SVG attributes other than its colors) is not a style.
+// the design system. Not raw: 0, percentages, fr, viewport units, unitless numbers, a query at a breakpoint of
+// design-system/tokens.css, and a container query at one of its layout widths. A drawing's geometry (SVG attributes other than its colors) is not a style.
 //
 // Nor may a grid's column grow with its content: without minmax(0, ...) one long word (a path, a name, an address) makes
 // the column, and with it the whole page, wider than a phone.
@@ -33,15 +33,16 @@ function rawIn(value) {
 const blank = (text) => text.replace(/[^\n]/g, ' ');
 const lineOf = (text, index) => text.slice(0, index).split('\n').length;
 
-/** The names tokens.css defines, and the widths it lists as breakpoints. */
+/** The names tokens.css defines, the widths it lists as breakpoints, and those a part of the page may have. */
 export function readTokens(css) {
   const names = new Set([...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(?<=[{;]\s*)--([\w-]+)\s*:/g)].map((match) => match[1]));
   const widths = new Set([...css.matchAll(/--(?:layout-)?breakpoint[\w-]*:\s*(\d+px)|\(max-width:\s*(\d+px)\)/g)].map((match) => match[1] ?? match[2]));
-  return { names, widths };
+  const boxes = new Set([...css.matchAll(/--layout-width-\d+:\s*var\(--ref-size-(\d+)\)/g)].map((match) => `${match[1]}px`));
+  return { names, widths, boxes };
 }
 
 /** What is wrong with one sheet, one line each. `locals` are the properties the app sets for itself. */
-export function sheetProblems(text, { names, widths }, locals = new Set()) {
+export function sheetProblems(text, { names, widths, boxes }, locals = new Set()) {
   const found = [];
   const clean = text.replace(/\/\*[\s\S]*?\*\//g, blank);
   for (const match of clean.matchAll(/(?<=[{;]\s*)display\s*:\s*(?:inline-)?grid\b/g)) {
@@ -53,8 +54,10 @@ export function sheetProblems(text, { names, widths }, locals = new Set()) {
     if (track) found.push([lineOf(text, match.index), `a column of ${track[0]} grows with its longest word: write minmax(0, ${track[0]})`]);
   }
   for (const match of clean.matchAll(/--ref-[\w-]+/g)) found.push([lineOf(text, match.index), `names the primitive ${match[0]}`]);
-  for (const match of clean.matchAll(/@(?:media|container)([^{]*)\{/g)) {
-    for (const [width] of match[1].matchAll(/\d+(?:\.\d+)?(?:px|em|rem)/g)) if (!widths.has(width)) found.push([lineOf(text, match.index), `a query at ${width}, which is no breakpoint of tokens.css`]);
+  for (const match of clean.matchAll(/@(media|container)([^{]*)\{/g)) {
+    for (const [width] of match[2].matchAll(/\d+(?:\.\d+)?(?:px|em|rem)/g)) {
+      if (!widths.has(width) && !(match[1] === 'container' && boxes.has(width))) found.push([lineOf(text, match.index), `a query at ${width}, which is no breakpoint of tokens.css`]);
+    }
   }
   for (const match of clean.matchAll(/(?<=[{;]\s*)([\w-]+)\s*:\s*([^;{}]+)(?=[;}])/g)) {
     const [property, value] = [match[1], match[2].trim()]; const line = lineOf(text, match.index);

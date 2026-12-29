@@ -20,6 +20,7 @@ function made(block: GuideBlock): unknown {
   if ('table' in block) return ['table', block.table.head.length, block.table.rows.map((row) => row.length)];
   if ('ask' in block) return ['ask', block.ask.length];
   if ('note' in block) return ['note', block.text.length];
+  if ('articles' in block) return 'articles';
   return 'to' in block ? ['link', block.to] : 'title';
 }
 

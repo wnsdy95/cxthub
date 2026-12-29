@@ -66,12 +66,17 @@ export function CopyButton({ text, label, target, onCopy }: { text: string; labe
   );
 }
 
-/** A command in its own box: it wraps after slashes on a narrow screen, and Copy stays beside it. */
-export function CopyCommand({ text, onCopy }: { text: string; onCopy?: (outcome: CopyOutcome) => void }) {
+/**
+ * A command in its own box: it wraps after slashes on a narrow screen, and Copy stays beside it. With `lines` it may be
+ * several, which stay apart also for those that read the page without its styles.
+ */
+export function CopyCommand({ text, lines = false, onCopy }: { text: string; lines?: boolean; onCopy?: (outcome: CopyOutcome) => void }) {
+  const Box = lines ? 'div' : 'span';
+  const code = <code>{commandBreaks(text).map((part, index) => <Fragment key={index}>{index > 0 && <wbr />}{part}</Fragment>)}</code>;
   return (
-    <span className="ds-cmd copy-command">
-      <code>{commandBreaks(text).map((part, index) => <Fragment key={index}>{index > 0 && <wbr />}{part}</Fragment>)}</code>
+    <Box className="ds-cmd copy-command">
+      {lines ? <pre>{code}</pre> : code}
       <CopyButton text={text} label={text} onCopy={onCopy} />
-    </span>
+    </Box>
   );
 }

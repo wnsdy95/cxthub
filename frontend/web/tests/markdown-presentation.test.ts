@@ -104,7 +104,7 @@ test('mini-markdown produces typed blocks and nested inline nodes', () => {
     paragraph(text('next line')),
     { type: 'list', ordered: false, items: [{ children: [strong(text('first'))] }, { children: [text('second')] }] },
     { type: 'list', ordered: true, items: [{ children: [text('ordered')] }, { children: [code('last')] }] },
-    { type: 'pre', text: '# literal **bold**\r' },
+    { type: 'pre', text: '# literal **bold**\r', language: 'language' },
   ]);
   // Marks nest inside bold text and link labels; code stays literal.
   assert.deepEqual(parseMarkdownPresentation('**bold `literal`** `**code**` [**label**](http://example.test)'), [
@@ -243,7 +243,7 @@ test('JavaScript line, whitespace, heading and fence semantics remain unchanged'
   assert.deepEqual(parseMarkdownPresentation('#\u00a0Title'), [{ type: 'heading', level: 1, children: [text('Title')] }]);
   assert.deepEqual(parseMarkdownPresentation('\ufeff  ````ignored\n  **literal**\r\n\u00a0```suffix\n```unclosed\nlast\n'), [
     { type: 'pre', text: '  **literal**\r' },
-    { type: 'pre', text: 'last\n' },
+    { type: 'pre', text: 'last\n', language: 'unclosed' },
   ]);
   for (const source of [' # indented', '#missing', '####### seventh', '-missing', '+ unsupported', '1.missing', '1] unsupported', '\u0085']) {
     assert.deepEqual(parseMarkdownPresentation(source), [paragraph(text(source))]);

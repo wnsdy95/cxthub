@@ -2,6 +2,7 @@
 //
 // Owner names, repository names, session and invitation identifiers and tokens are all parts of paths, and
 // of queries. A template keeps what the router matched on and names the rest: "/:owner/:repo".
+import { articlePath } from '../articles';
 import { parseRoute, type Route } from '../route';
 
 /** What an address no route matches is called. It says nothing about the address. */
@@ -39,6 +40,8 @@ function templateOfRoute(route: Route): string {
     case 'mcpConsent': return '/connect/mcp';
     case 'pricing': return '/pricing';
     case 'guide': return '/guide';
+    // One of the names in articles.ts, never what a visitor typed.
+    case 'article': return articlePath(route.slug);
     case 'legal': return `/legal/${route.doc}`;
     case 'notFound': return UNMATCHED_ROUTE;
   }

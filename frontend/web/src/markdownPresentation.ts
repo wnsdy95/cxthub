@@ -20,7 +20,7 @@ export interface MarkdownListItem { children: MarkdownInline[]; blocks?: Markdow
 
 export type MarkdownBlock =
   | { type: 'paragraph'; children: MarkdownInline[] }
-  | { type: 'pre'; text: string }
+  | { type: 'pre'; text: string; /** What the fence says it holds, as in ```bash. */ language?: string }
   | { type: 'heading'; level: 1 | 2 | 3 | 4 | 5 | 6; children: MarkdownInline[] }
   | { type: 'list'; ordered: boolean; /** The number of the first item, when it is not 1. */ start?: number; items: MarkdownListItem[] }
   | { type: 'table'; align: MarkdownAlign[]; head: MarkdownInline[][]; rows: MarkdownInline[][][] }
@@ -36,6 +36,7 @@ const ORDERED_LIST_RE = /^\s*(\d{1,9})[.)]\s+/;
 const QUOTE_RE = /^ {0,3}> ?/;
 const RULE_RE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const LEADING_SPACE_RE = /^\s*/;
+const FENCE_LANGUAGE_RE = /^\s*```([\w+-]+)\s*$/;
 const WORD_RE = /[\p{L}\p{N}_]/u;
 const SPACE_RE = /\s/;
 const ASCII_WORD_RE = /[A-Za-z0-9]/;
@@ -211,10 +212,11 @@ function parseBlocks(lines: readonly string[], depth: number): MarkdownPresentat
     const line = lines[lineIndex];
     if (fence(line)) {
       const content: string[] = [];
+      const language = FENCE_LANGUAGE_RE.exec(line)?.[1];
       lineIndex++;
       while (lineIndex < lines.length && !fence(lines[lineIndex])) content.push(lines[lineIndex++]);
       if (lineIndex < lines.length) lineIndex++;
-      blocks.push({ type: 'pre', text: content.join('\n') });
+      blocks.push({ type: 'pre', text: content.join('\n'), ...(language ? { language } : {}) });
       continue;
     }
     const heading = line.match(HEADING_RE);

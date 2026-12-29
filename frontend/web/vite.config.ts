@@ -2,8 +2,10 @@ import { readFileSync } from 'node:fs';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { sentryVitePlugin } from '@sentry/vite-plugin';
+import { articlePages } from './scripts/article-pages.mjs';
 import { firstLoad } from './scripts/first-load.mjs';
 import { pageFiles } from './scripts/page-files.mjs';
+import { ARTICLES, articlePath } from './src/articles.ts';
 import { FIXED_PAGES, pageMeta } from './src/pageMeta.ts';
 import { parseRoute } from './src/route.ts';
 
@@ -26,7 +28,12 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       firstLoad(),
-      pageFiles(Object.fromEntries(FIXED_PAGES.map((address) => [address, pageMeta(parseRoute(address, ''))]))),
+      pageFiles(Object.fromEntries(FIXED_PAGES.map((address) => [address, pageMeta(parseRoute(address, ''))])), async () => {
+        const htmlOf = await articlePages();
+        const bodies = new Map(ARTICLES.map(({ slug }) => [articlePath(slug), (logo: string) => htmlOf(slug, logo)]));
+        const links = ARTICLES.map(({ slug, title }) => [articlePath(slug), title]);
+        return async (address, logo) => (address === '/guide' ? { links } : { body: await bodies.get(address)?.(logo) });
+      }),
       // After every other plugin, as Sentry's guide asks.
       ...(uploadSourceMaps
         ? [sentryVitePlugin({

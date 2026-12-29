@@ -27,3 +27,22 @@ export function arriveAtSection(): (() => void) | undefined {
   const node = location.hash ? document.getElementById(location.hash.slice(1)) : null;
   return node ? arriveAt(node) : undefined;
 }
+
+/** How far the section an address names may stand from its place and still be where the browser brought it: a typeface came. */
+const NEAR = 64;
+
+/** Whether the address had its text on the page before the app was there (scripts/page-files.mjs), and nothing has to be brought into view. */
+let there = false;
+/** Read before the app is drawn in the place of that text. A reader who has gone on from the section of the address stays where they are. */
+export function noteText(root: Element): void {
+  const section = location.hash ? document.getElementById(location.hash.slice(1)) : null;
+  const gone = section !== null && scrollY > 0 && Math.abs(section.getBoundingClientRect().top) > NEAR;
+  there = root.querySelector('main') !== null && (section === null || gone);
+}
+/** The same, until the first page is drawn: whoever comes to a page later begins at its top. */
+export function wasThere(): boolean {
+  const was = there;
+  // After every effect of this page: React runs them twice while it is developed.
+  setTimeout(() => { there = false; }, 0);
+  return was;
+}
