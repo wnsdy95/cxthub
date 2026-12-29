@@ -3,7 +3,7 @@ import { InvitationInbox, invitationInboxQuery } from './CollaborationInvitation
 import { RepositoryTransferInbox, repositoryTransfersQuery } from './NamespaceAdministration';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
-import { isGone } from '../entryErrors';
+import { saidGone } from '../entryErrors';
 import { useMe, useRepositories } from '../hooks';
 import { accountPath, replacePath, repositoryCreationPath } from '../route';
 import { AppBar } from './AppBar';
@@ -42,7 +42,8 @@ export function UserProfile({ username, onLogin }: { username: string; onLogin?:
   // again when the page goes from loading to drawn. The heatmap is asked once the
   // name is known to be a person's: an organization's name would answer it 404.
   useTokenActivity(username, namespace.isPending ? 'pending' : namespace.data?.kind === 'user' ? 'person' : 'other');
-  useNothingHere(isGone(namespace.error));
+  const nothing = !namespace.data && saidGone(namespace.error);
+  useNothingHere(nothing);
   const own = Boolean(me && me.username === username);
   useRepositories(own);
   useQuery({ ...invitationInboxQuery, enabled: own });
@@ -62,8 +63,13 @@ export function UserProfile({ username, onLogin }: { username: string; onLogin?:
         {account.isPending ? null : me ? <HeaderActions user={me} /> : <button type="button" className="app-bar-btn" onClick={() => onLogin?.()}>{t('common.signIn')}</button>}
       </AppBar>
 
-      {namespace.isPending ? <HeadShape name={username} /> : !data ? (
+      {namespace.isPending ? <HeadShape name={username} /> : nothing ? (
         <SpaceNotFound title={t('profile.namespaceNotFound')} detail={username} />
+      ) : !data ? (
+        <main className="ds-wrap ds-page-main ds-stack ds-wide">
+          <h1 className="ds-any">{username}</h1>
+          <Failure error={namespace.error} retry={() => void namespace.refetch()} />
+        </main>
       ) : data.kind === 'organization' ? (
         <OrganizationProfile data={data} refreshing={namespace.isFetching} />
       ) : (

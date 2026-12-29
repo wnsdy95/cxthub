@@ -131,18 +131,19 @@ function PricingBand() {
 /** The articles for who does not know CXTHub yet: what they came to look for, a comparison and a test. */
 const READ_FIRST: ArticleSlug[] = ['claude-code-shared-memory', 'share-claude-code-sessions', 'entire-cli-alternative', 'raw-context-vs-summary'];
 
-/** The guide, and a few of its articles by the names its own list gives them. They are in English, which the line beside them says. */
+/** The guide, and a few of the articles beside it by the names its own list gives them. Only the articles are in English everywhere: the line that says so is theirs. */
 function GuideBand() {
   const t = useT();
   return (
     <section className="pub-band pub-halves" aria-labelledby="landing-guide">
+      <h2 id="landing-guide" className="pub-h"><AppLink href={guidePath()}>{t('landing.guide')}</AppLink></h2>
       <div>
-        <h2 id="landing-guide" className="pub-h"><AppLink href={guidePath()}>{t('landing.guide')}</AppLink></h2>
+        <h3 className="pub-h">{t('article.more')}</h3>
         <p className="pub-after pub-soft">{t('article.about')}</p>
+        <ul className="pub-list pub-apart" lang="en">
+          {READ_FIRST.map((slug) => <li key={slug}><AppLink href={articlePath(slug)}>{articleOf(slug)!.name}</AppLink></li>)}
+        </ul>
       </div>
-      <ul className="pub-list" lang="en">
-        {READ_FIRST.map((slug) => <li key={slug}><AppLink href={articlePath(slug)}>{articleOf(slug)!.name}</AppLink></li>)}
-      </ul>
     </section>
   );
 }

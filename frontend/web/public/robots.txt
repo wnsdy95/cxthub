@@ -1,6 +1,8 @@
 # CXTHub — https://cxthub.io
 # Public pages (the landing page, pricing, the guide, the legal pages, profiles and public repositories) may be crawled.
-# Settings, invitations, sign-in and consent screens, and the API are for signed-in people only.
+# Settings, invitations, sign-in and consent screens are for signed-in people only, and so is most of the API.
+# A crawler that draws a page asks this file about the page's own requests too: it may ask what a public address holds, and
+# whether the server is up. Without the second, a page takes any request it may not send for an outage.
 User-agent: *
 Allow: /
 Disallow: /settings/
@@ -8,6 +10,8 @@ Disallow: /invite/
 Disallow: /login/
 Disallow: /connect/
 Disallow: /api/
+Allow: /api/v1/public/
+Allow: /api/v1/health
 Disallow: /oauth/
 Disallow: /mcp
 Disallow: /w/

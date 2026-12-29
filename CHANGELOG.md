@@ -68,8 +68,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A page that says that no user, organization, enterprise or repository has its address
-  names no canonical address and asks search engines not to list it. On Cloudflare an address that no page can have,
-  such as `/wp-login.php` or an unknown page of the guide, is answered with the status 404.
+  names no canonical address and asks search engines not to list it. On Cloudflare an
+  address that no page can have, such as `/wp-login.php` or an unknown page of the guide,
+  is answered with the status 404.
+- `robots.txt` lets a search engine that draws a page ask the API what a public address
+  holds and whether the server is up. Kept from both, it would draw every profile as
+  "CXTHub cannot be reached right now".
+- When the server fails, the page of a user, an organization or a public repository says so
+  and offers to try again. It said that nobody has the address, or asked to sign in.
 
 ## [0.7.0] - 2026-12-30
 

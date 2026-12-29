@@ -19,6 +19,14 @@ export function isGone(error: unknown): boolean {
   return error.status === 404 || error.status === 410 || error.code === 'not_found' || error.code === 'expired';
 }
 
+/**
+ * The same, but only in the API's own words, which name a code. What stands before the server, such as a proxy whose server is
+ * being moved, answers 404 too, and says nothing of what the address names.
+ */
+export function saidGone(error: unknown): boolean {
+  return isGone(error) && (error as ApiError).code !== '';
+}
+
 export function entryErrorMessage(error: unknown, page: EntryPage, t: (key: MsgKey) => string): string {
   if (isGone(error)) return t(GONE[page]);
   return error instanceof Error ? error.message : String(error);

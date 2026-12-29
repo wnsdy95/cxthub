@@ -517,11 +517,22 @@ the status 404 on Cloudflare: the Worker answers these addresses anyway, and ask
 the app's own `parseRoute`. Vercel's rules cannot set a status, so it is 200
 there. An unknown name (`/no-such-page`) is 200 on both: only the servers know
 which names are taken, and asking them would cost a request for every page that
-is opened. The app asks them anyway, and when the public API answers 404 or 410
+is opened. The app asks them anyway, and when the API itself answers 404 or 410
 for a user, an organization, an enterprise or a repository, it marks the page
 `noindex` and takes the canonical address away (`useNothingHere` in
-`src/store.ts`). It does not when the server fails: that says nothing of the
-address.
+`src/store.ts`). It does not when the server fails, or when a 404 comes from
+something before the server and so names no error code: that says nothing of the
+address, and the page of a user, an organization or a repository then offers to
+ask again.
+
+A search engine that draws a page asks `public/robots.txt` about the page's own
+requests too, so that file allows two parts of the API it otherwise keeps
+crawlers out of: `/api/v1/public/`, which says what stands at an address, and
+`/api/v1/health`. The app asks the second whenever a request got no answer, as a
+blocked one does, and without it takes the server for down: every page would say
+so, and a profile would show nothing else. The sessions of a public repository
+(`/api/v1/repos`) are not allowed: a crawler sees such a page with its name, and
+with an error in the place of its sessions.
 
 The files of the landing page, of the prices, of the guide and of the articles
 hold their whole text; those of the legal pages hold only their heads.
@@ -583,7 +594,8 @@ navigation `src/pageMeta.ts` sets the title, description and canonical address
 of the public pages (landing, pricing, the guide with its pages and articles,
 the legal pages, profiles and the sessions tab of a repository), in English,
 and marks every other screen, and the sign-in card drawn over a page,
-`noindex`. `public/robots.txt` keeps crawlers out of settings, invitations, sign-in and consent screens and the API, and names
+`noindex`. `public/robots.txt` keeps crawlers out of settings, invitations,
+sign-in and consent screens and, but for the two parts above, the API. It names
 `public/sitemap.xml`, which lists the static public pages; public repository
 pages are not listed yet. Analytics and error tracking drop the document title,
 so a repository name in it reaches neither.
