@@ -9,6 +9,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A line above each segment of an open conversation says which MCP servers, skills and
+  plugins it used, and opens to their names with the number of calls, also for what was
+  uploaded before (`GET .../anchored-sessions/{provider}/{sessionID}/tools`).
 - The activation funnel of `docs/TELEMETRY.md` now goes on to a paid plan: how many
   accounts opened a checkout, started a plan and reached its first payment, a free
   first month told apart. Its queries are one read-only script,

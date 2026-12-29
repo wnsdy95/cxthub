@@ -26,6 +26,7 @@ member.
 | `GET /anchored-sessions` | List the sessions the caller may read |
 | `GET`, `PUT`, `DELETE /anchored-sessions/{provider}/{sessionID}` | Read, store or remove one session's report |
 | `GET /anchored-sessions/{provider}/{sessionID}/events`, `/event-fragments`, `/content` | Read the conversation as far as the caller may read it |
+| `GET /anchored-sessions/{provider}/{sessionID}/tools` | Count the MCP servers and skills a part of the conversation called |
 | `GET /anchored-sessions/{provider}/{sessionID}/calls` | The recorded agent calls that name the session |
 | `PUT /anchored-sessions/{provider}/{sessionID}/summaries/{sha}` | Store the summary of a session at a commit |
 | `PUT /anchored-sessions/{provider}/{sessionID}/archive` | Archive a session or restore it |

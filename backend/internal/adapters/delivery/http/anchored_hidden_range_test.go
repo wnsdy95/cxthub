@@ -20,8 +20,8 @@ import (
 // A range a branch push opened before the server stopped opening that way is
 // stored, and nothing of it reaches another member through any route: the
 // list, the session, its conversation as content, events or fragments, the
-// search, a commit's segments or its summaries. The uploader still reads all
-// of it on each of them.
+// names of what it used, the search, a commit's segments or its summaries.
+// The uploader still reads all of it on each of them.
 func TestAHiddenRangeReachesNobodyButTheUploader(t *testing.T) {
 	ctx := inbound.WithSystemActor(context.Background())
 	storage := store.NewFSStore(t.TempDir())
@@ -49,7 +49,8 @@ func TestAHiddenRangeReachesNobodyButTheUploader(t *testing.T) {
 	if _, err := storage.PutRepo(ctx, domain.Repo{ID: repo, RepositoryID: repository.ID, DefaultBranch: "main"}); err != nil {
 		t.Fatal(err)
 	}
-	// The conversation: three messages that name the zebra parser.
+	// The conversation: three messages that name the zebra parser, and a call
+	// of an MCP server whose name is as private.
 	doc := domain.SessionDoc{CIR: domain.CIRDocument{}}
 	doc.CIR.Envelope.CIRVersion, doc.CIR.Envelope.SourceProvider = "1", "claude"
 	for index, text := range []string{"Plan the zebra parser.", "The zebra parser is half done.", "Go on with the zebra parser."} {
@@ -59,6 +60,8 @@ func TestAHiddenRangeReachesNobodyButTheUploader(t *testing.T) {
 		}
 		doc.CIR.Events = append(doc.CIR.Events, domain.CIREvent{Kind: domain.EventMessage, Seq: index, Role: role, Blocks: []domain.ContentBlock{{Type: "text", Text: text}}})
 	}
+	doc.CIR.Events = append(doc.CIR.Events, domain.CIREvent{Kind: domain.EventToolCall, Seq: 3, CallID: "c1", ToolName: "mcp:zebra-tracker:search",
+		ProviderToolName: "mcp__zebra-tracker__search", Input: map[string]any{"q": "stripes"}})
 	raw, err := domain.CanonicalBytes(doc.CIR)
 	if err != nil {
 		t.Fatal(err)
@@ -69,11 +72,11 @@ func TestAHiddenRangeReachesNobodyButTheUploader(t *testing.T) {
 	}
 	local := strings.Repeat("d", 40)
 	uploader := inbound.WithRepositoryActor(context.Background(), owner.ID)
-	body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: 3,
-		Content: &domain.AnchoredContent{Events: 3, Parts: []domain.AnchoredContentPart{{Doc: doc.Hash, Events: 3}}},
+	body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: 4,
+		Content: &domain.AnchoredContent{Events: 4, Parts: []domain.AnchoredContentPart{{Doc: doc.Hash, Events: 4}}},
 		Segments: []domain.AnchoredSegment{{AnchoredRange: domain.AnchoredRange{First: "m1", Last: "m2", FirstOrdinal: 0, LastOrdinal: 1, FirstEvent: 0, Events: 2},
 			Commits: []domain.AnchoredCommit{{SHA: local, Rule: domain.AnchoredLinkPrintedNumber, Subject: "zebra"}}}},
-		Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m3", Last: "m3", FirstOrdinal: 2, LastOrdinal: 2, FirstEvent: 2, Events: 1},
+		Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m3", Last: "m4", FirstOrdinal: 2, LastOrdinal: 3, FirstEvent: 2, Events: 2},
 			Places: []domain.AnchoredPlace{{Worktree: "app", Branch: "main", Rule: domain.AnchoredPlaceRecorded}}}}
 	if _, err := service.PutAnchoredSession(uploader, repo, domain.ProviderClaude, "hidden", body); err != nil {
 		t.Fatal(err)
@@ -83,7 +86,7 @@ func TestAHiddenRangeReachesNobodyButTheUploader(t *testing.T) {
 	}
 	// What a branch push opened of all of it, as an earlier server stored it.
 	if err := storage.PutAnchoredPublication(ctx, repo, domain.AnchoredPublication{Provider: domain.ProviderClaude, SessionID: "hidden", Ranges: []domain.AnchoredPublishedRange{
-		{FirstOrdinal: 0, LastOrdinal: 2, FirstEvent: 0, Events: 3, At: time.Now().UTC(), By: domain.AnchoredPublicationReason{Kind: domain.AnchoredPublishedByBranchPush, Branch: "main"}}}}); err != nil {
+		{FirstOrdinal: 0, LastOrdinal: 3, FirstEvent: 0, Events: 4, At: time.Now().UTC(), By: domain.AnchoredPublicationReason{Kind: domain.AnchoredPublishedByBranchPush, Branch: "main"}}}}); err != nil {
 		t.Fatal(err)
 	}
 	server := NewServer(service, identity)
@@ -112,7 +115,7 @@ func TestAHiddenRangeReachesNobodyButTheUploader(t *testing.T) {
 	session := "/anchored-sessions/claude/hidden"
 
 	// Another member is told of none of it.
-	for _, path := range []string{session, session + "/content?index=0", session + "/events?offset=0", session + "/event-fragments?index=0"} {
+	for _, path := range []string{session, session + "/content?index=0", session + "/events?offset=0", session + "/event-fragments?index=0", session + "/tools?offset=2&end=4"} {
 		if status, got := answer("teammate", path); status != http.StatusNotFound || strings.Contains(got, "zebra") {
 			t.Errorf("another member reads %s: %d %s", path, status, got)
 		}
@@ -132,7 +135,7 @@ func TestAHiddenRangeReachesNobodyButTheUploader(t *testing.T) {
 	}
 
 	// The uploader reads all of it.
-	for _, path := range []string{session, session + "/content?index=0", session + "/events?offset=0", session + "/event-fragments?index=2", "/anchored-search?q=zebra"} {
+	for _, path := range []string{session, session + "/content?index=0", session + "/events?offset=0", session + "/event-fragments?index=2", session + "/tools?offset=2&end=4", "/anchored-search?q=zebra"} {
 		if status, got := answer("uploader", path); status != http.StatusOK || !strings.Contains(got, "zebra") && !strings.Contains(got, `"hidden"`) {
 			t.Errorf("the uploader reads %s: %d %s", path, status, got)
 		}

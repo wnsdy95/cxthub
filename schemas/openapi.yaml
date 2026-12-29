@@ -1035,6 +1035,26 @@ components:
               kind: { type: string }
         offset: { type: integer, minimum: 0 }
         next: { type: integer, minimum: -1, description: The next event to ask for, or -1 at the end of what is open to the caller from here. }
+    AnchoredToolsUsed:
+      type: object
+      description: The MCP servers and skills some events of a conversation called, the most called first.
+      required: [mcp, skills, next]
+      properties:
+        mcp:
+          type: array
+          description: "By the server's name as the coding tool wrote it; Claude Code names a server of a plugin plugin_<plugin>_<server>."
+          items: { $ref: '#/components/schemas/AnchoredToolUse' }
+        skills:
+          type: array
+          description: "By the skill's name; Claude Code names a skill of a plugin <plugin>:<skill>. Codex records no skill."
+          items: { $ref: '#/components/schemas/AnchoredToolUse' }
+        next: { type: integer, minimum: -1, description: "The event to go on at, or -1 when all that was asked for and is open to the caller from here is counted." }
+    AnchoredToolUse:
+      type: object
+      required: [name, calls]
+      properties:
+        name: { type: string }
+        calls: { type: integer, minimum: 1 }
     AnchoredNoteTarget:
       type: object
       additionalProperties: false
@@ -3744,6 +3764,45 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { description: Invalid repository identity, session identifier or range }
+        '503': { description: The document is not ready to be read by range, or the service is unavailable }
+
+  /repos/{repoID}/anchored-sessions/{provider}/{sessionID}/tools:
+    parameters:
+      - $ref: '#/components/parameters/repoID'
+      - $ref: '#/components/parameters/DocIdentities'
+      - name: provider
+        in: path
+        required: true
+        schema: { type: string, enum: [claude, codex] }
+      - name: sessionID
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+      - name: offset
+        in: query
+        required: true
+        description: The first event to count, counted in the session's conversation.
+        schema: { type: integer, minimum: 0 }
+      - name: end
+        in: query
+        required: true
+        description: The event after the last one to count.
+        schema: { type: integer, minimum: 1 }
+    get:
+      operationId: readAnchoredSessionTools
+      summary: Count the MCP servers and skills a part of a session's conversation called
+      description: Readable by whoever may view the repository, which is a viewer and, in a public repository, a visitor who is not signed in. The same rule as the pages decides which events the caller may read, and only those are counted. One answer can stop before the end asked for; `next` says where the next one goes on, and the counts of all of them add up.
+      tags: [anchored-sessions]
+      responses:
+        '200':
+          description: What the events called
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnchoredToolsUsed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { description: Invalid repository identity, session identifier or event range }
         '503': { description: The document is not ready to be read by range, or the service is unavailable }
 
   /repos/{repoID}/anchored-search:

@@ -29,3 +29,11 @@ func (service *Service) ReadDocViewFragment(ctx context.Context, repo, hash doma
 	}
 	return queries.ReadDocViewFragment(ctx, repo, hash, index, offset, budget)
 }
+
+func (service *Service) ReadDocToolsUsed(ctx context.Context, repo, hash domain.ContentHash, offset, limit int) (domain.ToolsUsed, error) {
+	queries, err := service.DocumentQueries()
+	if err != nil {
+		return domain.ToolsUsed{}, err
+	}
+	return queries.ReadDocToolsUsed(ctx, repo, hash, offset, limit)
+}

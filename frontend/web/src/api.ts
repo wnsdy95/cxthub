@@ -6,7 +6,7 @@
 // and the server sets the session cookie in the Set-Cookie response.
 import type { StorageUsageReport, User, Repository, PublicRepository, RepositoryPatch, Membership, Invite, Repo, SettingsUpload, Organization, PublicOrganization, OrganizationMembership, OrganizationPolicy, OrganizationAuditEvent, OrganizationRole } from './types';
 import type { DocFragmentPage, GitHubRepositoryConnection, PublicNamespace, PublicProfile, PushOriginView, TokenActivity } from './types';
-import { DOCUMENT_DETAIL_BYTES, DOCUMENT_FRAGMENT_BYTES, DOCUMENT_FRAGMENT_RESPONSE_BYTES, DOCUMENT_PAGE_BYTES, readDocumentResponse, scheduleDocumentRead } from './documentReads';
+import { DOCUMENT_DETAIL_BYTES, DOCUMENT_FRAGMENT_BYTES, DOCUMENT_FRAGMENT_RESPONSE_BYTES, DOCUMENT_PAGE_BYTES, readDocumentResponse, scheduleCount, scheduleDocumentRead } from './documentReads';
 import { isServerAnswer, outageAt } from './maintenance';
 import { confirmDown, serverBack, serverStatus, serverTime } from './serverStatus';
 import { translate } from './i18n';
@@ -306,6 +306,10 @@ export const api = {
       const page = await call<DocFragmentPage>('GET', `${anchoredSessionPath(repoId, provider, sessionId)}/event-fragments?${params}`, undefined, undefined, signal, DOCUMENT_FRAGMENT_RESPONSE_BYTES);
       return validateDocFragment(page, index, offset);
     }, signal),
+  /** Which MCP servers and skills the events from `offset` up to `end` called: one answer, which can stop before `end` (readToolsUsed). */
+  anchoredTools: (repoId: string, provider: string, sessionId: string, offset: number, end: number, signal?: AbortSignal) =>
+    scheduleCount(() => call<import('./toolsUsed').ToolsCounted>('GET', `${anchoredSessionPath(repoId, provider, sessionId)}/tools?offset=${offset}&end=${end}`,
+      undefined, undefined, signal, DOCUMENT_PAGE_BYTES), signal),
   anchoredSessionCalls: (repoId: string, provider: string, sessionId: string, signal?: AbortSignal) =>
     call<import('./types').AnchoredAgentCall[]>('GET', `/repos/${encodeURIComponent(repoId)}/anchored-sessions/${encodeURIComponent(provider)}/${encodeURIComponent(sessionId)}/calls`, undefined, undefined, signal),
   anchoredNotes: (repoId: string, signal?: AbortSignal) =>

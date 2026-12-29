@@ -154,3 +154,55 @@ func (s *Server) getAnchoredSessionEventFragment(w http.ResponseWriter, r *http.
 	out.Index += first
 	s.respond(w, out, err)
 }
+
+// getAnchoredSessionTools says which MCP servers and skills the events from
+// offset up to end of a session's conversation called, and how often, under
+// the same rule as its pages: nothing is counted of what the caller may not
+// read. It is a read of its own, because it goes through all of those events
+// and no page of the conversation is to wait for that.
+func (s *Server) getAnchoredSessionTools(w http.ResponseWriter, r *http.Request) {
+	query, err := docReadQuery(r, "offset", "end")
+	if err != nil {
+		s.respond(w, nil, err)
+		return
+	}
+	offset, offsetErr := strconv.Atoi(query.Get("offset"))
+	end, endErr := strconv.Atoi(query.Get("end"))
+	if offsetErr != nil || endErr != nil || offset < 0 || end <= offset {
+		s.respond(w, nil, fmt.Errorf("%w: invalid event range", domain.ErrValidation))
+		return
+	}
+	viewer := s.documentViews
+	if viewer == nil {
+		s.writeError(w, http.StatusServiceUnavailable, "unavailable", "range event paging unavailable")
+		return
+	}
+	access, ok := s.anchoredContentAccess(w, r)
+	if !ok {
+		return
+	}
+	span, open := access.Span(offset)
+	doc, first, last, held := access.Part(offset)
+	if !open || !held {
+		s.respond(w, nil, domain.ErrNotFound)
+		return
+	}
+	// As a page, a count ends where the document that holds its events ends:
+	// the next one goes on in the next document.
+	end = min(end, span[1])
+	request, release, ok := s.documentResponseRequest(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	repo := s.repoID(r)
+	ctx := inbound.WithDocumentReadAuthorizer(request.Context(), s.documentReadAuthorizer(r, repo))
+	used, err := viewer.ReadDocToolsUsed(ctx, repo, doc, offset-first, min(end, last)-offset)
+	if used.Next >= 0 {
+		// The reader counts events within its document.
+		used.Next += first
+	} else if last < end {
+		used.Next = last
+	}
+	s.respond(w, used, err)
+}
