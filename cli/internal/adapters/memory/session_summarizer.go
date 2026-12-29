@@ -36,12 +36,14 @@ func NewSessionSummarizer(sources map[domain.ProviderKind]outbound.MemorySource,
 // compaction summary, written perhaps days and commits earlier, would stand
 // as the baseline of every later commit's summary. A segment in which nothing
 // was said, such as a commit made right after another one, gives an empty
-// digest. The tool's own memory is read once, as it is now: cxt may run long
-// after the commit, and the tool keeps no earlier state of it. When it
-// cannot be read, the segment alone is distilled. A summary is read by other
-// people and given to other sessions, so the writer's home folder, and the
-// folder names tools derive from a working folder, are masked in all it says
-// (domain.WithoutLocalPaths).
+// digest. Its key facts are what the session's person decided in the segment
+// (personDecisions), and its open tasks the session's own list as it stood
+// where the segment ends (openTasks). The tool's own memory is read once, as
+// it is now: cxt may run long after the commit, and the tool keeps no earlier
+// state of it. When it cannot be read, the segment alone is distilled. A
+// summary is read by other people and given to other sessions, so the
+// writer's home folder, and the folder names tools derive from a working
+// folder, are masked in all it says (domain.WithoutLocalPaths).
 func (s *SessionSummarizer) Summarize(ctx context.Context, folder string, provider domain.ProviderKind, sessionID string, conversation domain.CIRDocument, segments []domain.EventSpan) ([]domain.MemoryDigest, error) {
 	if s.distiller == nil || s.mask == nil {
 		return nil, fmt.Errorf("session summaries unavailable")
@@ -54,6 +56,7 @@ func (s *SessionSummarizer) Summarize(ctx context.Context, folder string, provid
 			}
 		}
 	}
+	masked := func(text string) string { return domain.WithoutLocalPaths(text, s.homes...) }
 	digests := make([]domain.MemoryDigest, 0, len(segments))
 	for _, span := range segments {
 		if err := ctx.Err(); err != nil {
@@ -71,6 +74,10 @@ func (s *SessionSummarizer) Summarize(ctx context.Context, folder string, provid
 		digest, err := s.distiller.Distill(ctx, segment, native)
 		if err != nil {
 			return nil, fmt.Errorf("session %s: %w", sessionID, err)
+		}
+		digest.KeyFacts = append(digest.KeyFacts, personDecisions(segment.Events, masked)...)
+		if tasks := openTasks(conversation.Events[:span.End], masked); len(tasks) > 0 {
+			digest.OpenTasks, digest.TasksAuthoritative = tasks, true
 		}
 		digests = append(digests, s.withoutLocalPaths(digest))
 	}

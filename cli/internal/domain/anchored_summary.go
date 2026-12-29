@@ -26,9 +26,9 @@ type AnchoredSummaryBody struct {
 	KeyFacts  []string `json:"key_facts"`
 	OpenTasks []string `json:"open_tasks"`
 	// TasksAuthoritative says that the open tasks are the tool's own list,
-	// taken from the summary the tool wrote of its conversation, and not
-	// what cxt picked out of the conversation. Only such a list is given to
-	// another session as what is left to do.
+	// as the session kept it or as the summary the tool wrote of its
+	// conversation gives it, and not what cxt picked out of the
+	// conversation.
 	TasksAuthoritative bool `json:"tasks_authoritative,omitempty"`
 }
 
@@ -150,16 +150,25 @@ func CompactionSummaryMessage(event Event) bool {
 }
 
 // AnchoredSummaryOwed reports whether the report names a commit to summarize
-// that is not among those already summarized.
-func AnchoredSummaryOwed(body AnchoredSessionBody, summarized []string) bool {
+// that is not among those already summarized, or whose segment holds more
+// events than its summary was written from (from, by commit; a commit it does
+// not name is settled). A commit is mostly summarized while its turn still
+// runs, and what closes the turn is what the summary is to tell.
+func AnchoredSummaryOwed(body AnchoredSessionBody, summarized []string, from map[string]int) bool {
 	for _, point := range AnchoredSummaryPoints(body) {
 		for _, commit := range point.Commits {
-			if !slices.Contains(summarized, commit) {
+			if !slices.Contains(summarized, commit) || point.Outgrew(from[commit]) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// Outgrew reports whether the point's segment holds more events than the
+// summary written from events of them; 0 is not known, and says no.
+func (p AnchoredSummaryPoint) Outgrew(events int) bool {
+	return events > 0 && p.End-p.Start > events
 }
 
 // AnchoredSummaryRemembered returns, sorted, the commits among done that the
@@ -214,16 +223,9 @@ const (
 	// along a branch may name.
 	AnchoredMemoryLocalCommits = 50
 	// BranchSummaryRead is how many summaries are asked for when a session is
-	// given some: enough to step over those the session wrote itself and
-	// those at commits the folder does not have. The server answers at most
-	// 20.
-	BranchSummaryRead = 10
-	// BranchSummaryMost is how many summaries a session is given at once,
-	// the newest first.
-	BranchSummaryMost = 3
-	// BranchSummaryMaxBytes bounds the text a session is given, all its
-	// summaries together.
-	BranchSummaryMaxBytes = 16 << 10
+	// told of its branch, the most the server answers: several sessions, or
+	// several commits of one pull request, may stand at the newest commit.
+	BranchSummaryRead = 20
 )
 
 // BranchSummaryFor is the newest summary BranchSummariesFor gives, and

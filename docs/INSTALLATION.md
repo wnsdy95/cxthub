@@ -349,19 +349,19 @@ Start Claude Code and Codex the way you normally do; nothing has to be launched
 through `cxt`. Linked worktrees use the one `.cxt` folder of the primary
 repository, while each worktree keeps its own Git branch.
 
-At session start and at a prompt, a hook gives the session the most recent
-summaries other sessions wrote along the branch its folder is on, at commits
-that folder has, up to three and the newest first, once for each branch the
-session comes to. The server walks the branch back from the newest of the
-folder's commits it has seen on GitHub, so a folder behind its remote branch,
-or on a branch made from an older commit, is not given work it does not have.
-The text is at most 16 KiB for all the summaries together and leaves out those
-sessions' own requests, tasks and plans. No conversation is copied into the
-session. At session start the hook also gives a short note: when the CXTHub
-MCP tools are available, read the session of the commit that last changed
-the lines about to change with `session_commit`, search earlier decisions
-with `session_search`, and read recent work along a branch with
-`session_summaries`.
+At session start and at a prompt, a hook tells the session what the newest
+commits of the branch its folder is on did, once for each branch the session
+comes to. It reads the newest eight commits from the folder's own Git: three
+with their message and the files they changed, five in one line. At those
+three it adds the last answer of the session that made the commit, which it
+asks the server for. The text is at most 8,000 characters and leaves out what
+those sessions were asked and planned. No conversation is copied into the
+session. When the server does not answer, the commits are given at once and
+the sessions at a later prompt. At session start the hook also gives a short
+note: when the CXTHub MCP tools are available, read the session of the commit
+that last changed the lines about to change with `session_commit`, search
+earlier decisions with `session_search`, and read recent work along a branch
+with `session_summaries`. It names the repository as those tools take it.
 
 Claude Desktop's general **Chat** tab does not run Claude Code lifecycle hooks
 and is outside this integration.

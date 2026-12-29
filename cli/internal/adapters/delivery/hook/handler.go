@@ -343,11 +343,11 @@ func (h *Handler) act(ctx context.Context, provider domain.ProviderKind, event, 
 	return err
 }
 
-// WithBranchSummaries makes a session's hooks give it the most recent
-// summaries along the branch its folder is on, once for each branch it comes
-// to, and the note on the CXTHub MCP tools when it starts. It
-// takes the place of the queued handoff: the summary is read from the server
-// and from Git as they are when the hook runs, whatever ran at the checkout.
+// WithBranchSummaries makes a session's hooks tell it what the newest commits
+// of the branch its folder is on did, once for each branch it comes to, and
+// give it the note on the CXTHub MCP tools when it starts. It takes the place
+// of the queued handoff: what is told is read from Git and from the server as
+// they are when the hook runs, whatever ran at the checkout.
 func (h *Handler) WithBranchSummaries(summaries inbound.BranchSummaries) *Handler {
 	h.summaries = summaries
 	return h
@@ -366,6 +366,11 @@ func (h *Handler) giveSummary(ctx context.Context, summaries inbound.BranchSumma
 	read, cancel := context.WithTimeout(ctx, branchSummaryWait)
 	defer cancel()
 	in := inbound.BranchSummaryInput{Cwd: cwd, Provider: provider, SessionID: sessionID, SessionStart: event == "SessionStart", Above: above}
+	if h.pending != "" {
+		// The pending lines ask the person something: they go out whole, and
+		// the summary takes what they leave.
+		in.Taken = domain.TextUnits(h.pending + contextBreak)
+	}
 	return summaries.DeliverBranchSummary(read, in, func(text string) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -373,6 +378,9 @@ func (h *Handler) giveSummary(ctx context.Context, summaries inbound.BranchSumma
 		return h.writeContext(event, []string{text})
 	})
 }
+
+// contextBreak parts what a hook gives in one text.
+const contextBreak = "\n\n"
 
 func (h *Handler) writeContext(event string, entries []string) error {
 	pending := h.pending != ""
@@ -383,7 +391,7 @@ func (h *Handler) writeContext(event string, entries []string) error {
 	if len(entries) == 0 {
 		return nil
 	}
-	out := map[string]interface{}{"hookSpecificOutput": map[string]interface{}{"hookEventName": event, "additionalContext": strings.Join(entries, "\n\n")}}
+	out := map[string]interface{}{"hookSpecificOutput": map[string]interface{}{"hookEventName": event, "additionalContext": strings.Join(entries, contextBreak)}}
 	b, err := json.Marshal(out)
 	if err != nil {
 		return err

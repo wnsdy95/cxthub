@@ -43,6 +43,20 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `vercel.mjs` and the Cloudflare Worker do. A host set up by hand that sends unknown
   addresses to `index.html` keeps working, but search engines then read the landing
   page's address on every profile: point it to `_app.html`.
+- A new session is told what the newest commits did, instead of the last answers of
+  earlier sessions. The text names the newest eight commits of the branch from your own
+  Git, three of them with their message and files, and at those three the last answer of
+  the session that made the commit and how to read the rest. It is at most 8,000
+  characters; before, a long one could pass the 10,000 characters Claude Code takes from
+  a hook, and the session got only its beginning. Commit messages are quoted, so that no
+  line in one passes for a line of cxt. When the server cannot be reached the commits are
+  given all the same.
+- The note a session starts with names the repository as the MCP tools take it, so the
+  agent need not list the repositories first.
+- A commit's summary keeps the answers that closed a turn, not the notes an agent writes
+  between two steps. It also holds what you chose when Claude Code asked you a question,
+  and what the session's task list still had to do at the commit. When a turn goes on
+  after its commit, the summary is written again with how the turn ended.
 - An organization, enterprise or repository that is deleted for good keeps no
   display name, logo or settings in the database: only identifiers, dates and
   who created, owned and deleted it. Migration 0215 does the same for what was

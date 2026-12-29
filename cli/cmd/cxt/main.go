@@ -374,17 +374,17 @@ func localPaths(repoRoot string) ([]string, string) {
 	return roots, home
 }
 
-// branchSummaries is the service that gives a session the most recent
-// summaries along its branch, through the repository's server.
+// branchSummaries is the service that tells a session what the newest commits
+// of its branch did, from Git and the repository's server.
 func branchSummaries(remote *backendclient.BackendClient, gitCtx outbound.GitContext) inbound.BranchSummaries {
 	return app.NewBranchSummaryService(gitCtx.CurrentRepo, gitctx.NewBranchPlace(), remote, gitctx.NewBranchSummaryGiven()).
-		WithConnection(func(ctx context.Context, cwd string) bool {
+		WithConnection(func(ctx context.Context, cwd string) (string, bool) {
 			root, enabled := gitctx.ContextRoot(ctx, cwd)
 			if !enabled {
-				return false
+				return "", false
 			}
-			_, connected := remotecfg.Origin(root)
-			return connected || os.Getenv("CXT_REMOTE") != ""
+			origin, connected := remotecfg.Origin(root)
+			return remotecfg.RepositoryPath(origin), connected || os.Getenv("CXT_REMOTE") != ""
 		})
 }
 

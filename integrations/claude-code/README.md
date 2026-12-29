@@ -3,8 +3,8 @@
 CXTHub uses three separate integration layers with Claude Code and Claude
 Desktop's **Code** tab:
 
-1. lifecycle hooks, which wake the reading of your sessions and give a session
-   the most recent summaries along its branch;
+1. lifecycle hooks, which wake the reading of your sessions and tell a session
+   what the newest commits of its branch did;
 2. an optional read-only MCP server for reading sessions on the server; and
 3. explicit `cxt` CLI commands for everything that changes state.
 

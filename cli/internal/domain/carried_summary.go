@@ -127,6 +127,21 @@ func WithoutHarnessIntent(summary string) string {
 	})
 }
 
+// LastAssistantOutcome is the last answer in a cxt conversation digest, empty
+// for a text that holds none.
+func LastAssistantOutcome(summary string) string {
+	last, answers := "", false
+	for _, line := range strings.Split(summary, "\n") {
+		line = strings.TrimSpace(line)
+		if item, ok := strings.CutPrefix(line, "- "); ok && answers {
+			last = item
+		} else if line != "" {
+			answers = line == extractiveFallbackAssistantsHeader
+		}
+	}
+	return last
+}
+
 // withoutDigestItems drops the items of the lists of a cxt conversation
 // digest (its user lines and its assistant outcomes) that drop names. A
 // heading left with no item goes with them, and so do the blank lines after
@@ -314,62 +329,6 @@ func withoutEmptyDigest(summary string) string {
 		return strings.TrimRight(strings.Join(lines[:index], ""), " \t\r\n")
 	}
 	return summary
-}
-
-// FitSummarySections makes a summary at most room bytes by dropping whole
-// parts of it, the least useful to another session first: the files the
-// session touched, then the errors it met; then the oldest lines of the
-// conversation after the summary, while that conversation takes more than
-// half of the room; then the concepts it used (whose top-level items a
-// branch summary then gives as key facts) and the problems it solved; then
-// the rest of those lines, the newest last. What is still too long is the
-// caller's to cut.
-func FitSummarySections(summary string, room int) string {
-	withoutSections := func(prefixes ...string) {
-		for _, prefix := range prefixes {
-			if len(summary) <= room {
-				return
-			}
-			summary = WithoutNumberedSections(summary, func(title string) bool { return strings.HasPrefix(title, prefix) })
-		}
-	}
-	withoutSections("files", "errors")
-	summary = withoutOldestDigestLines(summary, room, room/2)
-	withoutSections("key technical concepts", "problem solving")
-	return withoutOldestDigestLines(summary, room, 0)
-}
-
-// withoutOldestDigestLines drops the lines of the cxt conversation digest at
-// the end of a summary one at a time, in the order the digest lists them
-// (each list from its oldest line), while the summary is longer than room and
-// the digest longer than floor. A digest left with no line goes.
-func withoutOldestDigestLines(summary string, room, floor int) string {
-	for len(summary) > room && digestLength(summary) > floor {
-		first := true
-		shorter := withoutDigestItems(summary, func(string, string) bool {
-			drop := first
-			first = false
-			return drop
-		})
-		if shorter == summary {
-			break
-		}
-		summary = withoutEmptyDigest(shorter)
-	}
-	return summary
-}
-
-// digestLength is how much of a summary its cxt conversation digest takes:
-// from the marker, or the digest's header, to the end.
-func digestLength(summary string) int {
-	offset := 0
-	for _, line := range strings.SplitAfter(summary, "\n") {
-		if trimmed := strings.TrimSpace(line); trimmed == extractiveFallbackDeltaMarker || trimmed == extractiveFallbackHeader || trimmed == extractiveConversationDeltaHeader {
-			return len(summary) - offset
-		}
-		offset += len(line)
-	}
-	return 0
 }
 
 // accountName matches the folder name of an account: anything up to a

@@ -924,18 +924,27 @@ func (s *SegmentUploadService) writesSummaries() bool {
 
 // pushSummaries writes down, at each commit the session made, what the
 // segment that ends at it did, and stores the summaries. An automatic run
-// leaves out the commits it already summarized; a run a person asked for
-// writes every one again. A summary that could not be made or stored is said
-// in reason. again says that the next automatic run is to read the
-// conversation and try once more; one the server does not take is tried again
-// only when the session goes on, or when a person asks. An error is returned
-// only when the run was cancelled.
+// leaves out the commits it already summarized, unless their segment has
+// grown since; a run a person asked for writes every one again. A summary
+// that could not be made or stored is said in reason. again says that the
+// next automatic run is to read the conversation and try once more; one the
+// server does not take is tried again only when the session goes on, or when
+// a person asks. An error is returned only when the run was cancelled.
 func (s *SegmentUploadService) pushSummaries(ctx context.Context, repoID, folder string, upload domain.AnchoredSessionUpload, whole func() (domain.CIRDocument, error), remembered *domain.CollectorSessionState, automatic bool) (written int, reason string, again bool, err error) {
 	points := domain.AnchoredSummaryPoints(upload.Body)
-	done, notTaken := map[string]struct{}{}, map[string]struct{}{}
+	done, notTaken, from := map[string]struct{}{}, map[string]struct{}{}, map[string]int{}
 	if automatic {
 		for _, commit := range remembered.Summarized {
 			done[commit] = struct{}{}
+		}
+		for _, point := range points {
+			for _, commit := range point.Commits {
+				if events := remembered.SummarizedFrom[commit]; point.Outgrew(events) {
+					delete(done, commit)
+				} else if events > 0 {
+					from[commit] = events
+				}
+			}
 		}
 	}
 	var wanted []domain.AnchoredSummaryPoint
@@ -991,13 +1000,14 @@ func (s *SegmentUploadService) pushSummaries(ctx context.Context, repoID, folder
 						}
 						written++
 					}
-					// A conversation that gives nothing to write down is not asked again.
-					done[commit] = struct{}{}
+					// A conversation that gives nothing to write down is not asked
+					// again until it goes on.
+					done[commit], from[commit] = struct{}{}, point.End-point.Start
 				}
 			}
 		}
 	}
-	remembered.Summarized = domain.AnchoredSummaryRemembered(points, done)
+	remembered.Summarized, remembered.SummarizedFrom = domain.AnchoredSummaryRemembered(points, done), from
 	remembered.SummaryNotTaken = domain.AnchoredSummaryRemembered(points, notTaken)
 	return written, reason, again, nil
 }

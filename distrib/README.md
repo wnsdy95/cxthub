@@ -7,7 +7,7 @@ server — you keep using `commit` and `push` as before.
 
 - `git commit` → the session that made the commit is cut at it; that part is linked to the commit, with a summary of the session
 - `git push` → once the commit is on GitHub, the part of the session that explains it opens to whoever may view the repository
-- `git checkout <branch>` → a session on the branch is given the most recent summaries other sessions wrote along it
+- `git checkout <branch>` → a session on the branch is told what its newest commits did, and what the sessions that made them answered last
 - `cxt fork` → make a branch at a commit, or continue a session's conversation up to that commit as a new session
 - Web UI to browse and search the conversation behind every commit
 

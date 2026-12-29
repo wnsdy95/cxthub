@@ -132,6 +132,36 @@ func TestCollectorWritesASummaryOnceForEachCommit(t *testing.T) {
 	}
 }
 
+// The Git hook of a commit wakes the collector while the turn still runs, and
+// the turn's last answer is yet to come: the summary is written again once
+// the commit's segment holds more.
+func TestCollectorWritesASummaryAgainWhenItsTurnWentOn(t *testing.T) {
+	f := newCollectorFixture(t)
+	summarizer, summaries := &segmentSummarizerFake{}, &segmentSummaryRemoteFake{}
+	f.service.WithSummaries(summaries, summarizer)
+	f.began(time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC))
+	key := domain.CollectorSessionKey(domain.ProviderClaude, "with-commit")
+	turn := f.claude.batch.Sessions[0].Items[0].Turn
+	f.run(t)
+	for index, want := range []string{"claude/with-commit@aaaaaaa: with-commit from 0 to 8 [a fact]", "claude/with-commit@aaaaaaa: with-commit from 0 to 10 [a fact]"} {
+		f.claude.batch.Sessions[0].Items = append(f.claude.batch.Sessions[0].Items, domain.RecordedItem{ID: fmt.Sprintf("m%d", index+4), Turn: turn, AtMs: collectorDay(30), Folder: "/work/app", Branch: "main"})
+		if again := f.run(t); again.Summaries != 1 || len(summaries.stored) != index+2 || summaries.stored[index+1] != want {
+			t.Fatalf("the turn went on: %+v stored=%v", again, summaries.stored)
+		}
+		if next := f.run(t); next.Summaries != 0 || len(summaries.stored) != index+2 {
+			t.Fatalf("nothing changed: %+v stored=%v", next, summaries.stored)
+		}
+	}
+	// A commit an earlier cxt summarized is left as it is.
+	state := f.state.state.Sessions[key]
+	state.SummarizedFrom = nil
+	f.state.state.Sessions[key] = state
+	f.claude.batch.Sessions[0].Items = append(f.claude.batch.Sessions[0].Items, domain.RecordedItem{ID: "m6", Turn: turn, AtMs: collectorDay(30), Folder: "/work/app", Branch: "main"})
+	if later := f.run(t); later.Stored != 1 || later.Summaries != 0 {
+		t.Fatalf("summarized by an earlier cxt: %+v stored=%v", later, summaries.stored)
+	}
+}
+
 func TestCollectorTriesASummaryAgainThatWasNotStored(t *testing.T) {
 	f := newCollectorFixture(t)
 	summarizer, summaries := &segmentSummarizerFake{}, &segmentSummaryRemoteFake{err: segmentUploadStatus(503)}

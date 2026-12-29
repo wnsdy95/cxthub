@@ -324,6 +324,20 @@ func CanonicalURL(rawURL string) (string, error) {
 	return u.String(), nil
 }
 
+// RepositoryPath is the path of a repository URL, the name the MCP tools take
+// the repository by, such as acme/app. It is empty for a URL that names none.
+func RepositoryPath(rawURL string) string {
+	canonical, err := CanonicalURL(rawURL)
+	if err != nil {
+		return ""
+	}
+	u, err := url.Parse(canonical)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimPrefix(u.Path, "/")
+}
+
 func validRepositorySegments(segments []string) bool {
 	for _, segment := range segments {
 		if !validRepositorySegment(segment) {

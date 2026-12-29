@@ -72,7 +72,7 @@ than the latest version tag.
 - [`cxt resend claude|codex <session> --drop-missing [--json]`](docs/CLI.md#cxt-segments-refresh-archive-unarchive-and-resend): send the copy again although the server's report holds records the copy does not have; those records are dropped from the server
 - [`cxt archive|unarchive claude|codex <session>`](docs/CLI.md#cxt-segments-refresh-archive-unarchive-and-resend): hide a session from lists, the search and the summaries on the server, or bring it back
 - [`cxt refresh`](docs/CLI.md#cxt-segments-refresh-archive-unarchive-and-resend): ask the server to read the repository from GitHub again, so that a push it has not seen opens what it explains
-- [`cxt fork --at <commit> --branch <name> [--json]`](docs/CLI.md#cxt-segments-fork): make a Git branch at a commit; a session started on it is given the summaries along it
+- [`cxt fork --at <commit> --branch <name> [--json]`](docs/CLI.md#cxt-segments-fork): make a Git branch at a commit; a session started on it is told what its newest commits did
 - [`cxt fork claude|codex <session> [--at <commit>] [--to claude|codex] [--branch <name>] [--json]`](docs/CLI.md#cxt-segments-fork): continue a session's conversation, up to the commit, as a new session of a tool in this folder
 
 Every command of this group is also `cxt segments <command>`.

@@ -3,9 +3,9 @@
 CXTHub integrates with Codex through three independent layers. Keeping these
 layers separate is part of the safety contract.
 
-1. **Lifecycle hooks** wake the reading of your sessions and give a session the
-   most recent summaries along its branch. `cxt setup` installs these hooks; MCP
-   is not required for them.
+1. **Lifecycle hooks** wake the reading of your sessions and tell a session
+   what the newest commits of its branch did. `cxt setup` installs these hooks;
+   MCP is not required for them.
 2. **Read-only MCP** lets an active Codex session read sessions on the server.
 3. **Explicit CLI commands** perform state-changing operations only after the
    user invokes the corresponding custom prompt or asks for the command.

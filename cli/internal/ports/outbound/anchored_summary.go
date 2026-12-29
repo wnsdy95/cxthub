@@ -40,16 +40,22 @@ type BranchSummaryPlace interface {
 	// none, and the newest commits of that branch, the newest first and at
 	// most limit.
 	BranchPlace(ctx context.Context, cwd string, limit int) (branch string, newest []string, err error)
+	// BranchCommits returns the newest commits of the folder's HEAD, at most
+	// limit and each merge as one, with their messages and, when Git can name
+	// them from what the folder holds, their files.
+	BranchCommits(ctx context.Context, cwd string, limit int) ([]domain.BranchCommit, error)
 	// InHistory reports whether the commit sha is in the history of the
 	// folder's HEAD. A commit the folder does not have is not; only a Git
 	// that cannot answer is an error.
 	InHistory(ctx context.Context, cwd, sha string) (bool, error)
 }
 
-// BranchSummaryGiven remembers for which branch a session was last given a
-// summary. It is a memory of what was given: losing it gives a session the
-// summary of its branch once more.
+// BranchSummaryGiven remembers for which branch a session was last told what
+// its commits and their sessions did. commitsOnly says that the server did
+// not answer then, so that the sessions are still to be given. It is a
+// memory of what was given: losing it tells a session of its branch once
+// more.
 type BranchSummaryGiven interface {
-	GivenBranch(ctx context.Context, cwd string, provider domain.ProviderKind, sessionID string) (string, error)
-	SetGivenBranch(ctx context.Context, cwd string, provider domain.ProviderKind, sessionID, branch string) error
+	GivenBranch(ctx context.Context, cwd string, provider domain.ProviderKind, sessionID string) (branch string, commitsOnly bool, err error)
+	SetGivenBranch(ctx context.Context, cwd string, provider domain.ProviderKind, sessionID, branch string, commitsOnly bool) error
 }

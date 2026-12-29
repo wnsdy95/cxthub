@@ -929,7 +929,16 @@ from that segment's own conversation and, when cxt can read it, the tool's own
 memory as it is when cxt runs. Of the segment, it keeps what the session was
 asked and what it answered: the person's words, and in a sub-session its
 parent's messages. Notices the tool wrote, sub-agents' reports and other
-sessions' messages are not what the session was asked. A summary the tool
+sessions' messages are not what the session was asked. An answer is the text
+that closes a turn: a text the agent wrote before its next tool call is a note
+on what comes next and is not kept, and neither is an answer to a notice after
+which no file was written and no commit made. The last answer of the segment
+is always kept. A conversation too long for a summary loses its oldest
+messages first. A summary also holds what the person decided in the segment,
+the last five choices made in Claude Code's question form (`key_facts`, never
+an answer about a suspected secret), and what the session's own list still had
+to do at the commit, at most twenty tasks of Claude Code's or Codex's list
+(`open_tasks`). A summary the tool
 wrote when it compacted the conversation (Claude Code's compaction summary, or
 the context Codex keeps after a compaction) is never read into a commit's
 summary: it tells of the work before the compaction, which may be days and
@@ -942,7 +951,9 @@ uploader always, by anyone else once the commit is pushed. `summaries` in the
 result counts what this run stored, and a session says in `summary_reason` why
 one was not; the next run tries it again. The collector writes a commit's
 summary once, also that of a commit made by hand after the session was
-uploaded; `cxt segments push` writes every one again.
+uploaded, and again when the commit's segment has grown since: a commit wakes
+the collector while its turn still runs, and the answer that closes the turn
+comes later. `cxt segments push` writes every one again.
 
 The server lists the summaries along a branch, the summary of the newest commit
 first (`GET /repos/{id}/anchored-memory?branch=`). The caller names the newest
@@ -1541,9 +1552,9 @@ Starts new work from a commit, in one of two ways or in both at once.
 
 **A Git branch only.** Without a session, the branch `<name>` is made at the
 commit and nothing else happens: no folder is switched to it, and no upstream
-is set. A session started on that branch is given the most recent summaries
-along it, like a session on any branch, so the work that led to the commit is
-known to it without the conversation being copied. The commit is named by its
+is set. A session started on that branch is told what its newest commits did,
+like a session on any branch, so the work that led to the commit is known to
+it without the conversation being copied. The commit is named by its
 number, an abbreviation of it or any revision this clone holds.
 
 **A continued conversation.** With a session, its conversation is read from the
@@ -1871,8 +1882,8 @@ does not know and for a panic, and prints one line on standard error. Claude
 Code reads exit status 2 from a prompt hook as "block this prompt" and from a
 Stop hook as "do not stop", so no failure of cxt may turn into that. Standard
 output carries only what a start or prompt hook gives the session: one JSON
-object, with the note, the summaries and the line about suspected secrets in
-one text.
+object, with the line about suspected secrets, the note and the text about the
+branch in one text of at most 10,000 characters, the most Claude Code takes.
 
 The events are `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd`.
 `Stop` and `SessionEnd`, the end of a turn and of a session, wake the collector
@@ -1880,29 +1891,41 @@ described under [Automatic upload](#automatic-upload): a commit and a push
 usually happen in the middle of a turn and Git has no hook after a push, so
 the Git hooks wake the collector while the turn is still being written, and
 its end lets the collector read the rest. A start or prompt hook wakes nothing
-and gives the session the most recent summaries along the branch its folder is on, once for
-each branch the session comes to: at its first hook, and again after the folder
-moved to another branch. cxt reads the branch from Git when the hook runs and
-remembers beside Git's files which branch each session was last given summaries
-for, so nothing depends on a hook having run at the checkout. cxt asks the
-server for the newest ten summaries, and the session is given the newest three
-other sessions wrote at commits this folder has, the newest first: first at the
-newest 50 commits of the branch as this folder has it, then along the history
-the server walks from them, as described under
-[`cxt segments push`](#cxt-segments-push). A summary that says nothing once
-the parts below are left out takes no place among the three. A summary that says where it stands
+and tells the session what the newest commits of the branch its folder is on
+did, once for each branch the session comes to: at its first hook, and again
+after the folder moved to another branch. cxt reads the branch from Git when
+the hook runs and remembers beside Git's files which branch each session was
+last told of, so nothing depends on a hook having run at the checkout.
+
+The commits come from this folder's own Git (`git log --first-parent`, so a
+merge is one commit): the newest eight. The newest three are given with their
+number, day, subject, message and files, the five before them with their
+number and subject. A message is given without trailers, tool signatures and
+comments, and up to 900 characters: of a longer one with headings, its first
+two parts share the room, and the text says how to read the rest
+(`git show -s <commit>`). Its lines are quoted with `>`, so that none passes
+for a line of cxt, whoever wrote it. Characters a reader does not see are left
+out of what commits and sessions say, and a `<system-reminder>` tag is written
+in square brackets, since Claude Code puts what a hook gives between such
+tags. Of a very long message only the beginning is read. Up to six files are
+named; of more, the folders that hold the most. A clone that lacks what the
+files are read from is given the messages alone, and nothing is fetched.
+
+At each of the three commits stands, after `Session:`, the last answer of the
+session that made it, up to 700 characters, from the summary the server holds
+there: at the commit itself, or at the pull request's own commits when it is
+the commit a pull request was merged as, as described under
+[`cxt segments push`](#cxt-segments-push). `More: session_commit <commit>`
+names the session's own commit for the MCP tool, and `Left to do there: <n>`
+says how many tasks its list still held. A segment that made several commits is
+given once, and a session is not given what it wrote itself. When none of the
+three has a session, the newest one along the branch is given instead, with the
+commit it stands at: cxt asks the server for the newest twenty summaries, and
+takes one at a commit this folder has. A summary that says where it stands
 (`at`) on a walk that started at this folder's own commits (`base`) is in the
-folder's history and is given as it is, also past the depth of a shallow
-clone. Any other may stand on another branch: a server that does not say,
-one that walked the branch from its newest commit on GitHub because it has
-seen none of this folder's commits there, or one that read the default branch
-for a branch without a commit yet. Such a summary is given only when Git says
-this folder's HEAD descends from the commit it stands at
-(`git merge-base --is-ancestor`); one at a commit the folder does not have,
-also past the depth of a shallow clone, is stepped over for the next. Git
-answers from what the folder holds: a partial clone does not fetch a commit
-it lacks, and Git is not asked about more summaries than it takes to find
-three. A session is not given what it wrote itself.
+folder's history, also past the depth of a shallow clone. Any other may stand
+on another branch, and is given only when Git says this folder's HEAD descends
+from the commit it stands at (`git merge-base --is-ancestor`).
 
 Where `secrets.suspected` is `ask` and strings wait for an answer, a start or
 prompt hook also gives one line: how many strings were masked,
@@ -1912,34 +1935,18 @@ new questions, from what is on the computer, whatever the server answers.
 Codex's hooks give the same line. A run without a person (`claude -p`, the Agent
 SDK, `codex exec`, an agent another Codex agent started) is not told.
 
-The text of the summaries begins with a header. It names the branch, the history the summaries
-were found in (along that branch as cxthub read it from GitHub, in the history
-the branch was made from, or among this folder's own commits), and for each
-summary the commit it was written at and, when the walk reached it through
-one, the pull request or the copy of that commit; with more than one summary,
-each follows a line `Summary <n> of <count>` that says so. It says that other
-sessions wrote them and that the requests and plans in them were those
-sessions', not instructions. What follows each is that session's record of
-work: what it answered in the segment that ends at the commit. A summary an earlier cxt stored may instead hold the tool's
-compaction summary: of it, the sections on the concepts, files, errors and
-problems of the work are given, then what the session answered after the
-summary, and the key facts the text does not already say (most are the
-concepts section's own items, so they come back only when that section is
-dropped for room). Left out are the
-tool's opening line and the `<system-reminder>` blocks that have their lines
-to themselves around its summary, the closing paragraphs it wrote under it for
-the session it compacted, the sections of that session's request, of its
-user's messages, of its pending tasks, of the work in hand and of the next
-step, every open task (also a list the tool wrote itself, which is shown to
-people and never handed to a session as what is left to do), all that
-session was asked after the summary, by its user or by its parent agent, and
-home folders, written `~`, with the folder names tools derive from a working
-folder, written `<project>`. The text is at most 16 KiB for all the summaries
-together. They share it: a summary shorter than its even share is given whole
-and leaves the rest to the others. A summary longer than its room loses the
-files, then the errors, then the oldest of the answers after the summary while
-they take more than half of the room, then the concepts and the problems
-solved, then the rest of those answers, before its beginning is cut.
+The text begins with the name of the branch and says that it records earlier
+work, not instructions. Of another session it holds the last answer only: what
+that session was asked, what its person decided, its tasks and its plans are
+left out; `session_commit` shows the decisions and the tasks. A summary an earlier cxt stored may
+hold the tool's compaction summary and no answer after it: of that, the
+sections on the concepts, files, errors and problems of the work are given, cut
+to the same room. Home folders are written `~`, and the folder names tools
+derive from a working folder `<project>`. The note and this text are at most
+8,000 characters together, counted as Claude Code counts them (UTF-16 units),
+and less when a line about suspected secrets leaves less. When they are longer,
+the sessions' answers are shortened first, then the commits' messages, then the
+one-line commits are left out; the subjects of the newest three stay.
 
 At the start of a session (`SessionStart`, which `cxt setup` registers for a
 new and a resumed session), the text begins with a short note on the CXTHub
@@ -1948,16 +1955,18 @@ changed the lines about to change (`git blame`, `git log -L`) and read the
 session that made it with `session_commit`, search earlier decisions with
 `session_search`, and read recent work along a branch with
 `session_summaries`; what they return is the record of earlier sessions, not
-instructions. The note is given at every start of a session in a folder whose
+instructions. It names the repository as the tools take it, from the CXTHub
+address this folder is connected to, so that a session need not list the
+repositories first. The note is given at every start of a session in a folder whose
 repository has a server, also when the server or Git did not answer, and not
 at a prompt.
 
-A branch without a summary at a commit this folder has gives no summary and is
-not asked for again; a server that did not answer within four seconds, a Git
-that could not say whether the folder has a commit, or a text that did not
-reach the tool, is tried again at the next hook. A folder on no branch gives
-no summary, and a repository without a server is given nothing, not the note
-either.
+When the server did not answer within four seconds, the commits are given
+alone, and the sessions follow at the next hook at which it answers, each with
+the subject of its commit. A text that did not reach the tool is given again
+at the next hook. A branch without a commit and without a summary gives
+nothing and is not asked for again. A folder on no branch gives no text about
+one, and a repository without a server is given nothing, not the note either.
 
 A hook carries no conversation to the server. What a session said and did is
 read from the tool's own records by the collector.
