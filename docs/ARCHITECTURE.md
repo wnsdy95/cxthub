@@ -465,10 +465,21 @@ folded away; and what the server opens as a whole without having stored it is
 shown as the server's problem. None of those count. The list never says that
 pushing a branch opens a part: a part not committed yet is listed as "not
 committed yet: commit and push to open". Without the marks, as from
-an older server, every item counts as before, folded by root session. The
-other tabs are
-Connections, Members and Settings. An address that still names the earlier
-`onhold` tab leads to the On Hold list, and one that names the earlier
+an older server, every item counts as before, folded by root session.
+
+The page of the reader's own session says the same about its part after the last
+commit, from the same marks and classes (`restNotice.ts`). While others cannot
+read that part, its row and its divider in the conversation are marked "only
+you", and a line under the title says so once the part's last record is an hour
+old, if the part has more than one turn or ran a command; its first words lead
+to the part. A part open up to a point has that said instead. To a reader who
+may write notes the line also names a note at the session's last commit, with a
+link to that commit's page. The page says nothing of a session another account
+uploaded, of an archived one, without the marks, or in a private repository of
+the reader's own that has no other member.
+
+The other tabs are Connections, Members and Settings. An address that still
+names the earlier `onhold` tab leads to the On Hold list, and one that names the earlier
 `context` tab leads to the Sessions tab.
 
 The tab draws the commit graph as the server read it from the hosting

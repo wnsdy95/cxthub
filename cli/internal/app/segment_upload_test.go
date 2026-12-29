@@ -92,6 +92,61 @@ func TestSegmentUploadSendsOneReportPerSession(t *testing.T) {
 	}
 }
 
+// A run a person asked for counts the sessions that hold conversation which
+// waits to be committed, of those whose report is on the server, and says
+// whether one of them has a commit to write a note at.
+func TestSegmentUploadCountsWhatWaitsAfterTheLastCommit(t *testing.T) {
+	now := time.Date(2031, 1, 20, 12, 0, 0, 0, time.UTC)
+	session := func(id string, age time.Duration, commands int) domain.RecordedSession {
+		at := now.Add(-age).UnixMilli()
+		item := domain.RecordedItem{ID: id + "-1", Turn: "t1", AtMs: at, Folder: "/work/app", Branch: "main"}
+		for range commands {
+			item.Commands = append(item.Commands, domain.RecordedCommand{StartedMs: at - 100, EndedMs: at, Folder: "/work/app"})
+		}
+		return domain.RecordedSession{Provider: domain.ProviderClaude, ID: id, Scope: domain.SessionScopeFolder, Items: []domain.RecordedItem{item}}
+	}
+	sub := session("sub", 2*time.Hour, 1)
+	sub.Sub, sub.Parent = true, "waits"
+	// The first turn of this one ends in a commit, and a second follows.
+	sha, made := strings.Repeat("a", 40), now.Add(-5*24*time.Hour)
+	committed := session("committed", 5*24*time.Hour, 1)
+	committed.Items[0].Commands[0].Tokens = []string{sha[:7]}
+	after := session("committed", 4*24*time.Hour, 1).Items[0]
+	after.ID, after.Turn = "committed-2", "t2"
+	committed.Items = append(committed.Items, after)
+	git := &segmentGitFake{records: domain.GitRecords{Root: "/work/app", Worktrees: []domain.RecordedWorktree{{Root: "/work/app", Main: true, Current: "main", Made: []domain.MadeCommit{{SHA: sha, AtSec: made.Unix()}}}},
+		Commits: []domain.RecordedCommit{{SHA: sha, CreatedSec: made.Unix(), AuthoredSec: made.Unix(), AuthorEmail: "dev@example.test", Subject: "feat: synthetic", OnBranch: true}}}}
+	source := &segmentSourceFake{batch: domain.SessionRecordBatch{Sessions: []domain.RecordedSession{
+		session("waits", 2*time.Hour, 1), session("unchanged", 3*24*time.Hour, 1), session("refused", 2*time.Hour, 1), session("working", 10*time.Minute, 1),
+		session("aside", 20*24*time.Hour, 1), session("small", 2*time.Hour, 0), sub, committed,
+	}}}
+	remote := &segmentRemoteFake{answer: func(upload domain.AnchoredSessionUpload) (domain.AnchoredSessionReceipt, error) {
+		if upload.SessionID == "refused" {
+			return domain.AnchoredSessionReceipt{}, segmentUploadStatus(413)
+		}
+		return domain.AnchoredSessionReceipt{Revision: 1, Changed: upload.SessionID != "unchanged"}, nil
+	}}
+	repo := func(context.Context, string) (domain.Repo, error) {
+		return domain.Repo{ID: domain.HashContent([]byte("synthetic repository"))}, nil
+	}
+	service := NewSegmentUploadService(NewSegmentReportService(git, source), remote, repo, "").WithSubjectMask(noSubjectMask).
+		WithCollectorState(&collectorStateFake{}, func() time.Time { return now }, func(context.Context, string) string { return "epoch-1" })
+	result, err := service.PushSegments(context.Background(), "/work/app")
+	if err != nil || len(result.Sessions) != 8 || result.Refused != 1 || result.AfterLastCommit != 3 || !result.CommitToNote {
+		t.Fatalf("a run for all: %+v %v", result, err)
+	}
+	for id, want := range map[string]int{"waits": 1, "working": 0, "committed": 1} {
+		result, err := service.PushSegmentsOf(context.Background(), "/work/app", []domain.SessionUploadKey{{Provider: domain.ProviderClaude, SessionID: id}})
+		if err != nil || result.AfterLastCommit != want || result.CommitToNote != (id == "committed") {
+			t.Fatalf("a run for %s: %+v %v", id, result, err)
+		}
+	}
+	// Nobody reads what an automatic run says.
+	if result, err := service.CollectSegments(context.Background(), "/work/app"); err != nil || result.AfterLastCommit != 0 {
+		t.Fatalf("an automatic run: %+v %v", result, err)
+	}
+}
+
 func TestSegmentUploadKeepsGoingAfterARefusedReportOnly(t *testing.T) {
 	for _, status := range []int{409, 413, 422} {
 		remote := &segmentRemoteFake{answer: func(upload domain.AnchoredSessionUpload) (domain.AnchoredSessionReceipt, error) {

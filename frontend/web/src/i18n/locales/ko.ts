@@ -2170,6 +2170,8 @@ export const ko = {
     firstPrompt: '첫 프롬프트: {text}',
     unplaced: '위치를 알 수 없음',
     sharedBy: '{name}의 세션입니다. 푸시된 부분만 보입니다.',
+    restHeld: '팀원은 이 부분을 볼 수 없습니다. 이 세션에서 커밋하고 푸시하면 보입니다.',
+    restNote: '마지막 커밋에 메모를 적을 수도 있습니다.',
     notOpen: '아직 푸시 안 됨',
     workedIn_cloud: '클라우드 세션',
     workedIn_local: '컴퓨터의 Claude Code',

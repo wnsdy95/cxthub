@@ -7,7 +7,7 @@ import { createContext, useContext, useRef, useState, type ReactNode } from 'rea
 import type { AnchoredSelection } from '../route';
 import type { AnchoredNote, AnchoredNoteTarget, AnchoredSessionSummary, PushCollector, RemotePull, Repo } from '../types';
 import { useDeleteAnchoredNote, useMe, useSaveAnchoredNote } from '../hooks';
-import { ANCHORED_PROVIDERS, anchoredByTool, anchoredCommitMakers, anchoredKey, anchoredNotesFor, anchoredParent, anchoredSessionName, anchoredShortId, anchoredShortSha, anchoredSpawnedWithin, promptLead, type AnchoredCommitRow, type AnchoredIndex } from '../anchoredSessions';
+import { ANCHORED_PROVIDERS, anchoredByTool, anchoredCommitMakers, anchoredKey, anchoredNotesFor, anchoredParent, anchoredSessionName, anchoredShortId, anchoredShortSha, anchoredSpawnedWithin, promptLead, type AnchoredCommitRow, type AnchoredHeldEntry, type AnchoredIndex } from '../anchoredSessions';
 import { computerText } from '../computerName';
 import { mayRename, originNoteState, type CommitOrigin } from '../pushOrigins';
 import { when } from '../timeFormat';
@@ -76,6 +76,12 @@ export function CommitAuthor({ commit, maker, href }: { commit: AnchoredCommitRo
 export function restTitle(index: AnchoredIndex, summary: AnchoredSessionSummary | undefined, committed: boolean, t: ReturnType<typeof useT>): string {
   if (committed) return t('anchored.afterLastCommit');
   return summary && anchoredSpawnedWithin(summary, anchoredParent(index, summary)) ? t('anchored.wholeSubSession') : t('anchored.noCommitYet');
+}
+
+/** How far a part after the last commit is open when only its beginning is. */
+export function partialTitle(partial: NonNullable<AnchoredHeldEntry['partial']>, t: ReturnType<typeof useT>): string {
+  if (partial.unstored) return partial.turns ? t('anchored.heldPartialUnstored', { count: partial.turns }) : t('anchored.heldPartialUnstoredRest');
+  return partial.turns ? t('anchored.heldPartial', { count: partial.turns }) : t('anchored.heldPartialSome');
 }
 
 /** A link to a session named by what it is about, with its short identifier beside it; the identifier alone when nothing names it. */

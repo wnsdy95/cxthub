@@ -898,6 +898,14 @@ when a branch it passed through is pushed: a branch name says nothing of what
 the commit it moved to holds, and anyone's push of that name moves it. It
 opens once its work is committed and that commit is pushed, as a segment, or
 with the session as a whole when the session was spawned at an open point.
+`cxt segments push` says below its list how many of the sessions on the server
+have conversation that is not committed yet and that only you can read, a
+session without any commit included. Not counted are a spawned session, a part
+whose last record is under an hour or 14 days or more old, and a single turn
+that ran no command. A session you archived is counted, as the run does not ask
+the server which are. Until such a part is committed and pushed, a note at the
+session's last commit, written on the web, can tell others what was decided
+since.
 Earlier servers opened it up to the turns begun by the time the server saw a
 branch move; what they opened that way is kept but no longer shown to anyone
 but you, nor anything spawned at a point only that opened.
@@ -1259,7 +1267,8 @@ uploaded with no session.
 `--json` prints one JSON object with `version`, `stored`, `unchanged`,
 `refused`, `paused` (the refused sessions an automatic run held back after an earlier refusal), `removed`, `kept` and `protected` (when not zero),
 `content_not_uploaded` (the reports that went up without their conversation; kept and refused sessions
-are not counted), `sessions`, `unread`,
+are not counted), `after_last_commit` (the sessions on the server with
+conversation that waits to be committed, when not zero), `sessions`, `unread`,
 `agent_calls_without_sender` and `branches` (`with_id`, `assigned`,
 `on_origin`, `registered`, and `not_assigned` or `not_registered` with the
 reason when a step did not happen), `local_records` and `usage` (`stored`,

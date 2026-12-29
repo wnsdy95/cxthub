@@ -190,6 +190,11 @@ func (r *uploadRun) uploadSession(ctx context.Context, u *sessionUpload) (upload
 	}
 	r.remember(u)
 	r.keep(ctx, u, attached, receipt, refusal)
+	onServer := u.session.State == domain.SegmentPushStored || u.session.State == domain.SegmentPushUnchanged
+	if r.auto == nil && onServer && u.upload.Body.HeldAfterLastCommit(r.service.timeNow()) {
+		r.result.AfterLastCommit++
+		r.result.CommitToNote = r.result.CommitToNote || len(u.upload.Body.Segments) > 0
+	}
 	r.result.Sessions = append(r.result.Sessions, u.session)
 	return nextSession, nil
 }

@@ -228,6 +228,36 @@ func TestSessionListToolListsWhatTheCallerMayRead(t *testing.T) {
 		t.Fatalf("asked: %v", queries.asked)
 	}
 
+	// Of the caller's own sessions the list says what of the part after the
+	// last commit others may not read. It says nothing of a part that is
+	// open, of one the server gave no mark for, or of another account's, also
+	// if a mark came with it. Nor of a part no commit of the session opens: a
+	// spawned session's, and one the server opens by itself.
+	queries.sessions = nil
+	for id, part := range map[string]domain.AnchoredSummaryUncommitted{
+		"none":     {Open: domain.AnchoredOpenNone, HeldTurns: 4},
+		"partial":  {Open: domain.AnchoredOpenPartial, HeldTurns: 2},
+		"whole":    {Open: domain.AnchoredOpenWhole},
+		"unmarked": {},
+		"shared":   {Open: domain.AnchoredOpenPartial, HeldTurns: 2},
+		"spawned":  {Open: domain.AnchoredOpenNone},
+		"opens":    {Open: domain.AnchoredOpenNone, OpensUnstored: domain.AnchoredOpenWhole},
+		"further":  {Open: domain.AnchoredOpenPartial, OpensUnstored: domain.AnchoredOpenWhole},
+		"begins":   {Open: domain.AnchoredOpenNone, OpensUnstored: domain.AnchoredOpenPartial, HeldTurns: 3},
+	} {
+		queries.sessions = append(queries.sessions, domain.AnchoredSessionSummary{Provider: domain.ProviderClaude, SessionID: id, Shared: id == "shared", Sub: id == "spawned", Uncommitted: &part})
+	}
+	answer, _ = sessionToolAnswer(t, server, user, "session_list", map[string]any{"repository": string(repo.ID)})
+	open := map[string][2]any{}
+	for _, entry := range answer["sessions"].([]any) {
+		row := entry.(map[string]any)
+		open[row["session"].(string)] = [2]any{row["uncommitted_open"], row["uncommitted_held_turns"]}
+	}
+	if want := (map[string][2]any{"none": {"none", nil}, "partial": {"partial", float64(2)}, "whole": {}, "unmarked": {}, "shared": {},
+		"spawned": {}, "opens": {}, "further": {}, "begins": {"none", nil}}); !reflect.DeepEqual(open, want) {
+		t.Fatalf("open to others: %v", open)
+	}
+
 	// A long list comes in bounded pieces that reassemble.
 	queries.sessions = nil
 	for index := 0; index < 400; index++ {

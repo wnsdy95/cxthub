@@ -2167,6 +2167,8 @@ export const en: Messages = {
     firstPrompt: 'First prompt: {text}',
     unplaced: 'location unknown',
     sharedBy: 'Session of {name}. You see the parts that are pushed.',
+    restHeld: 'Teammates cannot read this part. They can once this session commits and you push.',
+    restNote: 'You can also write a note at the last commit.',
     notOpen: 'not pushed yet',
     workedIn_cloud: 'Cloud session',
     workedIn_local: 'Claude Code on a computer',

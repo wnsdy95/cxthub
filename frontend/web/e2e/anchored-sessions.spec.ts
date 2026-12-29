@@ -1863,6 +1863,67 @@ test('On Hold counts a part once its last record is an hour old, while the page 
   expect(unexpected).toEqual([]);
 });
 
+test('the page of one\'s own session says that teammates cannot read what follows its last commit, once the work rests', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  await page.clock.install();
+  // The session's last record is 50 minutes old: it counts as being worked on.
+  const ended = new Date(Date.now() - 50 * 60_000).toISOString();
+  const listed = [{ ...summaries[0], uncommitted: { ...summaries[0].uncommitted, started_at: ended, ended_at: ended, open: 'none' } }];
+  const whole = { ...session, body: { ...session.body, uncommitted: { ...session.body.uncommitted, turns: [{ first_ordinal: 4, first_event: 25 }] } } };
+  const members = [{ repository_id: 'repository', user_id: 'member', role: 'member' }, { repository_id: 'repository', user_id: 'mina-id', role: 'member' }];
+  const answer = fixture('member', [], true);
+  const unexpected = await installApiFixture(page, request => {
+    if (request.method !== 'GET') return answer(request);
+    if (request.pathname === '/api/v1/repositories/repository/members') return { body: members };
+    if (request.pathname === '/api/v1/repos/repo/anchored-sessions') return { body: listed };
+    if (request.pathname === '/api/v1/repos/repo/anchored-sessions/claude/parent-session') return { body: whole };
+    return answer(request);
+  });
+
+  await page.goto('/alice/app?tab=sessions&session=claude%3Aparent-session&segment=2');
+  const row = page.getByRole('region', { name: 'Segments' }).getByRole('listitem').filter({ hasText: 'After the last commit' });
+  const divider = page.locator('h4.anchor-divider[data-part="rest"]');
+  const notice = page.locator('.anchor-rest-notice');
+  await expect(row).toContainText('1 command');
+  await expect(row.locator('.ds-b')).toHaveText(['only you']);
+  await expect(divider).toHaveText('After the last commit · only you');
+  await expect(notice).toHaveCount(0);
+
+  // Eleven minutes on, on the same page: the work rests, and what opens it is said, with a link to the part.
+  await page.clock.fastForward('11:00');
+  await expect(notice).toHaveText('After the last commit: Teammates cannot read this part. They can once this session commits and you push. You can also write a note at the last commit.');
+  await expect(row.locator('.ds-b')).toHaveText(['only you']);
+  await notice.getByRole('link', { name: 'After the last commit' }).click();
+  await expect(page).toHaveURL(/&segment=rest$/);
+  await expect(page.locator('h4.anchor-divider')).toHaveText(['After the last commit · only you']);
+
+  // The other way out leads to the page of the last commit, and back.
+  await notice.getByRole('link', { name: 'You can also write a note at the last commit.' }).click();
+  await expect(page).toHaveURL(new RegExp(`commit=${sha('c')}`));
+  await expect(page.getByRole('article').getByRole('heading', { level: 2, name: 'Fix the parser tests' })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/&segment=rest$/);
+
+  // In Korean on a phone it takes the lines it needs, and nothing is wider than the screen.
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const [language, texts] of [['en', en], ['ko', ko]] as const) {
+    await changeLanguage(page, language);
+    await expect(notice).toHaveText(`${texts.anchored.afterLastCommit}: ${texts.anchored.restHeld} ${texts.anchored.restNote}`);
+    await expect(divider).toHaveText(`${texts.anchored.afterLastCommit} · ${texts.anchored.heldOnlyYou}`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  }
+
+  // Where nobody else has access, nobody has to be told.
+  members.pop();
+  await page.reload();
+  await expect(page.locator('h4.anchor-divider')).toHaveText([/^After the last commit$/]);
+  await expect(notice).toHaveCount(0);
+  await expect(row.locator('.ds-b')).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
 const CLOUD = 'https://claude.ai/code/session_01Synthetic';
 const LONG_NAME = 'Read every table of the settings file, also the nested ones that a much older version wrote in another order';
 /** The parent session was worked in the cloud and is named by a long subject; its last part was worked on a computer. */

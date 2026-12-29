@@ -66,6 +66,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   them: a Korean word of two syllables, or two letters as a word of their own.
 - When `session_search` finds nothing, the answer names the repository that was searched
   and says why, and what to try.
+- The page of your own session says when teammates cannot read what follows its last commit, or
+  only its beginning: under the title once that part has rested for an hour, with a link to it,
+  and beside the part in the list of segments and in the conversation. The line under the title
+  also leads to the last commit, where you can write a note. `session_list` of the MCP server
+  tells your assistant the same of your own sessions (`uncommitted_open`), so that it can say so
+  when you hand a session over, and `cxt segments push` says how many of the sessions on the
+  server have conversation that is not committed yet.
 
 ### Changed
 

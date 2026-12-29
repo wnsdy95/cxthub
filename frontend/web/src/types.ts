@@ -428,7 +428,11 @@ export interface AnchoredCommit { sha: string; rule: AnchoredLinkRule; created_a
 interface AnchoredSegment extends AnchoredRange { closes_turn: boolean; commits: AnchoredCommit[]; hidden?: boolean; origin?: AnchoredOrigin }
 export interface AnchoredPlace { worktree: string; branch?: string; removed?: boolean; rule: AnchoredPlaceRule }
 /** `partial` is set in what another member reads of a session: the part is open up to here and goes on. */
-interface AnchoredUncommitted extends AnchoredRange { places: AnchoredPlace[]; unplaced: boolean; partial?: boolean; origin?: AnchoredOrigin }
+/** `turns`: where each turn of the part begins. Only in the caller's own session, from a CLI that marks them. */
+interface AnchoredUncommitted extends AnchoredRange {
+  places: AnchoredPlace[]; unplaced: boolean; partial?: boolean; origin?: AnchoredOrigin;
+  turns?: { first_ordinal: number; first_event?: number; started_at?: string }[];
+}
 /** `call_id`: the parent's tool call that spawned the session, as the parent's conversation names it. Only with rule tool-call. */
 interface AnchoredSpawn { at_record: string; at_ordinal: number; rule: AnchoredSpawnRule; call_id?: string }
 export interface AnchoredAgentCall { tool: string; from: string; to: string[]; status?: string; at?: string; record?: string }

@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"cmp"
 	"path/filepath"
 	"slices"
 	"time"
@@ -460,6 +461,22 @@ func (b AnchoredSessionBody) HoldsPlace(next AnchoredSessionBody, ordinal int) b
 	})
 }
 
+// HeldAfterLastCommit reports whether what the session holds after its last
+// commit, or all of it when it made none, is work its person may want to
+// commit, as only they can read it until then. It goes by the limits of the web's On Hold list: a part whose last
+// record is under an hour old is still being worked on, and one of 14 days or
+// more was set aside. A sub-session opens with its parent, and a single turn
+// that ran no command, such as a closing question, is not worth a word.
+func (b AnchoredSessionBody) HeldAfterLastCommit(now time.Time) bool {
+	part := b.Uncommitted
+	if part == nil || b.Sub || len(part.Turns) < 2 && part.Commands == 0 {
+		return false
+	}
+	ended, err := time.Parse(time.RFC3339Nano, cmp.Or(part.EndedAt, b.EndedAt))
+	age := now.Sub(ended)
+	return err == nil && age >= time.Hour && age < 14*24*time.Hour
+}
+
 // ValidAnchoredSessionID reports whether a tool's session identifier can be
 // used as a key on the server. One that cannot is reported, never rewritten.
 func ValidAnchoredSessionID(id string) bool {
@@ -566,6 +583,13 @@ type SegmentPushResult struct {
 	// ContentNotUploaded counts sessions whose report went up without their
 	// conversation; each one says why.
 	ContentNotUploaded int `json:"content_not_uploaded"`
+	// AfterLastCommit counts, in a run a person asked for, the sessions
+	// whose report is on the server and which hold conversation that waits to
+	// be committed (HeldAfterLastCommit). The run does not know which of them
+	// are archived on the server. CommitToNote is set when one of them made a
+	// commit, where a note can be written.
+	AfterLastCommit int  `json:"after_last_commit,omitempty"`
+	CommitToNote    bool `json:"-"`
 	// Summaries counts the summaries this run stored: one for a session at
 	// each commit it made. It is absent when the run writes no summaries.
 	Summaries int                  `json:"summaries,omitempty"`
