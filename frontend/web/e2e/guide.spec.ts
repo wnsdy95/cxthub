@@ -254,22 +254,32 @@ test('a list at the left that goes on fades at that edge, says how many are furt
   for (const part of [list, outline(page)]) await expect(further(part)).toHaveCount(0);
 });
 
-for (const width of [768, 1100, 1440, 1728, 2560]) test(`at ${width} px the text stands in the middle of the room beside the list`, async ({ page }) => {
+// The middle of the window, not of the room beside the list. Where the list leaves no room for that, the text stands right beside it.
+for (const width of [390, 768, 1100, 1280, 1440, 1728, 2560]) test(`at ${width} px the text stands in the middle of the window`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   for (const address of ['/guide', '/guide/hand-over-and-review', '/guide/agent-memory-privacy']) {
     await page.goto(address);
     await drawn(page);
-    const room = await page.locator('main').evaluate((main) => {
-      const box = (selector: string) => main.querySelector(selector)!.getBoundingClientRect();
-      const style = getComputedStyle(main), side = box('.doc-side'), text = box('div.doc'), head = box('header.doc');
-      const beside = side.right <= text.left;
-      const start = beside ? side.right + parseFloat(style.columnGap) : main.getBoundingClientRect().left + parseFloat(style.paddingLeft);
-      return { beside, left: text.left - start, right: main.getBoundingClientRect().right - parseFloat(style.paddingRight) - text.right, head: head.left - text.left, side: side.left - text.left };
+    const { side, blocks, wide } = await page.locator('main').evaluate((main) => {
+      const box = (element: Element) => { const { left, right } = element.getBoundingClientRect(); return { left, right }; };
+      return {
+        side: box(main.querySelector('.doc-side')!),
+        blocks: [...main.querySelectorAll('header.doc, div.doc, div.doc > section > p')].map(box),
+        wide: [...main.querySelectorAll('.ds-wide-tbl:has(.is-wide)')].map(box),
+      };
     });
-    expect(room.beside).toBe(width > 960);
-    expect(Math.abs(room.left - room.right)).toBeLessThanOrEqual(1);
-    expect(room.head).toBe(0);
-    if (!room.beside) expect(room.side).toBe(0);
+    const off = ({ left, right }: { left: number; right: number }) => Math.abs(left + right - width);
+    if (width === 1100) for (const { left } of blocks) expect(Math.round(left - side.right)).toBe(32);
+    else for (const block of blocks) expect(off(block), address).toBeLessThanOrEqual(1);
+    // The title, the text and each paragraph have the same two edges.
+    expect(new Set(blocks.map(({ left, right }) => `${Math.round(left)}-${Math.round(right)}`)).size, address).toBe(1);
+    // A wide table goes beyond them evenly, and never under the list.
+    if (address.endsWith('privacy')) expect(wide.length).toBeGreaterThan(0);
+    for (const table of wide) {
+      expect(Math.abs(table.left + table.right - blocks[0]!.left - blocks[0]!.right)).toBeLessThanOrEqual(1);
+      if (width > 960) expect(table.left).toBeGreaterThanOrEqual(side.right + 31);
+      if (width >= 1440) expect(Math.round(table.right - table.left)).toBe(720);
+    }
   }
 });
 
