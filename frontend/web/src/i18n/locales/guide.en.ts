@@ -363,7 +363,7 @@ ${said('●', story.why2)}
         ] },
         { figure: 'graph', alt: 'The list of commits with the branch lines: “Say how long to wait (#12)” on main, marked as squash-merged, joined to the commit it was made from.', points: ['The new commit GitHub made on main.', 'The commit it came from, with its session.'] },
         { title: 'Commits without a session', id: 'no-session' },
-        'Not every commit is made with an agent. CXTHub says what it knows: **no agent session**, if cxt runs on the computer that pushed; **pushed without cxt**, if it probably does not; or **origin not known yet**. A member can choose **Write a note** there and say why the change was made. Everybody who may open the repository can read the note.',
+        'Not every commit is made with an agent. CXTHub says what it knows: **no agent session**, if cxt runs on the computer that pushed; **pushed without cxt**, if it probably does not; or **origin not known yet**. A member can choose **Write a note** there and say why the change was made. At a commit with a session, a note adds what was decided after it. Everybody who may open the repository can read the note.',
         { title: 'What happened between two commits', id: 'compare' },
         'Choose **⇆ Set as compare base** at one commit, then open another. You see the commits that lie between them.',
       ],
@@ -444,7 +444,7 @@ The server takes none of these sessions again until it is allowed again, one ses
         { list: [
           'Let the agent commit what it made. A commit you make by hand after work in Codex has no session.',
           'Commit in small steps. Each commit gets its own segment and its own summary.',
-          'Write a note at an important commit [that has no session](/guide/read-the-history#no-session).',
+          'Write a note at an important commit [that has no session](/guide/read-the-history#no-session), or when something is decided after the commit.',
         ] },
         { title: 'Every day', id: 'every-day' },
         { list: [

@@ -2338,6 +2338,7 @@ export const en: Messages = {
     you: 'you',
     writeNote: 'Write a note',
     noteHint: 'No agent session explains this. A note says why, for everyone who can read the repository.',
+    noteBeside: 'Add what the conversation does not say. Everyone who can read the repository sees the note once this commit is on GitHub.',
     noteText: 'Note text',
     noteMasked: 'Known secret formats are masked before the note is stored.',
     agentRole: 'agent',

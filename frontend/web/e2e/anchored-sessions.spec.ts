@@ -693,10 +693,26 @@ test('the graph holds commits no session made, and a note can be written where n
   await asked.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(detail.locator('.anchor-note')).toHaveCount(0);
   expect(notes.writes.map(write => write.split(' ')[0])).toEqual(['POST', 'POST', 'PUT', 'DELETE']);
-  // A commit a segment ends at takes no new note.
-  await page.locator(`[data-commit="${sha('b')}"]`).click();
-  await expect(detail.locator('[data-segment]')).toHaveCount(1);
-  await expect(detail.getByRole('button', { name: 'Write a note' })).toHaveCount(0);
+  // A commit a session made takes one too, for what was said after it. It stands before the conversation, also for a reader of the merge.
+  for (const [at, body] of [['b', 'Decided later: keep the old format until spring.'], ['e', 'See the note on the parser.']] as const) {
+    await page.locator(`[data-commit="${sha(at)}"]`).click();
+    if (at === 'b') await expect(detail.locator('[data-segment]')).toHaveCount(1);
+    await expect(detail.getByText('No agent session explains this.')).toHaveCount(0);
+    const write = detail.getByRole('button', { name: 'Write a note' });
+    await write.press('Enter');
+    await expect(text).toBeFocused();
+    await expect(detail.locator('.anchor-note-form')).toContainText('once this commit is on GitHub');
+    await text.fill('Discarded');
+    await detail.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(write).toBeFocused();
+    await expect(detail.locator('.anchor-notes')).toHaveCount(0);
+    await write.click();
+    await expect(text).toHaveValue('');
+    await text.fill(body);
+    await detail.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(detail.locator('.anchor-note-body')).toHaveText(body);
+    await expect(detail.locator('header.anchor-block + .anchor-notes')).toHaveCount(1);
+  }
 
   // The merge commit leads through its pull request to the segments of the commits it merged.
   await page.locator(`[data-commit="${sha('e')}"]`).click();

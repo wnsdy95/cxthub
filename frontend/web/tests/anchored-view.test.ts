@@ -248,8 +248,10 @@ assert.match(quiet, /No session<\/p>/);
 assert.match(quiet, /data-note="note_a{32}".*?manual note<\/span><em>you<\/em>.*?Applied by hand\.\nSee the ticket\./s);
 assert.match(quiet, />Write a note<\/button>/);
 assert.match(quiet, /href="\/alice\/app\?tab=sessions&amp;branch=quiet"/);
-// A commit a segment ends at takes no new note.
-assert.doesNotMatch(render({ kind: 'commit', sha: sha('b') }, true), /Write a note/);
+// A commit a segment ends at takes one too, beside its other actions, and is not said to have no session.
+const madeHere = render({ kind: 'commit', sha: sha('b') }, true);
+assert.match(madeHere, /<div class="anchor-actions">(?:(?!<\/header>).)*>Write a note<\/button>/s);
+assert.doesNotMatch(madeHere, /No agent session explains this|class="anchor-notes"/);
 // The merge commit leads through its pull request to the segments of the commits it merged.
 const mergeCommit = render({ kind: 'commit', sha: sha('e') }, true);
 assert.match(mergeCommit, /Merged pull request .*?pull=7.*?commit=c{40}.*?title="Fix the parser tests · parent-session"[^>]*>Claude parent-s · Segment 2.*?commit=b{40}.*?Claude parent-s · Segment 2/s);
@@ -329,6 +331,7 @@ for (const signedIn of [true, false]) {
   const viewedNote = renderShared({ kind: 'commit', sha: sha('d') }, { member: false, signedIn });
   assert.match(viewedNote, /manual note<\/span><em>bob<\/em>.*?Applied by hand\./s);
   assert.doesNotMatch(viewedNote, /Write a note|>Edit<\/button>|>Delete<\/button>/, 'a note is written by a member');
+  assert.doesNotMatch(renderShared({ kind: 'commit', sha: sha('b') }, { member: false, signedIn }), /Write a note/, 'also beside a session');
   assert.doesNotMatch(renderShared({ kind: 'held' }, { member: false, signedIn }), /Only you see this list/, 'the list of work before a push is a member\'s own');
 }
 assert.match(renderShared({ kind: 'all' }, { member: false, signedIn: false, listed: { ...theirs, uploader_name: undefined } }), /<span class="ds-b">a member<\/span>/,
@@ -543,7 +546,7 @@ assert.match(translate('ko', 'anchored.compareSet'), /\uBE44\uAD50 \uAE30\uC900/
 
 // A commit can be forked from: the page shows the command that makes a Git branch there, and, for each session a
 // segment of which ends at the commit, the command that continues that conversation up to it.
-assert.match(commit, /<button type="button" class="ds-btn ds-btn-1" aria-expanded="false" aria-controls="([^"]+)">⑂ Fork from this commit<\/button><a class="ds-btn"[^>]*>[^<]*Set as compare base<\/a><div id="\1" class="anchor-fork" data-fork="b{40}" hidden="">/);
+assert.match(commit, /<button type="button" class="ds-btn ds-btn-1" aria-expanded="false" aria-controls="([^"]+)">⑂ Fork from this commit<\/button><a class="ds-btn"[^>]*>[^<]*Set as compare base<\/a><button type="button" class="ds-btn">Write a note<\/button><div id="\1" class="anchor-fork" data-fork="b{40}" hidden="">/);
 assert.match(commit, /<div class="anchor-fork-command"><span class="ds-cmd copy-command"><code>cxt fork --at b{40} --branch &lt;name&gt;<\/code><button[^>]*aria-label="Copy: cxt fork --at b{40} --branch &lt;name&gt;"/);
 assert.match(commit, /<div class="anchor-fork-command"><span class="ds-cmd copy-command"><code>cxt fork claude parent-session --at b{40}<\/code><button[^>]*aria-label="Copy: cxt fork claude parent-session --at b{40}"/);
 assert.equal(count(commit, /class="anchor-fork-command"/g), 1 + count(commit, /data-segment="/g), 'one command for the branch and one for each session at the commit');
@@ -880,11 +883,12 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   assert.doesNotMatch(commits({ ...remotePage, commits: [], branches: [], pulls: [] }), /No session has made a commit/);
 }
 
-// A merge commit is explained by the commits it merged: it points to them and takes no note of its own.
+// A merge commit is explained by the commits it merged: it points to them, and a note is offered beside them.
 {
   const merge = render({ kind: 'commit', sha: sha('e') }, true);
   assert.match(merge, /<p class="[^"]*anchor-empty">This merge commit has no session of its own\. The sessions are on the merged commits below\.<\/p>/);
-  assert.doesNotMatch(merge, /Write a note/);
+  assert.match(merge, /<div class="anchor-actions">(?:(?!<\/header>).)*>Write a note<\/button>/s);
+  assert.doesNotMatch(merge, /No agent session explains this/);
 }
 
 // A pull request links to GitHub and, when no session made any of its commits, says so.
@@ -906,7 +910,7 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
 {
   const quietCommit = render({ kind: 'commit', sha: sha('d') }, true);
   assert.match(quietCommit, /<a class="ds-cg-branch"[^>]*><span class="ds-vh">Branch <\/span>quiet<\/a>/);
-  assert.match(quietCommit, /No agent session explains this\. A note says why, for everyone who can read the repository\. <button class="ds-btn ds-btn-s">Write a note<\/button>/);
+  assert.match(quietCommit, /No agent session explains this\. A note says why, for everyone who can read the repository\. <button type="button" class="ds-btn ds-btn-s">Write a note<\/button>/);
 }
 
 // A branch merged and deleted, no longer on GitHub and holding nothing now, shows only its earlier use.
@@ -1001,7 +1005,7 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
 }
 
 // What explains a commit is said where it is: a session before a rebase or a force-push, also below the merge the commit
-// went into. Nobody is asked for a note then.
+// went into. Nobody is told then that no session explains it.
 {
   const copy = (letter: string, minute: number, parents: string[], copies: string[] = []): RemoteCommit =>
     ({ sha: sha(letter), parents: parents.map(sha), author_name: 'Dev', authored_at: at(minute), committed_at: at(minute), subject: `Change ${letter}`, ...(copies.length ? { copies: copies.map(sha) } : {}) });
@@ -1018,7 +1022,7 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
       createElement(AnchoredView, { repo, selection: { kind: 'commit', sha: sha(letter) }, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
     return { html, pane: html.slice(html.indexOf('<article')) };
   };
-  const NOTE = /Write a note/;
+  const NOTE = /No agent session explains this\. A note says why/;
   // topic: 1 on a, rebased onto b as 2, and squash-merged as s.
   const topic = [copy('2', 4, ['b'], ['1']), copy('b', 3, ['a']), copy('1', 2, ['a'], ['2']), copy('a', 1, [])];
   const rebased: RemoteGitView = { default_branch: 'main', synced_at: at(58), branches: [{ name: 'main', sha: sha('b') }, { name: 'topic', sha: sha('2') }], pulls: [], commits: topic };

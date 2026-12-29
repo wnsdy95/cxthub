@@ -22,7 +22,7 @@ import { leftByPush } from '../branchFolds';
 import { Glyph } from './CommitLanes';
 import { ProviderMark } from './ProviderMark';
 import { AnchoredEvents } from './AnchoredEvents';
-import { CommitAuthor, commitMaker, CommitRefs, Notes, OriginNote, PullLink, Reading, SessionsKnown, sessionTitle, SessionLinks, type AnchoredHref } from './AnchoredParts';
+import { CommitAuthor, commitMaker, CommitRefs, OriginNote, PullLink, Reading, SessionsKnown, sessionTitle, SessionLinks, useNotes, type AnchoredHref } from './AnchoredParts';
 import { Failure } from './Failure';
 import { Markdown } from './Markdown';
 import { ConversationShape, Part, RefsShape, SegmentShape } from './RepositoryShapes';
@@ -62,6 +62,8 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
   const where = merged?.commits.some(part => index.commitBySha.get(part)?.links.length) ? 'anchored.mergeSessionsBelow'
     : earlier.length > 0 ? merged ? 'anchored.mergeEarlierSessionsBelow' : 'anchored.earlierSessionsBelow' : 'anchored.noContext';
   const panel = useId();
+  const explained = links.length > 0 || Boolean(merged) || earlier.length > 0;
+  const note = useNotes({ repo, notes, target: { kind: 'commit', commit: sha }, canAdd: !reading.remote, beside: explained });
   // Commits that share the segment under the pointer or the focus are marked together; none once the pane is left.
   useEffect(() => () => onHighlight([]), [onHighlight]);
   const select = (link: CommitLink) => navigate(href({ kind: 'commit', sha, ...(base ? { base } : {}), segment: refOf(link), ...(view ? { view } : {}) }));
@@ -97,9 +99,12 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
             {base
               ? <AppLink className="ds-btn" href={href({ kind: 'commit', sha })}>{t('anchored.compareClear')}</AppLink>
               : <AppLink className="ds-btn" href={href({ kind: 'commit', sha, base: sha })}>{t('anchored.compareSet')}</AppLink>}
+            {note.write}
           </ForkBox>
         </div>
       </header>
+      {/* Beside sessions the notes stand before the conversation, which can be long. */}
+      {explained && note.section}
       {base && <Compare index={index} base={base} sha={sha} href={href} />}
       {chosen ? (
         <CommitSegments repo={repo} index={index} sha={sha} links={links} chosen={chosen} href={href} onSelect={select} onHighlight={onHighlight} panel={panel}
@@ -126,7 +131,7 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
           <CommitRefs shas={earlier} index={index} href={href} />
         </section>
       )}
-      <Notes repo={repo} notes={notes} target={{ kind: 'commit', commit: sha }} canAdd={links.length === 0 && !merged && earlier.length === 0 && !reading.remote} />
+      {!explained && note.section}
     </article>
   );
 }
