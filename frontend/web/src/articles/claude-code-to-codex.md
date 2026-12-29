@@ -77,4 +77,4 @@ The same command takes a Codex session: `cxt fork codex <session id> --to claude
 
 **Hand over one task.** Pick a failing test, write the five lines, and let the other tool finish it.
 
-Next: [How to Share Claude Code Memory Across Your Engineering Team](https://cxthub.io/guide/claude-code-shared-memory)
+Next: [How to Hand Off an AI Coding Task to Another Developer](https://cxthub.io/guide/coding-agent-handoff)

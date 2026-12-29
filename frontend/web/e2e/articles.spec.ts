@@ -230,6 +230,10 @@ test('the guide leads to the articles at its end, a command is copied whole, and
   await expect(page).toHaveURL(new RegExp(`${articlePath(commits.slug)}$`));
   await page.getByRole('button', { name: /^Copy: git commit/ }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^git commit -m "Do not retry rejected uploads" \\\n {2}--trailer "Session: [0-9a-f-]+"$/);
+  // The settings of an agent go into a file: whole, and as they are.
+  await page.goto(articlePath('agent-memory-privacy'));
+  await page.getByRole('button', { name: /^Copy: \{/ }).click();
+  expect(Object.keys(JSON.parse(await page.evaluate(() => navigator.clipboard.readText())))).toEqual(['permissions']);
   await page.goto('/guide/no-such-article');
   await expect(page.locator('h1')).toHaveText(en.common.pageNotFound);
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);

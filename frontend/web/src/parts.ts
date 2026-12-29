@@ -28,6 +28,9 @@ const articleTexts: Record<ArticleSlug, () => Promise<{ default: string }>> = {
   'share-claude-code-sessions': () => import('./articles/share-claude-code-sessions.md?raw'),
   'claude-code-git-commits': () => import('./articles/claude-code-git-commits.md?raw'),
   'claude-code-to-codex': () => import('./articles/claude-code-to-codex.md?raw'),
+  'ai-code-review-context': () => import('./articles/ai-code-review-context.md?raw'),
+  'coding-agent-handoff': () => import('./articles/coding-agent-handoff.md?raw'),
+  'agent-memory-privacy': () => import('./articles/agent-memory-privacy.md?raw'),
 };
 /** The articles of the guide, by slug: the page and the text of one are read together. */
 export const articles = ARTICLES.map(({ slug }) => ({ slug, file: part(

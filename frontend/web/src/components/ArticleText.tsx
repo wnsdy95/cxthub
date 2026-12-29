@@ -27,7 +27,7 @@ function inline(parts: readonly MarkdownInline[]): ReactNode[] {
 }
 
 /** What the reader types or puts into a file as it is has a button that copies it. */
-const TYPED: readonly (string | undefined)[] = ['bash', 'markdown'];
+const TYPED: readonly (string | undefined)[] = ['bash', 'markdown', 'json'];
 
 function Block({ block, name }: { block: ArticleBlock; name: string }): ReactNode {
   switch (block.type) {
