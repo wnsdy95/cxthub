@@ -47,7 +47,7 @@ The first three were in comments and commit messages, because the agent had writ
 
 ## Do not leave out the goal
 
-In another test a colleague’s session took over a failing test. The note said what failed and what to do next. Every session made the test pass, and every fix was wrong on a server in another time zone. After we added one line, “`dueDate()` returns the day in Berlin, never the day in UTC”, every fix was right.
+In another test a colleague’s session took over a failing test. The note said what failed and what to do next. Every session made the test pass, and every fix was wrong on a server in another time zone. After we added one line, “`dueDate()` returns the day in Berlin, never the day in UTC”, every fix was right. The numbers are in [How to Preserve AI Coding Agent Context Across Sessions](https://cxthub.io/guide/preserve-agent-context).
 
 ## Ten minutes before you leave
 
