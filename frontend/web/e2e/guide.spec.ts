@@ -190,6 +190,25 @@ test('where a band takes room at the edge of the window, the open page and the h
   expect(await bottom(read)).toBeLessThanOrEqual(await bottom(outline(page)) + 1);
 });
 
+for (const width of [768, 1100, 1440, 1728, 2560]) test(`at ${width} px the text stands in the middle of the room beside the list`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  for (const address of ['/guide', '/guide/hand-over-and-review', '/guide/agent-memory-privacy']) {
+    await page.goto(address);
+    await drawn(page);
+    const room = await page.locator('main').evaluate((main) => {
+      const box = (selector: string) => main.querySelector(selector)!.getBoundingClientRect();
+      const style = getComputedStyle(main), side = box('.doc-side'), text = box('div.doc'), head = box('header.doc');
+      const beside = side.right <= text.left;
+      const start = beside ? side.right + parseFloat(style.columnGap) : main.getBoundingClientRect().left + parseFloat(style.paddingLeft);
+      return { beside, left: text.left - start, right: main.getBoundingClientRect().right - parseFloat(style.paddingRight) - text.right, head: head.left - text.left, side: side.left - text.left };
+    });
+    expect(room.beside).toBe(width > 960);
+    expect(Math.abs(room.left - room.right)).toBeLessThanOrEqual(1);
+    expect(room.head).toBe(0);
+    if (!room.beside) expect(room.side).toBe(0);
+  }
+});
+
 test('on a phone what the page holds stands before the text, and the list of all pages after it', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await installApiFixture(page, signedOut);

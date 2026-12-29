@@ -228,7 +228,8 @@
 
 /* ---- A page of the guide or an article: its title and its answer come before what is at the left. Commands, screens and tables may be wider than the text ---- */
 .doc-article { grid-template-areas: "side head" "side text"; grid-template-rows: auto minmax(0, 1fr); }
-.doc-article > .doc { max-width: var(--layout-width-5); }
+/* The text stands in the middle of the room beside the list, whatever the width of the window. */
+.doc-article > .doc { justify-self: center; width: 100%; max-width: var(--layout-width-5); }
 .doc-article > header { grid-area: head; gap: var(--space-5); }
 .doc-article > div.doc { grid-area: text; }
 .doc-article :is(h1, h2, h3, p, ul, ol):not(.doc-figure *, .ds-steps) { max-width: var(--layout-measure); }
@@ -289,7 +290,7 @@
 @media (max-width: 960px) {
   .doc-body { grid-template-columns: minmax(0, 1fr); }
   /* What the page holds stands before the text, the list of all pages after it. */
-  .doc-article { grid-template-areas: none; grid-template-rows: none; }
+  .doc-article { grid-template-areas: none; grid-template-rows: none; grid-template-columns: minmax(0, var(--layout-width-5)); justify-content: center; }
   .doc-article > :is(header, .doc-side, div.doc) { grid-area: auto; }
   .doc-side { position: static; max-height: none; }
   .doc-side > .doc-list { display: none; }
