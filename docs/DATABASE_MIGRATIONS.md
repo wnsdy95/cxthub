@@ -852,11 +852,12 @@ otherwise. The API checks this right at start.
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0214.sql
 ```
 
-Migration 0216 creates two tables: what people answered when they started a free
-trial, and their consent to advertising by e-mail. Its script gives a principal
-that writes `repos` read, insert, update and delete rights on them, and a
-principal that only reads `repos` nothing. This release does not use the tables;
-the release that starts trials will not start without these rights.
+Migration 0216 creates two tables: what people answered when they started a
+free trial, and their consent to advertising by e-mail. Its script gives a
+principal that writes `repos` read, insert, update and delete rights on them,
+and a principal that only reads `repos` nothing. This release only deletes from
+them, when an account is deleted, which fails without these rights; the release
+that starts trials will not start without them.
 
 ```sh
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0216.sql
@@ -1094,10 +1095,11 @@ ever was. `lock_timeout` is 5 s, after which it stops and changes nothing.
 A database that holds 0214 applies 0215 and 0216 in one window. After
 `--apply`, run `schemas/db/runtime_rights/0216.sql` as the migration principal,
 check without `--apply`, and start this release's API, MCP and workers. MCP
-needs no new right. **The API of this release starts without the rights step and
-does not mention it**, so check with the queries below: the release that starts
-trials refuses to start without it. A server of the previous release refuses to
-start once 0216 is applied (`schema mismatch`); prefer to fix forward.
+needs no new right. **The API of this release starts without the rights step
+and does not mention it**, so check with the queries below: without it no
+account can be deleted, and the release that starts trials refuses to start. A
+server of the previous release refuses to start once 0216 is applied (`schema
+mismatch`); prefer to fix forward.
 
 To see that it worked, as the operator:
 

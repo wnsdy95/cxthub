@@ -12,8 +12,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The database is ready for free trials without a card: migration 0216 adds two empty
   tables, for the answers given when a trial starts and for the consent to advertising
   by e-mail, and allows one trial for each repository, space or enterprise and one of
-  each plan for each account. No trial can be started yet. Run
-  `schemas/db/runtime_rights/0216.sql` after the migration.
+  each plan for each account. No trial can be started yet. Both are deleted with the
+  account. Run `schemas/db/runtime_rights/0216.sql` after the migration.
 
 ### Changed
 
