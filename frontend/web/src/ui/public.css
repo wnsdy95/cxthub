@@ -227,15 +227,13 @@
 .doc-page.is-file :is(.ds-theme, .copy-btn) { visibility: hidden; }
 
 /* ---- A page of the guide or an article: its title and its answer come before what is at the left. Commands, screens and tables may be wider than the text ---- */
-.doc-article { grid-template-areas: "side head" "side text"; grid-template-rows: auto minmax(0, 1fr); }
-/* The text stands in the middle of the room beside the list, whatever the width of the window. */
-.doc-article > .doc { justify-self: center; width: 100%; max-width: var(--layout-width-5); }
+/* The text stands in the middle of the window: the room at its right is as wide as the one at its left, which holds the list. A window without that much room gives up the right one first. */
+.doc-article { grid-template-areas: "side head ." "side text ."; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(var(--layout-menu-width), 1fr) minmax(0, var(--layout-measure)) minmax(0, 1fr); }
 .doc-article > header { grid-area: head; gap: var(--space-5); }
 .doc-article > div.doc { grid-area: text; }
-.doc-article :is(h1, h2, h3, p, ul, ol):not(.doc-figure *, .ds-steps) { max-width: var(--layout-measure); }
 .doc-article section ol:not(.ds-steps, .doc-index, .doc-figure *, figcaption *) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding-left: var(--space-5); list-style: decimal; }
 /* Both parts stay in sight, below the band of a maintenance, and fit the window from the top of the page on. The list gives way: in a low window it scrolls, the page that is open in the middle. What the page holds has half of the room at most. */
-.doc-side { --side-room: calc(100dvh - var(--layout-top-bar-height) - var(--space-7) - var(--space-5) - var(--consent-height, 0px) - var(--band-height, 0px) - var(--notice-height, 0px)); grid-area: side; position: sticky; top: calc(var(--space-6) + var(--band-height, 0px)); display: flex; flex-direction: column; gap: var(--space-6); align-self: start; min-width: 0; max-height: var(--side-room); }
+.doc-side { --side-room: calc(100dvh - var(--layout-top-bar-height) - var(--space-7) - var(--space-5) - var(--consent-height, 0px) - var(--band-height, 0px) - var(--notice-height, 0px)); grid-area: side; position: sticky; top: calc(var(--space-6) + var(--band-height, 0px)); display: flex; flex-direction: column; gap: var(--space-6); align-self: start; min-width: 0; max-width: var(--layout-menu-width); max-height: var(--side-room); }
 .doc-pages, .doc-holds { display: flex; flex-direction: column; min-width: 0; }
 .doc-pages { flex: 0 1 auto; min-height: 0; }
 .doc-holds { flex: none; max-height: calc(var(--side-room) / 2); border-top: var(--border-width-hairline) solid var(--color-ink); }
@@ -271,11 +269,15 @@
 .doc-article section > :is(.ds-cmd, .doc-screen, .ds-wide-tbl) { margin: var(--space-2) 0; }
 .doc-article .ds-tbl :is(th, td) { min-width: var(--space-11); }
 .doc-article .ds-tbl.is-wide { min-width: var(--layout-width-5); }
+/* It goes beyond the text by the same length on both sides, as far as the list beside the text lets it. */
+.doc-article { --beside: calc(var(--pub-gutter) + var(--layout-menu-width) + var(--space-7)); }
+.doc-article section > .ds-wide-tbl:has(.is-wide) { justify-self: center; width: max(100%, min(var(--layout-width-5), 100vw - var(--beside) * 2)); }
 /* The sign that there is more stands above such a table from the start, so the text below stays where it is. */
 .doc-article .ds-wide-tbl { container-type: inline-size; }
 .ds-wide-more.is-ahead { display: none; }
 @container (width < 720px) { .ds-wide-more.is-ahead { display: block; } }
 .doc-article .ds-cmd > pre { min-width: 0; }
+.doc-article .ds-cmd > .copy-btn { flex: none; }
 .doc-article .ds-cmd > pre > code { display: block; }
 .doc-article .ds-tbl :is(th, td) code { white-space: normal; overflow-wrap: anywhere; text-transform: none; }
 
@@ -298,9 +300,9 @@
 @media (max-width: 960px) {
   .doc-body { grid-template-columns: minmax(0, 1fr); }
   /* What the page holds stands before the text, the list of all pages after it. */
-  .doc-article { grid-template-areas: none; grid-template-rows: none; grid-template-columns: minmax(0, var(--layout-width-5)); justify-content: center; }
+  .doc-article { --beside: var(--pub-gutter); grid-template-areas: none; grid-template-rows: none; grid-template-columns: minmax(0, var(--layout-measure)); justify-content: center; }
   .doc-article > :is(header, .doc-side, div.doc) { grid-area: auto; }
-  .doc-side { position: static; max-height: none; }
+  .doc-side { position: static; max-width: none; max-height: none; }
   .doc-side > .doc-pages { display: none; }
   .doc-pages.is-after { display: block; padding-top: var(--space-5); border-top: var(--border-width-hairline) solid var(--color-ink); }
   .doc-holds { max-height: none; border-top: 0; }
