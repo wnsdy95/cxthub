@@ -21,8 +21,8 @@ import (
 // since, so that a run reads again only what changed. It holds what the
 // tool-neutral records hold, and where each record was in its source, and
 // nothing more: identifiers, times, folders, remote addresses, branch names,
-// commit-number candidates, token counts and positions. No conversation text
-// is in it.
+// commit-number candidates, token counts, positions and the titles of the
+// sessions. No conversation text is in it.
 //
 // It is only a shortcut. An entry is used when the source it was read from
 // still has the same size and modification time, and a missing, unreadable or
@@ -90,13 +90,13 @@ func storeCache(path string, value any) bool {
 // claudeCacheLayout changes whenever the Claude Code reader makes something
 // else of the same session file, as when it began reading each answer's
 // token usage (layout 1) and where each command's own text took it and what
-// it committed (layout 2), where each record was written (layout 3), and
-// the files each record's file-writing calls name (layout 4). An entry of
-// another layout, such as one an
-// earlier cxt wrote, is read again from the file and replaced. It is the
+// it committed (layout 2), where each record was written (layout 3), the
+// files each record's file-writing calls name (layout 4), and the session's
+// title (layout 5). An entry of another layout, such as one an earlier cxt
+// wrote, is read again from the file and replaced. It is the
 // Claude reader's own, so that the Codex cache, which recordCacheVersion
 // also guards and which takes much longer to make again, is kept.
-const claudeCacheLayout = 4
+const claudeCacheLayout = 5
 
 // claudeFileCache is a parsed session file with the stamp it was parsed at.
 // Calls holds every tool call of the file, so that one entry answers a read
@@ -118,6 +118,10 @@ type claudeFileCache struct {
 	BadLines     int
 	FirstBadLine int
 	BadEntries   int
+	// Titles is what the file says of the session's title, and Remote the
+	// cloud session it was read as a file of.
+	Titles claudeTitles
+	Remote string
 	// Where the read ended, for a later read of the same file to go on from
 	// when the file only grew: how many bytes of whole lines were read and
 	// what they hash to, how many lines they were, the turn the last record
@@ -127,6 +131,8 @@ type claudeFileCache struct {
 	Lines      int
 	Turn       string
 	Pending    map[string]claudeCachedCommand
+	// Asked are the calls for the session's title without an answer.
+	Asked map[string]bool
 }
 
 // claudeCachedCommand is a command that had started when a read ended, with

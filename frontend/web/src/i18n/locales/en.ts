@@ -2164,6 +2164,7 @@ export const en: Messages = {
     withinSegment: 'Sub-session in segment {no}: {subject}',
     wholeSubSession: 'Whole sub-session',
     notCommittedYet: 'Not committed yet, on {place}',
+    newestCommit: 'Newest commit: {subject}',
     firstPrompt: 'First prompt: {text}',
     unplaced: 'location unknown',
     sharedBy: 'Session of {name}. You see the parts that are pushed.',

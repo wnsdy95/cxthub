@@ -35,20 +35,30 @@ export interface AnchoredReading {
 }
 export const Reading = createContext<AnchoredReading>({ sessions: false, remote: false, lifetimes: false, worktrees: false, origins: false });
 
-/** A session's name in a list: what it is about, as its report says, when it says anything. */
+/** A session's name in a list: its title in its tool, else what it is about, as its report says, when it says anything. */
 export function sessionTitle(index: AnchoredIndex, summary: AnchoredSessionSummary | undefined, t: ReturnType<typeof useT>): string | undefined {
   return anchoredSessionName(index, summary, {
     within: (no, subject) => t('anchored.withinSegment', { no, subject }), notCommitted: place => t('anchored.notCommittedYet', { place }),
   });
 }
 
+/** What a session with a title would be called without it, on a line of its own: its newest commit's subject, or where it worked. */
+export function SessionAbout({ index, summary }: { index: AnchoredIndex; summary: AnchoredSessionSummary | undefined }) {
+  const t = useT();
+  if (!summary?.title) return null;
+  const about = sessionTitle(index, { ...summary, title: undefined }, t);
+  if (!about || about === summary.title.text) return null;
+  const committed = summary.commits.some(commit => commit.subject?.trim());
+  return <p className="anchor-card-meta anchor-session-about">{committed ? t('anchored.newestCommit', { subject: about }) : about}</p>;
+}
+
 /** Who made a commit: the session that did, when it is known, or how many of them did. */
 interface CommitMaker { name: string; session?: AnchoredSessionSummary; titled?: boolean }
 /**
  * What stands in place of the author of a commit a coding tool made under its own name: the session that made it, by its
- * name, or how many there are. A session is often named after its newest commit; at that commit its short identifier says
- * which one it is, since the commit's own title says those words already. Undefined where the author is a person or no
- * session is known: then the author stays.
+ * name, or how many there are. A session without a title is often named after its newest commit; at that commit its short
+ * identifier says which one it is, since the commit's own title says those words already. Undefined where the author is a
+ * person or no session is known: then the author stays.
  */
 export function commitMaker(index: AnchoredIndex, commit: AnchoredCommitRow, t: ReturnType<typeof useT>): CommitMaker | undefined {
   const [only, ...others] = anchoredCommitMakers(commit);
@@ -84,7 +94,7 @@ export function partialTitle(partial: NonNullable<AnchoredHeldEntry['partial']>,
   return partial.turns ? t('anchored.heldPartial', { count: partial.turns }) : t('anchored.heldPartialSome');
 }
 
-/** A link to a session named by what it is about, with its short identifier beside it; the identifier alone when nothing names it. */
+/** A link to a session by its name, with its short identifier beside it, as two can share a name; the identifier alone when nothing names it. */
 export function SessionName({ index, summary, href }: { index: AnchoredIndex; summary: AnchoredSessionSummary; href: string }) {
   const t = useT();
   const title = sessionTitle(index, summary, t);
@@ -117,6 +127,7 @@ export function SessionCard({ summary, selection, index, href, children }: {
         {summary.machine && <em>{computerText(summary.machine, summary.uploader_display_name || summary.uploader_name, t('anchored.aMember'), t)}</em>}
         {summary.started_at && <time dateTime={summary.started_at}>{when(summary.started_at, true)}</time>}
       </div>
+      <SessionAbout index={index} summary={summary} />
       {/* What a record and a command are is said on hover, as on the session's own page. */}
       <p className="anchor-card-meta" title={t('anchored.sessionCountsHint', { records: summary.records })}>
         {[t('anchored.recordCount', { count: summary.records }), t('anchored.commandCount', { count: summary.commands }), t('anchored.segmentCount', { count: summary.segments })].join(' · ')}

@@ -17,7 +17,7 @@ import { useT } from '../i18n';
 import { AppLink } from './AppLink';
 import { CopyCommand } from './CopyCommand';
 import { WorkedIn } from './WorkedIn';
-import { Member, partialTitle, Reading, restTitle, sessionTitle } from './AnchoredParts';
+import { Member, partialTitle, Reading, restTitle, SessionAbout, sessionTitle } from './AnchoredParts';
 import { AnchoredEvents } from './AnchoredEvents';
 import { Failure } from './Failure';
 import { ProviderMark } from './ProviderMark';
@@ -86,8 +86,9 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   }
   const key = anchoredKey(provider, sessionId);
   const summary = listed;
-  // The page is headed by the name the lists give the session; its first prompt, when read, says what it began with.
-  const title = sessionTitle(index, summary, t);
+  // The page is headed by the name the lists give the session; its first prompt, when read, says what it began with. Its
+  // own report has its title before the lists are read.
+  const title = sessionTitle(index, summary, t) ?? body.title?.text;
   const name = title ?? lead ?? undefined;
   // All parts are of this one session: where it was worked is said once, and again only for a part worked elsewhere.
   const place = anchoredMainPlace(parts);
@@ -130,6 +131,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
           <code title={sessionId}>{name ? anchoredShortId(sessionId) : sessionId}</code>
         </p>
         {name ? <h2 className="ds-h1">{name}</h2> : (leadUnread || unlisted) && <h2 className="ds-h1"><span className="ds-vh">{anchoredShortId(sessionId)}</span><Word>Make retries safe to repeat</Word></h2>}
+        <SessionAbout index={index} summary={summary} />
         {lead && lead !== name && <p className="anchor-card-meta anchor-session-lead">{t('anchored.firstPrompt', { text: lead })}</p>}
         {leadUnread && title && <p className="anchor-card-meta anchor-session-lead"><Word>{t('anchored.firstPrompt', { text: 'Make retries safe to repeat' })}</Word></p>}
         {shared && (

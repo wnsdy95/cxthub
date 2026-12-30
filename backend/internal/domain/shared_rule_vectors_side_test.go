@@ -34,6 +34,12 @@ func TestSharedRuleVectorsOnTheServer(t *testing.T) {
 			t.Errorf("a subject of the limit and %d: %v", more, err)
 		}
 
+		body = report(0)
+		body.Title.Text = strings.Repeat("\uac00", vectors.TitleLetters+more)
+		if err := body.Validate(); (err == nil) != valid {
+			t.Errorf("a title of the limit and %d: %v", more, err)
+		}
+
 		limits := vectors.SummaryLimits
 		items := func(n, bytes int) []string {
 			out := make([]string, n)

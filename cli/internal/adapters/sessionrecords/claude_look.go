@@ -219,6 +219,9 @@ func (c *ClaudeContent) SuspectedIn(ctx context.Context, repoRoot string, record
 	calls := map[string]string{}
 	for _, look := range looks {
 		for _, event := range look.events {
+			if claudeAnswerOf(event, calls) {
+				continue
+			}
 			from := capture.SuspectedSourceOf(event.event(), calls)
 			for value, kind := range event.found {
 				capture.AddSuspectedHit(hits, value, capture.SuspectedHit{Kind: kind, From: from})
@@ -306,6 +309,7 @@ func (c *ClaudeContent) lookConvertedRun(ctx context.Context, repoRoot, session 
 	if err != nil {
 		return err
 	}
+	claudeAsked{}.leaveAnswersOut(doc.Events)
 	from := 0
 	for at, index := range mine {
 		looked := claudeLooked{whole: true}

@@ -274,23 +274,26 @@ type AnchoredAgentCall struct {
 
 // AnchoredSessionBody is the report a CLI uploads for one session.
 type AnchoredSessionBody struct {
-	RuleVersion   int                  `json:"rule_version"`
-	Sub           bool                 `json:"sub"`
-	Parent        string               `json:"parent,omitempty"`
-	Spawn         *AnchoredSpawn       `json:"spawn,omitempty"`
-	Scope         string               `json:"scope"`
-	Machine       string               `json:"machine,omitempty"`
-	StartedAt     *time.Time           `json:"started_at,omitempty"`
-	EndedAt       *time.Time           `json:"ended_at,omitempty"`
-	Records       int                  `json:"records"`
-	Commands      int                  `json:"commands"`
-	CopiedRecords int                  `json:"copied_records"`
-	CopiedFrom    []string             `json:"copied_from,omitempty"`
-	FileCopies    int                  `json:"file_copies,omitempty"`
-	Segments      []AnchoredSegment    `json:"segments"`
-	Uncommitted   *AnchoredUncommitted `json:"uncommitted,omitempty"`
-	AgentCalls    []AnchoredAgentCall  `json:"agent_calls,omitempty"`
-	Content       *AnchoredContent     `json:"content,omitempty"`
+	RuleVersion int  `json:"rule_version"`
+	Sub         bool `json:"sub"`
+	// Title is the title the session has in its tool, when its records give
+	// one.
+	Title         *AnchoredSessionTitle `json:"title,omitempty"`
+	Parent        string                `json:"parent,omitempty"`
+	Spawn         *AnchoredSpawn        `json:"spawn,omitempty"`
+	Scope         string                `json:"scope"`
+	Machine       string                `json:"machine,omitempty"`
+	StartedAt     *time.Time            `json:"started_at,omitempty"`
+	EndedAt       *time.Time            `json:"ended_at,omitempty"`
+	Records       int                   `json:"records"`
+	Commands      int                   `json:"commands"`
+	CopiedRecords int                   `json:"copied_records"`
+	CopiedFrom    []string              `json:"copied_from,omitempty"`
+	FileCopies    int                   `json:"file_copies,omitempty"`
+	Segments      []AnchoredSegment     `json:"segments"`
+	Uncommitted   *AnchoredUncommitted  `json:"uncommitted,omitempty"`
+	AgentCalls    []AnchoredAgentCall   `json:"agent_calls,omitempty"`
+	Content       *AnchoredContent      `json:"content,omitempty"`
 }
 
 // AnchoredSession is a stored report with what the server attached to it.
@@ -327,6 +330,7 @@ type AnchoredSessionArchive struct {
 type AnchoredSessionSummary struct {
 	Provider    ProviderKind                `json:"provider"`
 	SessionID   string                      `json:"session_id"`
+	Title       *AnchoredSessionTitle       `json:"title,omitempty"`
 	Parent      string                      `json:"parent,omitempty"`
 	Sub         bool                        `json:"sub"`
 	Revision    int64                       `json:"revision"`
@@ -448,11 +452,13 @@ type AnchoredSummaryUncommitted struct {
 
 // AnchoredCommitSegment is one session's segment that ends at a commit.
 type AnchoredCommitSegment struct {
-	Provider  ProviderKind    `json:"provider"`
-	SessionID string          `json:"session_id"`
-	SegmentNo int             `json:"segment_no"`
-	Rule      string          `json:"rule"`
-	Segment   AnchoredSegment `json:"segment"`
+	Provider  ProviderKind `json:"provider"`
+	SessionID string       `json:"session_id"`
+	// Title is the session's title as the caller may see it.
+	Title     *AnchoredSessionTitle `json:"title,omitempty"`
+	SegmentNo int                   `json:"segment_no"`
+	Rule      string                `json:"rule"`
+	Segment   AnchoredSegment       `json:"segment"`
 }
 
 // AnchoredCommitLink is the stored index entry behind AnchoredCommitSegment.
@@ -588,6 +594,9 @@ func (b AnchoredSessionBody) Validate() error {
 	}
 	if b.Spawn != nil && b.Spawn.CallID != "" && (b.Spawn.Rule != AnchoredSpawnToolCall || !anchoredText(b.Spawn.CallID, anchoredNameLimit, true)) {
 		return anchoredInvalid("a spawning call is named only for a spawn point found at that call, as plain text")
+	}
+	if err := b.Title.validate(b.Records); err != nil {
+		return err
 	}
 	if !anchoredText(b.Machine, anchoredNameLimit, false) {
 		return anchoredInvalid("machine label is not plain text")
@@ -740,6 +749,7 @@ func (b AnchoredSessionBody) Canonical() AnchoredSessionBody {
 		return &value
 	}
 	out := b
+	out.Title = b.Title.clone()
 	out.StartedAt, out.EndedAt = utc(b.StartedAt), utc(b.EndedAt)
 	out.CopiedFrom = append([]string(nil), b.CopiedFrom...)
 	out.Segments = make([]AnchoredSegment, len(b.Segments))
@@ -807,7 +817,7 @@ func (b AnchoredSessionBody) CommitLinks(provider ProviderKind, sessionID string
 // Summary lists a stored report without its ranges.
 func (s AnchoredSession) Summary() AnchoredSessionSummary {
 	body := s.Body
-	summary := AnchoredSessionSummary{Provider: s.Provider, SessionID: s.SessionID, Parent: body.Parent, Sub: body.Sub, Revision: s.Revision,
+	summary := AnchoredSessionSummary{Provider: s.Provider, SessionID: s.SessionID, Title: body.Title.clone(), Parent: body.Parent, Sub: body.Sub, Revision: s.Revision,
 		BodyHash: s.BodyHash, Records: body.Records, Commands: body.Commands, Segments: len(body.Segments), Machine: body.Machine,
 		StartedAt: body.StartedAt, EndedAt: body.EndedAt, Content: body.Content != nil, Commits: []AnchoredSummaryCommit{}, Uploader: s.Uploader, UpdatedAt: s.UpdatedAt,
 		ArchivedAt: s.ArchivedAt}
@@ -895,7 +905,7 @@ func (s AnchoredSession) OpenView(open []AnchoredPublishedRange) (AnchoredSessio
 		return AnchoredSession{}, false
 	}
 	body := s.Body
-	view := AnchoredSessionBody{RuleVersion: body.RuleVersion, Sub: body.Sub, Parent: body.Parent, Scope: body.Scope, StartedAt: body.StartedAt,
+	view := AnchoredSessionBody{RuleVersion: body.RuleVersion, Sub: body.Sub, Title: body.Title.shared(open), Parent: body.Parent, Scope: body.Scope, StartedAt: body.StartedAt,
 		Segments: make([]AnchoredSegment, len(body.Segments))}
 	if body.Spawn != nil {
 		spawn := *body.Spawn

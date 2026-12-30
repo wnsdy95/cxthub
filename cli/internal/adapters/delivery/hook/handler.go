@@ -48,6 +48,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -90,6 +91,8 @@ type Handler struct {
 	// is told about it; pending holds it until it is written.
 	notice  func(worktree string) string
 	pending string
+	// titleNote is what this run also says of a cloud session's title.
+	titleNote []string
 	// gave says that what was pending was written.
 	gave bool
 	// suspected gives the line about strings masked as suspected secrets
@@ -163,6 +166,10 @@ func (h *Handler) WithSegmentCollector(wake func(string)) *Handler {
 type hookPayload struct {
 	SessionID string `json:"session_id"`
 	Cwd       string `json:"cwd"`
+	// Source says how a session starts (startup, resume, clear, compact), and
+	// Title is the title it has by then.
+	Source string `json:"source,omitempty"`
+	Title  string `json:"session_title,omitempty"`
 }
 
 // readPayload attempts best-effort parsing of stdin JSON. If not from a terminal (not a pipe),
@@ -215,6 +222,7 @@ func (h *Handler) run(ctx context.Context, provider domain.ProviderKind, event s
 	default:
 		return nil
 	}
+	h.titleNote = cloudTitleLines(provider, event, p, os.Getenv)
 	// Claude Code runs the user-level and the project-level entry for the
 	// same event. Where the project's entry runs, the user-level one steps
 	// aside; the claim below covers what this cannot see.
@@ -366,16 +374,19 @@ func (h *Handler) giveSummary(ctx context.Context, summaries inbound.BranchSumma
 	read, cancel := context.WithTimeout(ctx, branchSummaryWait)
 	defer cancel()
 	in := inbound.BranchSummaryInput{Cwd: cwd, Provider: provider, SessionID: sessionID, SessionStart: event == "SessionStart", Above: above}
-	if h.pending != "" {
-		// The pending lines ask the person something: they go out whole, and
-		// the summary takes what they leave.
-		in.Taken = domain.TextUnits(h.pending + contextBreak)
+	// The pending lines ask the person something, and the note on the title
+	// asks the agent for a call: they go out whole, before the summary, which
+	// says of itself that it asks for nothing, and which takes what they leave.
+	for _, first := range append([]string{h.pending}, h.titleNote...) {
+		if first != "" {
+			in.Taken += domain.TextUnits(first + contextBreak)
+		}
 	}
 	return summaries.DeliverBranchSummary(read, in, func(text string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return h.writeContext(event, []string{text})
+		return h.writeContext(event, append(slices.Clone(h.titleNote), text))
 	})
 }
 

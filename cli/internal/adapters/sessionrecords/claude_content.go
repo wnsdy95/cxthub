@@ -88,12 +88,14 @@ func (c *ClaudeContent) WithLineIndex(index *ClaudeLineIndex) *ClaudeContent {
 
 // claudeResume is where the records after a sealed part are looked for: the
 // line of that part's last record, by the session file it is in, where it
-// begins, how long it is and which record it is.
+// begins, how long it is and which record it is. Asked names the calls whose
+// answers, still to come, are left out (claudeAsked).
 type claudeResume struct {
-	File   int    `json:"file,omitempty"`
-	Offset int64  `json:"offset"`
-	Length int    `json:"length"`
-	ID     string `json:"id"`
+	File   int      `json:"file,omitempty"`
+	Offset int64    `json:"offset"`
+	Length int      `json:"length"`
+	ID     string   `json:"id"`
+	Asked  []string `json:"asked,omitempty"`
 }
 
 // claudeAt is a place in a session's files: a file, by its position among
@@ -206,8 +208,9 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 	// Another Claude session's message keeps its words unless the
 	// repository's policy asks for the stub (segments.peer_messages off).
 	decoder := c.codec.WithPeerStubs(capture.LoadScrubOptions(repoRoot).PeerStubs)
+	asked := claudeAskedFrom(remembered.Asked)
 	if c.atOnce {
-		return c.partsAtOnce(ctx, repoRoot, records.ID, ids, cut, sealed, lines, decoder, events)
+		return c.partsAtOnce(ctx, repoRoot, records.ID, ids, cut, sealed, lines, decoder, events, asked)
 	}
 	// The pattern scrub of each part runs beside the conversion of the parts
 	// after it; the parts are returned once every one is scrubbed.
@@ -231,6 +234,7 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 		if err != nil {
 			return domain.SessionPartsRead{}, err
 		}
+		asked.leaveAnswersOut(doc.Events)
 		perLine[index] = eachLine
 		envelope = doc.Envelope
 		events += len(doc.Events)
@@ -238,7 +242,7 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 		// A place to go on from is remembered only where the records were
 		// found in the order they are named in.
 		if last := lines[ids[at+held-1]]; part.Sealed && ordered {
-			token, _ := json.Marshal(claudeResume{File: last.at.file, Offset: last.at.offset, Length: len(last.raw), ID: ids[at+held-1]})
+			token, _ := json.Marshal(claudeResume{File: last.at.file, Offset: last.at.offset, Length: len(last.raw), ID: ids[at+held-1], Asked: asked.open()})
 			part.Token = string(token)
 		}
 		parts[index] = part
@@ -301,7 +305,7 @@ func convertClaudePart(ctx context.Context, repoRoot, session string, ids []stri
 
 // partsAtOnce converts the parts beside each other (ReadingAtOnce). Each is
 // scrubbed as it is converted; the events are numbered once all are there.
-func (c *ClaudeContent) partsAtOnce(ctx context.Context, repoRoot, session string, ids []string, cut []int, sealed bool, lines map[string]claudeRecordLine, decoder *codec.ClaudeCodec, events int) (domain.SessionPartsRead, error) {
+func (c *ClaudeContent) partsAtOnce(ctx context.Context, repoRoot, session string, ids []string, cut []int, sealed bool, lines map[string]claudeRecordLine, decoder *codec.ClaudeCodec, events int, asked claudeAsked) (domain.SessionPartsRead, error) {
 	parts, errs := make([]domain.SessionPartRead, len(cut)), make([]error, len(cut))
 	from := make([]int, len(cut))
 	for index := 1; index < len(cut); index++ {
@@ -325,6 +329,7 @@ func (c *ClaudeContent) partsAtOnce(ctx context.Context, repoRoot, session strin
 		if errs[index] != nil {
 			return domain.SessionPartsRead{}, errs[index]
 		}
+		asked.leaveAnswersOut(parts[index].Events)
 		for at := range parts[index].Events {
 			parts[index].Events[at].Seq += events
 		}

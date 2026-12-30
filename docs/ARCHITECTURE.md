@@ -16,7 +16,7 @@ records and Git.
 
 | Thing | What it is |
 |---|---|
-| Session report | One per (repository, tool, session identifier). It holds the session's segments, the commits each segment ends at with the rule that linked them, and the uncommitted part with the worktrees and branches it passed through. Uploading again replaces the report as a whole. It belongs to the account that first reported the session. |
+| Session report | One per (repository, tool, session identifier). It holds the session's segments, the commits each segment ends at with the rule that linked them, the uncommitted part with the worktrees and branches it passed through, and the title the session has in its tool with the record it was given after. Uploading again replaces the report as a whole. It belongs to the account that first reported the session. |
 | Conversation document | One document per session, holding the session's own records after masking. It is stored through the chunked document path and read through the read index stored with it. |
 | Summary | What a CLI wrote of a session at one commit a segment of that session ends at. |
 | Open ranges | Which parts of a session are readable by others. What was opened stays open, for the records it was opened for. |
@@ -40,6 +40,11 @@ hosting provider and never from what a CLI says:
   author and subject, is on the remote;
 - a spawned session, when the point of its parent that spawned it is open and
   the same account reported the parent.
+
+The session's title is shown to that reader when the record it was given after
+is open to them (`AnchoredSessionTitle.shared`), as a title is made from what was
+said until then. One the session had before its first own record can be the name
+of the session it was begun from, so it is shown to the uploader only.
 
 The part after a session's last commit does not open by itself: it opens with
 the session when the session was spawned at an open point, and otherwise once
@@ -221,7 +226,12 @@ listed in `.cxtsecrets`, then the local paths (a path in a checkout of the
 repository is written relative to it, any other path under the home folder as
 `~/...`, unless `segments.hide_paths` is off), then the pattern scrub of the
 configured tier, which also masks the value after the name of a secret. Paths are hidden whatever the tier. All three steps run in
-`capture.ScrubDoc` for Claude Code and Codex alike.
+`capture.ScrubDoc` for Claude Code and Codex alike. A session's title goes through
+the same steps in `capture.TitleMask`, which leaves out one that holds a named
+secret or a suspected string. Before all of them, the answers a Claude Code
+session got about a cloud session (`get_session`, `set_session_title`) are taken
+out of the conversation (`sessionrecords.claudeAsked`): the title is read from
+them, and nothing else of them is kept or uploaded.
 
 Where `secrets.suspected` is `ask`, `capture.SuspectedReading` runs in place of
 `ScrubDoc` and adds a fourth step before the strict tier's patterns: each part

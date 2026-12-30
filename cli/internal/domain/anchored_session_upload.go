@@ -207,8 +207,11 @@ type AnchoredAgentCall struct {
 // AnchoredSessionBody is what the server stores for one session. It replaces
 // the session's earlier report as a whole.
 type AnchoredSessionBody struct {
-	RuleVersion   int                  `json:"rule_version"`
-	Sub           bool                 `json:"sub"`
+	RuleVersion int  `json:"rule_version"`
+	Sub         bool `json:"sub"`
+	// Title is the title the session has in its tool, when the tool's records
+	// give one.
+	Title         *SessionTitle        `json:"title,omitempty"`
 	Parent        string               `json:"parent,omitempty"`
 	Spawn         *AnchoredSpawn       `json:"spawn,omitempty"`
 	Scope         SessionScopeRule     `json:"scope"`
@@ -296,6 +299,16 @@ type AnchoredSessionReceipt struct {
 	// the server took the report only without where it was worked: what it
 	// stored is Body.WithoutOrigin().
 	WithoutOrigin bool `json:"-"`
+	// WithoutTitle is set, by this computer and never by the server, when the
+	// server took the report only without the session's title: what it stored
+	// is Body.WithoutTitle().
+	WithoutTitle bool `json:"-"`
+}
+
+// LeftOut reports whether the server took the report only without a field it
+// does not know, so that what it stored is Sent.
+func (r AnchoredSessionReceipt) LeftOut() bool {
+	return r.WithoutSpawnCall || r.WithoutOrigin || r.WithoutTitle
 }
 
 // Sent is the body the server stored when it took upload with this receipt.
@@ -305,6 +318,9 @@ func (r AnchoredSessionReceipt) Sent(body AnchoredSessionBody) AnchoredSessionBo
 	}
 	if r.WithoutOrigin {
 		body = body.WithoutOrigin()
+	}
+	if r.WithoutTitle {
+		body = body.WithoutTitle()
 	}
 	return body
 }

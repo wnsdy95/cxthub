@@ -267,16 +267,16 @@ uploads:
 - each session's conversation, after masking;
 - each session's report: the commits it made, with each commit's subject,
   author email and times; the branches and worktree folder names it passed
-  through; this computer's host name; and the calls between agents it
-  recorded;
+  through; the title it has in its tool, if any; this computer's host name; and
+  the calls between agents it recorded;
 - the summary at each commit;
 - the list of the repository's worktrees on this computer, with the branch
   checked out in each; and
 - a report on the collector itself: the newest 200 pushes this clone made,
   this computer's host name, the cxt version, and the error of a failed run.
 
-Masking applies to the conversation, the summaries and the commit subjects, not
-to the other Git details. When an agent hook asks for a summary, it sends the folder's branch
+Masking applies to the conversation, the summaries, the commit subjects and the
+session's title, not to the other Git details. When an agent hook asks for a summary, it sends the folder's branch
 and newest commit numbers; it carries no conversation.
 
 Among the server's users, a session is read by the account that uploaded it.
@@ -284,7 +284,9 @@ Once the server reads on GitHub that what a part explains was pushed, that
 part is read by whoever may view the repository; in a public repository that
 includes visitors who are not signed in. The work after a session's last
 commit does not open when a branch it passed through is pushed: it opens once
-that work is committed and the commit is pushed. A sub-agent's session opens
+that work is committed and the commit is pushed. A session's title is shown to
+others once the point it was given at is open; a name carried over from the
+session it was begun from is not. A sub-agent's session opens
 whole once the point of its parent that started it is open. What was opened
 stays open, even after a forced push.
 

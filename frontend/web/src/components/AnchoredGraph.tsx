@@ -84,8 +84,8 @@ function CommitRow({ commit, rail, width, lane, pending, of }: {
   const origin = none && sessionsRead ? commitOrigin(origins, commit.pushHead) : undefined;
   // Where its segments were worked, kind by kind; the row is a link, so the session's address is on the commit's page.
   const worked = anchoredCommitWorkedIn(commit.links);
-  // A cloud session goes by its name when it is the only session here: several names do not fit in the row. A session is
-  // often named after its newest commit, and at that commit the row says those words already.
+  // A cloud session goes by its name when it is the only session here: several names do not fit in the row. A session
+  // without a title is often named after its newest commit, and at that commit the row says those words already.
   const [only, ...others] = [...new Set(commit.links.map(link => anchoredKey(link.provider, link.session_id)))];
   const named = only && others.length === 0 && worked.kinds.includes('cloud') ? sessionTitle(index, index.sessions.get(only), t) : undefined;
   // Where the session stands in place of the author already, it is not named a second time.

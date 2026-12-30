@@ -57,6 +57,18 @@ async function repository(page: Page, answer: () => unknown = () => remote) {
     return undefined;
   });
 }
+/** The sessions as `named` gives some of them their title; one session has a last part of its own. */
+async function titled(page: Page, named: Record<string, string>) {
+  await repository(page, () => ({ ...remote, commits: remote.commits.map((entry) => (entry.author_name === 'mina' ? entry : { ...entry, author_name: 'Claude' })) }));
+  const list = sessions.map((entry) => (named[entry.session_id] ? { ...entry, title: { text: named[entry.session_id], by: 'person', at_ordinal: 0 } } : entry));
+  await page.route('**/api/v1/repos/repo/anchored-sessions', (route) => route.fulfill({ json: list }));
+  await page.route('**/api/v1/repos/repo/anchored-sessions/claude/*', (route) => {
+    const entry = list.find((one) => one.session_id === new URL(route.request().url()).pathname.split('/').pop())!;
+    const segments = entry.commits.map((made, index) => ({ first: `r${index}`, last: `r${index}`, first_ordinal: index, last_ordinal: index, commands: 1, closes_turn: false, commits: [made] }));
+    return route.fulfill({ json: { repo_id: 'repo', provider: 'claude', session_id: entry.session_id, uploader: 'member', revision: 1, body_hash: hash, created_at: at(30), updated_at: at(30),
+      body: { rule_version: 1, sub: false, ...('title' in entry ? { title: entry.title } : {}), scope: 'working-folder', records: segments.length, commands: 2, copied_records: 0, segments } } });
+  });
+}
 const row = (page: Page, name: string) => page.locator('.anchor-commit-row', { has: page.locator(`[data-commit="${sha(name)}"]`) });
 const fold = (page: Page, name: string) => page.locator(`summary[data-fold="${sha(name)}"]`);
 /** The commits with a row, top to bottom, those of open folds in their place. */
@@ -591,4 +603,53 @@ test('where the sessions could not be read, the tool\'s name stays while they ar
   await expect(maker.locator('.ds-sk')).toHaveCount(0);
   await expect(maker).toContainText('Claude · ');
   answer();
+});
+
+test('a session goes by its title in the tool wherever it is named, and its newest commit stands on a second line', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  await titled(page, { fourth: 'Main work session', first: 'Main work session' });
+  await page.setViewportSize({ width: 1440, height: 2400 });
+  await page.goto('/alice/app?tab=sessions');
+  const maker = (name: string) => row(page, name).locator('.anchor-commit-meta > :first-child');
+  // Also at the commit the session was named after until now.
+  await expect(maker('b6')).toContainText('Session Main work session · ');
+  await expect(maker('20')).toContainText('Session Main work session · ');
+  await expect(maker('b5')).toContainText('Session Main work session · ');
+  await row(page, '20').locator('a').first().click();
+  const pane = page.locator('.anchor-commit-pane');
+  await expect(pane.locator('> header').getByRole('link', { name: 'Session Main work session' })).toHaveAttribute('href', '/alice/app?tab=sessions&session=claude%3Afourth');
+  await expect(pane.locator('.ds-segsw-name')).toHaveText('Main work session');
+
+  // Two sessions of one title are told apart by their identifier and their newest commit.
+  await page.goto('/alice/app?tab=sessions&show=all');
+  const cards = page.locator('.anchor-card', { has: page.getByRole('link', { name: 'Main work session', exact: true }) });
+  await expect(cards).toHaveCount(2);
+  await expect(cards.locator('.anchor-session-id')).toHaveText(['fourth', 'first'].sort());
+  const fourth = cards.filter({ has: page.locator('.anchor-session-id', { hasText: 'fourth' }) });
+  await expect(fourth.locator('.anchor-session-about')).toHaveText('Newest commit: Mask secrets in the delivery log');
+  // A session without a title is named as before, and says nothing twice.
+  const untitled = page.locator('.anchor-card', { has: page.getByRole('link', { name: 'Log each delivery', exact: true }) });
+  await expect(untitled).toHaveCount(1);
+  await expect(untitled.locator('.anchor-session-about')).toHaveCount(0);
+  await fourth.getByRole('link', { name: 'Main work session' }).click();
+  const head = page.locator('.anchor-session-head');
+  await expect(head.getByRole('heading', { name: 'Main work session' })).toBeVisible();
+  await expect(head.locator('.anchor-session-about')).toHaveText('Newest commit: Mask secrets in the delivery log');
+  await expect(head.locator('.anchor-crumb code')).toHaveText('fourth');
+  await expectNoAxeViolations(page, 'a session with a title');
+  expect(errors).toEqual([]);
+});
+
+test('a title in Korean and one of 200 characters stay inside the page', async ({ page }) => {
+  const long = 'Rework_the_delivery_log_'.repeat(9).slice(0, 200);
+  await titled(page, { fourth: long, first: '\uBA54\uC778 \uC791\uC5C5 \uC138\uC158' });
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const address of ['', '&show=all', `&commit=${sha('20')}`, '&session=claude%3Afourth', '&session=claude%3Afirst']) {
+      await page.goto(`/alice/app?tab=sessions${address}`);
+      // Beside an open commit the list is in the page but not shown on a phone.
+      await expect(page.getByText(address.endsWith('first') ? '\uBA54\uC778 \uC791\uC5C5 \uC138\uC158' : long).filter({ visible: true }).first()).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${width}${address}`).toBeLessThanOrEqual(0);
+    }
+  }
 });

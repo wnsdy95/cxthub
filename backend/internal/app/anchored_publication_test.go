@@ -83,9 +83,10 @@ func TestSessionOpensToTheTeamAsWhatItExplainsIsPushed(t *testing.T) {
 	// Two segments and an uncommitted part of two turns. The first segment
 	// ends at a commit the remote holds; the second at one made locally; the
 	// uncommitted part passed through a branch that is not on the remote yet.
-	local, written := anchoredTestSHA("b"), remoteGitTestTime(50)
+	local, written, titled := anchoredTestSHA("b"), remoteGitTestTime(50), 2
 	body := domain.AnchoredSessionBody{
 		RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: 7, Machine: "laptop",
+		Title:   &domain.AnchoredSessionTitle{Text: "Main work session", By: domain.AnchoredTitleByPerson, AtOrdinal: &titled},
 		Content: &domain.AnchoredContent{Events: 7, Parts: []domain.AnchoredContentPart{{Doc: anchoredPublicationDoc(t, fixture, 7), Events: 7}}},
 		Segments: []domain.AnchoredSegment{
 			{AnchoredRange: domain.AnchoredRange{First: "m1", Last: "m2", FirstOrdinal: 0, LastOrdinal: 1, FirstEvent: 0, Events: 2},
@@ -167,6 +168,26 @@ func TestSessionOpensToTheTeamAsWhatItExplainsIsPushed(t *testing.T) {
 		t.Fatalf("events open to the uploader: %v", open)
 	}
 
+	// The title was given in the second segment, which is not open.
+	titles := func(actor context.Context, commit string) [3]string {
+		t.Helper()
+		segments, err := service.AnchoredCommitSegments(actor, repo, commit)
+		if err != nil || len(segments) != 1 {
+			t.Fatalf("segments of %s: %+v %v", commit, segments, err)
+		}
+		var out [3]string
+		for index, title := range []*domain.AnchoredSessionTitle{read(actor).Body.Title, listed(actor).Title, segments[0].Title} {
+			if title != nil {
+				out[index] = title.Text
+			}
+		}
+		return out
+	}
+	const name = "Main work session"
+	if own, theirs := titles(alice, pushed), titles(bob, pushed); own != [3]string{name, name, name} || theirs != [3]string{} {
+		t.Fatalf("the title at first: %q to its uploader, %q to another member", own, theirs)
+	}
+
 	// The local commit is rebased and pushed as a new branch: a copy of it is
 	// now on the remote, and the branch the uncommitted part passed through
 	// was pushed five minutes in, when only the first turn had begun. The
@@ -191,6 +212,19 @@ func TestSessionOpensToTheTeamAsWhatItExplainsIsPushed(t *testing.T) {
 	}
 	if segments, err := service.AnchoredCommitSegments(bob, repo, local); err != nil || len(segments) != 1 || segments[0].SegmentNo != 2 {
 		t.Fatalf("segments of the copied commit: %+v %v", segments, err)
+	}
+	if theirs := titles(bob, local); theirs != [3]string{name, name, name} {
+		t.Fatalf("the title after the push, to another member: %q", theirs)
+	}
+	// A name the session had before its first record can be another session's.
+	// No push opens it to others.
+	carried := body
+	carried.Title = &domain.AnchoredSessionTitle{Text: name, By: domain.AnchoredTitleByPerson}
+	if receipt, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-1", carried); err != nil || !receipt.Changed {
+		t.Fatalf("with a name carried over: %+v %v", receipt, err)
+	}
+	if own, theirs := titles(alice, local), titles(bob, local); own != [3]string{name, name, name} || theirs != [3]string{} {
+		t.Fatalf("the name carried over: %q to its uploader, %q to another member", own, theirs)
 	}
 	if own := listed(alice).Uncommitted; own == nil || own.Open != domain.AnchoredOpenNone || own.OpenBy != nil || own.OpensUnstored != "" {
 		t.Fatalf("what the uploader is told of the part after the push: %+v", own)

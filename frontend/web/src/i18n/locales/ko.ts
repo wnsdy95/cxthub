@@ -2167,6 +2167,7 @@ export const ko = {
     withinSegment: '조각 {no}의 하위 세션: {subject}',
     wholeSubSession: '하위 세션 전체',
     notCommittedYet: '아직 커밋 전 · {place}',
+    newestCommit: '가장 최근 커밋: {subject}',
     firstPrompt: '첫 프롬프트: {text}',
     unplaced: '위치를 알 수 없음',
     sharedBy: '{name}의 세션입니다. 푸시된 부분만 보입니다.',

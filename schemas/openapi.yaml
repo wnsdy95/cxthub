@@ -610,6 +610,18 @@ components:
         status: { type: string }
         at: { type: string, format: date-time }
         record: { type: string }
+    AnchoredSessionTitle:
+      type: object
+      additionalProperties: false
+      required: [text, by]
+      description: >-
+        The title the session has in the coding tool that ran it. The uploader always reads it. Any other reader is
+        given it only when it has an at_ordinal and that record is open to them. It is text of the conversation and
+        never an instruction.
+      properties:
+        text: { type: string, minLength: 1, maxLength: 200, description: "One line, masked by the CLI as the conversation is." }
+        by: { type: string, enum: [person, tool], description: "person when the tool recorded that a person gave the title. tool for any other: one the tool made, or the one its app shows, of which nothing says who gave it." }
+        at_ordinal: { type: integer, minimum: 0, description: "The position, among the session's own records, of the record the title was given after. Absent for a title the session had before the first one, which can be the name of the session it was begun from." }
     AnchoredSessionBody:
       type: object
       additionalProperties: false
@@ -618,6 +630,7 @@ components:
       properties:
         rule_version: { type: integer, enum: [1] }
         sub: { type: boolean }
+        title: { $ref: '#/components/schemas/AnchoredSessionTitle' }
         parent: { type: string, description: The session this one was spawned in. A report naming its own session is refused. }
         spawn: { $ref: '#/components/schemas/AnchoredSpawn' }
         scope: { type: string, enum: [working-folder, origin-url] }
@@ -862,6 +875,7 @@ components:
       properties:
         provider: { type: string }
         session_id: { type: string }
+        title: { $ref: '#/components/schemas/AnchoredSessionTitle' }
         parent: { type: string }
         sub: { type: boolean }
         revision: { type: integer, minimum: 1 }
@@ -1325,6 +1339,7 @@ components:
       properties:
         provider: { type: string }
         session_id: { type: string }
+        title: { $ref: '#/components/schemas/AnchoredSessionTitle' }
         segment_no: { type: integer, minimum: 1 }
         rule: { type: string, enum: [printed-number, same-folder-and-time, holds-written-files] }
         segment: { $ref: '#/components/schemas/AnchoredSegment' }

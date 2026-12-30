@@ -64,12 +64,13 @@ export function anchoredSpawnedWithin(summary: Pick<AnchoredSessionSummary, 'com
 }
 
 /**
- * What a session is about, as far as its report says: the subject of the newest commit it made; for a session that made
- * none, the segment of its parent it worked in, else the branch or worktree its uncommitted work was done on. Nothing is
- * guessed from the conversation.
+ * What a session is called, as far as its report says: the title it has in its tool; without one, the subject of the
+ * newest commit it made; for a session that made none, the segment of its parent it worked in, else the branch or
+ * worktree its uncommitted work was done on. Nothing is guessed from the conversation.
  */
-export type AnchoredSessionTitle = { subject: string } | { within: { segment: number; subject: string } } | { place: string } | undefined;
-export function anchoredSessionTitle(summary: Pick<AnchoredSessionSummary, 'commits' | 'uncommitted' | 'spawned_in'>, parent?: Pick<AnchoredSessionSummary, 'commits'>): AnchoredSessionTitle {
+export type AnchoredSessionTitle = { title: string } | { subject: string } | { within: { segment: number; subject: string } } | { place: string } | undefined;
+export function anchoredSessionTitle(summary: Pick<AnchoredSessionSummary, 'title' | 'commits' | 'uncommitted' | 'spawned_in'>, parent?: Pick<AnchoredSessionSummary, 'commits'>): AnchoredSessionTitle {
+  if (summary.title?.text) return { title: summary.title.text };
   const subject = newestSubject(summary.commits);
   if (subject) return { subject };
   const within = anchoredSpawnedWithin(summary, parent);
@@ -80,13 +81,15 @@ export function anchoredSessionTitle(summary: Pick<AnchoredSessionSummary, 'comm
 }
 
 /**
- * The name a session goes by everywhere it is listed or opened: its newest commit's subject, or, without a commit of its
- * own, its place in its parent or the place it is on, each in the words given. Undefined when nothing names it.
+ * The name a session goes by everywhere it is listed or opened: its title in its tool, else its newest commit's subject,
+ * or, without a commit of its own, its place in its parent or the place it is on, each in the words given. Undefined when
+ * nothing names it.
  */
 export function anchoredSessionName(index: Pick<AnchoredIndex, 'sessions' | 'archived'>, summary: AnchoredSessionSummary | undefined,
   words: { within: (segment: number, subject: string) => string; notCommitted: (place: string) => string }): string | undefined {
   const title = summary && anchoredSessionTitle(summary, anchoredParent(index, summary));
   if (!title) return undefined;
+  if ('title' in title) return title.title;
   if ('subject' in title) return title.subject;
   return 'within' in title ? words.within(title.within.segment, title.within.subject) : words.notCommitted(title.place);
 }

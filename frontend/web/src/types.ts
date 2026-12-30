@@ -438,7 +438,10 @@ interface AnchoredSpawn { at_record: string; at_ordinal: number; rule: AnchoredS
 export interface AnchoredAgentCall { tool: string; from: string; to: string[]; status?: string; at?: string; record?: string }
 /** The conversation of a session. `doc` is given to the uploader only; everyone reads the conversation through the session. */
 interface AnchoredContent { events: number; parts?: { doc: string; identity?: string; events: number }[] }
+/** The title a session has in its tool: one a person gave it, or one the tool made. There is none where the reader may not read it. */
+export interface AnchoredTitle { text: string; by: 'person' | 'tool'; at_ordinal?: number }
 export interface AnchoredSessionBody {
+  title?: AnchoredTitle;
   rule_version: number; sub: boolean; parent?: string; spawn?: AnchoredSpawn; scope: 'working-folder' | 'origin-url'; machine?: string;
   started_at?: string; ended_at?: string; records: number; commands: number; copied_records: number; copied_from?: string[]; file_copies?: number;
   segments: AnchoredSegment[]; uncommitted?: AnchoredUncommitted; agent_calls?: AnchoredAgentCall[]; content?: AnchoredContent;
@@ -488,6 +491,7 @@ interface AnchoredSummaryUncommitted {
 interface AnchoredSummarySpawn { segment_no?: number; uncommitted?: boolean; rule: AnchoredSpawnRule; call_id?: string; open?: boolean }
 export interface AnchoredSessionSummary {
   provider: AnchoredProvider; session_id: string; parent?: string; sub: boolean; revision: number; body_hash: string;
+  title?: AnchoredTitle;
   records: number; commands: number; segments: number; machine?: string; started_at?: string; ended_at?: string; content: boolean;
   commits: AnchoredSummaryCommit[]; uncommitted?: AnchoredSummaryUncommitted; spawned_in?: AnchoredSummarySpawn; updated_at: string;
   /** The account the session belongs to. `shared` is true when that is another member: the summary then holds only what is open to the team. */

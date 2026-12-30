@@ -39,7 +39,7 @@ func newSegmentReporter(cache string) (*app.SegmentReportService, error) {
 	if err != nil {
 		return nil, err
 	}
-	claude := sessionrecords.NewClaudeRecords(projects)
+	claude := sessionrecords.NewClaudeRecords(projects).WithRemoteSession(os.Getenv("CLAUDE_CODE_REMOTE_SESSION_ID"))
 	codex := sessionrecords.NewCodexRecords(filepath.Dir(sessions), gitctx.NormalizeRemoteURL)
 	if cache != "" {
 		claude, codex = claude.WithCache(cache), codex.WithCache(cache)
@@ -199,14 +199,18 @@ func newSegmentUploader(cfg config, cache string, background bool) (*app.Segment
 	// reads. A preference for root documents that an earlier version kept in
 	// .cxt/config is not read.
 	injectScrubOptions()
-	// So are the subjects of the commits a report names.
-	service.WithSubjectMask(func(ctx context.Context, folder string) (func(string) string, error) {
-		roots, err := gitctx.ResolveRepositoryRoots(ctx, folder)
-		if err != nil {
-			return nil, err
+	// So are the subjects of the commits a report names, and the session's
+	// title.
+	masking := func(mask func(root string) (func(string) string, error)) func(context.Context, string) (func(string) string, error) {
+		return func(ctx context.Context, folder string) (func(string) string, error) {
+			roots, err := gitctx.ResolveRepositoryRoots(ctx, folder)
+			if err != nil {
+				return nil, err
+			}
+			return mask(roots.SharedRoot)
 		}
-		return capture.SubjectMask(roots.SharedRoot)
-	})
+	}
+	service.WithSubjectMask(masking(capture.SubjectMask)).WithTitleMask(masking(capture.TitleMask))
 	content := backendclient.NewSessionContentUploader(remote, func(context.Context) (domain.DocumentIdentity, error) {
 		return domain.DocumentIdentityLegacy, nil
 	})
