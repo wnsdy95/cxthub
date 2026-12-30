@@ -81,7 +81,7 @@ The notes were no lock either. Of the 96 sessions that had them, 61 did what we 
 - Models did nearly everything. They invented the projects, played the developer, wrote the questions and graded the answers. The two graders agreed on 98% of the answers, but both are Claude models.
 - It was four projects and one day of work in each. We did not test a conversation of several weeks, which may not fit into a new session.
 - We added the long summary and the third test after we had seen the first results. We also wrote the tasks of the third test ourselves. One of them sounded as if the decision had been made, and every session made that change.
-- One of the 61 questions was flawed, because our copy of a project contradicted the notes. We counted it all the same. Without it, no figure changes by more than one point. One session had searched the folders of other sessions, so we ran it again.
+- One of the 61 questions was flawed, because our copy of a project contradicted the notes. We counted it all the same. Without it, each figure changes by about one point at most. One session had searched the folders of other sessions, so we ran it again.
 - We tested the record only beside the short summary. We did not test a long summary and the record together.
 - CXTHub was not part of the test. The record was a text file in a folder.
 
@@ -102,5 +102,7 @@ CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 claude -p "$(cat ../test/questions.txt ../test
 ```
 
 The JSON contains the answer, the time and the cost. If your result is different from ours, we would like to hear about it.
+
+The data of this experiment is in [a zip file](https://cxthub.io/data/raw-vs-summary-data.zip) (0.8 MB): the plan, the notes, the questions, the answers, the grades and a script that counts the results again.
 
 Next: [How to Preserve AI Coding Agent Context Across Sessions](https://cxthub.io/guide/preserve-agent-context)

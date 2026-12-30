@@ -102,7 +102,7 @@ const local = { ...site, forwarded: site.forwarded.map((rule) => ({ ...rule, ori
 
 // A project like the one Cloudflare builds, with a small build in it.
 const project = mkdtempSync(join(tmpdir(), 'cxt-web-cloudflare-'));
-for (const folder of ['dist/assets', 'dist/guide', 'dist/legal']) mkdirSync(join(project, folder), { recursive: true });
+for (const folder of ['dist/assets', 'dist/data', 'dist/guide', 'dist/legal']) mkdirSync(join(project, folder), { recursive: true });
 cpSync(join(root, 'cloudflare'), join(project, 'cloudflare'), { recursive: true });
 symlinkSync(join(root, 'src'), join(project, 'src'), 'junction');
 cpSync(join(root, 'wrangler.jsonc'), join(project, 'wrangler.jsonc'));
@@ -121,6 +121,8 @@ for (const [path, text] of Object.entries({
   'dist/guide.html': '<!doctype html><title>the guide</title>',
   'dist/guide/an-article.html': '<!doctype html><title>an article</title>',
   'dist/robots.txt': 'User-agent: *\n',
+  // A file that an article offers.
+  'dist/data/numbers.zip': 'PK\x05\x06',
   'dist/assets/app-abc.js': 'export {};\n',
 })) writeFileSync(join(project, path), text);
 
@@ -181,6 +183,9 @@ try {
   const file = await ask('/robots.txt');
   assert.equal(file.body, 'User-agent: *\n');
   securityHeaders(file, '/robots.txt');
+  const data = await ask('/data/numbers.zip', opened);
+  assert.deepEqual([data.status, data.body, data.headers.get('Content-Type'), data.reached], [200, 'PK\x05\x06', 'application/zip', []]);
+  securityHeaders(data, '/data/numbers.zip');
   const asset = await ask('/assets/app-abc.js');
   assert.equal(asset.status, 200);
   assert.match(asset.headers.get('Content-Type'), /javascript/);

@@ -72,7 +72,7 @@ Built-in memory is the right choice if you work alone, on one computer, and your
 - **A teammate needs what your agent knows.** Start with what can be committed. See [How to Share Claude Code Memory Across Your Engineering Team](https://cxthub.io/guide/claude-code-shared-memory).
 - **You ask why an old change was made.** The answer is in a conversation, and it should be reachable from the commit. See [How to Attach Claude Code Sessions to Git Commits](https://cxthub.io/guide/claude-code-git-commits).
 - **You switch between Claude Code and Codex.** Each keeps its own memory. See [How to Share Context Between Claude Code and Codex](https://cxthub.io/guide/claude-code-to-codex).
-- **You want notes written for you from every session.** That is what memory plugins do.
+- **You want notes written for you from every session.** That is what memory plugins do. See [Best Claude Code Memory Tools for Engineering Teams](https://cxthub.io/guide/claude-code-memory-tools).
 
 A useful order: write the rule down, let Claude keep the small facts, and link the conversation for the reasons.
 

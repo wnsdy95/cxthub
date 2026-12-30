@@ -14,6 +14,8 @@ export const ARTICLES = [
   { slug: 'search-team-sessions', name: "Search your team's sessions" },
   { slug: 'claude-code-git-commits', name: 'Attach sessions to commits' },
   { slug: 'claude-code-to-codex', name: 'Claude Code and Codex together' },
+  { slug: 'claude-code-memory-tools', name: 'Memory tools compared' },
+  { slug: 'claude-mem-alternative', name: 'claude-mem and CXTHub compared' },
   { slug: 'entire-cli-alternative', name: 'Entire CLI and CXTHub compared' },
   { slug: 'self-hosted-claude-code-memory', name: 'Host the memory yourself' },
   { slug: 'build-shared-agent-memory', name: 'Build shared memory' },

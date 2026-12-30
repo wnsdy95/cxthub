@@ -130,6 +130,20 @@ export const ARTICLE_HEADS: Record<ArticleSlug, ArticleHead> = {
     published: '2026-12-29',
     updated: '2026-12-29',
   },
+  'claude-code-memory-tools': {
+    title: 'Best Claude Code Memory Tools for Engineering Teams',
+    head: 'Best Claude Code Memory Tools for Teams, Compared',
+    description: 'Five tools installed and compared: what they keep, where, who can read it, and how to take it back. Written by the maker of one of them.',
+    published: '2026-12-29',
+    updated: '2026-12-29',
+  },
+  'claude-mem-alternative': {
+    title: 'CXTHub vs claude-mem: Which Memory Approach Fits Your Team?',
+    head: 'CXTHub vs claude-mem: Which Fits Your Team?',
+    description: "claude-mem writes notes for your next session. CXTHub keeps the conversation with the commit for your teammates. Two cases, compared by CXTHub's maker.",
+    published: '2026-12-29',
+    updated: '2026-12-29',
+  },
   'entire-cli-alternative': {
     title: 'Entire CLI Alternative: Git-Native Context Sharing',
     head: 'Entire CLI Alternative: CXTHub Compared',

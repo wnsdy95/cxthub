@@ -7,6 +7,9 @@ export type ArticleBlock = Extract<MarkdownBlock, { type: 'paragraph' | 'pre' | 
 export interface ArticleSection { id: string; title: string; blocks: ArticleBlock[] }
 export interface ArticleText { title: string; lead: MarkdownInline[]; byline: MarkdownInline[]; sections: ArticleSection[] }
 
+/** Where the files are that an article offers (public/data/). The web host answers them; the app has no page for them. */
+export const FILES = '/data/';
+
 /** The words alone. */
 export const plain = (parts: readonly MarkdownInline[]): string => parts.map((part) => ('text' in part ? part.text : plain(part.children))).join('');
 

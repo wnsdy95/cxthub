@@ -1,5 +1,6 @@
 // The articles of the guide (/guide/<slug>): the file of the address holds the text, so it is read before the app is there and
 // without it, and the app is drawn in its place without moving it.
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { capturePageErrors, installApiFixture } from './api-fixture';
 import { expectNoAxeViolations } from './axe';
@@ -273,6 +274,20 @@ test('the guide leads to the articles at its end, a command is copied whole, and
   await page.goto('/guide/no-such-article');
   await expect(page.locator('h1')).toHaveText(en.common.pageNotFound);
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);
+});
+
+for (const drawn of [true, false]) test(`the data of an article is a file to keep, ${drawn ? 'from the app' : 'before the app is there'}`, async ({ page }) => {
+  await installApiFixture(page, signedOut);
+  if (!drawn) await heldApp(page);
+  await page.goto(articlePath('raw-context-vs-summary'), { waitUntil: 'commit' });
+  if (drawn) await expect(app(page)).toBeVisible();
+  const kept = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'a zip file' }).click();
+  const file = await kept;
+  expect(new URL(file.url()).pathname).toBe('/data/raw-vs-summary-data.zip');
+  expect(file.suggestedFilename()).toBe('raw-vs-summary-data.zip');
+  expect(readFileSync(await file.path()).equals(readFileSync('public/data/raw-vs-summary-data.zip'))).toBe(true);
+  await expect(page).toHaveURL(new RegExp(`${articlePath('raw-context-vs-summary')}$`));
 });
 
 test('a wide table scrolls by itself on a phone, and a signed-in reader has their own bar', async ({ page }) => {

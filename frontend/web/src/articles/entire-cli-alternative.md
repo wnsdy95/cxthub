@@ -2,7 +2,7 @@
 
 Entire CLI and CXTHub both keep a coding agent’s conversation with the commit it produced. The main difference is where the conversation goes. Entire writes it into Git refs in your own remote. CXTHub sends it to a server that decides, per reader and per commit, what may be opened. Choose Entire if you want Git alone to hold everything. Choose CXTHub if pushing a commit should open only the part of the conversation that led to it.
 
-*Written by the maker of CXTHub. Tested on 28 and 29 December 2026 with Entire CLI 0.14.1 and cxt 0.6.1. We make one of the two tools, so try the points that matter to you yourself.*
+*Written by the maker of CXTHub. Tested on 28 and 29 December 2026 with Entire CLI 0.14.1 and cxt 0.6.1, and the masking again with cxt 0.7.0. We make one of the two tools, so try the points that matter to you yourself.*
 
 ## How we compared them
 
@@ -55,15 +55,15 @@ The reverse matters as well. With Entire, the transcript stays on your computer 
 
 We printed files of random made-up secrets in Claude Code sessions and looked at what each tool stored.
 
-| Value in the conversation | Entire | CXTHub, default |
+| Value in the conversation | Entire, default | CXTHub, default |
 | --- | --- | --- |
 | AWS access key ID, GitHub token, password in a database URL | Masked | Masked |
-| AWS secret access key, `DB_PASSWORD=...` | Masked | Kept, unless you turn on questions or the strict level |
-| `api_key: "..."` | Masked | Kept, unless you turn on questions |
+| AWS secret access key after its name, `DB_PASSWORD=...`, `api_key: "..."` | Masked | Masked since cxt 0.7.0 |
+| A random string of 40 characters without a name | Masked | Kept, unless you turn on questions or the strict level |
 | A passphrase in plain words | Kept | Kept, unless you list it |
 | A customer’s name, e-mail and phone number | Kept; a setting masks e-mail and phone | Kept, unless you list them |
 
-Entire’s default catches more, because it also masks strings that look random and values that follow a name such as `DB_PASSWORD`. CXTHub asks you about such strings when you turn that on with `cxt config secrets.suspected ask`. Neither knows what a customer’s name is. The details are in [How to Prevent Sensitive Data Leaks in AI Agent Memory](https://cxthub.io/guide/agent-memory-privacy).
+Both mask known kinds of keys and values that follow a name such as `DB_PASSWORD`. Entire’s default also masks long strings that look random. CXTHub asks you about such strings when you turn that on with `cxt config secrets.suspected ask`, and masks them without asking with `cxt config secrets.scrub strict`. Neither knows what a customer’s name is. The details are in [How to Prevent Sensitive Data Leaks in AI Agent Memory](https://cxthub.io/guide/agent-memory-privacy).
 
 ## Public repositories
 
@@ -85,7 +85,7 @@ Entire CLI is free software. Its [hosted service](https://entire.com/pricing) ha
 - your team uses agents other than Claude Code and Codex;
 - your code is not on GitHub.com;
 - transcripts must stay on your computer until you push;
-- you want more kinds of secrets masked without changing a setting;
+- you want long random strings masked without changing a setting;
 - you want one tool that also hosts repositories and reviews changes.
 
 ## Choose CXTHub if
