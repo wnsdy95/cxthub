@@ -189,22 +189,24 @@ func (queries *Queries) ReadDocFragments(ctx context.Context, repo, hash domain.
 	})
 }
 
-// SummaryMemory remembers of single events whether they are summaries.
-type SummaryMemory interface {
-	Event(event domain.ContentHash) (summary, known bool)
-	LearnEvent(event domain.ContentHash, summary bool)
+// RetellingMemory remembers what single events have to do with what was said
+// before them.
+type RetellingMemory interface {
+	Event(event domain.ContentHash) (retelling domain.Retelling, known bool)
+	LearnEvent(event domain.ContentHash, retelling domain.Retelling)
 }
 
-// ReadDocSummaries names the events of a document, from the one at from on,
-// that retell what was said before them (domain.RetellsConversation). The
-// stored index holds no kinds, so each event is read once and remembered. A
-// document without a stored index is refused: none is made for this.
-func (queries *Queries) ReadDocSummaries(ctx context.Context, repo, hash domain.ContentHash, from int, memory SummaryMemory) ([]int, error) {
+// ReadDocRetellings answers what the events of a document, from the one at
+// from on, have to do with what was said before them (domain.ReadRetelling),
+// without those that have nothing to do with it. The stored index holds no
+// kinds, so each event is read once and remembered. A document without a
+// stored index is refused: none is made for this.
+func (queries *Queries) ReadDocRetellings(ctx context.Context, repo, hash domain.ContentHash, from int, memory RetellingMemory) ([]domain.EventRetelling, error) {
 	if from < 0 || memory == nil {
 		return nil, domain.ErrValidation
 	}
 	ctx = outbound.WithDocReadOnly(queries.readContext(ctx))
-	return resourceReadForRepo(ctx, queries, repo, func(ctx context.Context) ([]int, error) {
+	return resourceReadForRepo(ctx, queries, repo, func(ctx context.Context) ([]domain.EventRetelling, error) {
 		source, err := queries.documentReadSource(outbound.WithDocReadOnly(ctx), repo, hash)
 		if errors.Is(err, domain.ErrAgentHistoryUnavailable) || errors.Is(err, domain.ErrNotFound) {
 			return nil, domain.ErrDocRangeIndexUnavailable
@@ -212,36 +214,28 @@ func (queries *Queries) ReadDocSummaries(ctx context.Context, repo, hash domain.
 		if err != nil {
 			return nil, err
 		}
-		var summaries []int
+		var retellings []domain.EventRetelling
 		for position := from; position < len(source.index.Events); position++ {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 			item := source.index.Events[position]
-			summary, known := memory.Event(item.Hash)
+			retelling, known := memory.Event(item.Hash)
 			if !known {
 				raw, err := source.read(item.Offset, item.Length)
 				if err != nil {
 					return nil, err
 				}
-				if domain.MayRetellConversation(raw) {
-					entry, err := domain.DecodeDocRangeMetadata(raw, item)
-					if err != nil {
-						return nil, err
-					}
-					if summary, err = domain.RetellsConversation(raw, entry); err != nil {
-						return nil, err
-					}
-				} else if domain.HashContent(raw) != item.Hash {
-					return nil, domain.ErrIntegrity
+				if retelling, err = domain.ReadRetelling(raw, item); err != nil {
+					return nil, err
 				}
-				memory.LearnEvent(item.Hash, summary)
+				memory.LearnEvent(item.Hash, retelling)
 			}
-			if summary {
-				summaries = append(summaries, position)
+			if retelling.Kind != domain.RetellsNothing {
+				retellings = append(retellings, domain.EventRetelling{Event: position, Retelling: retelling})
 			}
 		}
-		return summaries, nil
+		return retellings, nil
 	})
 }
 

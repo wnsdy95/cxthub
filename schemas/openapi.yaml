@@ -563,9 +563,10 @@ components:
         open:
           type: array
           description: >-
-            Its events, each range as its first event and the one after its last. A gap is a summary of the earlier
-            conversation, which is not shown, or what everybody reads. Given to a teammate with the session itself,
-            not in a list; absent when none of it can be read.
+            Its events, each range as its first event and the one after its last. A gap is what everybody reads, or
+            what holds the earlier conversation, which is not shown: a summary of it, what one of CXTHub's own MCP
+            tools answered, or an answer whose call is not in it. Given to a teammate with the session itself, not
+            in a list; absent when none of it can be read.
           items:
             type: array
             minItems: 2

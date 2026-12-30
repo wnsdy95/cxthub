@@ -44,6 +44,7 @@ type restShareFixture struct {
 	robin                        string
 	began                        time.Time
 	texts                        map[string][]string // of each session, by event
+	cut                          int                 // where the next conversation's second document begins, 0 for one
 	sync                         func()
 	forgetIndexes                func()
 	reads                        *AnchoredReadService
@@ -123,7 +124,8 @@ func (f *restShareFixture) push(sha string) {
 // began, one event and one record for each text, whether the report marks it
 // as new talk, and the commit whose segment ends with it. A text that begins
 // with "compact:" is a compaction, one with "summary:" a summary in a message
-// that is not flagged as one.
+// that is not flagged as one, "call:a:" and a tool's name is a call and
+// "answer:a:" the answer to it.
 type restTurn struct {
 	at     int
 	texts  []string
@@ -140,6 +142,14 @@ func restEvent(seq int, text string) domain.CIREvent {
 	if rest, ok := strings.CutPrefix(text, "summary:"); ok {
 		text = restSummaryOpener + "\n" + rest
 	}
+	if rest, ok := strings.CutPrefix(text, "call:"); ok {
+		call, tool, _ := strings.Cut(rest, ":")
+		return domain.CIREvent{Kind: domain.EventToolCall, Seq: seq, CallID: call, ToolName: tool, Input: map[string]any{}}
+	}
+	if rest, ok := strings.CutPrefix(text, "answer:"); ok {
+		call, answer, _ := strings.Cut(rest, ":")
+		return domain.CIREvent{Kind: domain.EventToolResult, Seq: seq, CallID: call, Output: answer}
+	}
 	role := domain.Role("user")
 	if seq%2 == 1 {
 		role = "assistant"
@@ -155,8 +165,7 @@ func (f *restShareFixture) report(session string, turns ...restTurn) domain.Anch
 	f.Helper()
 	body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder,
 		Title: &domain.AnchoredSessionTitle{Text: "Rounding", By: domain.AnchoredTitleByTool, AtOrdinal: new(int)}}
-	doc := domain.SessionDoc{CIR: domain.CIRDocument{}}
-	doc.CIR.Envelope.CIRVersion, doc.CIR.Envelope.SourceProvider, doc.CIR.Envelope.SessionOriginID = "1", "claude", f.repository.ID
+	var events []domain.CIREvent
 	origin := func() *domain.AnchoredOrigin {
 		return &domain.AnchoredOrigin{Kind: domain.AnchoredOriginLocal, Computer: "desk"}
 	}
@@ -174,7 +183,7 @@ func (f *restShareFixture) report(session string, turns ...restTurn) domain.Anch
 		started := f.at(turn.at)
 		marks = append(marks, domain.AnchoredTurnMark{FirstOrdinal: len(texts), FirstEvent: len(texts), StartedAt: &started})
 		for _, text := range turn.texts {
-			doc.CIR.Events = append(doc.CIR.Events, restEvent(len(texts), text))
+			events = append(events, restEvent(len(texts), text))
 			texts = append(texts, text)
 		}
 		if turn.commit != "" {
@@ -190,12 +199,20 @@ func (f *restShareFixture) report(session string, turns ...restTurn) domain.Anch
 	}
 	started, ended := f.at(turns[0].at), f.at(turns[len(turns)-1].at)
 	body.StartedAt, body.EndedAt, body.Records, body.Commands = &started, &ended, len(texts), 77*(len(body.Segments)+1)
-	raw, err := domain.CanonicalBytes(doc.CIR)
-	f.must(err)
-	doc.Hash = domain.HashContent(raw)
-	_, err = f.storage.PutDoc(systemTestContext(), f.repo, doc)
-	f.must(err)
-	body.Content = &domain.AnchoredContent{Events: len(texts), Parts: []domain.AnchoredContentPart{{Doc: doc.Hash, Events: len(texts)}}}
+	body.Content = &domain.AnchoredContent{Events: len(texts)}
+	for _, held := range [][]domain.CIREvent{events[:f.cut], events[f.cut:]} {
+		if len(held) == 0 {
+			continue
+		}
+		doc := domain.SessionDoc{CIR: domain.CIRDocument{Events: held}}
+		doc.CIR.Envelope.CIRVersion, doc.CIR.Envelope.SourceProvider, doc.CIR.Envelope.SessionOriginID = "1", "claude", f.repository.ID
+		raw, err := domain.CanonicalBytes(doc.CIR)
+		f.must(err)
+		doc.Hash = domain.HashContent(raw)
+		_, err = f.storage.PutDoc(systemTestContext(), f.repo, doc)
+		f.must(err)
+		body.Content.Parts = append(body.Content.Parts, domain.AnchoredContentPart{Doc: doc.Hash, Events: len(held)})
+	}
 	f.texts[session] = texts
 	return body
 }
@@ -358,11 +375,7 @@ func (f *restShareFixture) words() []string {
 	words := []string{}
 	for _, session := range sessions {
 		for _, text := range f.texts[session] {
-			_, said, summary := strings.Cut(text, ":")
-			if !summary {
-				said = text
-			}
-			for _, word := range strings.Fields(said) {
+			for _, word := range strings.Fields(text[strings.LastIndex(text, ":")+1:]) {
 				if !slices.Contains(words, word) {
 					words = append(words, word)
 				}
@@ -370,6 +383,13 @@ func (f *restShareFixture) words() []string {
 		}
 	}
 	return words
+}
+
+// answered reports whether a word is one a tool answered.
+func (f *restShareFixture) answered(word string) bool {
+	return slices.ContainsFunc(f.texts["session"], func(text string) bool {
+		return strings.HasPrefix(text, "answer:") && strings.HasSuffix(text, ":"+word)
+	})
 }
 
 func (f *restShareFixture) search(ctx context.Context, queries ...string) (any, error) {
@@ -473,6 +493,9 @@ func restShareRule(t *testing.T, open func(*testing.T) *restShareFixture) {
 			f.send(f.alex, "child", body)
 		}
 	}
+	said := func(turns ...restTurn) when {
+		return func(f *restShareFixture) { f.send(f.alex, "session", f.report("session", turns...)) }
+	}
 	child := []restTurn{{at: 11, texts: []string{"newchild"}, mark: true}, {at: 12, texts: []string{"newchildtwo"}, mark: true}}
 	mina := func(f *restShareFixture) context.Context { return anchoredActor(f.mina) }
 	with := func(more ...string) []string { return append(append(slices.Clone(restOpened), restPiece...), more...) }
@@ -547,6 +570,42 @@ func restShareRule(t *testing.T, open func(*testing.T) *restShareFixture) {
 			}
 			f.send(f.alex, "session", f.report("session", old, restTurn{at: 70, texts: []string{"newone"}, mark: true}))
 		}}, reader: mina, reads: []string{"newone"}, fork: []string{}},
+		// CXTHub's own tools answer what was said before, whatever their
+		// server is called. Their answers are left out, and so is every answer
+		// of which nothing in the piece says which tool gave it.
+		"what CXTHub answered, and an answer to an earlier call": {arrange: []when{shown, said(
+			restTurn{at: -5, texts: []string{"oldone", "call:z:shell"}, mark: true},
+			restTurn{at: 10, texts: []string{"newone", "call:a:mcp:cxthub:session_read", "answer:a:oldread", "newtwo", "answer:z:oldlate", "newthree"}, mark: true})},
+			reader: mina, reads: []string{"newone", "newthree", "newtwo"}, fork: []string{}},
+		"what it answered after a compaction": {arrange: []when{shown, said(
+			restTurn{at: 10, texts: []string{"newone", "call:a:mcp:archive.session_search", "compact:oldone", "answer:a:oldfound"}, mark: true})},
+			reader: mina, reads: []string{"newone"}, fork: []string{}},
+		"what it and another tool answered at once": {arrange: []when{shown, said(
+			restTurn{at: 10, texts: []string{"call:a:shell", "call:b:unknown:archive__session_commit", "answer:b:oldcommit", "answer:a:newanswer", "newone"}, mark: true})},
+			reader: mina, reads: []string{"newanswer", "newone"}, fork: []string{}},
+		"what tools of other servers answered": {arrange: []when{shown, said(
+			restTurn{at: 10, texts: []string{"call:a:mcp:notes:my_session_read", "answer:a:newnote", "call:b:mcp:notes:session_read", "answer:b:oldnote"}, mark: true})},
+			reader: mina, reads: []string{"newnote"}, fork: []string{}},
+		"what it answered in the next document": {arrange: []when{shown, func(f *restShareFixture) { f.cut = 3 }, said(
+			restTurn{at: 10, texts: []string{"newone", "call:a:mcp:cxthub:session_list", "call:b:shell", "answer:a:oldlist", "answer:b:newanswer"}, mark: true})},
+			reader: mina, reads: []string{"newanswer", "newone"}, fork: []string{}},
+		// What was found of the shorter conversation, and of a piece that began
+		// earlier, says nothing of this one.
+		"what it answered, looked at before": {arrange: []when{shown, func(f *restShareFixture) {
+			turns := []restTurn{{at: 10, texts: []string{"newone", "call:a:mcp:cxthub:session_summaries", "call:b:shell"}, mark: true}, {at: 20, texts: []string{"newtwo", "answer:a:oldsummary", "answer:b:newanswer"}, mark: true}}
+			for count := 1; count <= len(turns); count++ {
+				said(turns[:count]...)(f)
+				_, err := f.service.AnchoredSessionShownAccess(mina(f), f.repo, domain.ProviderClaude, "session")
+				f.must(err)
+			}
+		}}, reader: mina, reads: []string{"newanswer", "newone", "newtwo"}, fork: []string{}},
+		"what a tool answered, turned on after its call": {arrange: []when{shown, said(
+			restTurn{at: 10, texts: []string{"oldone", "call:a:shell"}, mark: true}, restTurn{at: 20, texts: []string{"newone", "answer:a:oldanswer"}, mark: true}), func(f *restShareFixture) {
+			_, err := f.service.AnchoredSessionShownAccess(mina(f), f.repo, domain.ProviderClaude, "session")
+			f.must(err)
+			f.must(f.storage.DeleteRestShare(systemTestContext(), f.repo, f.alex))
+			f.must(f.storage.PutRestShare(systemTestContext(), domain.RestShare{RepoID: f.repo, Account: f.alex, Since: f.at(15)}))
+		}}, reader: mina, reads: []string{"newone"}, fork: []string{}},
 		"after the commit is pushed":     {arrange: []when{shown, send, func(f *restShareFixture) { f.push(anchoredTestSHA("d")) }}, reader: mina, reads: with(), fork: []string{"newone", "newtwo", "oldone", "oldtwo"}},
 		"to a visitor after the push":    {arrange: []when{shown, send, func(f *restShareFixture) { f.push(anchoredTestSHA("d")) }}, reader: func(*restShareFixture) context.Context { return context.Background() }, reads: []string{"newone", "newtwo", "oldone", "oldtwo"}, fork: []string{"newone", "newtwo", "oldone", "oldtwo"}},
 		"after another commit is pushed": {arrange: []when{shown, send, func(f *restShareFixture) { f.push(anchoredTestSHA("e")) }}, reader: mina, reads: with()},
@@ -614,6 +673,10 @@ func restShareRule(t *testing.T, open func(*testing.T) *restShareFixture) {
 					if strings.Contains(string(raw), anchoredTestSHA(letter)) && (letter != "d" || !slices.Contains(want, "newone")) {
 						t.Errorf("%s names commit %s: %s", reader, letter, raw)
 					}
+				}
+				if reader == "the search" {
+					// It looks through messages alone, for everybody.
+					want = slices.DeleteFunc(want, f.answered)
 				}
 				if slices.Contains([]string{"the events", "the pages", "the conversation of a fork", "the search"}, reader) && !reflect.DeepEqual(got, want) {
 					t.Errorf("%s holds %v, want %v", reader, got, want)
@@ -1047,5 +1110,27 @@ func TestShowingWhatIsNotPushedIsAudited(t *testing.T) {
 		if _, err := service.SetRestShare(caller, repo, true); err == nil {
 			t.Errorf("%s turned it on", name)
 		}
+	}
+}
+
+// What was looked at is remembered of a document from where the look began,
+// and all of it together stays bounded.
+func TestWhatIsRememberedOfConversationsIsBounded(t *testing.T) {
+	var memory pieceRetold
+	many := make([]domain.EventRetelling, pieceRetoldKept/2)
+	memory.learnDocument("one", documentRetellings{from: 5, events: many})
+	if _, known := memory.document("one", 4); known {
+		t.Error("what comes before the look is said to be known")
+	}
+	memory.learnDocument("one", documentRetellings{from: 3, events: many})
+	memory.learnDocument("two", documentRetellings{events: many})
+	for doc, from := range map[domain.ContentHash]int{"one": 4, "two": 0} {
+		if events, known := memory.document(doc, from); !known || len(events) != len(many) {
+			t.Errorf("%s is forgotten", doc)
+		}
+	}
+	memory.learnDocument("three", documentRetellings{events: many[:1]})
+	if _, known := memory.document("two", 0); known || memory.kept != 1 || len(memory.docs) != 1 {
+		t.Errorf("%d documents name %d events", len(memory.docs), memory.kept)
 	}
 }

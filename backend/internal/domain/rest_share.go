@@ -1,12 +1,8 @@
 package domain
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"slices"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -77,8 +73,8 @@ type AnchoredPiece struct {
 
 // AnchoredShown says of a session which part of it teammates read before it
 // is pushed. Open is given only with the session itself, not in a list: the
-// events of the piece as spans [from, to), without the summaries in it and
-// without what everybody reads. The author is told Since and FirstEvent.
+// events of the piece as spans [from, to), without those that hold what was
+// said before (RetoldEvents) and without what everybody reads. The author is told Since and FirstEvent.
 type AnchoredShown struct {
 	Since         time.Time `json:"since"`
 	FirstEvent    int       `json:"first_event"`
@@ -179,12 +175,12 @@ func (c anchoredCoverage) after(ordinal int) int {
 }
 
 // Spans returns the events of the piece as disjoint spans [from, to) in
-// order. summaries are the events, by their place in the whole conversation,
-// that retell what was said before them; they and what everybody reads
+// order. retold are the events, by their place in the whole conversation, that
+// hold what was said before (RetoldEvents); they and what everybody reads
 // (open) are left out.
-func (p AnchoredPiece) Spans(body AnchoredSessionBody, open []AnchoredPublishedRange, summaries []int) [][2]int {
+func (p AnchoredPiece) Spans(body AnchoredSessionBody, open []AnchoredPublishedRange, retold []int) [][2]int {
 	left := PublishedEvents(open)
-	for _, event := range summaries {
+	for _, event := range retold {
 		left = append(left, [2]int{event, event + 1})
 	}
 	sort.Slice(left, func(a, b int) bool { return left[a][0] < left[b][0] })
@@ -303,63 +299,4 @@ func (s AnchoredSession) TeammateView(open []AnchoredPublishedRange, piece *Anch
 	}
 	view.Body.Shown = piece.Shown()
 	return view, true
-}
-
-// retellingMarks are in the JSON of every event RetellsConversation knows: the
-// kind or the flag by its name, or the words such a summary opens with.
-var retellingMarks = func() [][]byte {
-	marks := [][]byte{[]byte(`"` + string(EventCompaction) + `"`), []byte(`"compact_summary"`)}
-	for _, opener := range slices.Concat(summaryOpenerPrefixes, seedSummaryPrefixes) {
-		marks = append(marks, []byte(opener))
-	}
-	return marks
-}()
-
-// MayRetellConversation reports whether an event of a conversation can be one
-// RetellsConversation knows. It only looks for their words in the event's
-// JSON, so that the many that hold none need not be decoded. An event that
-// spells a letter as an escape can be one.
-func MayRetellConversation(raw []byte) bool {
-	for _, mark := range retellingMarks {
-		if bytes.Contains(raw, mark) {
-			return true
-		}
-	}
-	escape := []byte(`\u00`)
-	for at := bytes.Index(raw, escape); at >= 0; at = bytes.Index(raw, escape) {
-		raw = raw[at+len(escape):]
-		// What is below a space is no letter, and < > & are often written so.
-		if len(raw) >= 2 && raw[0] >= '2' && raw[0] <= '7' && !slices.Contains([]string{"26", "3c", "3e"}, string(raw[:2])) {
-			return true
-		}
-	}
-	return false
-}
-
-// RetellsConversation reports whether an event of a conversation retells what
-// was said before it: a compaction, a message the tool flagged as the summary
-// of one or that opens as such a summary does (a record can lack the flag),
-// and a summary cxt put at the beginning of a session. raw is the event's
-// JSON and entry what DecodeDocRangeMetadata read of it.
-func RetellsConversation(raw []byte, entry DocRangeEntry) (bool, error) {
-	if entry.Kind == EventCompaction || entry.CompactSummary || entry.SeedSummary {
-		return true, nil
-	}
-	if entry.Kind != EventMessage {
-		return false, nil
-	}
-	var message struct {
-		Blocks []struct {
-			Text string `json:"text"`
-		} `json:"blocks"`
-	}
-	if err := json.Unmarshal(raw, &message); err != nil {
-		return false, fmt.Errorf("%w: a stored event cannot be read", ErrIntegrity)
-	}
-	for _, block := range message.Blocks {
-		if text := strings.TrimSpace(block.Text); text != "" {
-			return startsWithAny(text, summaryOpenerPrefixes) || seedSummaryText(text), nil
-		}
-	}
-	return false, nil
 }

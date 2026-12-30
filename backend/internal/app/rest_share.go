@@ -196,44 +196,49 @@ func (p *anchoredPieces) reads(ctx context.Context, session domain.AnchoredSessi
 }
 
 const (
-	// pieceSummaryDocs and pieceSummaryEvents bound what is remembered of the
-	// conversations whose summaries were looked for.
-	pieceSummaryDocs   = 20000
-	pieceSummaryEvents = 1 << 17
+	// pieceRetoldDocs, pieceRetoldKept and pieceRetoldEvents bound what is
+	// remembered of the conversations that were looked through: documents, what
+	// they name in all, and single events.
+	pieceRetoldDocs   = 20000
+	pieceRetoldKept   = 1 << 18
+	pieceRetoldEvents = 1 << 17
 )
 
-// pieceSummaries remembers which events of a conversation document retell
-// what was said before them, from the event it was looked at from on, and of
-// single events whether they do: a conversation that grew is another document
-// with the same events before the new ones.
-type pieceSummaries struct {
+// pieceRetold remembers what the events of conversation documents have to do
+// with what was said before them, of each document from the event it was looked
+// at from on, and of single events: a conversation that grew is another
+// document with the same events before the new ones. Which of them hold what
+// was said before depends on where the piece begins (domain.RetoldEvents).
+type pieceRetold struct {
 	mutex  sync.Mutex
-	docs   map[domain.ContentHash]documentSummaries
-	events map[[32]byte]bool
+	docs   map[domain.ContentHash]documentRetellings
+	kept   int
+	events map[[32]byte]domain.Retelling
 }
 
-type documentSummaries struct {
-	from int
-	at   []int
+type documentRetellings struct {
+	from   int
+	events []domain.EventRetelling
 }
 
-func (c *pieceSummaries) document(doc domain.ContentHash, from int) ([]int, bool) {
+func (c *pieceRetold) document(doc domain.ContentHash, from int) ([]domain.EventRetelling, bool) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	known, looked := c.docs[doc]
 	if !looked || known.from > from {
 		return nil, false
 	}
-	return known.at, true
+	return known.events, true
 }
 
-func (c *pieceSummaries) learnDocument(doc domain.ContentHash, summaries documentSummaries) {
+func (c *pieceRetold) learnDocument(doc domain.ContentHash, retellings documentRetellings) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
-	if c.docs == nil || len(c.docs) >= pieceSummaryDocs {
-		c.docs = map[domain.ContentHash]documentSummaries{}
+	if c.docs == nil || len(c.docs) >= pieceRetoldDocs || c.kept+len(retellings.events) > pieceRetoldKept {
+		c.docs, c.kept = map[domain.ContentHash]documentRetellings{}, 0
 	}
-	c.docs[doc] = summaries
+	c.kept += len(retellings.events) - len(c.docs[doc].events)
+	c.docs[doc] = retellings
 }
 
 func pieceEventKey(event domain.ContentHash) (key [32]byte, ok bool) {
@@ -244,86 +249,86 @@ func pieceEventKey(event domain.ContentHash) (key [32]byte, ok bool) {
 
 // Event and LearnEvent are what a document read asks before it reads an event
 // and tells after it did.
-func (c *pieceSummaries) Event(event domain.ContentHash) (summary, known bool) {
+func (c *pieceRetold) Event(event domain.ContentHash) (retelling domain.Retelling, known bool) {
 	key, ok := pieceEventKey(event)
 	if !ok {
-		return false, false
+		return domain.Retelling{}, false
 	}
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
-	summary, known = c.events[key]
-	return summary, known
+	retelling, known = c.events[key]
+	return retelling, known
 }
 
-func (c *pieceSummaries) LearnEvent(event domain.ContentHash, summary bool) {
+func (c *pieceRetold) LearnEvent(event domain.ContentHash, retelling domain.Retelling) {
 	key, ok := pieceEventKey(event)
 	if !ok {
 		return
 	}
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
-	if c.events == nil || len(c.events) >= pieceSummaryEvents {
-		c.events = map[[32]byte]bool{}
+	if c.events == nil || len(c.events) >= pieceRetoldEvents {
+		c.events = map[[32]byte]domain.Retelling{}
 	}
-	c.events[key] = summary
+	c.events[key] = retelling
 }
 
-// summariesFrom names the events of a conversation, from the one at from on,
-// that retell what was said before them. They are read from the documents
-// themselves, whatever the report says, with the server's own access, so the
-// caller has decided who reads the session. When that cannot be known the
-// answer is an error and nothing is shown.
+// retoldFrom names the events of a conversation, from the one at from on, that
+// hold what was said before (domain.RetoldEvents). They are read from the
+// documents themselves, whatever the report says, with the server's own
+// access, so the caller has decided who reads the session. When that cannot be
+// known the answer is an error and nothing is shown.
 //
 // It reads documents, which may lie outside the database: call it after the
 // database read is over.
-func (s *Service) summariesFrom(ctx context.Context, repo domain.ContentHash, content *domain.AnchoredContent, from int) ([]int, error) {
+func (s *Service) retoldFrom(ctx context.Context, repo domain.ContentHash, content *domain.AnchoredContent, from int) ([]int, error) {
 	if content == nil {
 		return nil, nil
 	}
-	var summaries []int
+	var events []domain.EventRetelling
 	first := 0
 	for _, part := range content.Parts {
 		end := first + part.Events
 		if end > from {
-			at, err := s.documentSummaries(ctx, repo, part.Doc, max(from-first, 0))
+			retellings, err := s.documentRetellings(ctx, repo, part.Doc, max(from-first, 0))
 			if err != nil {
 				return nil, err
 			}
-			for _, index := range at {
-				if index += first; index >= from && index < end {
-					summaries = append(summaries, index)
+			for _, one := range retellings {
+				if one.Event += first; one.Event >= from && one.Event < end {
+					events = append(events, one)
 				}
 			}
 		}
 		first = end
 	}
-	return summaries, nil
+	return domain.RetoldEvents(events), nil
 }
 
-func (s *Service) documentSummaries(ctx context.Context, repo, doc domain.ContentHash, from int) ([]int, error) {
-	if at, known := s.pieceSummaries.document(doc, from); known {
-		return at, nil
+func (s *Service) documentRetellings(ctx context.Context, repo, doc domain.ContentHash, from int) ([]domain.EventRetelling, error) {
+	if events, known := s.pieceRetold.document(doc, from); known {
+		return events, nil
 	}
 	queries, err := s.newDocumentQueries(documentquery.LegacyCompatibility, false)
 	if err != nil {
 		return nil, err
 	}
-	at, err := queries.ReadDocSummaries(inbound.WithSystemActor(ctx), repo, doc, from, &s.pieceSummaries)
+	events, err := queries.ReadDocRetellings(inbound.WithSystemActor(ctx), repo, doc, from, &s.pieceRetold)
 	if err != nil {
 		return nil, err
 	}
-	s.pieceSummaries.learnDocument(doc, documentSummaries{from: from, at: at})
-	return at, nil
+	s.pieceRetold.learnDocument(doc, documentRetellings{from: from, events: events})
+	return events, nil
 }
 
 // pieceSpans returns the events of a piece as spans. open is what everybody
 // reads of the session.
 func (s *Service) pieceSpans(ctx context.Context, repo domain.ContentHash, body domain.AnchoredSessionBody, open []domain.AnchoredPublishedRange, piece domain.AnchoredPiece) ([][2]int, error) {
-	summaries, err := s.summariesFrom(ctx, repo, body.Content, piece.FirstEvent)
+	retold, err := s.retoldFrom(ctx, repo, body.Content, piece.FirstEvent)
 	if err != nil {
 		return nil, err
 	}
-	return piece.Spans(body, open, summaries), nil
+	return piece.Spans(body, open, retold), nil
 }
 
 // restShown reports whether teammates are shown what an account says before
@@ -353,9 +358,10 @@ func (s *Service) GetRestShare(ctx context.Context, repo domain.ContentHash) (do
 }
 
 // SetRestShare turns the caller's choice on or off. It is on from the moment
-// the server writes it: nothing said before is ever shown by it. Turned on
-// while it is on, it keeps its beginning; asking for what is so already
-// writes nothing. A public or an archived repository takes none.
+// the server writes it, and shows what is said from then on
+// (domain.AnchoredSession.PieceSince). Turned on while it is on, it keeps its
+// beginning; asking for what is so already writes nothing. A public or an
+// archived repository takes none.
 func (s *Service) SetRestShare(ctx context.Context, repo domain.ContentHash, on bool) (domain.RestShareState, error) {
 	if err := validateHashes(repo); err != nil {
 		return domain.RestShareState{}, err
