@@ -28,11 +28,21 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   search for it instead of the default list.
 - `session_commit` also gives the notes people wrote about the commit, to whoever reads
   them on the web, and also when no session made the commit.
+- The landing page links to four articles of the guide, and the link of every article
+  shows a picture with its title.
+- The files of the landing page and of the price list hold their whole text in English,
+  so a search engine or a reader without JavaScript gets the page. The landing page also
+  says in the words of schema.org whose site it is.
 
 ### Changed
 
 - The MCP server's instructions begin with the arguments each tool requires. Some
   clients call a tool before they have read what it needs, and failed.
+- The web's build has two pages where it had one: `index.html` is the landing page, and
+  `_app.html` is what a web host must serve for every other address without a file.
+  `vercel.mjs` and the Cloudflare Worker do. A host set up by hand that sends unknown
+  addresses to `index.html` keeps working, but search engines then read the landing
+  page's address on every profile: point it to `_app.html`.
 - An organization, enterprise or repository that is deleted for good keeps no
   display name, logo or settings in the database: only identifiers, dates and
   who created, owned and deleted it. Migration 0215 does the same for what was
@@ -54,6 +64,18 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   organization without a public repository is still not found, like an address that does
   not exist. Before, the page of every organization was found by its members only, so the
   link to it from a public repository led nowhere for anyone else.
+
+### Fixed
+
+- A page that says that no user, organization, enterprise or repository has its address
+  names no canonical address and asks search engines not to list it. On Cloudflare an
+  address that no page can have, such as `/wp-login.php` or an unknown page of the guide,
+  is answered with the status 404.
+- `robots.txt` lets a search engine that draws a page ask the API what a public address
+  holds and whether the server is up. Kept from both, it would draw every profile as
+  "CXTHub cannot be reached right now".
+- When the server fails, the page of a user, an organization or a public repository says so
+  and offers to try again. It said that nobody has the address, or asked to sign in.
 
 ## [0.7.0] - 2026-12-30
 

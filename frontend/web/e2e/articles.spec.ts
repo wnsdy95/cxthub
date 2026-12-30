@@ -128,6 +128,14 @@ test('an address that names a section opens there, but does not bring back who h
   await expect.poll(async () => Math.abs(await top())).toBeLessThan(64);
 });
 
+test('a section of an article is brought into view for who comes to it from the landing page, whose file holds its text hidden', async ({ page }) => {
+  await installApiFixture(page, signedOut);
+  await page.goto('/');
+  await expect(page.locator('.static-fallback')).toHaveCount(0);
+  await page.evaluate((to) => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); }, `${articlePath(commits.slug)}#attach-by-hand`);
+  await expect.poll(() => page.getByRole('heading', { name: 'Attach by hand' }).evaluate((element) => Math.abs(element.getBoundingClientRect().top))).toBeLessThan(64);
+});
+
 for (const [name, file] of [['the app', APP], ['the part that draws it', PART]] as const) {
   test(`${name} is lost by the network: the text stays with its reader, and a line at the edge of the window says so`, async ({ page }) => {
     await installApiFixture(page, signedOut);

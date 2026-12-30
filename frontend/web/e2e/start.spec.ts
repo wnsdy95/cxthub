@@ -53,7 +53,8 @@ for (const [name, file] of [['start script', START], ['app', APP], ['texts', ENG
     await page.route(file, (route) => route.abort());
     const count = loads(page);
     await page.goto('/pricing');
-    await expect(page.getByRole('alert')).toContainText('CXTHub could not be loaded.');
+    // As the page itself: what the file holds for those who run no scripts is not shown.
+    await expect(page.getByRole('main').getByRole('alert')).toContainText('CXTHub could not be loaded.');
     await page.waitForLoadState('networkidle');
     expect(count()).toBe(1);
   });

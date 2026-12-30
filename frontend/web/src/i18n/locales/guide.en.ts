@@ -30,7 +30,6 @@ export const guide: GuideText = {
   see: 'You then see:',
   about: 'The commands and what they print are real. The screens of the app are drawn here as text, in the words the app uses. The people, the shop and what the agents say were made up for this guide.',
   inGuide: 'In this guide',
-  articles: 'Each of these answers one question, with examples we ran ourselves.',
   pages: {
     'what-cxthub-keeps': {
       title: 'What CXTHub keeps, and what stays private',

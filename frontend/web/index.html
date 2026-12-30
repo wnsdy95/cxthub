@@ -9,13 +9,13 @@
     <meta name="color-scheme" content="light dark" />
     <!-- Safari on a phone makes links of what looks like a telephone number, a date or an address: a commit's number, say. -->
     <meta name="format-detection" content="telephone=no, date=no, email=no, address=no" />
-    <!-- No canonical link or og:url here: this file is served for every address without a file of its own (scripts/page-files.mjs), so src/pageMeta.ts sets them per page. -->
+    <!-- No canonical link or og:url here: the build serves this file, as _app.html, for every address without a file of its own (scripts/page-files.mjs), so src/pageMeta.ts sets them per page. -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="CXTHub" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:title" content="CXTHub — Coding-agent sessions beside your Git commits" />
     <meta property="og:description" content="CXTHub keeps each Claude Code and Codex session with the Git commits it produced, so your team reads the conversation behind every pushed commit, right beside the code." />
-    <!-- The picture of every page: scripts/link-preview.mjs draws it. Its address is a whole one, as those who show it ask. -->
+    <!-- The picture of every page without one of its own: scripts/link-preview.mjs draws it. Its address is a whole one, as those who show it ask. -->
     <meta property="og:image" content="https://cxthub.io/link-preview.png" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
@@ -28,7 +28,7 @@
     <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
     <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <!-- The page below #root is for readers without JavaScript only: hidden unless scripts are off. React replaces it when it mounts. -->
+    <!-- The page below #root is for readers without JavaScript only: hidden unless scripts are off. React replaces it when it mounts. In the files of the landing page and of the prices it is the whole page (scripts/page-files.mjs). -->
     <style>
       .static-fallback{display:none}
       /* Nothing came for a long time: neither the app nor start-watch.js, which would say more. In English and Korean. */

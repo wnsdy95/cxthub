@@ -28,11 +28,11 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       firstLoad(),
-      pageFiles(Object.fromEntries(FIXED_PAGES.map((address) => [address, pageMeta(parseRoute(address, ''))])), async () => {
-        const htmlOf = await staticPages();
+      pageFiles(Object.fromEntries(['/', ...FIXED_PAGES].map((address) => [address, pageMeta(parseRoute(address, ''))])), async () => {
+        const htmlOf = await staticPages(env);
         return async (address, logo) => {
           const route = parseRoute(address, '');
-          return route?.kind === 'guide' || route?.kind === 'article' ? { body: await htmlOf(route, logo) } : {};
+          return { body: await htmlOf(route, logo), waiting: route === null || route.kind === 'pricing' };
         };
       }),
       // After every other plugin, as Sentry's guide asks.

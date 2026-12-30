@@ -1,8 +1,10 @@
 // Home: what CXTHub is, how a team starts with it, what it does, and what it costs.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { arriveAtSection } from '../arrival';
+import { articleOf, articlePath, type ArticleSlug } from '../articles';
 import { DEFAULT_CATALOG, bytesLabel, cycleTotal, planOf, usd, type BillingTier } from '../billing';
 import { useMe } from '../hooks';
+import { guidePath } from '../guidePages';
 import { useT, Rich } from '../i18n';
 import { repositoryCreationPath } from '../route';
 import { copiedCommand } from '../telemetry/events';
@@ -126,6 +128,26 @@ function PricingBand() {
   );
 }
 
+/** The articles for who does not know CXTHub yet: what they came to look for, a comparison and a test. */
+const READ_FIRST: ArticleSlug[] = ['claude-code-shared-memory', 'share-claude-code-sessions', 'entire-cli-alternative', 'raw-context-vs-summary'];
+
+/** The guide, and a few of the articles beside it by the names its own list gives them. Only the articles are in English everywhere: the line that says so is theirs. */
+function GuideBand() {
+  const t = useT();
+  return (
+    <section className="pub-band pub-halves" aria-labelledby="landing-guide">
+      <h2 id="landing-guide" className="pub-h"><AppLink href={guidePath()}>{t('landing.guide')}</AppLink></h2>
+      <div>
+        <h3 className="pub-h">{t('article.more')}</h3>
+        <p className="pub-after pub-soft">{t('article.about')}</p>
+        <ul className="pub-list pub-apart" lang="en">
+          {READ_FIRST.map((slug) => <li key={slug}><AppLink href={articlePath(slug)}>{articleOf(slug)!.name}</AppLink></li>)}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
 export function Landing({ onSignIn }: { onSignIn?: OpenSignIn }) {
   const t = useT();
   const me = useMe().data;
@@ -235,6 +257,8 @@ export function Landing({ onSignIn }: { onSignIn?: OpenSignIn }) {
             </dl>
             <a className="pub-btn pub-btn-ink pub-apart" href={SOURCE_URL} target="_blank" rel="noreferrer">{t('landing.sourceLink')} <OutMark /></a>
           </section>
+
+          <GuideBand />
         </div>
       </main>
       <MarketingFooter />

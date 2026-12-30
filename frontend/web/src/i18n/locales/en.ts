@@ -1595,6 +1595,7 @@ export const en: Messages = {
   article: {
     contents: 'On this page',
     more: 'More guides',
+    about: 'Each of these answers one question, with examples we ran ourselves.',
     above: '{count} more above ↑',
     below: '{count} more below ↓',
   },

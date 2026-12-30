@@ -483,19 +483,71 @@ legal pages also take a language in their address (`?lang=ko`, `?lang=en`),
 since the Korean version governs and everyone must be able to open it; the
 canonical address stays the plain one.
 
-`index.html` carries the site's title, description, Open Graph and Twitter card
-text and the picture a link shows (`public/link-preview.png`, drawn by
-`scripts/link-preview.mjs`), but no canonical link or `og:url`: it is served
-for every address without a file of its own, so a fixed one would name the
-landing page as the canonical address of every page. The public pages with a
-fixed address (pricing, the guide, the legal pages) do have a file of their
-own: the build copies `index.html` with their title, description and address
-(`scripts/page-files.mjs`), because what shows a preview of a link reads the
-page without running it. Cloudflare serves them; Vercel answers these
-addresses with `index.html`. The pages of the guide (`/guide/<slug>`, listed in
+`index.html` in the source carries the site's title, description, Open Graph
+and Twitter card text and the picture a link shows (`public/link-preview.png`,
+drawn by `scripts/link-preview.mjs`), but no canonical link or `og:url`. The
+build makes two kinds of files of it (`scripts/page-files.mjs`), because what
+shows a preview of a link, and some search engines, read a page without running
+it:
+
+- **`_app.html`** is `index.html` as it is. Every address without a file of its
+  own gets it: a profile, a repository, the settings, an invitation, and an
+  address nobody has. So it names no address, and holds the site's title and
+  description and a few lines for readers without JavaScript instead of the
+  landing page. It is not marked `noindex`, since
+  a public profile gets it too: the app decides that per page. No account can
+  have a name with an underscore, so the file is in nobody's way.
+- **A file for each public page with a fixed address**, with that page's title,
+  description and canonical address: `index.html` for `/`, and `pricing.html`,
+  `guide.html`, `guide/<slug>.html` and `legal/<name>.html` for the others.
+
+The landing page is the one in `index.html` because every host serves that file
+for `/` by itself. Were it the page of all other addresses too, as it was, a
+canonical address in it would name the landing page for every profile, and the
+settings would hold the landing page's text. The last two rules of `vercel.mjs`
+say which file goes where, `cloudflare/site.mjs` reads the same two, and
+`check:vercel` and `check:cloudflare` fail when an address other than `/` gets
+`index.html`. `/index.html` itself leads to `/` on Cloudflare. Vercel does not
+serve a file at its address without the ending, so there the public pages but
+`/` are answered with `_app.html`.
+
+An address that no page of the app can have (more parts than any route, a first
+part with a dot, an unknown page under `/guide/` or `/legal/`) is answered with
+the status 404 on Cloudflare: the Worker answers these addresses anyway, and asks
+the app's own `parseRoute`. Vercel's rules cannot set a status, so it is 200
+there. An unknown name (`/no-such-page`) is 200 on both: only the servers know
+which names are taken, and asking them would cost a request for every page that
+is opened. The app asks them anyway, and when the API itself answers 404 or 410
+for a user, an organization, an enterprise or a repository, it marks the page
+`noindex` and takes the canonical address away (`useNothingHere` in
+`src/store.ts`). It does not when the server fails, or when a 404 comes from
+something before the server and so names no error code: that says nothing of the
+address, and the page of a user, an organization or a repository then offers to
+ask again.
+
+A search engine that draws a page asks `public/robots.txt` about the page's own
+requests too, so that file allows two parts of the API it otherwise keeps
+crawlers out of: `/api/v1/public/`, which says what stands at an address, and
+`/api/v1/health`. The app asks the second whenever a request got no answer, as a
+blocked one does, and without it takes the server for down: every page would say
+so, and a profile would show nothing else. The sessions of a public repository
+(`/api/v1/repos`) are not allowed: a crawler sees such a page with its name, and
+with an error in the place of its sessions.
+
+The files of the landing page, of the prices, of the guide and of the articles
+hold their whole text; those of the legal pages hold only their heads.
+The landing page and the prices are drawn into theirs in English, for a visitor
+who is not signed in, with the prices built into the app
+(`src/components/StaticPages.tsx`) and without the launch offer, which only the
+server can say is on. The app draws these two in the reader's language, so
+their text stays hidden until then, as described below, and stands in the HTML
+only: no script holds it twice. The legal lines of the footer are in the files
+only when the build has the addresses of `VITE_BILLING_*_URL`, as on the page.
+
+The pages of the guide (`/guide/<slug>`, listed in
 `src/guidePages.ts`), the page that lists them (`/guide`) and the articles
-beside them (`/guide/<slug>`, listed in `src/articles.ts`) are such pages too,
-and their files hold the whole text. The guide is written in both languages of
+beside them (`/guide/<slug>`, listed in `src/articles.ts`) are shown from their
+files at once. The guide is written in both languages of
 the app (`src/i18n/locales/guide.*.ts`); an article is a Markdown file in
 `src/articles/`, in English only. `src/components/GuidePages.tsx` and
 `ArticleText.tsx` draw them twice: in Node while the web is built
@@ -510,7 +562,20 @@ app has drawn the Korean. If the app or the text it draws cannot be read, it
 does not begin: the text of the file stays, and `public/start-watch.js` loads
 the page again where the reader was, or says so at the edge of the window. The
 file also says in the words of schema.org where the page stands
-(`BreadcrumbList`), and that an article is one (`Article`).
+(`BreadcrumbList`), and that an article is one (`Article`). That of `/` says
+whose site it is and its name (`Organization`, `WebSite`).
+
+A link to an article shows its title: `public/guide/<slug>.png`. The build of
+the host has no browser, so the pictures are drawn on a computer and committed:
+
+```sh
+cd frontend/web && node scripts/link-preview.mjs articles
+```
+
+It draws the pictures of new articles and of those whose title changed, removes
+those of deleted ones, and keeps the titles it drew in
+`scripts/article-pictures.json`. `tests/page-meta.test.ts` fails when that list
+differs from the articles, or a picture is missing.
 
 The screens of the app in the guide are no pictures. `src/components/GuideFigures.tsx`
 draws them as text, in the words and the styles of the app, so that a search
@@ -519,14 +584,18 @@ width, and a renamed button is renamed there too. Nothing in them can be
 pressed. This replaces what section 53 of the design system says of `.doc-shot`,
 that it holds a picture taken by a script.
 
-`index.html` also holds a short page for readers without JavaScript inside
+`_app.html` also holds a short page for readers without JavaScript inside
 `#root`. That page is hidden by a style unless scripts are off, so it never
-shows while the app loads, and React replaces it when it mounts. On each
+shows while the app loads, and React replaces it when it mounts. The files of
+`/` and `/pricing` hold the whole page there instead, hidden by the same rule:
+without scripts it stands as the app draws it, without its buttons, under a line
+that says what is missing. On each
 navigation `src/pageMeta.ts` sets the title, description and canonical address
 of the public pages (landing, pricing, the guide with its pages and articles,
 the legal pages, profiles and the sessions tab of a repository), in English,
 and marks every other screen, and the sign-in card drawn over a page,
-`noindex`. `public/robots.txt` keeps crawlers out of settings, invitations, sign-in and consent screens and the API, and names
+`noindex`. `public/robots.txt` keeps crawlers out of settings, invitations,
+sign-in and consent screens and, but for the two parts above, the API. It names
 `public/sitemap.xml`, which lists the static public pages; public repository
 pages are not listed yet. Analytics and error tracking drop the document title,
 so a repository name in it reaches neither.

@@ -69,7 +69,9 @@
 
   function say() {
     const root = document.getElementById('root');
-    const text = root.querySelector('main') !== null;
+    // The files of the landing page and of the prices hold theirs hidden, for those who run no scripts.
+    const held = root.querySelector('main');
+    const text = held !== null && held.getClientRects().length > 0;
     const main = document.createElement(text ? 'div' : 'main');
     // Below a text, which may be long, it stands at the edge of the window.
     main.className = text ? 'ds ds-consent consent-banner' : 'ds not-found';

@@ -14,11 +14,15 @@ export function siteOf({ redirects, rewrites, headers, ...others }, proxyHeader)
   if (page?.source !== '/(.*)' || assets?.source !== '/assets/(.*)' || otherHeaders.length) throw unknown(headers);
   const pairs = (entry) => entry.headers.map(({ key, value }) => [key, value]);
 
-  const files = rewrites.at(-1);
-  if (files?.source !== '/((?!assets/).*)' || files.destination !== '/index.html') throw unknown(files);
+  // Cloudflare serves index.html for "/" by itself. The Worker gives any other address that is no file the page of the last rule,
+  // whose address there has no ending: with it, Cloudflare answers with a redirect.
+  const [landing, pages] = rewrites.slice(-2);
+  if (landing?.source !== '/' || landing.destination !== '/index.html') throw unknown(landing);
+  if (pages?.source !== '/((?!assets/).*)' || !/^\/[a-z_]+\.html$/.test(pages.destination) || pages.destination === landing.destination) throw unknown(pages);
 
   return {
     proxyHeader,
+    page: pages.destination.replace(/\.html$/, ''),
     headers: [...pairs(page), HTTPS_ONLY],
     assetHeaders: pairs(assets),
     redirects: Object.fromEntries(redirects.map((redirect) => {
@@ -26,7 +30,7 @@ export function siteOf({ redirects, rewrites, headers, ...others }, proxyHeader)
       return [redirect.source, redirect.destination];
     })),
     // In the order of vercel.mjs: the first rule that matches decides.
-    forwarded: rewrites.slice(0, -1).map((rewrite) => {
+    forwarded: rewrites.slice(0, -2).map((rewrite) => {
       const { origin } = new URL(rewrite.destination);
       const below = rewrite.source.endsWith(DEEP);
       const path = below ? rewrite.source.slice(0, -DEEP.length) : rewrite.source;

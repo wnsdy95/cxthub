@@ -2,6 +2,7 @@
 //
 // Authentication state is no longer stored in JS (localStorage/memory token).
 // Session tokens exist only as HttpOnly cookies (JS inaccessible), and "logged in" status is determined by the success of the React Query `me` query (cookie as the single source of truth). → The store only holds the screen selection state.
+import { useEffect } from 'react';
 import { create } from 'zustand';
 import type { EnterpriseAccessRefusal } from './api';
 import { splitFromStored } from './panes';
@@ -30,6 +31,19 @@ interface UiState {
   /** The name of what was deleted just now, until the page Deleted has said so. */
   justDeleted: string | null;
   setJustDeleted: (name: string | null) => void;
+  /** Whether the page says that the server knows nothing at its address (useNothingHere). */
+  nothingHere: boolean;
+  setNothingHere: (nothing: boolean) => void;
+}
+
+/** For a page whose address names something on the server: `nothing` once it has answered that nothing is there. */
+export function useNothingHere(nothing: boolean): void {
+  const set = useUiStore((state) => state.setNothingHere);
+  useEffect(() => {
+    if (!nothing) return;
+    set(true);
+    return () => set(false);
+  }, [nothing, set]);
 }
 
 function read(key: string): string | null {
@@ -52,6 +66,8 @@ export const useUiStore = create<UiState>((set, get) => ({
   setEnterpriseAccess: (refusal) => set({ enterpriseAccess: refusal }),
   justDeleted: null,
   setJustDeleted: (name) => set({ justDeleted: name }),
+  nothingHere: false,
+  setNothingHere: (nothing) => set({ nothingHere: nothing }),
   selectRepository: (id) => set({ selectedRepositoryId: id }),
   menuOpen: read('cxt:menu') !== 'closed',
   setMenuOpen: (open) => { write('cxt:menu', open ? 'open' : 'closed'); set({ menuOpen: open }); },

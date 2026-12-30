@@ -4,7 +4,9 @@
 import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { PublicRepository } from '../types';
-import { api } from '../api';
+import { api, ApiError } from '../api';
+import { saidGone } from '../entryErrors';
+import { useNothingHere } from '../store';
 import {
   navigate,
   anchoredPath,
@@ -49,6 +51,9 @@ export function PublicBrowse({
     retry: false,
   });
   const repositoryMetadata = repositoryQuery.data ?? null;
+  // Read again in the background, a repository that is shown stays, whatever the answer is.
+  const failure = repositoryMetadata ? null : repositoryQuery.error;
+  useNothingHere(saidGone(failure));
   const reposQ = useQuery({
     queryKey: ['repos', repositoryMetadata?.id],
     queryFn: () => api.listRepos(repositoryMetadata!.id),
@@ -66,7 +71,8 @@ export function PublicBrowse({
   useEarlyReads(tab === 'sessions' || tab === undefined ? repositoryMetadata?.context_repo_id : undefined);
 
   // private or non-existent — Do not leak existence, redirect to login (no setState during render → effect).
-  const notFound = !repositoryQuery.isLoading && !repositoryMetadata;
+  // Any other failure says nothing of the repository: the page says what went wrong, and asks again.
+  const notFound = saidGone(failure) || (failure instanceof ApiError && (failure.status === 401 || failure.status === 403));
   useEffect(() => {
     if (notFound) onLogin?.('unavailable');
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when nothing is found; onLogin is a new function in every render.
@@ -86,7 +92,7 @@ export function PublicBrowse({
   // Until the server has answered, the names in the address are what is known.
   const address = repositoryMetadata ?? { id: '', owner_username: username, slug, name: slug };
 
-  const searchable = Boolean(activeRepo) || reposQ.isPending;
+  const searchable = !failure && (Boolean(activeRepo) || reposQ.isPending);
   const shell = searchable && (tab === 'sessions' || tab === undefined);
   const href = (selection?: AnchoredSelection) => anchoredPath(address, selection);
   const open = repositoryMetadata?.visibility === 'public';
@@ -112,7 +118,7 @@ export function PublicBrowse({
         <main className="ds-wrap ds-page-main ds-stack ds-wide">
           <h1>{address.name}</h1>
           {about}
-          {!repositoryMetadata ? <LoadingNote /> : tab === 'settings' ? (
+          {failure ? <Failure error={failure} retry={() => void repositoryQuery.refetch()} /> : !repositoryMetadata ? <LoadingNote /> : tab === 'settings' ? (
             <AccessDenied message={onLogin ? `${t('dashboard.repositoryAccessDenied')} ${t('dashboard.signInAsOwner')}` : t('dashboard.repositoryAccessDenied')}
               onSignIn={onLogin ? () => onLogin() : undefined} />
           ) : reposQ.error ? <Failure error={reposQ.error} retry={() => void reposQ.refetch()} /> : <p className="ds-empty">{t('common.noPushedSessions')}</p>}
