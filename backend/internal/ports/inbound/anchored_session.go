@@ -86,6 +86,8 @@ type AnchoredQueries interface {
 	// ListAnchoredNotes lists the caller's own notes, and those of others whose target is open to the caller.
 	ListAnchoredNotes(ctx context.Context, repo domain.ContentHash) ([]domain.AnchoredNote, error)
 	ReadAnchoredMemory(ctx context.Context, repo domain.ContentHash, branch string, local []string, limit int) (domain.AnchoredMemory, error)
+	// PrepareAnchoredSearch says that a search of the repository may come. It returns at once and answers nothing.
+	PrepareAnchoredSearch(repo domain.ContentHash)
 	SearchAnchored(ctx context.Context, repo domain.ContentHash, query string) (domain.AnchoredSearchResult, error)
 	// ReadAnchoredSessionFragments reads a session's conversation from one
 	// event on, within a byte budget and within what the caller may read.

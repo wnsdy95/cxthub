@@ -437,3 +437,55 @@ func TestMalformedConversationPacksAreRefused(t *testing.T) {
 		t.Fatal("nothing was refused")
 	}
 }
+
+// The words of a pack are gone through by the byte of the needle they have
+// least, and the lists of joints are found by their order: both find what going
+// through all of them does.
+func TestConversationPackFindsWordsAsGoingThroughAllDoes(t *testing.T) {
+	random := rand.New(rand.NewPCG(7, 7))
+	var packer ConversationPacker
+	for number := range 4 {
+		events := make([]ConversationBlockEvent, 60)
+		for event := range events {
+			events[event] = ConversationBlockEvent{Ordinal: event, Text: strings.ToLower(searchTextTestText(random, 12)) + fmt.Sprintf("word%d x%dy", random.IntN(500), random.IntN(500))}
+		}
+		packer.Add(HashContent([]byte(fmt.Sprint("document ", number))), events, make([]ConversationMark, len(events)))
+	}
+	source := packTestSource(t, packer.Parts())
+	for _, pack := range []*ConversationPack{source.Pack, packTestOlder(t, source).Pack} {
+		last := strings.LastIndex(pack.words, "\n"+conversationJointed)
+		if plain := last + 1 + strings.IndexByte(pack.words[last+1:], '\n'); last >= 0 && pack.plain != plain || last < 0 && pack.plain != 0 {
+			t.Fatalf("the words of the texts begin at %d", pack.plain)
+		}
+		for _, needle := range []string{"word1", "\nword1", "\nword12\n", "9y\n", "x", "\n", "retry", "\ub85c", "nothing"} {
+			places := []int{0, 1, pack.plain, len(pack.words) / 2, len(pack.words) - 1, len(pack.words)}
+			if first := strings.Index(pack.words, needle); first >= 0 {
+				// One that began before the place is not found again.
+				places = append(places, first, first+1)
+			}
+			for _, from := range places {
+				want := strings.Index(pack.words[from:], needle)
+				if want >= 0 {
+					want += from
+				}
+				if got := pack.next(needle, from); got != want {
+					t.Fatalf("%q from %d on is at %d, want %d", needle, from, got, want)
+				}
+			}
+		}
+		some := 0
+		for list := range conversationJointLists {
+			at := strings.Index(pack.words, "\n"+conversationJointWord(list)+"\n")
+			number, held := pack.joint(list)
+			if held != (at >= 0) || held && number != strings.Count(pack.words[:at], "\n") {
+				t.Fatalf("the list of joints %d is word %d %v", list, number, held)
+			}
+			if held {
+				some++
+			}
+		}
+		if (some > 0) != (last >= 0) {
+			t.Fatalf("%d lists of joints", some)
+		}
+	}
+}

@@ -66,6 +66,9 @@ const (
 	// that name the lists of joints. No word of a text has it, and all of them
 	// come after it.
 	conversationJointed = "\x01"
+	// conversationWordSample: of every so many bytes of the words of a pack one
+	// is counted, for which bytes they have least.
+	conversationWordSample = 127
 )
 
 func wordClass(r rune) int {
@@ -299,6 +302,8 @@ type ConversationPack struct {
 	plain  int
 	// jointed says that every document is.
 	jointed bool
+	// often is how often each byte is in a sample of the words (next).
+	often [256]int32
 }
 
 // Events is how many events the documents of the pack have together.
@@ -319,12 +324,36 @@ func (p *ConversationPack) Size() int { return 128 + 128*len(p.Docs) + len(p.wor
 // joint is the number of the word that names a list of joints. It answers
 // false when no event is in that list.
 func (p *ConversationPack) joint(list int) (int, bool) {
-	at := strings.Index(p.words[:min(p.plain+1, len(p.words))], "\n"+conversationJointWord(list)+"\n")
-	if at < 0 {
+	word := conversationJointWord(list)
+	words := p.between(word, word+"\n")
+	if len(words) == 0 {
 		return 0, false
 	}
-	group := sort.SearchInts(p.starts, at+1) - 1
-	return group*ConversationWordGroup + strings.Count(p.words[p.starts[group]:at], "\n"), true
+	return words[0], true
+}
+
+// next is where the needle is in the words from a place on, or -1. All words
+// are gone through for one that no text has, up to 32 MiB of them. So what is
+// looked for is the byte of the needle that the words have least: strings.Index
+// begins with the first, whichever that is, and takes about three times as long.
+func (p *ConversationPack) next(needle string, from int) int {
+	rare := 0
+	for at := range len(needle) {
+		if p.often[needle[at]] < p.often[needle[rare]] {
+			rare = at
+		}
+	}
+	for at := from + rare; at < len(p.words); at++ {
+		skip := strings.IndexByte(p.words[at:], needle[rare])
+		if skip < 0 {
+			break
+		}
+		at += skip
+		if strings.HasPrefix(p.words[at-rare:], needle) {
+			return at - rare
+		}
+	}
+	return -1
 }
 
 // find lists the words that hold the needle, by their number, as long as they
@@ -332,11 +361,10 @@ func (p *ConversationPack) joint(list int) (int, bool) {
 func (p *ConversationPack) find(needle string, groups int) (words []int, fits bool) {
 	group, from, seen, last := 0, 0, 0, -1
 	for at := p.plain; at < len(p.words); {
-		next := strings.Index(p.words[at:], needle)
+		next := p.next(needle, at)
 		if next < 0 {
 			break
 		}
-		next += at
 		// The word the needle is in: a needle that begins with the break
 		// before a word is in that word.
 		inside := next

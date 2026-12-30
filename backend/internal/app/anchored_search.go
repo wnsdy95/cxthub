@@ -100,6 +100,9 @@ func (s *Service) SearchAnchored(ctx context.Context, repo domain.ContentHash, r
 	if err != nil {
 		return domain.AnchoredSearchResult{}, err
 	}
+	// A search waits for this before it takes its turn and its place, so that
+	// it keeps neither from other searches meanwhile.
+	prepared := s.awaitPreparation(ctx, repo)
 	ctx, leave, err := s.enterSearch(ctx)
 	if err != nil {
 		return domain.AnchoredSearchResult{}, err
@@ -148,7 +151,7 @@ func (s *Service) SearchAnchored(ctx context.Context, repo domain.ContentHash, r
 			result.Nothing = domain.AnchoredNothingPart
 		}
 	}
-	log.Printf("session search: %d ms (repository %d, of it remote lists %d, reports %d, packs %d, places %d, %d word groups read %d, %d events looked at %d, %d texts read %d, index %d, hits %d, speakers %d, separate words %d), %d sessions, %d hits, %s", time.Since(began).Milliseconds(), listed.Sub(began).Milliseconds(),
+	log.Printf("session search: %d ms (preparation %d, repository %d, of it remote lists %d, reports %d, packs %d, places %d, %d word groups read %d, %d events looked at %d, %d texts read %d, index %d, hits %d, speakers %d, separate words %d), %d sessions, %d hits, %s", (prepared + time.Since(began)).Milliseconds(), prepared.Milliseconds(), listed.Sub(began).Milliseconds(),
 		took.remote.Milliseconds(), took.reports.Milliseconds(), took.packs.Milliseconds(), took.places.Milliseconds(), took.groups, took.words.Milliseconds(), took.looked, took.held.Milliseconds(), took.blocks, took.reading.Milliseconds(), took.matching.Milliseconds(), took.events.Milliseconds(), took.marks.Milliseconds(), time.Since(phrased).Milliseconds(), len(found.sessions), len(result.Hits), step)
 	return result, nil
 }

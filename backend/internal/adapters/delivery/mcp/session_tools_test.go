@@ -29,6 +29,7 @@ type sessionQueries struct {
 	page      domain.AnchoredFragmentPage
 	err       error
 	asked     []string
+	prepared  []domain.ContentHash
 }
 
 func (q *sessionQueries) record(ctx context.Context, what string, parts ...any) {
@@ -76,6 +77,10 @@ func (q *sessionQueries) ListAnchoredNotes(ctx context.Context, _ domain.Content
 func (q *sessionQueries) ReadAnchoredMemory(ctx context.Context, _ domain.ContentHash, branch string, local []string, limit int) (domain.AnchoredMemory, error) {
 	q.record(ctx, "memory", branch, ":", len(local), ":", limit)
 	return q.memory, q.err
+}
+
+func (q *sessionQueries) PrepareAnchoredSearch(repo domain.ContentHash) {
+	q.prepared = append(q.prepared, repo)
 }
 
 func (q *sessionQueries) SearchAnchored(ctx context.Context, _ domain.ContentHash, query string) (domain.AnchoredSearchResult, error) {
@@ -575,12 +580,78 @@ func TestSessionToolsNeedARepositoryTheCallerMayRead(t *testing.T) {
 			t.Fatalf("%s answered without a repository", tool)
 		}
 	}
-	if len(queries.asked) != 0 {
-		t.Fatalf("a refused call reached the reads: %v", queries.asked)
+	if len(queries.asked) != 0 || len(queries.prepared) != 0 {
+		t.Fatalf("a refused call reached the reads: %v %v", queries.asked, queries.prepared)
 	}
 	server.SetAnchoredQueries(nil)
 	raw, _ := json.Marshal(map[string]any{"repository": string(repo.ID)})
 	if _, err := server.runTool(systemTestContext(), user, "session_list", raw); err == nil || !strings.Contains(err.Error(), "unavailable") {
 		t.Fatalf("without the reads: %v", err)
+	}
+}
+
+// A call that reads a repository, or that leaves only one to read, has the
+// first search of it prepared. A search does that itself.
+func TestSessionToolsHaveTheFirstSearchPrepared(t *testing.T) {
+	server, queries, user, repo := sessionToolFixture(t)
+	for _, test := range []struct {
+		tool string
+		args map[string]any
+		want int
+	}{
+		{"repository_list", map[string]any{}, 1},
+		{"repository_list", map[string]any{"query": "no such repository"}, 0},
+		{"session_list", map[string]any{"repository": string(repo.ID)}, 1},
+		{"session_summaries", map[string]any{"repository": string(repo.ID)}, 1},
+		{"session_search", map[string]any{"repository": string(repo.ID), "query": "parser"}, 0},
+	} {
+		queries.prepared = nil
+		raw, _ := json.Marshal(test.args)
+		if _, err := server.runTool(systemTestContext(), user, test.tool, raw); err != nil {
+			t.Fatalf("%s: %v", test.tool, err)
+		}
+		if len(queries.prepared) != test.want || test.want == 1 && queries.prepared[0] != repo.ID {
+			t.Errorf("%s %v had %v prepared", test.tool, test.args, queries.prepared)
+		}
+	}
+	queries.prepared, queries.err = nil, domain.ErrNotFound
+	raw, _ := json.Marshal(map[string]any{"repository": string(repo.ID)})
+	if _, err := server.runTool(systemTestContext(), user, "session_list", raw); err == nil || len(queries.prepared) != 0 {
+		t.Fatalf("a call that failed (%v) had %v prepared", err, queries.prepared)
+	}
+}
+
+// networkRefuses is an identity whose enterprise refuses the caller's network.
+type networkRefuses struct{ IdentityBackend }
+
+func (networkRefuses) CheckRepositoryNetwork(context.Context, string, string) error {
+	return domain.ErrEnterpriseIPNotAllowed
+}
+
+// The list names a repository that the caller may not read from this network
+// or over this connection. It has nothing of it prepared.
+func TestRepositoryListPreparesNothingTheCallerMayNotRead(t *testing.T) {
+	server, queries, user, repo := sessionToolFixture(t)
+	refused := inbound.WithRepositoryCredential(systemTestContext(), "token", func(context.Context, string, string) error {
+		return &domain.EnterpriseCredentialError{}
+	})
+	identity := server.identity
+	for name, test := range map[string]struct {
+		ctx      context.Context
+		identity IdentityBackend
+		want     int
+	}{
+		"allowed":                   {systemTestContext(), identity, 1},
+		"a network that is refused": {systemTestContext(), networkRefuses{identity}, 0},
+		"a connection not approved": {refused, identity, 0},
+	} {
+		queries.prepared, server.identity = nil, test.identity
+		listed, err := server.runTool(test.ctx, user, "repository_list", nil)
+		if err != nil || !strings.Contains(listed, string(repo.ID)) {
+			t.Fatalf("%s: %s %v", name, listed, err)
+		}
+		if len(queries.prepared) != test.want {
+			t.Errorf("%s: %v prepared", name, queries.prepared)
+		}
 	}
 }

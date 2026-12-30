@@ -343,49 +343,10 @@ func (w SearchWord) Number() int {
 	return number
 }
 
-// SearchWordsSnippet returns the text around the place with the most different
-// words, on one line.
+// SearchWordsSnippet is SearchText.WordsSnippet for a text that is looked at
+// once.
 func SearchWordsSnippet(text string, words []SearchWord) string {
-	type place struct{ at, word int }
-	var places []place
-	low := strings.ToLower(text)
-	number := 0
-	var look func(words []SearchWord)
-	look = func(words []SearchWord) {
-		for _, word := range words {
-			if len(word.parts) > 0 {
-				look(word.parts)
-				continue
-			}
-			number++
-			for at, found := word.next(low, 0), 0; at >= 0 && found < anchoredSnippetPlaces; at, found = word.next(low, at+len(word.text)), found+1 {
-				places = append(places, place{at, number})
-			}
-		}
-	}
-	look(words)
-	if len(places) == 0 {
-		return anchoredSnippetAt(text, low, 0)
-	}
-	sort.Slice(places, func(i, j int) bool { return places[i].at < places[j].at })
-	// Characters are counted once, from each place to the next.
-	runes := make([]int, len(places))
-	last, count := 0, 0
-	for index, place := range places {
-		count += utf8.RuneCountInString(low[last:place.at])
-		runes[index], last = count, place.at
-	}
-	best, most := 0, 0
-	for from := range places {
-		different := uint64(0)
-		for to := from; to < len(places) && runes[to] < runes[from]+anchoredSnippetRunes*3/4; to++ {
-			different |= 1 << (places[to].word & 63)
-		}
-		if held := bits.OnesCount64(different); held > most {
-			best, most = from, held
-		}
-	}
-	return anchoredSnippetAt(text, low, runes[best])
+	return NewSearchText(text).WordsSnippet(words)
 }
 
 // WordsOf finds the words of the pack a message with the word has, as the

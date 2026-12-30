@@ -84,6 +84,7 @@ func (s *Server) repositoryPage(ctx context.Context, user domain.User, a toolArg
 	}
 	rows := []map[string]any{}
 	next := ""
+	var last domain.Repo
 	limit := pageLimit(a.Limit, 50, 100)
 	for _, repo := range repos {
 		path := repositoryPath(repo)
@@ -99,9 +100,23 @@ func (s *Server) repositoryPage(ctx context.Context, user domain.User, a toolArg
 			break
 		}
 		rows = append(rows, map[string]any{"id": repo.ID, "path": path, "default_branch": defaultBranch(repo.Repo)})
-		cur.After = key
+		cur.After, last = key, repo.Repo
+	}
+	if len(rows) == 1 && s.anchored != nil && s.readableFromHere(ctx, user, last) {
+		// The answer leaves one repository to search next (runTool).
+		s.anchored.PrepareAnchoredSearch(last.ID)
 	}
 	return pageJSON(map[string]any{"notice": archiveNotice, "repositories": rows, "next_cursor": next})
+}
+
+// readableFromHere reports whether the caller may call the other tools on a
+// repository that is listed: the list also names those of an enterprise that
+// refuses this connection or this network.
+func (s *Server) readableFromHere(ctx context.Context, user domain.User, repo domain.Repo) bool {
+	if _, err := s.passRepositoryCredential(ctx, user, repo); err != nil {
+		return false
+	}
+	return s.checkRepositoryNetwork(ctx, user, repo) == nil
 }
 
 func fragmentEnd(raw []byte, offset, budget int) int {

@@ -413,7 +413,7 @@ search reads them, with a mark of the row version each was read from. A process
 that has just started reads this one row, and only those reports whose mark
 changed since.
 
-Beyond the packs, the process keeps four things in memory, each within a fixed
+Beyond the packs, the process keeps five things in memory, each within a fixed
 size:
 
 - The sessions of the repositories searched last, as their uploader and as
@@ -422,6 +422,9 @@ size:
   its own transaction, so the next search reads the sessions that changed
   before it answers. The list of the Sessions tab fills this for the first
   search.
+- The messages the last searches found, up to 8 MB, because a question is often
+  asked again in other words. Whether the repository still holds the document of
+  a message is asked each time.
 - The texts of the newest conversations, by the hash of the index block that
   holds them. The first search of a repository has them read in the background
   for the next ones.
@@ -438,6 +441,17 @@ size:
   database finds the subjects, for each search. After a change that was made to
   the three tables by hand, `UPDATE remote_git_state SET body = body - 'marks'`
   has every process read them again.
+
+Right after a start none of this is in memory, and reading it takes longer than
+the search itself. So the list of the Sessions tab, and in the MCP server the
+first call that reads a repository or lists only one the caller may read, have
+the sessions, the packs, the provider's lists and the newest texts read in the
+background, once for each repository; when that fails, the next call does it
+again. A search that comes meanwhile waits for the first three instead of
+reading them a second time. It waits before it takes its turn and its place, so
+that it holds up no other search, and until five seconds after that reading
+began: then it reads for itself. Nothing is read without a call, so the server
+sleeps as before.
 
 In a document that no pack holds, what is not in memory is asked of the trigram
 index of the database. So is a query of nothing but a few symbols with space

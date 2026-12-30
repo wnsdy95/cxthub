@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 // Searching the sessions tab. One query is looked for in everything the tab
@@ -121,43 +120,8 @@ func NormalizeAnchoredSearchQuery(raw string) (string, error) {
 	return query, nil
 }
 
-// AnchoredSnippet returns the text around the first place the query, already
-// normalized, is found in text, on one line. It answers false when the query
-// is not in the text.
-func AnchoredSnippet(text, query string) (string, bool) {
-	low := strings.ToLower(text)
-	at := strings.Index(low, query)
-	if at < 0 {
-		return "", false
-	}
-	return anchoredSnippetAt(text, low, utf8.RuneCountInString(low[:at])), true
-}
-
-// anchoredSnippetAt returns the text around a character, on one line. low is
-// the text in lower case. That keeps the number of characters for the text
-// this is used on; when it does not, the text is given from its beginning.
-func anchoredSnippetAt(text, low string, start int) string {
-	runes := []rune(text)
-	if utf8.RuneCountInString(low) != len(runes) {
-		start = 0
-	}
-	from := start - anchoredSnippetRunes/4
-	if from < 0 {
-		from = 0
-	}
-	to := from + anchoredSnippetRunes
-	if to > len(runes) {
-		to = len(runes)
-	}
-	snippet := strings.Join(strings.Fields(string(runes[from:to])), " ")
-	if from > 0 {
-		snippet = "…" + snippet
-	}
-	if to < len(runes) {
-		snippet += "…"
-	}
-	return snippet
-}
+// AnchoredSnippet is SearchText.Snippet for a text that is looked at once.
+func AnchoredSnippet(text, query string) (string, bool) { return NewSearchText(text).Snippet(query) }
 
 // EventPart says which part of the session an event of its conversation is
 // in: the number of a segment, or the part after the last commit. In the

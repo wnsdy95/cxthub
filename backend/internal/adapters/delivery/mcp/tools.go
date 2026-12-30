@@ -61,7 +61,13 @@ func (s *Server) runTool(ctx context.Context, user domain.User, name string, raw
 	if err := s.checkRepositoryNetwork(ctx, user, repo); err != nil {
 		return "", networkToolError(err)
 	}
-	return s.sessionTool(ctx, user, repo, name, args)
+	text, err := s.sessionTool(ctx, user, repo, name, args)
+	if err == nil && name != "session_search" {
+		// Whoever reads here mostly searches next. What that reads first, when
+		// the server has just started, is read while the caller thinks.
+		s.anchored.PrepareAnchoredSearch(repo.ID)
+	}
+	return text, err
 }
 
 // Repository addresses are a server identity projection, not a derivation from
