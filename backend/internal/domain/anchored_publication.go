@@ -439,11 +439,32 @@ func (p AnchoredPublication) Validate() error {
 
 // AnchoredContentAccess is what one reader may read of a session's
 // conversation: the documents that hold it, in order, and the events open to
-// that reader, as disjoint spans [first, end) in order.
+// that reader, as disjoint spans [first, end) in order. Shown says which of
+// them the reader reads only because the author shows them before they are
+// pushed; nil when there are none.
 type AnchoredContentAccess struct {
 	Parts  []AnchoredContentPart
 	Events int
 	Open   [][2]int
+	Shown  *AnchoredShown
+}
+
+// WithPiece adds the piece the author shows this reader, whose events are
+// spans.
+func (a AnchoredContentAccess) WithPiece(piece AnchoredPiece, spans [][2]int) AnchoredContentAccess {
+	a.Shown = piece.Shown()
+	a.Shown.Open = spans
+	all := append(append([][2]int{}, a.Open...), spans...)
+	sort.Slice(all, func(left, right int) bool { return all[left][0] < all[right][0] })
+	a.Open = nil
+	for _, span := range all {
+		if last := len(a.Open) - 1; last >= 0 && span[0] <= a.Open[last][1] {
+			a.Open[last][1] = max(a.Open[last][1], span[1])
+			continue
+		}
+		a.Open = append(a.Open, span)
+	}
+	return a
 }
 
 // Part returns the document that holds the event at index, and the events
@@ -495,6 +516,9 @@ type AnchoredFragmentPage struct {
 	Open       [][2]int           `json:"open_events"`
 	NextIndex  int                `json:"next_index"`
 	NextOffset int                `json:"next_offset"`
+	// Shown is the part this reader reads only because the author shows it
+	// before it is pushed.
+	Shown *AnchoredShown `json:"shown,omitempty"`
 }
 
 // AnchoredEventPage is a page of a session's conversation as one reader may

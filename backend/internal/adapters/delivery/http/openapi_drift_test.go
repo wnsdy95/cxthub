@@ -74,6 +74,10 @@ func TestOpenAPISchemaFieldDrift(t *testing.T) {
 		{"AnchoredSessionTitle", domain.AnchoredSessionTitle{}},
 		{"AnchoredSessionBody", domain.AnchoredSessionBody{}},
 		{"AnchoredCommitSegment", domain.AnchoredCommitSegment{}},
+		// What a reader is told of the parts teammates read before a push.
+		{"AnchoredSegment", domain.AnchoredSegment{}},
+		{"AnchoredUncommitted", domain.AnchoredUncommitted{}},
+		{"AnchoredShown", domain.AnchoredShown{}},
 		// The public profile reads, which the profile page reads in one request
 		// as a namespace: each answer is the other two's, with its kind.
 		{"PublicUser", publicUserView{}},

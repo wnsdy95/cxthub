@@ -137,6 +137,9 @@ func serve(ctx context.Context, args []string) error {
 	if err := requireBillingTrialRights(ctx, st); err != nil {
 		return err
 	}
+	if err := requireRestShareRights(ctx, svc); err != nil {
+		return err
+	}
 	idSvc.WithSCIM(publicURL)
 	vault, err := federation.ConfiguredVault(os.Getenv("CXT_IDENTITY_ENCRYPTION_KEY"), os.Getenv("CXT_IDENTITY_ENCRYPTION_KEYRING"))
 	if err != nil {
@@ -495,6 +498,22 @@ func requireBillingTrialRights(ctx context.Context, st any) error {
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0216.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0216)", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// requireRestShareRights refuses to start the API while its database account
+// lacks the rights of the script of migration 0217: every read of another
+// person's session asks whether its author shows what is not pushed yet.
+func requireRestShareRights(ctx context.Context, svc interface {
+	RestShareRightsMissing(ctx context.Context, write bool) ([]string, error)
+}) error {
+	missing, err := svc.RestShareRightsMissing(ctx, true)
+	if err != nil {
+		return fmt.Errorf("check the rights on who shows what is not pushed: %w", err)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0217.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0217)", strings.Join(missing, ", "))
 	}
 	return nil
 }

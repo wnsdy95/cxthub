@@ -81,12 +81,18 @@ func checkAnchoredSessionPersistence(t *testing.T, ctx context.Context, storage 
 
 	// Replacing a report replaces its commit index entries with it.
 	replaced := anchoredStoreSession(t, repo, domain.ProviderClaude, "session-1", "uploader-1", c)
-	replaced.Revision, replaced.UpdatedAt = 2, first.UpdatedAt.Add(time.Minute)
+	const ahead = 90*time.Minute + 7
+	replaced.Revision, replaced.UpdatedAt, replaced.ClockAhead = 2, first.UpdatedAt.Add(time.Minute), ahead
 	if err := storage.PutAnchoredSession(ctx, replaced); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := storage.GetAnchoredSession(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || got.Revision != 2 || !got.CreatedAt.Equal(first.CreatedAt) || got.BodyHash != replaced.BodyHash {
+	if got, err := storage.GetAnchoredSession(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || got.Revision != 2 || !got.CreatedAt.Equal(first.CreatedAt) || got.BodyHash != replaced.BodyHash || got.ClockAhead != ahead {
 		t.Fatalf("replaced report: %+v %v", got, err)
+	} else if raw, err := json.Marshal(got); err != nil || strings.Contains(strings.ToLower(string(raw)), "ahead") {
+		t.Fatalf("the clock is told: %s %v", raw, err)
+	}
+	if own, err := storage.ListAnchoredSessions(ctx, repo, "uploader-1"); err != nil || len(own) != 1 || own[0].ClockAhead != ahead {
+		t.Fatalf("one uploader's replaced report: %+v %v", own, err)
 	}
 	if links, err := storage.ListAnchoredCommitLinks(ctx, repo, b); err != nil || len(links) != 0 {
 		t.Fatalf("a replaced report left an index entry: %+v %v", links, err)
@@ -104,7 +110,7 @@ func checkAnchoredSessionPersistence(t *testing.T, ctx context.Context, storage 
 	if err := storage.SetAnchoredSessionArchive(ctx, repo, domain.ProviderClaude, "session-1", &archivedAt, "manager-1"); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := storage.GetAnchoredSession(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || got.ArchivedAt == nil || !got.ArchivedAt.Equal(archivedAt) || got.ArchivedBy != "manager-1" || got.Revision != 2 {
+	if got, err := storage.GetAnchoredSession(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || got.ArchivedAt == nil || !got.ArchivedAt.Equal(archivedAt) || got.ArchivedBy != "manager-1" || got.Revision != 2 || got.ClockAhead != ahead {
 		t.Fatalf("an archived session: %+v %v", got, err)
 	}
 	if got, err := storage.GetAnchoredSession(ctx, repo, domain.ProviderCodex, "session-1"); err != nil || got.ArchivedAt != nil || got.ArchivedBy != "" {
@@ -128,7 +134,7 @@ func checkAnchoredSessionPersistence(t *testing.T, ctx context.Context, storage 
 	if err := storage.PutAnchoredSession(ctx, again); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := storage.GetAnchoredSession(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || got.Revision != 3 || got.ArchivedAt == nil || !got.ArchivedAt.Equal(archivedAt) || got.ArchivedBy != "manager-1" {
+	if got, err := storage.GetAnchoredSession(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || got.Revision != 3 || got.ArchivedAt == nil || !got.ArchivedAt.Equal(archivedAt) || got.ArchivedBy != "manager-1" || got.ClockAhead != 0 {
 		t.Fatalf("a report uploaded again undid the archive: %+v %v", got, err)
 	}
 	if err := storage.SetAnchoredSessionArchive(ctx, repo, domain.ProviderClaude, "session-1", nil, ""); err != nil {

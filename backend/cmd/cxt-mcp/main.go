@@ -82,6 +82,15 @@ func serve(ctx context.Context, args []string) error {
 	if len(missing) > 0 {
 		return fmt.Errorf("the MCP server's database account lacks %s: run schemas/db/runtime_rights/0199.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0199)", strings.Join(missing, ", "))
 	}
+	// Every read of another person's session asks whether its author shows
+	// what is not pushed yet.
+	missing, err = runtime.Context.RestShareRightsMissing(ctx, false)
+	if err != nil {
+		return fmt.Errorf("check the rights on who shows what is not pushed: %w", err)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the MCP server's database account lacks %s: run schemas/db/runtime_rights/0217.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0217)", strings.Join(missing, ", "))
+	}
 	handler, err := mcpserver.Handler(runtime, resourceOrigin)
 	if err != nil {
 		return err

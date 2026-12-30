@@ -102,7 +102,8 @@ func TestSharedReportVectors(t *testing.T) {
 	filledFields(reflect.ValueOf(usage), seen)
 	for field, filled := range seen {
 		switch field {
-		case "AnchoredSegment.hidden", "AnchoredUncommitted.partial":
+		case "AnchoredSegment.hidden", "AnchoredUncommitted.partial", "AnchoredSegment.members_only", "AnchoredSegment.before_hidden",
+			"AnchoredUncommitted.members_only", "AnchoredUncommitted.before_hidden", "AnchoredSessionBody.shown":
 			// The server answers these; a report never holds them.
 			if filled {
 				t.Errorf("a vector holds %s", field)

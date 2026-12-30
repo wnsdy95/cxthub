@@ -77,8 +77,9 @@ tables of this release (`schemas/db/runtime_rights/0062.sql`,
 `schemas/db/runtime_rights/0211.sql`,
 `schemas/db/runtime_rights/0212.sql`,
 `schemas/db/runtime_rights/0213.sql`,
-`schemas/db/runtime_rights/0214.sql` and
-`schemas/db/runtime_rights/0216.sql`), verify,
+`schemas/db/runtime_rights/0214.sql`,
+`schemas/db/runtime_rights/0216.sql` and
+`schemas/db/runtime_rights/0217.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -412,6 +413,15 @@ and for `deleted repository purge failed` (taken again a minute later).
 Deleted content cannot be recovered except from a backup taken before its
 purge (from 0208 on, before that it can be restored in the product); Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
+
+### Upgrading a 0216 database to 0217
+
+Migration 0217 adds one empty table, five triggers and a column of
+`anchored_sessions` for showing teammates what is not pushed yet. After `--apply`, run `schemas/db/runtime_rights/0217.sql` as
+the migration principal (or the rights job, which runs every script), check the
+rights, then start the services. **Neither the API nor MCP starts without
+them**, so give the rights before either is started. See
+[Upgrading to 0217](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0217).
 
 ### Upgrading a 0215 database to 0216
 

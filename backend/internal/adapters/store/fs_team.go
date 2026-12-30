@@ -130,13 +130,16 @@ func (s *FSStore) ListTeams(_ context.Context, org string) ([]domain.Team, error
 	sort.Slice(out, func(i, j int) bool { return out[i].Slug < out[j].Slug })
 	return out, nil
 }
-func (s *FSStore) DeleteTeam(_ context.Context, id string) error {
+func (s *FSStore) DeleteTeam(ctx context.Context, id string) error {
 	if err := domain.ValidateTeamID(id); err != nil {
 		return err
 	}
 	lock := s.organizationMutationLock()
 	lock.Lock()
 	defer lock.Unlock()
+	if err := s.endRestSharesOfTeam(ctx, id, "", ""); err != nil {
+		return err
+	}
 	// Remove the authority record first. Interrupted cleanup cannot grant access.
 	if err := os.Remove(s.teamPath(id)); err != nil && !os.IsNotExist(err) {
 		return err
@@ -175,11 +178,14 @@ func (s *FSStore) PutTeamMember(ctx context.Context, m domain.TeamMembership) er
 	}
 	return writeAtomic(filepath.Join(s.teamMembersPath(m.TeamID), opaqueName(m.UserID)+".json"), data)
 }
-func (s *FSStore) RemoveTeamMember(_ context.Context, team, user string) error {
+func (s *FSStore) RemoveTeamMember(ctx context.Context, team, user string) error {
 	if err := domain.ValidateTeamID(team); err != nil {
 		return err
 	}
 	if err := domain.ValidateExternalID(user); err != nil {
+		return err
+	}
+	if err := s.endRestSharesOfTeam(ctx, team, user, ""); err != nil {
 		return err
 	}
 	err := os.Remove(filepath.Join(s.teamMembersPath(team), opaqueName(user)+".json"))
@@ -227,11 +233,14 @@ func (s *FSStore) PutTeamRepositoryGrant(ctx context.Context, g domain.TeamRepos
 	}
 	return writeAtomic(filepath.Join(s.teamGrantsPath(g.TeamID), g.RepositoryID+".json"), data)
 }
-func (s *FSStore) RemoveTeamRepositoryGrant(_ context.Context, team, repository string) error {
+func (s *FSStore) RemoveTeamRepositoryGrant(ctx context.Context, team, repository string) error {
 	if err := domain.ValidateTeamID(team); err != nil {
 		return err
 	}
 	if err := domain.ValidateRepositoryID(repository); err != nil {
+		return err
+	}
+	if err := s.endRestSharesOfTeam(ctx, team, "", repository); err != nil {
 		return err
 	}
 	err := os.Remove(filepath.Join(s.teamGrantsPath(team), repository+".json"))

@@ -547,6 +547,30 @@ components:
         commits: { type: array, items: { $ref: '#/components/schemas/AnchoredCommit' }, description: At least one in a report. Empty for a hidden segment. }
         origin: { $ref: '#/components/schemas/AnchoredOrigin' }
         hidden: { type: boolean, description: Only in what another account reads. The segment is not open; it keeps its place so that segment numbers mean the same to everyone, and says nothing else. A report never carries it. }
+        members_only: { type: boolean, description: "Only in what a teammate of the uploader reads. The segment, or its end, is not pushed; the teammate reads it because the uploader shows it (`shown` of the body). A report never carries it." }
+        before_hidden: { type: boolean, description: "Only with `members_only`. The beginning of the segment is not shown: its range, its start and its events are those of the end that is, `commands` is 0 and nothing says where it was worked. A report never carries it." }
+    AnchoredShown:
+      type: object
+      required: [since, first_event]
+      description: >-
+        The end of a session that teammates read before it is pushed, because its author turned that on for the
+        repository. It is worked out at every read, for a reader who has a role in the repository, and is absent for
+        anyone else. What everybody who may view the repository reads is not in it.
+      properties:
+        since: { type: string, format: date-time, description: "When the first of it was said. It is not the moment the author turned it on, and never earlier." }
+        first_event: { type: integer, minimum: 0, description: Where it begins in the session's content document. }
+        last_turn_event: { type: integer, minimum: 0, description: Where its newest turn begins. Not given to the author. }
+        open:
+          type: array
+          description: >-
+            Its events, each range as its first event and the one after its last. A gap is a summary of the earlier
+            conversation, which is not shown, or what everybody reads. Given to a teammate with the session itself,
+            not in a list; absent when none of it can be read.
+          items:
+            type: array
+            minItems: 2
+            maxItems: 2
+            items: { type: integer, minimum: 0 }
     AnchoredPlace:
       type: object
       required: [worktree, rule]
@@ -577,7 +601,9 @@ components:
         places: { type: array, items: { $ref: '#/components/schemas/AnchoredPlace' } }
         unplaced: { type: boolean }
         origin: { $ref: '#/components/schemas/AnchoredOrigin' }
-        partial: { type: boolean, description: Only in what another account reads. The part is open up to here and goes on. A report never carries it. }
+        partial: { type: boolean, description: "Only in what another account reads. The part is open from its beginning up to here and goes on. A report never carries it." }
+        members_only: { type: boolean, description: "Only in what a teammate of the uploader reads. The part, or its end, is read because the uploader shows it (`shown` of the body). With `partial`, the range is the beginning everybody reads, and `shown` says where what is shown after it begins. A report never carries it." }
+        before_hidden: { type: boolean, description: "Only with `members_only`. The beginning of the part is not shown: its range, its start and its events are those of the end that is, `commands` is 0 and `places` is empty. A report never carries it." }
     AnchoredTurnMark:
       type: object
       required: [first_ordinal]
@@ -660,6 +686,12 @@ components:
           maxItems: 1000
           description: From which places on the session is known to be new. Only the uploader reads it.
           items: { $ref: '#/components/schemas/AnchoredSaidMark' }
+        shown:
+          description: >-
+            Only in an answer: what teammates read of the session before it is pushed. To a teammate it says what
+            they read; to the uploader, what teammates read now, by `since` and `first_event` alone. Absent when there
+            is none. A report that carries it is refused.
+          $ref: '#/components/schemas/AnchoredShown'
         agent_calls: { type: array, items: { $ref: '#/components/schemas/AnchoredAgentCall' } }
         content: { $ref: '#/components/schemas/AnchoredContent' }
     BranchRegistration:
@@ -908,6 +940,9 @@ components:
           description: Every commit a segment of the session ends at, in segment order.
           items: { $ref: '#/components/schemas/AnchoredSummaryCommit' }
         uncommitted: { $ref: '#/components/schemas/AnchoredSummaryUncommitted' }
+        shown:
+          description: What teammates read of the session before it is pushed, as in the session itself, without `open`.
+          $ref: '#/components/schemas/AnchoredShown'
         spawned_in: { $ref: '#/components/schemas/AnchoredSummarySpawn' }
         uploader: { type: string, description: The account the session belongs to. }
         shared: { type: boolean, description: True when the session belongs to another account. The summary then holds only what is open. }
@@ -980,6 +1015,7 @@ components:
           description: >-
             Given only in the uploader's own summaries: the publication rule opens this segment with what the server
             knows now, but no stored publication does yet. It is stored on the server's next opening run.
+        members_only: { type: boolean, description: "Given only to a teammate of the uploader: the commit's segment, or its end, is read because the uploader shows it before it is pushed." }
     AnchoredSummaryUncommitted:
       type: object
       description: Where the part of a session after its last commit was worked on.
@@ -1020,6 +1056,7 @@ components:
             Given only in the uploader's own summaries, when the publication rule opens more of the part with what
             the server knows now than the stored publication holds: whole when it opens all of the part, partial
             when it opens only more of its beginning, so that the rest still waits to be committed and pushed.
+        members_only: { type: boolean, description: "Given only to a teammate of the uploader: the part, or its end, is read because the uploader shows it before it is pushed." }
     AnchoredPublicationReason:
       type: object
       description: >-

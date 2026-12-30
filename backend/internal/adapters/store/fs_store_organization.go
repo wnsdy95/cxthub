@@ -439,6 +439,11 @@ func (s *FSStore) removeOrganizationMemberUnlocked(ctx context.Context, organiza
 			return err
 		}
 	}
+	if previousErr == nil {
+		if err := s.endRestSharesOfOrganizationMember(ctx, organizationID, userID); err != nil {
+			return err
+		}
+	}
 	// Match the PostgreSQL membership FK cascade. Rejoining an organization
 	// must not silently reactivate memberships in its former teams.
 	teams, err := s.ListTeams(ctx, organizationID)
