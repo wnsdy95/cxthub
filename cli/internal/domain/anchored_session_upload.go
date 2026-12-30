@@ -225,8 +225,10 @@ type AnchoredSessionBody struct {
 	FileCopies    int                  `json:"file_copies,omitempty"`
 	Segments      []AnchoredSegment    `json:"segments"`
 	Uncommitted   *AnchoredUncommitted `json:"uncommitted,omitempty"`
-	AgentCalls    []AnchoredAgentCall  `json:"agent_calls,omitempty"`
-	Content       *AnchoredContent     `json:"content,omitempty"`
+	// Said says from where on what was said is known to be new.
+	Said       []AnchoredSaidMark  `json:"said,omitempty"`
+	AgentCalls []AnchoredAgentCall `json:"agent_calls,omitempty"`
+	Content    *AnchoredContent    `json:"content,omitempty"`
 }
 
 // Last names the last document of the conversation, the one that is another
@@ -241,10 +243,20 @@ func (c AnchoredContent) Last() ContentHash {
 // AttachContent names the documents of the conversation in the report, in
 // order, and places every range in it. first and count give, for each range
 // in order (the segments, then the uncommitted part turn by turn), where it
-// starts in the conversation and how many events it holds.
-func (b *AnchoredSessionBody) AttachContent(parts []AnchoredContentPart, first, count []int) bool {
+// starts in the conversation and how many events it holds. said gives the same
+// for the marks of what was said when (PlaceSaid); each mark of the report has
+// to be among them.
+func (b *AnchoredSessionBody) AttachContent(parts []AnchoredContentPart, first, count []int, said []AnchoredSaidMark) bool {
 	if len(parts) == 0 {
 		return false
+	}
+	marks := slices.Clone(b.Said)
+	for index, mark := range marks {
+		at, placed := slices.BinarySearchFunc(said, mark.FirstOrdinal, func(mark AnchoredSaidMark, ordinal int) int { return mark.FirstOrdinal - ordinal })
+		if !placed {
+			return false
+		}
+		marks[index].FirstEvent = said[at].FirstEvent
 	}
 	segments, turns := len(b.Segments), 0
 	if b.Uncommitted != nil {
@@ -266,6 +278,7 @@ func (b *AnchoredSessionBody) AttachContent(parts []AnchoredContentPart, first, 
 			b.Uncommitted.Events += count[segments+turn]
 		}
 	}
+	b.Said = marks
 	content := &AnchoredContent{Parts: append([]AnchoredContentPart(nil), parts...)}
 	for _, part := range parts {
 		content.Events += part.Events
@@ -303,12 +316,19 @@ type AnchoredSessionReceipt struct {
 	// server took the report only without the session's title: what it stored
 	// is Body.WithoutTitle().
 	WithoutTitle bool `json:"-"`
+	// WithoutSaid is set, by this computer and never by the server, when the
+	// server took the report only without the marks of what was said when: what
+	// it stored is Body.WithoutSaid().
+	WithoutSaid bool `json:"-"`
+	// RestShown is true when the uploader shows teammates of the repository
+	// what is not pushed yet. A server that knows no such choice says nothing.
+	RestShown bool `json:"rest_shown,omitempty"`
 }
 
 // LeftOut reports whether the server took the report only without a field it
 // does not know, so that what it stored is Sent.
 func (r AnchoredSessionReceipt) LeftOut() bool {
-	return r.WithoutSpawnCall || r.WithoutOrigin || r.WithoutTitle
+	return r.WithoutSpawnCall || r.WithoutOrigin || r.WithoutTitle || r.WithoutSaid
 }
 
 // Sent is the body the server stored when it took upload with this receipt.
@@ -321,6 +341,9 @@ func (r AnchoredSessionReceipt) Sent(body AnchoredSessionBody) AnchoredSessionBo
 	}
 	if r.WithoutTitle {
 		body = body.WithoutTitle()
+	}
+	if r.WithoutSaid {
+		body = body.WithoutSaid()
 	}
 	return body
 }
@@ -383,7 +406,7 @@ func BuildAnchoredUploadPlan(report SegmentReport, commits []RecordedCommit, mas
 			RuleVersion: AnchoredSessionRuleVersion, Sub: session.Sub, Parent: session.Parent, Scope: session.Scope, Machine: machine,
 			StartedAt: session.StartedAt, EndedAt: session.EndedAt, Records: session.Records, Commands: session.Commands,
 			CopiedRecords: session.CopiedRecords, CopiedFrom: append([]string(nil), session.CopiedFrom...), FileCopies: session.FileCopies,
-			Segments: make([]AnchoredSegment, 0, len(session.Segments)), AgentCalls: calls[key{session.Provider, session.ID}],
+			Segments: make([]AnchoredSegment, 0, len(session.Segments)), Said: session.Said, AgentCalls: calls[key{session.Provider, session.ID}],
 		}
 		if spawn, ok := spawns[key{session.Provider, session.ID}]; ok && spawn.AtRecord != "" && spawn.AtOrdinal != nil && spawn.Rule != "" {
 			body.Spawn = &AnchoredSpawn{AtRecord: spawn.AtRecord, AtOrdinal: *spawn.AtOrdinal, Rule: spawn.Rule}
@@ -601,11 +624,15 @@ type SegmentPushResult struct {
 	ContentNotUploaded int `json:"content_not_uploaded"`
 	// AfterLastCommit counts, in a run a person asked for, the sessions
 	// whose report is on the server and which hold conversation that waits to
-	// be committed (HeldAfterLastCommit). The run does not know which of them
-	// are archived on the server. CommitToNote is set when one of them made a
-	// commit, where a note can be written.
+	// be committed (HeldAfterLastCommit) and that no teammate may be shown
+	// before. The run does not know which of them are archived on the server.
+	// CommitToNote is set when one of them made a commit, where a note can be
+	// written.
 	AfterLastCommit int  `json:"after_last_commit,omitempty"`
 	CommitToNote    bool `json:"-"`
+	// RestShown is set when the server answered that the person shows
+	// teammates here what is not pushed yet.
+	RestShown bool `json:"rest_shown,omitempty"`
 	// Summaries counts the summaries this run stored: one for a session at
 	// each commit it made. It is absent when the run writes no summaries.
 	Summaries int                  `json:"summaries,omitempty"`

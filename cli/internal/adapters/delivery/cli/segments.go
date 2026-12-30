@@ -392,6 +392,9 @@ func writeSegmentPushResult(w io.Writer, result domain.SegmentPushResult) {
 		}
 	}
 	fmt.Fprintln(w, "On the server a report is read by you alone until what it explains is pushed; a pushed part is read by whoever may view the repository.")
+	if result.RestShown {
+		fmt.Fprintln(w, "You show teammates here what is not pushed yet: what was said in your sessions since you turned that on is also read by them.")
+	}
 	if waiting := result.AfterLastCommit; waiting > 0 {
 		have := "1 session has"
 		if waiting > 1 {

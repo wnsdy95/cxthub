@@ -144,7 +144,14 @@ func (s *SessionForkService) continueConversation(ctx context.Context, in Sessio
 		note, as := s.omittedNote(ctx, string(repo.ID), key, result.Commit, len(omitted), digest)
 		event := domain.Event{Kind: domain.EventMessage, Role: "user", CompactSummary: true, Blocks: []domain.ContentBlock{{Type: "text", Text: note}}}
 		if len(seed.Events) > 0 {
-			event.Ts, event.Seq = seed.Events[0].Ts, seed.Events[0].Seq-1
+			event.Seq = seed.Events[0].Seq - 1
+		}
+		// The note tells of what was left out, so it is as old as that: with
+		// the time of what follows it would pass for something said since.
+		for _, left := range omitted {
+			if event.Ts = left.Ts; event.Ts != "" {
+				break
+			}
 		}
 		seed.Events = append([]domain.Event{event}, seed.Events...)
 		result.Omitted, result.OmittedAs = len(omitted), as

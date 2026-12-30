@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
@@ -17,13 +18,13 @@ func TestReadAnchoredMemoryAsksForABranchAndNamesTheFoldersNewestCommits(t *test
 	first, second := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	var method, path string
 	var query map[string][]string
-	status := http.StatusOK
+	status, rests := http.StatusOK, ""
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		method, path, query = r.Method, r.URL.EscapedPath(), r.URL.Query()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(`{"branch":"main","head":"` + second + `","walked":7,"summaries":[{"repo_id":"` + repo + `","provider":"claude","session_id":"session-1","commit":"` + first +
-			`","body_hash":"` + string(domain.HashContent([]byte("body"))) + `","body":{"summary":"Added the parser.","key_facts":["It reads TOML."],"open_tasks":[]},"segment_no":2,"uploader":"account","uploader_name":"alice"}]}`))
+			`","body_hash":"` + string(domain.HashContent([]byte("body"))) + `","body":{"summary":"Added the parser.","key_facts":["It reads TOML."],"open_tasks":[]},"segment_no":2,"uploader":"account","uploader_name":"alice"}]` + rests + `}`))
 	}))
 	defer server.Close()
 	client := NewBackendClient(func() string { return server.URL + "/api/v1" }, func() string { return "synthetic-token" })
@@ -41,6 +42,15 @@ func TestReadAnchoredMemoryAsksForABranchAndNamesTheFoldersNewestCommits(t *test
 	if !reflect.DeepEqual(memory, want) {
 		t.Fatalf("answer:\n got %+v\nwant %+v", memory, want)
 	}
+
+	// What teammates show before it is pushed comes with it from a server that
+	// knows of it.
+	rests = `,"rests":[{"session":"s-1","provider":"codex","name":"mina","after_commit":"` + first + `","from_event":12,"last_turn_event":20,"since":"2031-01-02T03:00:00Z","last_at":"2031-01-02T03:04:05.5Z","commits_not_pushed":1,"where":"elsewhere","not_pushed":"words"}]`
+	memory, err = client.ReadAnchoredMemory(context.Background(), repo, "main", nil, 1)
+	if shown := (domain.AnchoredRest{Provider: domain.ProviderCodex, SessionID: "s-1", Name: "mina", AfterCommit: first, FromEvent: 12, LastAt: time.Date(2031, 1, 2, 3, 4, 5, 500e6, time.UTC)}); err != nil || !reflect.DeepEqual(memory.Rests, []domain.AnchoredRest{shown}) {
+		t.Fatalf("what teammates show: %+v %v", memory.Rests, err)
+	}
+	rests = ""
 
 	// No branch and no commit: only the limit is sent. More commits than the
 	// server takes are cut to the newest.

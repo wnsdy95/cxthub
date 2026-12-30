@@ -305,9 +305,9 @@ func (s SuspectedAsked) opensTo() string {
 	case SuspectedOpen:
 		return "It is already open to the team, in commit " + commit + ": others would then read the string."
 	case SuspectedMayOpen:
-		return "Others may read the string once commit " + commit + " is pushed."
+		return "Others may read the string once commit " + commit + " is pushed, and teammates before that if you show them what is not pushed yet."
 	}
-	return "Only you read it until it is committed and pushed; then others may."
+	return "Only you read it until it is committed and pushed, unless you show teammates what is not pushed yet."
 }
 
 var suspectedKindWords = map[string]string{"env_assignment": "assignment", "config_assignment": "assignment", "entropy_run": "random-looking"}

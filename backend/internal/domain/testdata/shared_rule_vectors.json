@@ -751,6 +751,18 @@
      "kind": "codex"
     }
    },
+   "said": [
+    {
+     "first_ordinal": 5,
+     "first_event": 3,
+     "from": "2026-12-01T10:02:00Z"
+    },
+    {
+     "first_ordinal": 8,
+     "first_event": 5,
+     "from": "2026-12-01T10:04:00Z"
+    }
+   ],
    "agent_calls": [
     {
      "tool": "Task",

@@ -134,6 +134,9 @@ type RecordedItem struct {
 	// NotebookEdit. A call that failed is named too. Shell commands are not
 	// read for files. Unexported for the same reason as origin.
 	wrote []string
+	// said is when the item was said (SetSaid, SetSaidElsewhere), zero for
+	// AtMs. Unexported for the same reason as origin.
+	said int64
 }
 
 // copyKey names the item among the sessions of a tool: items of two sessions
@@ -213,6 +216,10 @@ type RecordedSession struct {
 	Aside *RecordedAside
 	// title is unexported for the same reason as RecordedItem.origin.
 	title RecordedTitle
+	// foreign are the folders of the session that are not known to be outside
+	// every other repository (SetForeignFolders). It depends on the folders as
+	// they are now, and is no part of a read cache.
+	foreign map[string]bool
 }
 
 // Title is the title the tool's records give the session (SetTitle).
@@ -461,6 +468,8 @@ type SegmentedSession struct {
 	Uncommitted   *UncommittedPart `json:"uncommitted,omitempty"`
 	// Title is the title the session has in its tool, as the tool wrote it.
 	Title *SessionTitle `json:"title,omitempty"`
+	// Said says from where on the session is known to be new.
+	Said []AnchoredSaidMark `json:"said,omitempty"`
 }
 
 // SegmentCommitSession names a session linked to a commit.
@@ -1525,7 +1534,7 @@ func assembleSegmentReport(in SegmentInputs, states []*segmentSessionState, root
 		session := SegmentedSession{
 			Provider: record.Provider, ID: record.ID, Sub: record.Sub, Parent: record.Parent, Scope: record.Scope,
 			Records: len(state.own), CopiedRecords: state.copied, FileCopies: record.FileCopies,
-			Segments: []SessionSegment{}, Title: state.title(),
+			Segments: []SessionSegment{}, Title: state.title(), Said: state.said(roots),
 		}
 		for owner := range state.copiedFrom {
 			session.CopiedFrom = append(session.CopiedFrom, states[owner].record.ID)

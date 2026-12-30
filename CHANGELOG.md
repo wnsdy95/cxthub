@@ -84,6 +84,17 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   like a key. A cloud session has to ask for its own title once (`get_session`), and cxt
   tells it so when it begins; the rest of that answer, such as the session's to-do list, is not
   uploaded. Sessions without a title, and those of an older cxt, are named as before.
+- `cxt` is ready for showing teammates what you say in your sessions before it is pushed. You will
+  turn that on for one repository, on the web ("Show teammates what is not pushed yet"); it is off
+  at first, and the server and the web bring it later. For it, each report now says from which
+  place on everything was said in the session itself, in this repository, and since when. What was
+  copied from another session, was said in a folder of another repository, or has no certain time
+  gives no such place and stays closed, with all before it. Only positions and times are sent. A
+  session in which nothing was said since 2026-12-30 is not uploaded again, and an older server is
+  sent the report without them. Once you have it on, `cxt segments push` says so.
+- A session that starts or goes on is told where to read what teammates show before it is pushed,
+  when the server names any: whose session it is, the commit it follows, and the `session_read`
+  call for it.
 
 ### Changed
 
@@ -143,6 +154,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in see a notice of it.
   The first version of the privacy policy stays readable at `/legal/privacy/2027-01-01`,
   and the policy links to it.
+- The note `cxt fork` writes in place of the beginning it left out has the time of that
+  beginning. It had the time of what follows it, as if it had been said then.
 - The timings of the web app in Sentry keep the numbers of the web vitals, and no longer
   the element each was measured on.
 

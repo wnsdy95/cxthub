@@ -145,7 +145,7 @@ func TestAnchoredUploadPlacesEveryTurnOfTheUncommittedPartInTheContent(t *testin
 		{Doc: HashContent([]byte("synthetic content goes on")), Identity: DocumentIdentityLegacy, Events: 3},
 	}
 	// One range for the segment and one for each turn; a turn may hold no event.
-	if !body.AttachContent(parts, []int{0, 4, 7, 7}, []int{4, 3, 0, 2}) {
+	if !body.AttachContent(parts, []int{0, 4, 7, 7}, []int{4, 3, 0, 2}, nil) {
 		t.Fatal("content with one range per turn was not attached")
 	}
 	if body.Segments[0].FirstEvent != 0 || body.Segments[0].Events != 4 || body.Uncommitted.FirstEvent != 4 || body.Uncommitted.Events != 5 ||
@@ -165,12 +165,12 @@ func TestAnchoredUploadPlacesEveryTurnOfTheUncommittedPartInTheContent(t *testin
 	// Content read in other ranges than the report has is not attached.
 	for name, counts := range map[string][]int{"one range for the whole part": {4, 5}, "one range too many": {4, 3, 0, 1, 1}} {
 		other := BuildAnchoredUploadPlan(report, nil, sameSubject, "laptop", UploadingPlace{}).Uploads[0].Body
-		if other.AttachContent(parts, make([]int, len(counts)), counts) {
+		if other.AttachContent(parts, make([]int, len(counts)), counts, nil) {
 			t.Errorf("%s was attached", name)
 		}
 	}
 	// A conversation without a document is none.
-	if other := BuildAnchoredUploadPlan(report, nil, sameSubject, "laptop", UploadingPlace{}).Uploads[0].Body; other.AttachContent(nil, []int{0, 4, 7, 7}, []int{4, 3, 0, 2}) || other.Content != nil {
+	if other := BuildAnchoredUploadPlan(report, nil, sameSubject, "laptop", UploadingPlace{}).Uploads[0].Body; other.AttachContent(nil, []int{0, 4, 7, 7}, []int{4, 3, 0, 2}, nil) || other.Content != nil {
 		t.Fatal("content without a document was attached")
 	}
 }

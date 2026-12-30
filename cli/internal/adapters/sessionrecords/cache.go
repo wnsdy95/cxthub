@@ -21,8 +21,9 @@ import (
 // since, so that a run reads again only what changed. It holds what the
 // tool-neutral records hold, and where each record was in its source, and
 // nothing more: identifiers, times, folders, remote addresses, branch names,
-// commit-number candidates, token counts, positions and the titles of the
-// sessions. No conversation text is in it.
+// commit-number candidates, token counts, positions, the titles of the sessions
+// and what the text of a message still waiting hashes to. No conversation text
+// is in it.
 //
 // It is only a shortcut. An entry is used when the source it was read from
 // still has the same size and modification time, and a missing, unreadable or
@@ -91,12 +92,13 @@ func storeCache(path string, value any) bool {
 // else of the same session file, as when it began reading each answer's
 // token usage (layout 1) and where each command's own text took it and what
 // it committed (layout 2), where each record was written (layout 3), the
-// files each record's file-writing calls name (layout 4), and the session's
-// title (layout 5). An entry of another layout, such as one an earlier cxt
-// wrote, is read again from the file and replaced. It is the
-// Claude reader's own, so that the Codex cache, which recordCacheVersion
-// also guards and which takes much longer to make again, is kept.
-const claudeCacheLayout = 5
+// files each record's file-writing calls name (layout 4), the session's title
+// (layout 5), and when a message that waited was written and which records hold
+// a report (layout 6). An entry of another layout, such as one an earlier cxt
+// wrote, is read again from the file and replaced. It is the Claude reader's
+// own, so that the Codex cache, which recordCacheVersion also guards and which
+// takes much longer to make again, is kept.
+const claudeCacheLayout = 6
 
 // claudeFileCache is a parsed session file with the stamp it was parsed at.
 // Calls holds every tool call of the file, so that one entry answers a read
@@ -112,9 +114,16 @@ type claudeFileCache struct {
 	// Origins is where each of Items was written, in the same order.
 	Origins []domain.SessionOrigin
 	// Wrote is the files each of Items' calls wrote, in the same order.
-	Wrote        [][]string
-	Calls        map[string]string
-	Runs         map[string]claudeRun
+	Wrote [][]string
+	// Said is when each of Items was said (domain.RecordedItem.Said), in the
+	// same order.
+	Said  []int64
+	Calls map[string]string
+	Runs  map[string]claudeRun
+	// Tasks and Reports are what the file says of work in the background and
+	// of sub-agents (claude_reports.go).
+	Tasks        map[string]string
+	Reports      []claudeReport
 	BadLines     int
 	FirstBadLine int
 	BadEntries   int
@@ -133,6 +142,10 @@ type claudeFileCache struct {
 	Pending    map[string]claudeCachedCommand
 	// Asked are the calls for the session's title without an answer.
 	Asked map[string]bool
+	// Asks are the calls that are to give a report.
+	Asks map[string]claudeAsk
+	// Queue is the messages that waited, each by what its text hashes to.
+	Queue claudeQueue
 }
 
 // claudeCachedCommand is a command that had started when a read ended, with

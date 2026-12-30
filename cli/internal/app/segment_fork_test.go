@@ -284,7 +284,11 @@ func TestForkOfALongConversationKeepsItsNewestTurnsAndSaysWhatIsLeftOut(t *testi
 		if index%2 == 1 {
 			role = "assistant"
 		}
-		f.remote.events = append(f.remote.events, forkMessage(index, role, fmt.Sprintf("turn %d %s", index/2, long)))
+		event := forkMessage(index, role, fmt.Sprintf("turn %d %s", index/2, long))
+		if index > 0 { // the first record of a tool's file may have no time
+			event.Ts = fmt.Sprintf("2031-01-02T03:04:%02dZ", index)
+		}
+		f.remote.events = append(f.remote.events, event)
 	}
 	f.remote.body.Content.Events = 24
 	f.remote.body.Segments = []domain.AnchoredSegment{{AnchoredRange: domain.AnchoredRange{FirstEvent: 0, Events: 24}, Commits: []domain.AnchoredCommit{{SHA: f.commit}}}}
@@ -305,6 +309,10 @@ func TestForkOfALongConversationKeepsItsNewestTurnsAndSaysWhatIsLeftOut(t *testi
 	if !note.CompactSummary || note.Role != "user" || !strings.HasPrefix(text, sessionForkPrefix) || !strings.Contains(text, fmt.Sprintf("Its first %d events are not included", result.Omitted)) ||
 		!strings.Contains(text, "Wrote the parser in twelve turns.") || !strings.Contains(text, "The parser reads TOML.") || strings.Contains(text, "Another session.") {
 		t.Fatalf("note: %q", text[:min(len(text), 600)])
+	}
+	// It has the time of what it tells of, not of what follows it.
+	if note.Ts != "2031-01-02T03:04:01Z" || sent.Events[1].Ts == note.Ts || note.Seq != sent.Events[1].Seq-1 {
+		t.Fatalf("the note's time is %s, the next one's %s", note.Ts, sent.Events[1].Ts)
 	}
 	if last := sent.Events[len(sent.Events)-1]; !strings.HasPrefix(last.Blocks[0].Text, "turn 11 ") || sent.Events[1].Role != "user" {
 		t.Fatalf("the tail does not end with the newest turn or does not begin a turn: %s / %s", last.Blocks[0].Text[:8], sent.Events[1].Role)

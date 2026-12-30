@@ -503,9 +503,10 @@ For each string:
    the same author time, author and subject, is on the remote, so the masked
    text is what others read, and "not a secret" would show them the value);
    may open once pushed (committed, not on the remote); or not committed (only
-   the uploader reads it until it is committed and pushed). It is decided from
-   local Git with the rule the server opens by (`PublishableRanges`) and says
-   "may", since the local copy of the remote's branches can be stale.
+   the uploader reads it until it is committed and pushed, unless they show
+   teammates what is not pushed yet). It is decided from local Git with the
+   rule the server opens by (`PublishableRanges`) and says "may", since the
+   local copy of the remote's branches can be stale.
 
 Every text in a question (the prompt excerpt, the command line, the context
 line) is taken after masking, and any other suspected string in it is masked

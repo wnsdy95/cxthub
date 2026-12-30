@@ -51,11 +51,9 @@ type BranchSummaryPlace interface {
 }
 
 // BranchSummaryGiven remembers for which branch a session was last told what
-// its commits and their sessions did. commitsOnly says that the server did
-// not answer then, so that the sessions are still to be given. It is a
-// memory of what was given: losing it tells a session of its branch once
-// more.
+// its commits and their sessions did. It is a memory of what was given: losing
+// it tells a session of its branch once more.
 type BranchSummaryGiven interface {
-	GivenBranch(ctx context.Context, cwd string, provider domain.ProviderKind, sessionID string) (branch string, commitsOnly bool, err error)
-	SetGivenBranch(ctx context.Context, cwd string, provider domain.ProviderKind, sessionID, branch string, commitsOnly bool) error
+	GivenBranch(ctx context.Context, cwd string, provider domain.ProviderKind, sessionID string) (domain.BranchGiven, error)
+	SetGivenBranch(ctx context.Context, cwd string, provider domain.ProviderKind, sessionID string, given domain.BranchGiven) error
 }

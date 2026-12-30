@@ -33,7 +33,7 @@ func atOnceLines(random *rand.Rand, prefix string, count int) (lines, ids []stri
 			record["type"] = "assistant"
 			record["message"] = map[string]any{"role": "assistant", "id": "m" + id, "model": "synthetic", "usage": map[string]any{"input_tokens": number, "output_tokens": 2}, "content": []any{
 				map[string]any{"type": "text", "text": strings.Repeat("said ", random.Intn(40))},
-				map[string]any{"type": "tool_use", "id": call, "name": []string{"Bash", "Bash", "Write", "Task"}[random.Intn(4)], "input": map[string]any{"command": "cd pkg && git commit -m x", "file_path": "/work/app/a.go"}},
+				map[string]any{"type": "tool_use", "id": call, "name": []string{"Bash", "Bash", "Write", "Task", "TaskOutput", "mcp__x__session_read"}[random.Intn(6)], "input": map[string]any{"command": "cd pkg && git commit -m x", "file_path": "/work/app/a.go", "task_id": "task-1"}},
 			}}
 		case 3, 4, 5:
 			call := "none"
@@ -42,11 +42,11 @@ func atOnceLines(random *rand.Rand, prefix string, count int) (lines, ids []stri
 			}
 			record["promptId"] = "p" + id
 			record["sourceToolAssistantUUID"] = id
-			record["toolUseResult"] = map[string]any{"runId": []string{"", "run-1", "run-2"}[random.Intn(3)]}
+			record["toolUseResult"] = map[string]any{"runId": []string{"", "run-1", "run-2"}[random.Intn(3)], []string{"agentId", "taskId", "backgroundTaskId"}[random.Intn(3)]: []string{"", "task-1", "task-2"}[random.Intn(3)]}
 			record["message"] = map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": call, "content": fmt.Sprintf("[main %07x] done %s", 0xabc0000+number, strings.Repeat("é out\n", random.Intn(60)))}}}
 		case 6:
 			record["type"] = "attachment"
-			record["attachment"] = map[string]any{"type": []string{"queued_command", "file"}[random.Intn(2)], "prompt": "queued " + id}
+			record["attachment"] = map[string]any{"type": []string{"queued_command", "file"}[random.Intn(2)], "prompt": "queued " + id + []string{"", notice("task-1", "call-r-1")}[random.Intn(2)]}
 			listed = false
 		case 7:
 			if len(lines) == 0 {
@@ -98,7 +98,7 @@ func atOnceLines(random *rand.Rand, prefix string, count int) (lines, ids []stri
 func TestClaudeFileAtOnceReadsWhatLineByLineReads(t *testing.T) {
 	random := rand.New(rand.NewSource(3))
 	path := filepath.Join(t.TempDir(), "session-1.jsonl")
-	commands, runs, bad, titles := 0, 0, 0, map[string]bool{}
+	commands, runs, reports, bad, titles := 0, 0, 0, 0, map[string]bool{}
 	for round := 0; round < 150; round++ {
 		lines, ids := atOnceLines(random, "r", random.Intn(60))
 		raw := strings.Join(lines, "")
@@ -120,7 +120,7 @@ func TestClaudeFileAtOnceReadsWhatLineByLineReads(t *testing.T) {
 		for _, item := range want.items {
 			commands += len(item.Commands)
 		}
-		runs, bad = runs+len(want.runs), bad+want.badLines+want.badEntries
+		runs, reports, bad = runs+len(want.runs), reports+len(want.reports), bad+want.badLines+want.badEntries
 		kind, _, _ := strings.Cut(want.titles.Named.Text, " ")
 		titles[kind] = true
 		for _, size := range []int{1, 97, 1000, 1 << 20} {
@@ -130,8 +130,8 @@ func TestClaudeFileAtOnceReadsWhatLineByLineReads(t *testing.T) {
 			}
 		}
 	}
-	if commands == 0 || runs == 0 || bad == 0 || !titles["Title"] || !titles["Shown"] {
-		t.Fatalf("the files held %d commands, %d runs, %d unread lines, titles %v", commands, runs, bad, titles)
+	if commands == 0 || runs == 0 || reports == 0 || bad == 0 || !titles["Title"] || !titles["Shown"] {
+		t.Fatalf("the files held %d commands, %d runs, %d reports, %d unread lines, titles %v", commands, runs, reports, bad, titles)
 	}
 }
 
