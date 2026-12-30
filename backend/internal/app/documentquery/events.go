@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
+	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
 type docReadSource struct {
@@ -185,6 +186,58 @@ func (queries *Queries) ReadDocFragments(ctx context.Context, repo, hash domain.
 		out.NextIndex = index
 		out.NextOffset = offset
 		return out, nil
+	})
+}
+
+// SummaryMemory remembers of single events whether they are summaries.
+type SummaryMemory interface {
+	Event(event domain.ContentHash) (summary, known bool)
+	LearnEvent(event domain.ContentHash, summary bool)
+}
+
+// ReadDocSummaries names the events of a document, from the one at from on,
+// that retell what was said before them (domain.RetellsConversation). The
+// stored index holds no kinds, so each event is read once and remembered. A
+// document without a stored index is refused: none is made for this.
+func (queries *Queries) ReadDocSummaries(ctx context.Context, repo, hash domain.ContentHash, from int, memory SummaryMemory) ([]int, error) {
+	if from < 0 || memory == nil {
+		return nil, domain.ErrValidation
+	}
+	ctx = outbound.WithDocReadOnly(queries.readContext(ctx))
+	return resourceReadForRepo(ctx, queries, repo, func(ctx context.Context) ([]int, error) {
+		source, err := queries.documentReadSource(outbound.WithDocReadOnly(ctx), repo, hash)
+		if errors.Is(err, domain.ErrAgentHistoryUnavailable) || errors.Is(err, domain.ErrNotFound) {
+			return nil, domain.ErrDocRangeIndexUnavailable
+		}
+		if err != nil {
+			return nil, err
+		}
+		var summaries []int
+		for position := from; position < len(source.index.Events); position++ {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			item := source.index.Events[position]
+			summary, known := memory.Event(item.Hash)
+			if !known {
+				raw, err := source.read(item.Offset, item.Length)
+				if err != nil {
+					return nil, err
+				}
+				entry, err := domain.DecodeDocRangeMetadata(raw, item)
+				if err != nil {
+					return nil, err
+				}
+				if summary, err = domain.RetellsConversation(raw, entry); err != nil {
+					return nil, err
+				}
+				memory.LearnEvent(item.Hash, summary)
+			}
+			if summary {
+				summaries = append(summaries, position)
+			}
+		}
+		return summaries, nil
 	})
 }
 

@@ -83,7 +83,7 @@ func (q *sessionQueries) SearchAnchored(ctx context.Context, _ domain.ContentHas
 	return q.found, q.err
 }
 
-func (q *sessionQueries) ReadAnchoredSessionFragments(ctx context.Context, _ domain.ContentHash, provider domain.ProviderKind, id string, index, offset, limit, budget int) (domain.AnchoredFragmentPage, error) {
+func (q *sessionQueries) ReadShownSessionFragments(ctx context.Context, _ domain.ContentHash, provider domain.ProviderKind, id string, index, offset, limit, budget int) (domain.AnchoredFragmentPage, error) {
 	q.record(ctx, "read", provider, "/", id, " ", index, ":", offset, ":", limit, ":", budget)
 	return q.page, q.err
 }

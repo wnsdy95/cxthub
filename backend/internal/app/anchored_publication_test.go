@@ -1019,7 +1019,7 @@ func TestTheToolServerReadsHideWhatABranchPushOpened(t *testing.T) {
 		if _, err := tools.GetAnchoredSession(bob, repo, domain.ProviderClaude, id); !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("the tools open %s for another member: %v", id, err)
 		}
-		if _, err := tools.ReadAnchoredSessionFragments(bob, repo, domain.ProviderClaude, id, 0, 0, 10, 1<<16); !errors.Is(err, domain.ErrNotFound) {
+		if _, err := tools.ReadShownSessionFragments(bob, repo, domain.ProviderClaude, id, 0, 0, 10, 1<<16); !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("the tools read %s for another member: %v", id, err)
 		}
 	}
@@ -1045,7 +1045,7 @@ func TestTheToolServerReadsHideWhatABranchPushOpened(t *testing.T) {
 	if listed, err := tools.ListAnchoredSessions(alice, repo); err != nil || len(listed) != 2 {
 		t.Fatalf("the tools list the uploader: %+v %v", listed, err)
 	}
-	if page, err := tools.ReadAnchoredSessionFragments(alice, repo, domain.ProviderClaude, "hidden", 0, 0, 10, 1<<16); err != nil || len(page.Fragments) != 2 {
+	if page, err := tools.ReadShownSessionFragments(alice, repo, domain.ProviderClaude, "hidden", 0, 0, 10, 1<<16); err != nil || len(page.Fragments) != 2 {
 		t.Fatalf("the tools read the uploader's session: %+v %v", page, err)
 	}
 }

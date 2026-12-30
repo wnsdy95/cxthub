@@ -22,7 +22,7 @@ type anchoredEventsHTTPBackend struct {
 	used      domain.ToolsUsed
 }
 
-func (backend *anchoredEventsHTTPBackend) AnchoredSessionContentAccess(context.Context, domain.ContentHash, domain.ProviderKind, string) (domain.AnchoredContentAccess, error) {
+func (backend *anchoredEventsHTTPBackend) AnchoredSessionShownAccess(context.Context, domain.ContentHash, domain.ProviderKind, string) (domain.AnchoredContentAccess, error) {
 	return backend.access, backend.accessErr
 }
 

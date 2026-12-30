@@ -100,6 +100,10 @@ func (backend *anchoredNoteHTTPBackend) AnchoredSessionContentAccess(context.Con
 	return domain.AnchoredContentAccess{}, backend.err
 }
 
+func (backend *anchoredNoteHTTPBackend) AnchoredSessionShownAccess(context.Context, domain.ContentHash, domain.ProviderKind, string) (domain.AnchoredContentAccess, error) {
+	return domain.AnchoredContentAccess{}, backend.err
+}
+
 func (backend *anchoredNoteHTTPBackend) SetAnchoredSessionArchived(context.Context, domain.ContentHash, domain.ProviderKind, string, bool) (domain.AnchoredSessionArchive, error) {
 	return domain.AnchoredSessionArchive{}, backend.err
 }

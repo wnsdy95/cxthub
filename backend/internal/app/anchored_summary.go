@@ -394,7 +394,9 @@ func walkAnchoredMemory(ctx context.Context, repo domain.ContentHash, remote out
 
 // summaries keeps of the stored summaries those the reader may read and whose
 // session is not archived, and
-// says for each which segment it belongs to and whose session it is.
+// says for each which segment it belongs to and whose session it is. A
+// summary retells the session from its beginning, so what the uploader shows
+// teammates before it is pushed opens none.
 func (r anchoredReader) summaries(ctx context.Context, repo domain.ContentHash, stored []domain.AnchoredSummary) ([]domain.AnchoredSummary, error) {
 	readable := []domain.AnchoredSummary{}
 	views := map[anchoredKey]*domain.AnchoredSession{}
@@ -406,8 +408,8 @@ func (r anchoredReader) summaries(ctx context.Context, repo domain.ContentHash, 
 			if err != nil && !errors.Is(err, domain.ErrNotFound) {
 				return nil, err
 			}
-			if err == nil {
-				given, ok, err := r.listed(ctx, repo, session)
+			if err == nil && !session.Archived() {
+				given, ok, err := r.opened(ctx, repo, session)
 				if err != nil {
 					return nil, err
 				}

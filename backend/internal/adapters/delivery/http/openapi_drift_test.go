@@ -78,6 +78,8 @@ func TestOpenAPISchemaFieldDrift(t *testing.T) {
 		{"AnchoredSegment", domain.AnchoredSegment{}},
 		{"AnchoredUncommitted", domain.AnchoredUncommitted{}},
 		{"AnchoredShown", domain.AnchoredShown{}},
+		{"RestShareState", domain.RestShareState{}},
+		{"AnchoredSessionReceipt", domain.AnchoredSessionReceipt{}},
 		// The public profile reads, which the profile page reads in one request
 		// as a namespace: each answer is the other two's, with its kind.
 		{"PublicUser", publicUserView{}},
@@ -141,7 +143,8 @@ func jsonFieldNames(typ reflect.Type) []string {
 	return names
 }
 
-var specPropertyRe = regexp.MustCompile(`^        (\w+):`)
+// A name YAML reads as a truth value, as on, stands in quotes.
+var specPropertyRe = regexp.MustCompile(`^        '?(\w+)'?:`)
 
 // specSchemaProperties returns the names under components.schemas.<schema>.properties.
 // It reads by indentation, as the route guard does: a schema name has four

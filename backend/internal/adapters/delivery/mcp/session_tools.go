@@ -264,7 +264,7 @@ func (s *Server) sessionReadPage(ctx context.Context, repo domain.Repo, cur page
 		}
 		limit = min(limit, end-cur.Index)
 	}
-	page, err := s.anchored.ReadAnchoredSessionFragments(ctx, repo.ID, provider, a.Session, cur.Index, cur.Offset, limit, pageBytes)
+	page, err := s.anchored.ReadShownSessionFragments(ctx, repo.ID, provider, a.Session, cur.Index, cur.Offset, limit, pageBytes)
 	if err != nil {
 		return "", err
 	}
