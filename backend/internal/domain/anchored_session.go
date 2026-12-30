@@ -486,6 +486,32 @@ type AnchoredCommitSegment struct {
 	SegmentNo int                   `json:"segment_no"`
 	Rule      string                `json:"rule"`
 	Segment   AnchoredSegment       `json:"segment"`
+	// Shown says what of the session its uploader shows teammates before it is
+	// pushed, and AfterLastCommit where that goes on after this commit. Only a
+	// teammate is given them, and nobody when there is none.
+	Shown           *AnchoredShown       `json:"shown,omitempty"`
+	AfterLastCommit *AnchoredAfterCommit `json:"after_last_commit,omitempty"`
+}
+
+// AnchoredAfterCommit is what of a session a teammate reads after one of its
+// commits before it is pushed: the events from From up to Until, which is not
+// one of them, where the newest turn in it begins, and when the last of it was
+// said.
+type AnchoredAfterCommit struct {
+	From          int       `json:"from"`
+	Until         int       `json:"until"`
+	LastTurnEvent int       `json:"last_turn_event"`
+	LastAt        time.Time `json:"last_at"`
+}
+
+// After returns what of the piece comes after a part of the session, nil for
+// nothing.
+func (p AnchoredPiece) After(part AnchoredRange, body AnchoredSessionBody) *AnchoredAfterCommit {
+	from, until := max(p.FirstEvent, part.FirstEvent+part.Events), body.events()
+	if from >= until {
+		return nil
+	}
+	return &AnchoredAfterCommit{From: from, Until: until, LastTurnEvent: max(from, p.LastTurnEvent), LastAt: p.LastAt}
 }
 
 // AnchoredCommitLink is the stored index entry behind AnchoredCommitSegment.

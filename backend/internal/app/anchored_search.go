@@ -18,8 +18,12 @@ import (
 type anchoredSearchSession struct {
 	parts []domain.AnchoredContentPart
 	view  domain.AnchoredSession
-	// runs are the events the reader may read, once one was asked for.
+	// runs are the events the reader may read, once one was asked for. In a
+	// session with a piece they are set from the beginning.
 	runs domain.EventRuns
+	// piece is what its uploader shows this reader of it before it is pushed,
+	// or nil.
+	piece *anchoredSearchPiece
 }
 
 // holds reports whether the reader may read any event of the session from
@@ -47,11 +51,11 @@ type anchoredSearchFound struct {
 	packs    *searchPackSet
 	unpacked map[domain.ContentHash]struct{}
 	// lists, reports and notes are what the hits outside the conversations
-	// were looked for in, and actor the reader.
+	// were looked for in, and views what the reader may read of the reports.
 	lists   *searchedRemote
 	reports []*anchoredSearchReport
 	notes   []domain.AnchoredNote
-	actor   string
+	views   anchoredSearchViews
 }
 
 // withPacks is what was found with other packs, or none. The documents these
@@ -117,6 +121,9 @@ func (s *Service) SearchAnchored(ctx context.Context, repo domain.ContentHash, r
 	deadline := listed.Add(anchoredSearchTextBudget)
 	if s.searchBudget > 0 {
 		deadline = listed.Add(s.searchBudget)
+	}
+	if s.openSearchPieces(ctx, repo, &found) {
+		found.result.Truncated = true
 	}
 	result := found.result
 	segments, truncated, err := s.searchAnchoredConversations(ctx, repo, query, &found, deadline, &took)
@@ -189,14 +196,18 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 	if err != nil {
 		return found, err
 	}
+	views, err := s.anchoredSearchViews(ctx, repo, actor, directory)
+	if err != nil {
+		return found, err
+	}
 	reported := reportedCommits{listed: commits}
 	for _, report := range directory.reports {
-		view, ok := report.view(actor)
+		view, ok := views.of(report)
 		if !ok {
 			continue
 		}
-		if content := report.session.Body.Content; content != nil {
-			found.sessions = append(found.sessions, anchoredSearchSession{parts: content.Parts, view: view})
+		if report.session.Body.Content != nil {
+			found.sessions = append(found.sessions, views.session(report, view))
 		}
 		if strings.Contains(report.commits, query) {
 			reported.add(view, func(commit domain.AnchoredCommit) bool {
@@ -214,7 +225,7 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 	if err != nil {
 		return found, err
 	}
-	found.lists, found.reports, found.notes, found.actor = lists, directory.reports, notes, actor
+	found.lists, found.reports, found.notes, found.views = lists, directory.reports, notes, views
 	count := 0
 	for _, note := range notes {
 		snippet, ok := domain.AnchoredSnippet(note.Body, query)
@@ -258,9 +269,19 @@ func (c *reportedCommits) add(view domain.AnchoredSession, asked func(domain.Anc
 					c.placed = map[string]int{}
 				}
 				c.placed[commit.SHA] = len(c.hits)
-				c.hits = append(c.hits, domain.AnchoredSearchHit{Kind: domain.AnchoredHitCommit, Title: commit.Subject, Commit: commit.SHA, At: commit.CreatedAt})
-			} else if c.hits[at].At == nil {
+				hit := domain.AnchoredSearchHit{Kind: domain.AnchoredHitCommit, Title: commit.Subject, Commit: commit.SHA, At: commit.CreatedAt}
+				if segment.MembersOnly {
+					hit.Shown = view.Body.Shown
+				}
+				c.hits = append(c.hits, hit)
+				continue
+			}
+			if c.hits[at].At == nil {
 				c.hits[at].At = commit.CreatedAt
+			}
+			if !segment.MembersOnly {
+				// Another session tells everybody of it.
+				c.hits[at].Shown = nil
 			}
 		}
 	}

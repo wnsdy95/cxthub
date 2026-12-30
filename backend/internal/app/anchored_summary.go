@@ -157,6 +157,9 @@ func (s *Service) ListAnchoredSummaries(ctx context.Context, repo domain.Content
 // Only a caller that names no commit (an agent through the session tools)
 // is read along the default branch when the remote holds no branch of the
 // name asked for.
+//
+// Beside the summaries it says where teammates show the caller what is not
+// pushed yet in the repository (Rests), whatever the branch.
 func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHash, branch string, local []string, limit int) (domain.AnchoredMemory, error) {
 	if err := validateHashes(repo); err != nil {
 		return domain.AnchoredMemory{}, err
@@ -216,13 +219,19 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 		for _, commit := range ancestors {
 			place(commit.SHA)
 		}
+		shown, err := reader.showsRests(bound, repo)
+		if err != nil {
+			return memory, err
+		}
+		var sessions []domain.AnchoredSession
+		if read || shown {
+			if sessions, err = reader.store.ListRepositoryAnchoredSessions(bound, repo); err != nil {
+				return memory, err
+			}
+		}
 		if read {
 			// A commit a session made may be on the remote as a copy only: its
 			// summary stands where the copy does.
-			sessions, err := reader.store.ListRepositoryAnchoredSessions(bound, repo)
-			if err != nil {
-				return memory, err
-			}
 			facts, err := readAnchoredRemoteFacts(bound, s.meta, repo, sessions)
 			if err != nil {
 				return memory, err
@@ -247,6 +256,11 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 						}
 					}
 				}
+			}
+		}
+		if shown {
+			if memory.Rests, err = reader.rests(bound, repo, sessions, standsAt); err != nil {
+				return memory, err
 			}
 		}
 		if len(asked) == 0 {
@@ -283,7 +297,58 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 		return domain.AnchoredMemory{}, err
 	}
 	s.nameAnchoredSummaries(ctx, memory.Summaries)
+	if len(memory.Rests) > 0 {
+		accounts := map[string]struct{}{}
+		for _, rest := range memory.Rests {
+			accounts[rest.Uploader] = struct{}{}
+		}
+		names := s.anchoredAccountNames(ctx, accounts)
+		for index := range memory.Rests {
+			memory.Rests[index].Name = names[memory.Rests[index].Uploader]
+		}
+	}
 	return memory, nil
+}
+
+// showsRests reports whether anybody shows this reader what is not pushed yet
+// in the repository.
+func (r anchoredReader) showsRests(ctx context.Context, repo domain.ContentHash) (bool, error) {
+	pieces := r.piecesOf(repo)
+	err := pieces.load(ctx)
+	return len(pieces.shares) > 0, err
+}
+
+// rests lists where other people show the reader what is not pushed yet, the
+// newest first. standsAt names the commits looked at, each by the one it
+// stands at. An archived session is left out, as in every list.
+func (r anchoredReader) rests(ctx context.Context, repo domain.ContentHash, sessions []domain.AnchoredSession, standsAt map[string]string) ([]domain.AnchoredRest, error) {
+	var rests []domain.AnchoredRest
+	now := time.Now()
+	for _, session := range sessions {
+		// The rule needs no more of an old session than when it ended.
+		if ended := session.Body.EndedAt; anchoredOwn(r.actor, session.Uploader) || ended == nil || now.Sub(*ended) >= domain.AnchoredRestAge {
+			continue
+		}
+		piece, err := r.piece(ctx, repo, session)
+		if err != nil {
+			return nil, err
+		}
+		if piece == nil {
+			continue
+		}
+		view, ok, err := r.listed(ctx, repo, session)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		if rest, ok := domain.AnchoredRestOf(view, *piece, now, func(sha string) (string, bool) { at, there := standsAt[sha]; return at, there }); ok {
+			rests = append(rests, rest)
+		}
+	}
+	sort.SliceStable(rests, func(left, right int) bool { return rests[left].LastAt.After(rests[right].LastAt) })
+	return rests[:min(len(rests), domain.AnchoredRestLimit)], nil
 }
 
 // walkAnchoredMemory reads the commits along a branch on the remote, newest

@@ -454,16 +454,7 @@ type AnchoredContentAccess struct {
 func (a AnchoredContentAccess) WithPiece(piece AnchoredPiece, spans [][2]int) AnchoredContentAccess {
 	a.Shown = piece.Shown()
 	a.Shown.Open = spans
-	all := append(append([][2]int{}, a.Open...), spans...)
-	sort.Slice(all, func(left, right int) bool { return all[left][0] < all[right][0] })
-	a.Open = nil
-	for _, span := range all {
-		if last := len(a.Open) - 1; last >= 0 && span[0] <= a.Open[last][1] {
-			a.Open[last][1] = max(a.Open[last][1], span[1])
-			continue
-		}
-		a.Open = append(a.Open, span)
-	}
+	a.Open = EventRuns(a.Open).With(spans)
 	return a
 }
 

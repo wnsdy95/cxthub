@@ -259,6 +259,33 @@ var restShareReaders = map[string]restShareReader{
 			return f.pages(ctx, session, f.reads.ReadShownSessionFragments)
 		})
 	}},
+	"the search": {read: func(f *restShareFixture, ctx context.Context) (any, error) {
+		queries := append(f.words(), "subject")
+		for _, sha := range []string{f.pushedBase, anchoredTestSHA("b"), anchoredTestSHA("c"), anchoredTestSHA("d")} {
+			queries = append(queries, sha[:7])
+		}
+		return f.search(ctx, queries...)
+	}},
+	"the search for words": {read: func(f *restShareFixture, ctx context.Context) (any, error) {
+		// Nothing has them in this order, so each is looked for by itself.
+		words, queries := f.words(), []string{}
+		for index := 1; index < len(words); index++ {
+			queries = append(queries, words[index]+" "+words[index-1])
+		}
+		return f.search(ctx, queries...)
+	}},
+	"the short commit numbers": {read: func(f *restShareFixture, ctx context.Context) (any, error) {
+		return f.commits(func(sha string) (any, error) {
+			found, err := f.service.ResolveAnchoredCommit(ctx, f.repo, sha[:7])
+			if err != nil || found.Commit == "" {
+				return nil, err
+			}
+			return found, nil
+		})
+	}},
+	"the memory of the branch": {fork: true, read: func(f *restShareFixture, ctx context.Context) (any, error) {
+		return f.service.ReadAnchoredMemory(ctx, f.repo, "main", nil, 5)
+	}},
 	"the conversation of a fork": {fork: true, read: func(f *restShareFixture, ctx context.Context) (any, error) {
 		return f.each(func(session string) (any, error) {
 			access, err := f.service.AnchoredSessionContentAccess(ctx, f.repo, domain.ProviderClaude, session)
@@ -317,6 +344,42 @@ func (f *restShareFixture) commits(read func(sha string) (any, error)) (any, err
 	}
 	if len(told) == 0 {
 		return nil, nil
+	}
+	return told, nil
+}
+
+// words are all words said in the sessions of the test, in their order.
+func (f *restShareFixture) words() []string {
+	sessions := []string{}
+	for session := range f.texts {
+		sessions = append(sessions, session)
+	}
+	slices.Sort(sessions)
+	words := []string{}
+	for _, session := range sessions {
+		for _, text := range f.texts[session] {
+			_, said, summary := strings.Cut(text, ":")
+			if !summary {
+				said = text
+			}
+			for _, word := range strings.Fields(said) {
+				if !slices.Contains(words, word) {
+					words = append(words, word)
+				}
+			}
+		}
+	}
+	return words
+}
+
+func (f *restShareFixture) search(ctx context.Context, queries ...string) (any, error) {
+	told := []domain.AnchoredSearchHit{}
+	for _, query := range queries {
+		found, err := f.service.SearchAnchored(ctx, f.repo, query)
+		if err != nil {
+			return nil, err
+		}
+		told = append(told, found.Hits...)
 	}
 	return told, nil
 }
@@ -544,7 +607,15 @@ func restShareRule(t *testing.T, open func(*testing.T) *restShareFixture) {
 						t.Errorf("%s holds %q", reader, word)
 					}
 				}
-				if (reader == "the events" || reader == "the pages" || reader == "the conversation of a fork") && !reflect.DeepEqual(got, want) {
+				// Nor is a commit named whose segment the reader does not read.
+				raw, err := json.Marshal(answer)
+				f.must(err)
+				for _, letter := range []string{"b", "c", "d"} {
+					if strings.Contains(string(raw), anchoredTestSHA(letter)) && (letter != "d" || !slices.Contains(want, "newone")) {
+						t.Errorf("%s names commit %s: %s", reader, letter, raw)
+					}
+				}
+				if slices.Contains([]string{"the events", "the pages", "the conversation of a fork", "the search"}, reader) && !reflect.DeepEqual(got, want) {
 					t.Errorf("%s holds %v, want %v", reader, got, want)
 				}
 			}
@@ -685,6 +756,169 @@ func restShareRest(t *testing.T, open func(*testing.T) *restShareFixture) {
 		// What everybody reads is still there for everybody.
 		if _, err := f.service.GetAnchoredSession(anchoredActor(f.robin), f.repo, domain.ProviderClaude, "session"); err != nil {
 			t.Error(err)
+		}
+	})
+
+	t.Run("a commit says where the session goes on", func(t *testing.T) {
+		f := open(t)
+		f.show(f.alex)
+		f.send(f.alex, "session", f.report("session", f.mainTurns()...))
+		for sha, from := range map[string]int{f.pushedBase: 6, anchoredTestSHA("d"): 8} {
+			for name, reader := range map[string]context.Context{"mina": anchoredActor(f.mina), "alex": anchoredActor(f.alex), "robin": anchoredActor(f.robin)} {
+				segments, err := f.service.AnchoredCommitSegments(reader, f.repo, sha)
+				f.must(err)
+				if name == "robin" && from == 8 {
+					if len(segments) != 0 {
+						t.Errorf("robin reads commit %s: %+v", sha, segments)
+					}
+					continue
+				}
+				if len(segments) != 1 {
+					t.Fatalf("%s at %s: %+v", name, sha, segments)
+				}
+				one := segments[0]
+				if name != "mina" {
+					if one.Shown != nil || one.AfterLastCommit != nil {
+						t.Errorf("%s at %s is told %+v %+v", name, sha, one.Shown, one.AfterLastCommit)
+					}
+					continue
+				}
+				want := domain.AnchoredAfterCommit{From: from, Until: 14, LastTurnEvent: 11, LastAt: f.at(30)}
+				if one.Shown == nil || one.Shown.FirstEvent != 6 || one.AfterLastCommit == nil || !reflect.DeepEqual(*one.AfterLastCommit, want) || one.Segment.MembersOnly != (from == 8) {
+					t.Errorf("at %s: %+v %+v, want %+v", sha, one.Shown, one.AfterLastCommit, want)
+				}
+			}
+		}
+	})
+
+	t.Run("a search says what is not pushed", func(t *testing.T) {
+		f := open(t)
+		f.send(f.alex, "session", f.report("session", f.mainTurns()...))
+		answers := func(reader string) string {
+			t.Helper()
+			told, err := f.search(anchoredActor(reader), append(f.words(), "subject", "newsix newfive", anchoredTestSHA("d")[:7])...)
+			f.must(err)
+			raw, err := json.Marshal(told)
+			f.must(err)
+			return string(raw)
+		}
+		off := answers(f.mina)
+		f.show(f.alex)
+		if on := answers(f.robin); on != off {
+			t.Errorf("a search of someone it is not shown to: %s, before: %s", on, off)
+		}
+		one := func(query string) domain.AnchoredSearchHit {
+			t.Helper()
+			found, err := f.service.SearchAnchored(anchoredActor(f.mina), f.repo, query)
+			if err != nil || len(found.Hits) != 1 {
+				t.Fatalf("%s: %+v %v", query, found, err)
+			}
+			return found.Hits[0]
+		}
+		marked := func(hit domain.AnchoredSearchHit) bool {
+			return hit.Shown != nil && hit.Shown.Since.Equal(f.at(10)) && hit.Shown.FirstEvent == 6 && hit.Shown.Open == nil
+		}
+		for query, want := range map[string]struct {
+			event, segment int
+			marked         bool
+		}{"oldone": {0, 1, false}, "newone": {6, 4, true}, "newfour": {10, 0, true}, "newsix": {13, 0, true}} {
+			if hit := one(query); hit.Event == nil || *hit.Event != want.event || hit.SegmentNo != want.segment || hit.Rest != (want.segment == 0) || marked(hit) != want.marked {
+				t.Errorf("%s: %+v", query, hit)
+			}
+		}
+		if hit := one(anchoredTestSHA("d")[:7]); hit.Kind != domain.AnchoredHitCommit || !marked(hit) {
+			t.Errorf("a commit that is not pushed: %+v", hit)
+		}
+		// Pushed, it is what everybody reads.
+		f.push(anchoredTestSHA("d"))
+		if hit := one("newone"); hit.Shown != nil {
+			t.Errorf("a message that is pushed by now: %+v", hit)
+		}
+		if hit := one(anchoredTestSHA("d")[:7]); hit.Shown != nil {
+			t.Errorf("a commit that is pushed by now: %+v", hit)
+		}
+		if hit := one("newfour"); hit.Shown == nil || hit.Shown.FirstEvent != 8 {
+			t.Errorf("a message that is not: %+v", hit)
+		}
+	})
+
+	t.Run("a search leaves out what cannot be looked through", func(t *testing.T) {
+		for query, hits := range map[string]int{"newfour": 0, "oldone": 1} {
+			f := open(t)
+			f.show(f.alex)
+			f.send(f.alex, "session", f.report("session", f.mainTurns()...))
+			f.forgetIndexes()
+			if found, err := f.service.SearchAnchored(anchoredActor(f.mina), f.repo, query); err != nil || len(found.Hits) != hits || !found.Truncated {
+				t.Errorf("%s: %+v %v", query, found, err)
+			}
+		}
+	})
+
+	t.Run("where teammates say what is not pushed", func(t *testing.T) {
+		f := open(t)
+		const day = 24 * 60
+		f.must(f.storage.PutRestShare(systemTestContext(), domain.RestShare{RepoID: f.repo, Account: f.alex, Since: f.at(-20 * day)}))
+		memory := func(reader, repo string, local ...string) domain.AnchoredMemory {
+			t.Helper()
+			told, err := f.service.ReadAnchoredMemory(anchoredActor(reader), domain.ContentHash(repo), "main", local, 5)
+			f.must(err)
+			return told
+		}
+		type rest struct {
+			session, after, where string
+			later, from, turn     int
+		}
+		rests := func(told domain.AnchoredMemory) []rest {
+			found := []rest{}
+			for _, one := range told.Rests {
+				found = append(found, rest{one.SessionID, one.AfterCommit, one.Where, one.CommitsNotPushed, one.FromEvent, one.LastTurnEvent})
+				if one.Name == "" || strings.Contains(one.Name, "@") || one.LastAt.Before(one.Since) {
+					t.Errorf("%+v", one)
+				}
+			}
+			return found
+		}
+		repo := string(f.repo)
+		f.send(f.alex, "pushed", f.report("pushed", restTurn{at: 1, texts: []string{"newone"}, mark: true, commit: f.pushedBase}, restTurn{at: 5, texts: []string{"newtwo"}, mark: true}))
+		f.send(f.alex, "later", f.report("later", restTurn{at: 1, texts: []string{"newone"}, mark: true, commit: f.pushedBase}, restTurn{at: 2, texts: []string{"newtwo"}, mark: true, commit: anchoredTestSHA("b")},
+			restTurn{at: 6, texts: []string{"newthree"}, mark: true}))
+		f.send(f.alex, "none", f.report("none", restTurn{at: 4, texts: []string{"newone"}, mark: true}, restTurn{at: 7, texts: []string{"newtwo"}, mark: true}))
+		newest := []rest{{"none", "", domain.AnchoredRestElsewhere, 0, 0, 1}, {"later", f.pushedBase, domain.AnchoredRestLater, 1, 1, 2}, {"pushed", f.pushedBase, domain.AnchoredRestAfter, 0, 1, 1}}
+		if got := rests(memory(f.mina, repo)); !reflect.DeepEqual(got, newest) {
+			t.Errorf("the rests: %+v, want %+v", got, newest)
+		}
+		// In a folder that has the later commit it is right after that.
+		if got := rests(memory(f.mina, repo, anchoredTestSHA("b"))); len(got) != 3 || got[1] != (rest{"later", anchoredTestSHA("b"), domain.AnchoredRestAfter, 0, 1, 2}) {
+			t.Errorf("the rests in a folder with the commit: %+v", got)
+		}
+		for name, reader := range map[string]string{"the author": f.alex, "someone without a role": f.robin} {
+			if told := memory(reader, repo); len(told.Rests) != 0 {
+				t.Errorf("%s: %+v", name, told.Rests)
+			}
+		}
+		// What is older than 14 days is not named, nor a session another one
+		// spawned: it is in its parent.
+		child := f.report("child", restTurn{at: 8, texts: []string{"newchild"}, mark: true})
+		child.Sub, child.Parent, child.Spawn = true, "none", &domain.AnchoredSpawn{AtRecord: "p", AtOrdinal: 0, Rule: domain.AnchoredSpawnToolCall}
+		f.send(f.alex, "child", child)
+		if got := rests(memory(f.mina, repo)); !reflect.DeepEqual(got, newest) {
+			t.Errorf("the rests with a session that was spawned: %+v", got)
+		}
+		// A repository of which the server has read nothing.
+		second := hh(repo + " unread")
+		f.repository.ID, f.repository.Slug = domain.NewID("ws_"), "unread-"+domain.NewID("")[:8]
+		f.must(f.storage.CreateRepository(systemTestContext(), f.repository))
+		f.member(f.alex, domain.RoleMember)
+		f.member(f.mina, domain.RoleMember)
+		_, err := f.storage.PutRepo(systemTestContext(), domain.Repo{ID: second, RepositoryID: f.repository.ID, DefaultBranch: "main", GitRemoteURL: "https://git.example.test/" + f.repository.Slug + ".git"})
+		f.must(err)
+		f.must(f.storage.PutRestShare(systemTestContext(), domain.RestShare{RepoID: second, Account: f.alex, Since: f.at(-20 * day)}))
+		f.repo = second
+		f.send(f.alex, "young", f.report("young", restTurn{at: -13 * day, texts: []string{"newone"}, mark: true}))
+		f.send(f.alex, "old", f.report("old", restTurn{at: -15 * day, texts: []string{"newone"}, mark: true}))
+		told := memory(f.mina, string(second))
+		if got := rests(told); told.Walked != 0 || !reflect.DeepEqual(got, []rest{{"young", "", domain.AnchoredRestElsewhere, 0, 0, 0}}) {
+			t.Errorf("the rests where nothing was read: %+v", got)
 		}
 	})
 

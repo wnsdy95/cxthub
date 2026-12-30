@@ -61,6 +61,9 @@ type Service struct {
 	searchPacked, searchUnpacked atomic.Bool
 	// searchTurns has one person's searches run one after another.
 	searchTurns anchoredSearchTurns
+	// searchedSaid keeps where the sessions a search looks at are known to be
+	// new from.
+	searchedSaid searchedSaid
 	// pieceSummaries remembers which events retell what was said before them.
 	pieceSummaries pieceSummaries
 }

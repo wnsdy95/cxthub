@@ -339,17 +339,17 @@ func (w *wordSearch) place(ctx context.Context) {
 			return
 		}
 		session := &w.found.sessions[index]
-		open, next, first := session.view.Body.OpenParts(), 0, 0
+		open, next, first := session.openParts(), 0, 0
 		for _, part := range session.parts {
 			begins := first
 			first += part.Events
-			for next < len(open) && open[next].FirstEvent+open[next].Events <= begins {
+			for next < len(open) && open[next].end <= begins {
 				next++
 			}
 			var place searchPackDoc
 			placed := false
-			for number := next; number < len(open) && open[number].FirstEvent < first; number++ {
-				from, end := max(open[number].FirstEvent, begins), min(open[number].FirstEvent+open[number].Events, first)
+			for number := next; number < len(open) && open[number].first < first; number++ {
+				from, end := max(open[number].first, begins), min(open[number].end, first)
 				if from >= end {
 					continue
 				}
@@ -359,7 +359,7 @@ func (w *wordSearch) place(ctx context.Context) {
 						break
 					}
 				}
-				w.runs[index] = append(w.runs[index], wordRun{part: number, place: place, begins: begins,
+				w.runs[index] = append(w.runs[index], wordRun{part: open[number].part, place: place, begins: begins,
 					first: place.doc.First + from - begins, end: place.doc.First + min(end-begins, place.doc.Events)})
 			}
 		}
@@ -417,7 +417,7 @@ func (w *wordSearch) listCommits() {
 	texts := domain.SearchWordTexts(ways)
 	var reported reportedCommits
 	for _, report := range w.found.reports {
-		view, ok := report.view(w.found.actor)
+		view, ok := w.found.views.of(report)
 		if !ok {
 			continue
 		}

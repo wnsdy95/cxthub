@@ -1169,6 +1169,12 @@ components:
         segment_no: { type: integer, description: The segment the matching event is in. }
         rest: { type: boolean, description: True when the matching event is in the part after the last commit. }
         event: { type: integer, description: The index of the matching event in the session's conversation. }
+        shown:
+          allOf: [{ $ref: '#/components/schemas/AnchoredShown' }]
+          description: >-
+            Given when only teammates of the session's uploader are answered this hit, because it is not pushed and
+            the uploader shows it: which part of the session it is in. For a conversation or a commit; without
+            last_turn_event and open.
         note_id: { type: string }
         target: { $ref: '#/components/schemas/AnchoredNoteTarget' }
         at: { type: string, format: date-time }
@@ -1301,6 +1307,35 @@ components:
           type: array
           maxItems: 20
           items: { $ref: '#/components/schemas/AnchoredSummary' }
+        rests:
+          type: array
+          maxItems: 3
+          items: { $ref: '#/components/schemas/AnchoredRest' }
+          description: >-
+            Where teammates show the caller what they said in the last 14 days and have not pushed, the newest
+            first. Given whatever the branch, and also when the remote was not read. Absent when there is none.
+    AnchoredRest:
+      type: object
+      description: >-
+        The end of another person's session that is not pushed and that the caller reads because its uploader shows
+        it. It says where that is and holds no word of it. A session another one spawned is not named: it is found
+        in its parent.
+      required: [provider, session, uploader, where, commits_not_pushed, from_event, last_turn_event, since, last_at]
+      properties:
+        provider: { type: string, enum: [claude, codex] }
+        session: { type: string }
+        uploader: { type: string }
+        name: { type: string, description: The uploader's handle. }
+        after_commit: { type: string, description: "The newest of the session's commits among those looked at, by the number it has there: a commit that was merged, squashed or copied stands at what it became. Absent when there is none." }
+        where:
+          type: string
+          enum: [after the commit in after_commit, after a later commit that is not pushed, elsewhere in this repository]
+          description: Where the session goes on, seen from the commits that were looked at.
+        commits_not_pushed: { type: integer, minimum: 0, description: How many commits the session made after that one that are not pushed. }
+        from_event: { type: integer, minimum: 0, description: The event of the session's conversation it begins at. }
+        last_turn_event: { type: integer, minimum: 0, description: Where its newest turn begins. }
+        since: { type: string, format: date-time, description: When the first of it was said. }
+        last_at: { type: string, format: date-time, description: When the last of it was said. }
     AnchoredSummaryReceipt:
       type: object
       required: [body_hash, changed]
@@ -1404,6 +1439,21 @@ components:
         segment_no: { type: integer, minimum: 1 }
         rule: { type: string, enum: [printed-number, same-folder-and-time, holds-written-files] }
         segment: { $ref: '#/components/schemas/AnchoredSegment' }
+        shown:
+          allOf: [{ $ref: '#/components/schemas/AnchoredShown' }]
+          description: Given to a teammate when the session's uploader shows what is not pushed of it, at every commit of the session, without open.
+        after_last_commit: { $ref: '#/components/schemas/AnchoredAfterCommit' }
+    AnchoredAfterCommit:
+      type: object
+      required: [from, until, last_turn_event, last_at]
+      description: >-
+        What of the session a teammate reads after this commit before it is pushed. Given with shown; absent when
+        nothing of it comes after the commit.
+      properties:
+        from: { type: integer, minimum: 0, description: The event of the session's conversation it begins at. }
+        until: { type: integer, minimum: 1, description: The event after its last one. }
+        last_turn_event: { type: integer, minimum: 0, description: Where its newest turn begins. }
+        last_at: { type: string, format: date-time, description: When the last of it was said. }
     ContentHash:
       type: string
       description: "Content address hash. Format: sha256:<hex64>. Same content → same value."
@@ -3534,7 +3584,7 @@ paths:
     get:
       operationId: listAnchoredCommitSegments
       summary: List the segments that end at a commit
-      description: Readable by whoever may view the repository, which is a viewer and, in a public repository, a visitor who is not signed in. Returns the segments of the caller's own sessions, of other accounts' sessions those that are open, and for a teammate those their uploader shows before they are pushed (`members_only`).
+      description: Readable by whoever may view the repository, which is a viewer and, in a public repository, a visitor who is not signed in. Returns the segments of the caller's own sessions, of other accounts' sessions those that are open, and for a teammate those their uploader shows before they are pushed (`members_only`). When the uploader of a session shows what is not pushed, a teammate is also told at each of its commits where the session goes on (`after_last_commit`).
       tags: [anchored-sessions]
       responses:
         '200':
@@ -3955,7 +4005,8 @@ paths:
         One query is looked for in pull request titles and branch names, in commit subjects and the beginning of
         commit numbers, in the conversations of sessions and in manual notes. Each hit says which of these it is.
         The caller is answered only from what that caller may read: a part of another account's session that is
-        not open is never a hit. A kind lists at most 20 hits and a session at most 3; `truncated` says that
+        not open is never a hit. A teammate is also answered from what an uploader shows before it is pushed, and
+        such a hit has `shown`. A kind lists at most 20 hits and a session at most 3; `truncated` says that
         more was found, or that not every conversation could be read. When nothing has the query as one phrase, it
         is looked for by its words, and `match` says so.
       tags: [anchored-sessions]
@@ -4014,7 +4065,8 @@ paths:
         commit that was rebased or cherry-picked is found where its copy stands; each summary says in at which
         commit of the walk it stands at, and in pull through which pull request. A summary is listed only when
         the caller may read the segment it belongs to. A commit that is on no branch of the remote is not on the
-        walk. Each summary is given as another session is given it (see AnchoredMemory).
+        walk. Each summary is given as another session is given it (see AnchoredMemory). Beside the summaries,
+        `rests` says where teammates show the caller what is not pushed yet, whatever the branch.
       tags: [anchored-sessions]
       parameters:
         - name: branch

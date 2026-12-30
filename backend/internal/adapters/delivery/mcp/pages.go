@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -31,6 +32,9 @@ func cursorFor(repo, tool string, a toolArgs) (pageCursor, error) {
 	selection := []string{a.Repository, a.Branch, a.Query}
 	if a.Provider != "" || a.Session != "" || a.Segment != "" || a.Commit != "" {
 		selection = append(selection, "session:"+a.Provider+":"+a.Session+":"+a.Segment, "commit:"+a.Commit)
+	}
+	if a.FromEvent != nil {
+		selection = append(selection, "from:"+strconv.Itoa(*a.FromEvent))
 	}
 	binding, _ := json.Marshal(selection)
 	filter := fmt.Sprintf("%x", sha256.Sum256(binding))

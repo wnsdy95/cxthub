@@ -224,12 +224,16 @@ func (queries *Queries) ReadDocSummaries(ctx context.Context, repo, hash domain.
 				if err != nil {
 					return nil, err
 				}
-				entry, err := domain.DecodeDocRangeMetadata(raw, item)
-				if err != nil {
-					return nil, err
-				}
-				if summary, err = domain.RetellsConversation(raw, entry); err != nil {
-					return nil, err
+				if domain.MayRetellConversation(raw) {
+					entry, err := domain.DecodeDocRangeMetadata(raw, item)
+					if err != nil {
+						return nil, err
+					}
+					if summary, err = domain.RetellsConversation(raw, entry); err != nil {
+						return nil, err
+					}
+				} else if domain.HashContent(raw) != item.Hash {
+					return nil, domain.ErrIntegrity
 				}
 				memory.LearnEvent(item.Hash, summary)
 			}

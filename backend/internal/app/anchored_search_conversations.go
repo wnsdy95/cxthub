@@ -539,7 +539,7 @@ func (p *anchoredTextPage) answer(ctx context.Context) []domain.AnchoredSearchHi
 		if view.Provider == domain.ProviderClaude && view.Body.Sub {
 			speaker = domain.SubSessionSpeaker
 		}
-		segmentNo, rest, _ := view.Body.EventPart(index)
+		segmentNo, rest, ended := hit.session.placed(index)
 		var snippet string
 		var words []string
 		if len(p.words) > 0 {
@@ -554,10 +554,10 @@ func (p *anchoredTextPage) answer(ctx context.Context) []domain.AnchoredSearchHi
 		// be read, by the end of the part it is in.
 		at := marks[number].At
 		if at == nil {
-			at = view.Body.PartEndedAt(segmentNo, rest)
+			at = ended
 		}
 		hits[number] = domain.AnchoredSearchHit{Kind: domain.AnchoredHitSegment, Title: speaker(domain.Role(hit.event.Role), marks[number].Agent, marks[number].Author, hit.event.Text),
-			Snippet: snippet, Provider: view.Provider, SessionID: view.SessionID, SegmentNo: segmentNo, Rest: rest, Event: &index, At: at, Words: words}
+			Snippet: snippet, Provider: view.Provider, SessionID: view.SessionID, SegmentNo: segmentNo, Rest: rest, Event: &index, At: at, Shown: hit.session.shown(index), Words: words}
 	}
 	return hits
 }
