@@ -28,7 +28,8 @@ Until a commit is pushed, you are the only user of the server who can read the
 part of the session that explains it; the server's operator can read
 everything that is uploaded. Once the server sees the commit on GitHub, that
 part can be read by whoever may view the repository: a teammate, or another
-agent that continues the work.
+agent that continues the work. In a repository with teammates you can turn on that
+they read what you say from then on before it is pushed. It is off at first.
 
 ## No new workflow
 
@@ -289,6 +290,13 @@ others once the point it was given at is open; a name carried over from the
 session it was begun from is not. A sub-agent's session opens
 whole once the point of its parent that started it is open. What was opened
 stays open, even after a forced push.
+
+A person can turn on, for one repository that is not public, that teammates read
+what is said in the person's sessions from that moment on before it is pushed.
+It is off at first. What was said before stays closed, except that a turn from
+shortly before can count as new when the computer's clock runs ahead. Turning it
+off closes at once what is not pushed. See [Showing teammates what is not
+pushed](docs/ARCHITECTURE.md#showing-teammates-what-is-not-pushed).
 
 Commit author emails, worktree names and the calls between agents are shown
 to the uploader alone. The collector's own report is not: whoever is signed in

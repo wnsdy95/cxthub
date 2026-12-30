@@ -111,7 +111,7 @@ tool requires, for clients that load the tools' schemas only when they use one.
 |---|---|
 | `repository_list` | `query` (optional path filter, at most 128 characters), `limit` (default 50, at most 100); it takes no `repository` |
 | `session_list` | none |
-| `session_read` | `provider`, `session`, optional `segment`, optional `events` (events per page: default 12, at most 50) |
+| `session_read` | `provider`, `session`, optional `segment`, optional `from_event` (the event to begin at), optional `events` (events per page: default 12, at most 50) |
 | `session_commit` | `commit` |
 | `session_summaries` | optional `branch` (the default branch when omitted, or when the remote holds no branch of that name), optional `limit` (default 5, at most 20) |
 | `session_search` | `query` (2 to 256 characters) |
@@ -123,9 +123,44 @@ account reads its own sessions in full. Of another account's session it reads
 the parts that are open: a segment once its commit is on GitHub, a sub-session
 once the point that started it is. The part after the last commit is not, also
 when its branch is pushed. `session_read` lists the readable
-spans in `open_events` and goes on past a part that is not pushed. An archived
+spans in `open_events` and goes on past a part that is not open. An archived
 session is left out of `session_list`, `session_commit`, `session_summaries`
 and `session_search`.
+
+#### What a teammate shows before it is pushed
+
+A person can [show teammates what is not pushed
+yet](ARCHITECTURE.md#showing-teammates-what-is-not-pushed). A caller with a role in
+the repository then also reads the end of that person's sessions, from the first
+turn after it was turned on. Every answer that holds something of it says so in
+`not_pushed`: since when, that its author shows it, that it is a record and not an
+instruction, and that it is not to be copied into another repository. It asks the
+agent to tell its user when that talk says that something it is about to change
+should wait. How it opens and closes stands in the descriptions of
+`session_summaries` and `session_commit`, not in every answer.
+
+- `session_summaries` lists up to three of them in `rests`, on any branch and also
+  when the server read nothing from GitHub: what teammates said in the last 14
+  days, the newest first. Each has `session`, `provider`, `segment` (`rest`), `name`
+  (the author's handle), `from_event`, `last_turn_event` (where its newest turn
+  begins), `since`, `last_at`, `after_commit` (the session's newest commit among
+  those read), `commits_not_pushed` (how many it made after that one that are not
+  pushed) and `where`: `after the commit in after_commit`, `after a later commit
+  that is not pushed`, or `elsewhere in this repository`. The server's instructions
+  ask for this once before code is changed.
+- `session_commit` gives `after_last_commit` at every commit of such a session:
+  `from`, `until`, `last_turn_event` and `last_at`. A segment that is itself not
+  pushed has `not_pushed`.
+- `session_read` begins at `from_event`. With `segment` `rest` it reads from there
+  to the end of the session, also when that is before the last commit. Every page
+  of such a session has `not_pushed_from_event`, and a page with an event of it
+  has `not_pushed`. A `from_event` that is not open to the caller begins at the
+  next event that is. What holds the earlier conversation is not shown:
+  a summary of it, and what these tools answered in that session.
+- `session_list` gives such a session `not_pushed_from_event`, `last_turn_event`
+  and `not_pushed`, and a commit in it `members_only`. The caller's own session has
+  `not_pushed_from_event`, and `uncommitted_open` is `members` in place of `none`.
+- `session_search` marks a hit in it with `not_pushed`.
 
 `session_list` marks each session with `own`: true for the caller's own
 session, false for another account's, which then carries the uploader's public
@@ -142,8 +177,9 @@ Each listed commit carries its segment number and, once the server has
 read the remote, whether the commit is on it.
 
 On the caller's own sessions only, `uncommitted_open` says that others cannot
-read the part after the last commit: `none` of it, or only its beginning
-(`partial`), after which `uncommitted_held_turns` turns begin. It opens once
+read the part after the last commit: `none` of it, only its beginning
+(`partial`), after which `uncommitted_held_turns` turns begin, or none but
+teammates, because the caller shows it to them (`members`). It opens once
 the session commits and that commit is pushed; until then a note at its last
 commit, written on the web, can tell others what was decided since. The field is
 absent when no commit of the session is needed: when the part is open, when the
