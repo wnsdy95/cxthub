@@ -165,6 +165,12 @@ type BillingPauseStore interface {
 	ReopenBillingSubscription(ctx context.Context, pause domain.BillingPause, status domain.BillingStatus, now time.Time) (bool, error)
 }
 
+// BillingTrialAnswerStore forgets old answers, whether billing is on or not.
+type BillingTrialAnswerStore interface {
+	// PruneBillingTrialAnswers deletes the answers given before a time.
+	PruneBillingTrialAnswers(ctx context.Context, before time.Time) error
+}
+
 // BillingStore keeps subscriptions and processed provider events, answers
 // who manages a subject, and puts the storage policies entitlements decide
 // on the spaces. Only the PostgreSQL store implements it; without it billing
@@ -175,6 +181,8 @@ type BillingStore interface {
 	// provider ID. A stored subscription keeps its subject and its buyer:
 	// saving one under another subject answers domain.ErrConflict. A second
 	// active subscription of a subject answers domain.ErrSubscriptionExists.
+	// A second trial of a subject, or of a tier by an account, answers
+	// domain.ErrTrialUsed.
 	// ActivatedAt, ShortfallDueAt and EndedAt, once set, are kept;
 	// CurrentPeriodEnd is kept when the new value is nil.
 	SaveBillingSubscription(context.Context, domain.BillingSubscription) (domain.BillingSubscription, error)
@@ -259,8 +267,34 @@ type BillingStore interface {
 	AppendBillingContractEvent(context.Context, domain.BillingContractEvent) error
 	// ListBillingContractEvents answers a contract's history, oldest first.
 	ListBillingContractEvents(ctx context.Context, subscriptionID string) ([]domain.BillingContractEvent, error)
-	// StaleOperatorGrants answers the operator grants still marked active
-	// whose end has passed.
+	// EndBillingTrial closes the trial of a subject that is marked active:
+	// it ended at its end when that has passed, else at now. What it limited
+	// (its repository, or its space with the repositories that have no plan of
+	// their own) is left without a limit, so that the first limit after a
+	// trial comes with the grace of a first limit: the caller applies the
+	// policies (ApplyBillingPolicies) in the same transaction. It answers
+	// false, and changes nothing, without such a trial.
+	EndBillingTrial(ctx context.Context, subject domain.BillingSubject, now time.Time) (bool, error)
+	// ActiveBillingTrials answers the trials marked active.
+	ActiveBillingTrials(ctx context.Context) ([]domain.BillingSubscription, error)
+	// RaiseBillingTrial raises a trial's seats. It never lowers them, and
+	// never brings back a trial that ended meanwhile.
+	RaiseBillingTrial(ctx context.Context, subscriptionID string, quantity int, now time.Time) error
+	// BillingTrialTiers answers the tiers an account started a trial of,
+	// whatever became of it.
+	BillingTrialTiers(ctx context.Context, account string) ([]domain.BillingTier, error)
+	// SaveBillingTrialAnswers keeps an account's answers, in place of its
+	// earlier ones, and BillingTrialAnswers answers them,
+	// domain.ErrNotFound when there are none.
+	SaveBillingTrialAnswers(ctx context.Context, account string, answers domain.BillingTrialAnswers, now time.Time) error
+	BillingTrialAnswers(ctx context.Context, account string) (domain.BillingTrialAnswers, error)
+	// SaveMarketingConsent adds what an account says about advertising by
+	// e-mail to what it said before, unless it says the same to the same
+	// words. Like SaveBillingTrialAnswers it keeps nothing for a deleted
+	// account; call both in the transaction of what they come with.
+	SaveMarketingConsent(ctx context.Context, account string, consented bool, now time.Time) error
+	// StaleOperatorGrants answers the operator grants, trials among them,
+	// still marked active whose end has passed.
 	StaleOperatorGrants(ctx context.Context, now time.Time) ([]domain.BillingSubscription, error)
 	// BillingInvoicesPastDue answers the open invoices past their due date,
 	// with their enterprise.
@@ -277,11 +311,21 @@ type BillingStore interface {
 	// provisioned (team, enterprise) is left alone. Then each repository of
 	// those spaces gets its own (ApplyRepositoryStoragePolicy). subject
 	// limits the work to its spaces, or to one repository; nil means every
-	// space.
+	// space. A space under a trial has a limit that only rises, and is never
+	// less than its own repositories' without the trial, nor, when the trial
+	// starts, than what they hold (domain.TrialStorage); one whose policy
+	// something else changed meanwhile waits for the next call. With a Basic
+	// that is no trial in it, it has none, and each repository has its own
+	// (domain.RepositoryLikeBasic): there one repository's plan changes the
+	// others' limits. A trial past its end that decides a policy here is
+	// closed first (EndBillingTrial).
 	ApplyBillingPolicies(ctx context.Context, subject *domain.BillingSubject, now time.Time) (int, error)
 	// ApplyRepositoryStoragePolicy puts one repository's storage policy at
 	// now: Basic's 10 GiB with its own Basic subscription, else Free's
-	// 1 GiB, or none where its space's plan covers it.
+	// 1 GiB, or none where its space's plan covers it, except in a trial
+	// beside a Basic (domain.RepositoryLikeBasic). It is called when a
+	// repository was created, moved or restored, or its visibility changed:
+	// under a trial, its space's limit then makes room for what it holds.
 	ApplyRepositoryStoragePolicy(ctx context.Context, repositoryID string, now time.Time) (int, error)
 	// BillingManagedSubjects answers the subjects an account manages: its
 	// personal space and its repositories, the organizations it owns and
@@ -308,8 +352,9 @@ type BillingStore interface {
 	// above at now: Pro for a repository of a space on Pro, Enterprise for
 	// an organization (or its repository) of an enterprise on Enterprise,
 	// domain.BillingCoveredByOperator for a repository of a space with a
-	// plan the operator provisioned; empty for none.
-	BillingCoveredBy(ctx context.Context, subject domain.BillingSubject, now time.Time) (domain.BillingTier, error)
+	// plan the operator provisioned; empty for none. It tells a trial above
+	// from a plan that lasts.
+	BillingCoveredBy(ctx context.Context, subject domain.BillingSubject, now time.Time) (domain.BillingCoverage, error)
 	// BillingPeople answers the people with write access to a repository or
 	// in a space (with the user of a personal space, or an organization's
 	// owners), or across an enterprise's organizations, each counted once.

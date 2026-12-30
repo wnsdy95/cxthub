@@ -472,6 +472,13 @@ func (s *IdentityService) endDeletionBilling(ctx context.Context, scope deletion
 				if !live {
 					continue
 				}
+				if sub.IsPlanTrial() {
+					// Past its end, but not closed yet: as the next pass would.
+					if _, err := endTrial(ctx, store, subject, now); err != nil {
+						return err
+					}
+					continue
+				}
 				ended := now
 				sub.Status, sub.EndedAt, sub.UpdatedAt = domain.BillingCancelled, &ended, now
 				if _, err := store.SaveBillingSubscription(ctx, sub); err != nil {

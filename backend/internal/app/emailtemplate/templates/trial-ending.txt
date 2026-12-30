@@ -1,0 +1,15 @@
+The {{plan}} trial of {{name}} ends on {{ends}}
+
+The trial ends by itself. Nothing is charged, and nothing you stored is deleted.
+
+After that {{name}} is on Free, with 1 GiB for each private repository. A repository that holds 1 to 10 GiB can take uploads for 7 more days; one that holds more takes no new ones. Everything stays readable.
+
+An owner can keep {{plan}} under Settings > Billing.
+
+You receive this because you started this trial.
+
+This address does not receive replies. Write to {{contact}}.
+
+CXTHub: https://cxthub.io
+Terms: https://cxthub.io/legal/terms
+Refunds: https://cxthub.io/legal/refund

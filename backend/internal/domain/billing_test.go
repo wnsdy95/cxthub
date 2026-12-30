@@ -204,9 +204,12 @@ func TestBillingEntitlementFollowsTheSubscriptionState(t *testing.T) {
 			t.Fatalf("covered repository policy %+v", p)
 		}
 	}
+	if p := RepositoryStoragePolicy(RepositoryLikeBasic, FreeEntitlement(), false); p.Plan != RepositoryStorageBasic || p.IncludedBytes != 10*GiB {
+		t.Fatalf("beside a Basic in a trial: %+v", p)
+	}
 	// A public repository is free with no storage limit, with or without a
 	// Basic subscription and whatever covers it.
-	for _, cover := range []RepositoryStorageCover{RepositoryNotCovered, RepositoryCoveredBySpace, RepositoryCoveredByOperator} {
+	for _, cover := range []RepositoryStorageCover{RepositoryNotCovered, RepositoryCoveredBySpace, RepositoryCoveredByOperator, RepositoryLikeBasic} {
 		for _, own := range []BillingEntitlement{FreeEntitlement(), be} {
 			if p := RepositoryStoragePolicy(cover, own, true); p != (StoragePolicy{}) {
 				t.Fatalf("public repository policy %+v (cover %d, own %s)", p, cover, own.Tier)
@@ -260,6 +263,67 @@ func TestBillingEntitlementFollowsTheSubscriptionState(t *testing.T) {
 	grant.CurrentPeriodEnd = &later
 	if !grant.Entitles(now) {
 		t.Fatal("a grant before its end does not entitle")
+	}
+}
+
+// A trial gives its plan until its end, is told from a grant and from what is
+// paid for, and is never what lasts.
+func TestBillingTrialEntitlement(t *testing.T) {
+	now := time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)
+	end := now.Add(14 * 24 * time.Hour)
+	trial := BillingSubscription{Provider: BillingProviderOperator, SubscriptionID: "trial-1", PlanID: BillingPlanTrial, Tier: BillingTierPro, Interval: BillingMonthly,
+		Quantity: 1, Status: BillingActive, CurrentPeriodEnd: &end}
+	subs := []BillingSubscription{trial}
+	if e := BestEntitlement(subs, end.Add(-time.Second)); e.Tier != BillingTierPro || e.StorageBytes != 10*GiB || e.SubscriptionID != "trial-1" || !e.Trial {
+		t.Fatalf("before the end: %+v", e)
+	}
+	for _, at := range []time.Time{end, end.Add(time.Second)} {
+		if e := BestEntitlement(subs, at); e != FreeEntitlement() {
+			t.Fatalf("at %s: %+v", at, e)
+		}
+	}
+	if e := LastingEntitlement(subs, now); e != FreeEntitlement() || len(subs) != 1 || !subs[0].IsPlanTrial() {
+		t.Fatalf("a trial lasts: %+v, of %+v", e, subs)
+	}
+	grant, paid := trial, trial
+	grant.SubscriptionID, grant.PlanID = "grant-1", "operator"
+	paid.SubscriptionID, paid.Provider = "I-PRO", BillingProviderPayPal
+	for _, s := range []BillingSubscription{grant, paid} {
+		if s.IsPlanTrial() {
+			t.Fatalf("no trial: %+v", s)
+		}
+		// Of two that give the same, the one that is no trial counts,
+		// whatever their order.
+		for _, both := range [][]BillingSubscription{{trial, s}, {s, trial}} {
+			if e := BestEntitlement(both, now); e.SubscriptionID != s.SubscriptionID || e.Trial {
+				t.Fatalf("best of a trial and %s: %+v", s.SubscriptionID, e)
+			}
+		}
+	}
+	more := trial
+	more.Quantity = 3
+	if e := BestEntitlement([]BillingSubscription{paid, more}, now); !e.Trial || e.StorageBytes != 30*GiB {
+		t.Fatalf("a trial that gives more: %+v", e)
+	}
+	if e := LastingEntitlement([]BillingSubscription{paid, more}, now); e.SubscriptionID != "I-PRO" {
+		t.Fatalf("what lasts beside it: %+v", e)
+	}
+}
+
+func TestBillingTrialStorage(t *testing.T) {
+	for _, tc := range []struct{ included, own, want int64 }{
+		{10 * GiB, 0, 10 * GiB},
+		{10 * GiB, 3 * GiB, 10 * GiB},
+		{10 * GiB, 10 * GiB, 10 * GiB},
+		{10 * GiB, 11 * GiB, 20 * GiB},
+		{50 * GiB, 21 * GiB, 50 * GiB},
+		// The most a space on Pro can have.
+		{10 * GiB, 10_001 * GiB, 10_000 * GiB},
+	} {
+		got := TrialStorage(tc.included, tc.own)
+		if got != tc.want || (StoragePolicy{Plan: "pro", IncludedBytes: got}).Validate() != nil {
+			t.Errorf("a trial of %d GiB with %d GiB of its own: %d GiB, want %d", tc.included/GiB, tc.own/GiB, got/GiB, tc.want/GiB)
+		}
 	}
 }
 

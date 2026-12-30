@@ -3,6 +3,7 @@ package emailtemplate
 import (
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -120,7 +121,7 @@ func TestSubjectsHoldNoNames(t *testing.T) {
 	}
 	for name, template := range set.templates {
 		for _, match := range placeholder.FindAllStringSubmatch(template.subject, -1) {
-			if key := match[1]; key != "kind" && key != "a_kind" && key != "a_kind_capital" {
+			if key := match[1]; !slices.Contains([]string{"kind", "a_kind", "a_kind_capital", "plan", "ends"}, key) {
 				t.Errorf("the subject of %s holds %s", name, key)
 			}
 		}

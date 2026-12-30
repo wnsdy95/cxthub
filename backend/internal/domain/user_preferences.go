@@ -12,6 +12,9 @@ type UserPreferencesPatch struct {
 	// ShowComputerName says whether other readers are told the names of the
 	// user's computers.
 	ShowComputerName *bool
+	// MarketingConsent gives the consent to advertising by e-mail or takes it
+	// back. The store keeps it beside the user, not in it (MarketingConsent).
+	MarketingConsent *bool
 }
 
 func ApplyUserPreferences(user User, patch UserPreferencesPatch) (User, error) {

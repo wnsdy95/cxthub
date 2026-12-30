@@ -25,12 +25,13 @@ func (s *PostgresStore) RepositoryStorageBytes(ctx context.Context, repositoryID
 }
 
 // NamespaceStorageLimit answers what a space holds and the cap of its policy:
-// what it includes, at most its maximum; 0 for measurement only or for a
-// policy that meters its excess.
+// what it includes, at most its maximum; 0 for measurement only, for a policy
+// that meters its excess, or under a trial, whose limit makes room for what
+// comes to the space.
 func (s *PostgresStore) NamespaceStorageLimit(ctx context.Context, namespaceID string) (int64, int64, error) {
 	var current, limit int64
 	err := s.db(ctx).QueryRow(ctx, `SELECT coalesce(a.current_bytes,0),
-		CASE WHEN a.plan IS NULL OR a.payg THEN 0 ELSE least(a.included_bytes, coalesce(a.max_bytes, a.included_bytes)) END
+		CASE WHEN a.plan IS NULL OR a.payg OR a.plan='pro' AND `+billingSpaceInTrial+` THEN 0 ELSE least(a.included_bytes, coalesce(a.max_bytes, a.included_bytes)) END
 		FROM namespaces n LEFT JOIN storage_accounts a ON a.namespace_id=n.id WHERE n.id=$1`, namespaceID).Scan(&current, &limit)
 	return current, limit, mapNoRows(err)
 }

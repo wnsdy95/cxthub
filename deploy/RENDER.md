@@ -210,7 +210,8 @@ Billing is configured on `cxthub-api` only, in the dashboard: `PAYPAL_ENV`,
 optionally, the four `PAYPAL_PLAN_BASIC_{MONTHLY,ANNUAL}_{PROMO,REGULAR}`
 (without them only Basic is not sold), `BILLING_PROMO_UNTIL`,
 `BILLING_ENTERPRISE_GRACE_DAYS` and, to open the [free
-trials](../docs/PRICING.md#trials), `BILLING_TRIALS_FROM`. Before
+trials](../docs/PRICING.md#trials) at another time or not at all,
+`BILLING_TRIALS_FROM`. Before
 setting them, give the operator's own spaces Pro and enterprises Enterprise
 (or a repository Basic) with `cxt-admin billing-grant`, so that Free's 1 GiB does not stop their
 uploads. `scripts/paypal-billing-setup.sh` creates
@@ -414,10 +415,11 @@ purge (from 0208 on, before that it can be restored in the product); Render's po
 
 ### Upgrading a 0215 database to 0216
 
-Migration 0216 adds two empty tables and indexes for free trials, which no
-release starts yet. It shares the window of 0215: after `--apply`, run
-`schemas/db/runtime_rights/0216.sql` as the migration principal (or the rights
-job, which runs every script), check the rights, then start the services. See
+Migration 0216 adds two empty tables and indexes for free trials. It shares the
+window of 0215: after `--apply`, run `schemas/db/runtime_rights/0216.sql` as the
+migration principal (or the rights job, which runs every script), check the
+rights, then start the services: the API does not start without them. Trials open
+on 2027-01-07, or as `BILLING_TRIALS_FROM` says on `cxthub-api`. See
 [Upgrading to 0216](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0216).
 
 ### Upgrading a 0214 database to 0215

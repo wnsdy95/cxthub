@@ -1377,10 +1377,11 @@ components:
               annual_promotion: { oneOf: [{ $ref: '#/components/schemas/BillingSchedule' }, { type: 'null' }] }
               annual_promotion_percent: { type: integer, format: int64 }
               available: { type: boolean, description: Whether the provider confirmed the prices of every plan of the tier; a tier that is not available refuses checkout. Basic is not available while its plans are not configured, without changing the other tiers. }
+              trial_days: { type: integer, minimum: 1, description: 'How many days a free trial of the plan lasts (POST /billing/trial). Left out on Free and Enterprise, while trials are closed, and while the plan is not available.' }
     BillingSubscription:
       type: object
       properties:
-        provider: { type: string, enum: [paypal, operator], description: 'operator: a plan the operator granted without payment.' }
+        provider: { type: string, enum: [paypal, operator], description: 'operator: a plan nobody pays for here: a grant or a contract of the operator, or a free trial (the space''s trial says so).' }
         subscription_id: { type: string }
         subject: { $ref: '#/components/schemas/BillingSubject' }
         created_by: { type: string, description: The account that bought it; it stays when that account stops managing the space. }
@@ -1420,7 +1421,9 @@ components:
         parent: { oneOf: [{ $ref: '#/components/schemas/BillingSubject' }, { type: 'null' }], description: The space a repository belongs to. }
         elsewhere: { type: boolean, description: 'A repository the account owns (its creator, or the owner role) in a space it does not manage. Every owner of a repository may pay for it; such repositories are listed after the account''s spaces.' }
         public: { type: boolean, description: 'A public repository: free, with unlimited storage (fair use). It buys no Basic, and its checkout is refused (409).' }
-        covered_by: { type: string, enum: [pro, enterprise, operator], description: 'The plan that already covers the subject from above: pro for a repository of a space on Pro; enterprise for an organization or repository of an enterprise on Enterprise; operator for a repository of a space with a plan the operator provisioned. Such a subject buys nothing of its own.' }
+        covered_by: { type: string, enum: [pro, enterprise, operator], description: 'The plan that already covers the subject from above: pro for a repository of a space on Pro; enterprise for an organization or repository of an enterprise on Enterprise; operator for a repository of a space with a plan the operator provisioned. Such a subject buys nothing of its own, except while only a trial covers it (covered_until).' }
+        covered_until: { type: string, format: date-time, description: 'With covered_by, when only a free trial covers the subject: when that trial ends. The subject may buy its own plan meanwhile. Left out when a plan that lasts covers it.' }
+        trial: { $ref: '#/components/schemas/BillingSpaceTrial' }
         entitlement:
           type: object
           properties:
@@ -1429,7 +1432,7 @@ components:
             storage_bytes: { type: integer, format: int64 }
             subscription_id: { type: string }
         subscription: { oneOf: [{ $ref: '#/components/schemas/BillingSubscription' }, { type: 'null' }] }
-        next_billing_at: { type: [string, 'null'], format: date-time }
+        next_billing_at: { type: [string, 'null'], format: date-time, description: 'The next payment. Null when there is none, as in a free trial, whose end is in trial.' }
         ends_at: { type: [string, 'null'], format: date-time, description: When a cancelled subscription stops entitling. }
         pending_approval: { type: boolean }
         payer_left: { type: boolean, description: The account that pays no longer manages the space; another owner should replace the payment. }
@@ -1455,7 +1458,7 @@ components:
             plan: { type: string }
             current_bytes: { type: integer, format: int64 }
             limit_bytes: { type: integer, format: int64 }
-            state: { type: string, enum: [metering, active, warning, overage, grace, read_only], description: 'read_only: new uploads are refused (402 storage_limit); nothing is deleted. A repository counts against Free (1 GiB) or Basic (10 GiB); a space against Pro (10 GiB for each seat).' }
+            state: { type: string, enum: [metering, active, warning, overage, grace, read_only], description: 'read_only: new uploads are refused (402 storage_limit); nothing is deleted. A repository counts against Free (1 GiB) or Basic (10 GiB); a space against Pro (10 GiB for each seat). A space that tries Pro has no limit (plan empty, limit_bytes 0) while a repository in it has a Basic that is no trial: each private repository then has 10 GiB of its own (plan basic).' }
             grace_until: { type: string, format: date-time, description: 'While a grace lets the subject hold more than its plan: until when.' }
             grace_limit_bytes: { type: integer, format: int64, description: 'While a grace lasts: how much the subject may hold in all.' }
         people: { type: integer, description: 'People with write access: a repository''s (its space''s user or owners and everyone who may write to it), a space''s (its user or owners and everyone who may write to its repositories), or across an enterprise''s organizations. Absent for a subject a plan covers from above.' }
@@ -1489,6 +1492,25 @@ components:
               due_at: { type: string, format: date-time }
               past_due: { type: boolean, description: Owed past its due date. }
               overdue: { type: boolean, description: "Owed 30 days past its due date: the enterprise's settings are frozen until it is paid or voided." }
+    BillingSpaceTrial:
+      type: object
+      description: 'The free trial of the plan the subject buys. Left out when there is nothing to say: the subject is an enterprise account, trials are closed, the plan is not available, another plan covers the subject, it has or had a plan of its own, or the repository is public. A trial that runs, or that ended without a plan since, shows also after trials were closed.'
+      required: [state]
+      properties:
+        state: { type: string, enum: [offered, running, ended, account_used], description: 'offered: the account may start one now (POST /billing/trial). running: the plan is a trial until ends_at. ended: it had its one trial, until ends_at. account_used: this account had its trial of the plan elsewhere; another manager may still start one here.' }
+        ends_at: { type: string, format: date-time, description: With running and ended. }
+    BillingTrialAnswers:
+      type: object
+      description: 'What a person answers to start a free trial. The last answers of an account are kept for twelve months, or until the account is deleted. They decide which pages of the guide the person is shown first, and what to improve; without a consent to advertising (marketing_consent) they serve nothing else. Every question needs an answer.'
+      additionalProperties: false
+      required: [name, job_level, role, company_size, purposes]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100, description: 'One line; spaces around it are removed.' }
+        job_level: { type: string, enum: [member, senior, lead, manager, director, executive, founder, independent] }
+        role: { type: string, enum: [engineering, platform, data_ai, security, it, product, design, business, education, other] }
+        company_size: { type: string, enum: [s1, s2_10, s11_50, s51_200, s201_1000, s1001], description: 'People: s1 is one, s2_10 two to ten, s1001 more than a thousand.' }
+        purposes: { type: array, minItems: 1, uniqueItems: true, items: { type: string, enum: [software, design_system, documents, memory, review, onboarding, audit, research, exploring, other] } }
+        purpose_other: { type: string, minLength: 1, maxLength: 100, description: 'What other stands for, in one line: required with other among the purposes, and only sent then.' }
     SettingChangeRequestInput:
       type: object
       required: [setting, value]
@@ -1558,6 +1580,7 @@ components:
           type: array
           description: 'The plans the account pays for by PayPal whose payments stopped because what they are for is deleted, until the period paid for ends. Nobody manages what is deleted, so only the account that pays sees and cancels them (POST /billing/cancel with the subject).'
           items: { $ref: '#/components/schemas/BillingPausedPlan' }
+        trial_answers: { $ref: '#/components/schemas/BillingTrialAnswers', description: 'What the account answered at its last free trial, to fill in the form of the next one. Left out when there is nothing kept, and while trials are closed.' }
         promotion_until: { type: string, format: date-time }
     BillingPausedPlan:
       type: object
@@ -1835,6 +1858,20 @@ components:
         created_at: { type: string, format: date-time }
         show_token_activity: { type: boolean, description: "Whether other viewers see the user's token activity (default true). Always present in the user's own account (/me)." }
         show_computer_name: { type: boolean, description: "Whether other readers are told the names of the user's computers on the user's sessions and collectors (default false). The user always is. Always present in the user's own account (/me)." }
+
+    OwnAccount:
+      description: "What only the signed-in account is told about itself."
+      allOf:
+        - { $ref: "#/components/schemas/User" }
+        - type: object
+          properties:
+            marketing_consent:
+              type: object
+              description: "What the account said last about advertising by e-mail (POST /billing/trial, PATCH /me). Left out when it never said anything."
+              required: [consented, at]
+              properties:
+                consented: { type: boolean }
+                at: { type: string, format: date-time }
 
     Repository:
       type: object
@@ -4929,7 +4966,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  user: { $ref: "#/components/schemas/User" }
+                  user: { $ref: "#/components/schemas/OwnAccount" }
                   expires_at: { type: string, format: date-time }
         "401": { $ref: "#/components/responses/Unauthorized" }
     delete:
@@ -5046,7 +5083,7 @@ paths:
     post:
       tags: [billing]
       summary: Create a subscription for a repository, a space or an enterprise at PayPal and answer where to approve it
-      description: 'A subscription belongs to its unit, never to the payer: a repository buys Basic, a personal space or an organization Pro, an enterprise account Enterprise. Only a manager checks out: the owners of a repository''s space (the user of a personal space) and the repository''s owners, the user of a personal space, an organization''s owners, an enterprise''s owners. A subject a plan already covers from above (a repository of a space on Pro or with a plan the operator provisioned; an organization or repository of an enterprise on Enterprise) buys nothing (409 conflict), nor does a public repository, which is already free with unlimited storage (409 conflict). The server picks the PayPal plan from the tier and interval: the launch promotion plan while it runs, for a subject that never had an active subscription and an account that never had the promotion. Basic buys a seat for each person with write access to the repository, Pro for each in the space, Enterprise bundles of ten people; a checkout buys at least what the subject''s people need. No plan limits the people with write access. Rate limited to ten requests per minute.'
+      description: 'A subscription belongs to its unit, never to the payer: a repository buys Basic, a personal space or an organization Pro, an enterprise account Enterprise. Only a manager checks out: the owners of a repository''s space (the user of a personal space) and the repository''s owners, the user of a personal space, an organization''s owners, an enterprise''s owners. A subject a plan already covers from above (a repository of a space on Pro or with a plan the operator provisioned; an organization or repository of an enterprise on Enterprise) buys nothing (409 conflict), except while only a free trial covers it, nor does a public repository, which is already free with unlimited storage (409 conflict). The server picks the PayPal plan from the tier and interval: the launch promotion plan while it runs, for a subject that never had an active subscription and an account that never had the promotion. Basic buys a seat for each person with write access to the repository, Pro for each in the space, Enterprise bundles of ten people; a checkout buys at least what the subject''s people need. No plan limits the people with write access. A free trial of the subject does not stop a checkout: it ends when the plan bought begins. Rate limited to ten requests per minute.'
       requestBody:
         required: true
         content:
@@ -5068,11 +5105,41 @@ paths:
               schema: { $ref: '#/components/schemas/BillingRedirect' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: The account does not manage the space. }
-        '409': { description: 'The subject already has an active subscription or an operator''s grant (subscription_exists), or a plan from above already covers it, or the repository is public (conflict).' }
+        '409': { description: 'The subject already has an active subscription or an operator''s grant that is no free trial (subscription_exists), or a plan from above already covers it, or the repository is public (conflict).' }
         '422': { description: 'No space, a tier the space does not buy, an unknown interval, a negative quantity, or more than a checkout sells (validation).' }
         '429': { description: Retry later. }
         '502': { description: PayPal did not answer (billing_provider_unavailable). }
         '503': { description: 'Billing is not configured (billing_unavailable), or PayPal did not confirm the plan''s prices, or Basic''s plans are not configured (billing_plan_unverified).' }
+  /billing/trial:
+    post:
+      tags: [billing]
+      summary: Start a free trial of a plan, without a card
+      description: 'Gives the plan the subject buys for the days in the catalog''s trial_days: Basic to a repository, Pro to a personal space or an organization. Enterprise has no trial. It ends by itself; nothing is charged and nothing stored is deleted. Who may buy the plan may start its trial. A subject has one trial, and none once it had a plan; an account starts one trial of each plan. The answers are stored with the trial, in place of the account''s earlier ones, and so is marketing; a start that is refused stores nothing. Rate limited to five requests per minute.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subject, tier, answers]
+              properties:
+                subject: { $ref: '#/components/schemas/BillingSubject' }
+                tier: { type: string, enum: [basic, pro], description: 'basic for a repository, pro for a personal space or an organization.' }
+                answers: { $ref: '#/components/schemas/BillingTrialAnswers' }
+                marketing: { type: boolean, description: 'Whether the account agrees to advertising by e-mail, a question of its own: the trial is the same with false. Left out, what it said before stays (marketing_consent in GET /me).' }
+      responses:
+        '200':
+          description: Billing overview with the trial running
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: 'The account does not manage the subject, or it does not exist or is deleted.' }
+        '409': { description: 'The subject had a trial or a plan before, or the account had its trial of this plan (trial_used); a plan or a trial runs on the subject (subscription_exists); the repository is public, or a plan or a trial from above covers it (conflict).' }
+        '422': { description: 'A tier the subject does not try, any for an enterprise account, or an answer that is missing, too long or not in its list (validation). The message names the field.' }
+        '429': { description: Retry later. }
+        '503': { description: 'Billing is not configured or trials are closed (billing_unavailable), or the plan is not available (billing_plan_unverified).' }
   /billing/confirm:
     post:
       tags: [billing]
@@ -5297,11 +5364,11 @@ paths:
           description: OK
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/User" }
+              schema: { $ref: "#/components/schemas/OwnAccount" }
         "401": { $ref: "#/components/responses/Unauthorized" }
     patch:
       operationId: updateMe
-      summary: Account Settings — nickname (free) / username (heavy, URL change) / avatar / locale / token activity
+      summary: Account Settings — nickname (free) / username (heavy, URL change) / avatar / locale / token activity / consent to advertising
       description: "username is validated as slug (422) · globally unique (409). On update, owner_username in associated repository is synchronized. Older clients may also send load_mode, the removed load preference; it is ignored."
       tags: [identity]
       requestBody:
@@ -5317,13 +5384,14 @@ paths:
                 locale: { type: string, enum: ["", ko, en], description: "UI display language (empty value = unset)" }
                 show_token_activity: { type: boolean, description: "Whether other viewers see the account's token activity" }
                 show_computer_name: { type: boolean, description: "Whether other readers are told the names of the account's computers. It applies to everything the account uploaded, before and after it is changed." }
+                marketing_consent: { type: boolean, description: "Gives the consent to advertising by e-mail, or takes it back. Every change is kept until the account is deleted; the answer carries the last one." }
       responses:
         "200":
           description: OK
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/User" }
-        "409": { description: "Username taken" }
+              schema: { $ref: "#/components/schemas/OwnAccount" }
+        "409": { description: "Username taken, or a server without PostgreSQL, which keeps no consent to advertising" }
         "422": { description: "Invalid slug format" }
 
   /me/cli-tokens:
@@ -6302,7 +6370,8 @@ paths:
       description: >-
         What the repository's settings show: what counts against its limit, the limit, the plan it comes from, and
         whether the limit is the repository's own (Free 1 GiB, Basic 10 GiB) or shared by its space's repositories
-        (Pro, or a plan the operator provisioned). The space's numbers go only to those who may read the space's
+        (Pro, or a plan the operator provisioned; not in a trial of Pro beside a Basic that is no trial, where each
+        repository has 10 GiB of its own, with the plan basic). The space's numbers go only to those who may read the space's
         storage (space_visible). Answered from the storage accounts the storage worker keeps, without reading what
         the repository holds.
       responses:

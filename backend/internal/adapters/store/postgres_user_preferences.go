@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -65,6 +66,11 @@ func (storage *PostgresStore) updateUserPreferences(ctx context.Context, userID 
 	}
 	if result.RowsAffected() != 1 {
 		return domain.User{}, domain.ErrNotFound
+	}
+	if patch.MarketingConsent != nil {
+		if err := storage.SaveMarketingConsent(ctx, userID, *patch.MarketingConsent, time.Now().UTC()); err != nil {
+			return domain.User{}, err
+		}
 	}
 	return updated, nil
 }

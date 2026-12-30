@@ -37,7 +37,8 @@ services:
       # PAYPAL_WEBHOOK_ID, the eight PAYPAL_PLAN_{PRO,ENTERPRISE}_*, the optional
       # four PAYPAL_PLAN_BASIC_*, BILLING_PROMO_UNTIL and
       # BILLING_ENTERPRISE_GRACE_DAYS) is set in the dashboard of this service
-      # only; without it billing is off. See docs/PRICING.md.
+      # only; without it billing is off. Free trials open by themselves;
+      # BILLING_TRIALS_FROM=off there closes them. See docs/PRICING.md.
   - type: web
     name: cxthub-mcp
     runtime: docker

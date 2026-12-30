@@ -126,7 +126,7 @@ func TestPGBillingListsRepositoriesOwnedElsewhere(t *testing.T) {
 	if err != nil || described.Parent == nil || described.Parent.ID != ownerSpace.ID || described.Slug != owner.Username+"/"+repo.Slug {
 		t.Fatalf("the repository after the move: %+v %v", described, err)
 	}
-	if covered, err := st.BillingCoveredBy(ctx, subject, now); err != nil || covered != "" {
+	if covered, err := st.BillingCoveredBy(ctx, subject, now); err != nil || covered.By != "" {
 		t.Fatalf("covered after the move: %q %v", covered, err)
 	}
 	if _, err := st.ApplyBillingPolicies(ctx, nil, now); err != nil {

@@ -20,6 +20,7 @@ type Billing interface {
 	Confirm(ctx context.Context, account, subscriptionID string) (domain.BillingOverview, error)
 	Cancel(ctx context.Context, account string, subject domain.BillingSubject) (domain.BillingOverview, error)
 	ChangeQuantity(ctx context.Context, account string, subject domain.BillingSubject, quantity int) (domain.BillingRedirect, error)
+	StartTrial(ctx context.Context, account string, start domain.BillingTrialStart) (domain.BillingOverview, error)
 	HandleWebhook(ctx context.Context, delivery outbound.BillingWebhookDelivery) error
 }
 
@@ -36,6 +37,7 @@ func (s *Server) registerBillingRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/billing/confirm", s.requireUser(s.rateLimit(20, time.Minute, s.billingConfirm)))
 	mux.HandleFunc("POST /api/v1/billing/cancel", s.requireUser(s.rateLimit(5, time.Minute, s.billingCancel)))
 	mux.HandleFunc("POST /api/v1/billing/quantity", s.requireUser(s.rateLimit(10, time.Minute, s.billingQuantity)))
+	mux.HandleFunc("POST /api/v1/billing/trial", s.requireUser(s.rateLimit(5, time.Minute, s.billingTrial)))
 	mux.HandleFunc("POST /api/v1/billing/paypal/webhook", s.billingWebhook)
 }
 
@@ -126,6 +128,21 @@ func (s *Server) billingQuantity(w http.ResponseWriter, r *http.Request) {
 	}
 	u, _ := userFrom(r.Context())
 	out, err := s.billing.ChangeQuantity(r.Context(), u.ID, body.Subject, body.Quantity)
+	s.respond(w, out, err)
+}
+
+// billingTrial starts a free trial. The answers in the body are personal data:
+// no error and no log line holds one.
+func (s *Server) billingTrial(w http.ResponseWriter, r *http.Request) {
+	if !s.billingAvailable(w) {
+		return
+	}
+	var body domain.BillingTrialStart
+	if !s.decodeBilling(w, r, &body) {
+		return
+	}
+	u, _ := userFrom(r.Context())
+	out, err := s.billing.StartTrial(r.Context(), u.ID, body)
 	s.respond(w, out, err)
 }
 

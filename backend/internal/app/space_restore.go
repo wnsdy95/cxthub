@@ -311,7 +311,7 @@ func (s *IdentityService) RestoreDeletion(ctx context.Context, actor, id string,
 		case err != nil:
 			return err
 		}
-		if err := s.restorePlans(ctx, plans, now); err != nil {
+		if err := s.restorePlans(ctx, id, plans, now); err != nil {
 			return err
 		}
 		out = DeletionRestored{Kind: detail.Kind, SubjectID: detail.SubjectID, LeftOut: left}

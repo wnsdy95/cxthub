@@ -310,8 +310,8 @@ bring any of it back; only a backup holds it. Follow [Upgrading to
 
 **`0216_billing_trials.sql` only adds; it destroys nothing.** It creates two
 empty tables, `billing_trial_answers` and `marketing_consents`, and three
-indexes for free trials, which no release starts yet. Run
-`schemas/db/runtime_rights/0216.sql` after it. Follow [Upgrading to
+indexes for free trials. The API of this release does not start without
+`schemas/db/runtime_rights/0216.sql`. Follow [Upgrading to
 0216](#upgrading-to-0216).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
@@ -855,9 +855,8 @@ psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0214.sq
 Migration 0216 creates two tables: what people answered when they started a
 free trial, and their consent to advertising by e-mail. Its script gives a
 principal that writes `repos` read, insert, update and delete rights on them,
-and a principal that only reads `repos` nothing. This release only deletes from
-them, when an account is deleted, which fails without these rights; the release
-that starts trials will not start without them.
+and a principal that only reads `repos` nothing. The API does not start without
+these rights, whether trials are open or not.
 
 ```sh
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0216.sql
@@ -1084,7 +1083,7 @@ when each cxt uploads its sessions again.
 
 ### Upgrading to 0216
 
-It prepares free trials of the paid plans, which no release starts yet. It
+It is for free trials of the paid plans. It
 creates two empty tables, `billing_trial_answers` and `marketing_consents`, and
 two unique indexes on `billing_subscriptions`: one trial for each repository,
 space or enterprise, and one of each plan for each account. No row is changed.
@@ -1095,18 +1094,18 @@ ever was. `lock_timeout` is 5 s, after which it stops and changes nothing.
 A database that holds 0214 applies 0215 and 0216 in one window. After
 `--apply`, run `schemas/db/runtime_rights/0216.sql` as the migration principal,
 check without `--apply`, and start this release's API, MCP and workers. MCP
-needs no new right. **The API of this release starts without the rights step
-and does not mention it**, so check with the queries below: without it no
-account can be deleted, and the release that starts trials refuses to start. A
-server of the previous release refuses to start once 0216 is applied (`schema
-mismatch`); prefer to fix forward.
+needs no new right. **Without the rights step the API does not start** and names
+the rights it lacks. The first release with 0216 did start without them and did
+not mention it, so a database that holds 0216 already is checked with the
+queries below before it gets this release. A server of a release before 0216
+refuses to start once it is applied (`schema mismatch`); prefer to fix forward.
 
 To see that it worked, as the operator:
 
 ```sql
 SELECT version FROM schema_migrations WHERE version = '0216_billing_trials.sql';
 SELECT count(*) FROM pg_indexes WHERE indexname LIKE 'billing_subscriptions_one_trial_per_%';  -- 2
-SELECT (SELECT count(*) FROM billing_trial_answers) + (SELECT count(*) FROM marketing_consents);  -- 0
+SELECT (SELECT count(*) FROM billing_trial_answers) + (SELECT count(*) FROM marketing_consents);  -- 0 right after it
 SELECT r.rolname, has_table_privilege(r.oid, 'public.billing_trial_answers', 'DELETE') AND has_table_privilege(r.oid, 'public.marketing_consents', 'DELETE')  -- true for the API's account, false for MCP's
   FROM pg_roles r
  WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
