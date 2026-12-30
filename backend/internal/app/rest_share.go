@@ -1,0 +1,448 @@
+package app
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/wnsdy95/cxthub/backend/internal/app/documentquery"
+	"github.com/wnsdy95/cxthub/backend/internal/domain"
+	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
+	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
+)
+
+// anchoredPieces answers, for one read of one repository, which end of a
+// session its author shows teammates before it is pushed
+// (domain.AnchoredPiece). It is the one place that decides it, and it asks
+// everything again at every read: that the reader is signed in and has a role
+// in the repository, that the repository is neither public nor archived nor
+// deleted, that the author has a role that uploads and shows it. Emergency
+// access and the role a public repository gives everybody are no such role.
+// Whatever of this cannot be read is an error of the read.
+//
+// What everybody reads (anchoredCounting) never comes from here.
+type anchoredPieces struct {
+	service  *Service
+	repo     domain.ContentHash
+	actor    string
+	counting *anchoredCounting
+
+	loaded bool
+	// shares are the ones that are on, by account; none when this reader is
+	// shown nothing here.
+	shares     map[string]domain.RestShare
+	repository domain.Repository
+	authors    map[string]bool
+	pieces     map[anchoredKey]*domain.AnchoredPiece
+}
+
+func (s *Service) anchoredPieces(repo domain.ContentHash, actor string, counting *anchoredCounting) *anchoredPieces {
+	return &anchoredPieces{service: s, repo: repo, actor: actor, counting: counting, authors: map[string]bool{}, pieces: map[anchoredKey]*domain.AnchoredPiece{}}
+}
+
+// load reads who shows it in the repository, once. When nobody does, which is
+// one small query, nothing else is asked.
+func (p *anchoredPieces) load(ctx context.Context) error {
+	if p.loaded {
+		return nil
+	}
+	shares, err := p.readShares(ctx)
+	if err != nil {
+		return err
+	}
+	p.shares, p.loaded = shares, true
+	return nil
+}
+
+func (p *anchoredPieces) readShares(ctx context.Context) (map[string]domain.RestShare, error) {
+	store, ok := p.service.meta.(outbound.RestShareStore)
+	if !ok || p.actor == "" || p.service.repositories == nil {
+		return nil, nil
+	}
+	stored, err := store.ListRestShares(ctx, p.repo)
+	if err != nil {
+		return nil, err
+	}
+	shares := map[string]domain.RestShare{}
+	for _, share := range stored {
+		if share.On() {
+			shares[share.Account] = share
+		}
+	}
+	if len(shares) == 0 {
+		return nil, nil
+	}
+	repository, err := p.service.restShareRepository(ctx, p.repo)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if repository.IsPublic() || repository.Archived {
+		return nil, nil
+	}
+	role, has, err := repositoryRoleFor(ctx, p.service.repositories, repository, p.actor)
+	if err != nil {
+		return nil, err
+	}
+	if !has || !role.AtLeast(domain.RoleViewer) {
+		return nil, nil
+	}
+	p.repository = repository
+	return shares, nil
+}
+
+// restShareRepository reads the repository a content store belongs to; one
+// that belongs to none, or to a deleted one, is not found.
+func (s *Service) restShareRepository(ctx context.Context, repo domain.ContentHash) (domain.Repository, error) {
+	record, err := s.meta.GetRepo(ctx, repo)
+	if err != nil {
+		return domain.Repository{}, err
+	}
+	if record.RepositoryID == "" || s.repositories == nil {
+		return domain.Repository{}, domain.ErrNotFound
+	}
+	return s.repositories.GetRepository(ctx, record.RepositoryID)
+}
+
+// shareOf answers the choice of an author whose sessions are shown to this
+// reader now, nil for one who shows nothing.
+func (p *anchoredPieces) shareOf(ctx context.Context, author string) (*domain.RestShare, error) {
+	if err := p.load(ctx); err != nil {
+		return nil, err
+	}
+	share, on := p.shares[author]
+	if !on {
+		return nil, nil
+	}
+	member, asked := p.authors[author]
+	if !asked {
+		role, has, err := repositoryRoleFor(ctx, p.service.repositories, p.repository, author)
+		if err != nil {
+			return nil, err
+		}
+		member = has && role.AtLeast(domain.RoleMember)
+		p.authors[author] = member
+	}
+	if !member {
+		return nil, nil
+	}
+	return &share, nil
+}
+
+// of answers the piece of a session, nil for none.
+func (p *anchoredPieces) of(ctx context.Context, session domain.AnchoredSession) (*domain.AnchoredPiece, error) {
+	share, err := p.shareOf(ctx, session.Uploader)
+	if err != nil || share == nil {
+		return nil, err
+	}
+	key := anchoredKey{session.Provider, session.SessionID}
+	if piece, done := p.pieces[key]; done {
+		return piece, nil
+	}
+	// Until it is known there is none, so that a loop of parents ends closed.
+	p.pieces[key] = nil
+	piece, err := p.workOut(ctx, key, session, *share)
+	if err != nil {
+		delete(p.pieces, key)
+		return nil, err
+	}
+	p.pieces[key] = piece
+	return piece, nil
+}
+
+func (p *anchoredPieces) workOut(ctx context.Context, key anchoredKey, session domain.AnchoredSession, share domain.RestShare) (*domain.AnchoredPiece, error) {
+	p.counting.know(session)
+	open, err := p.counting.of(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	spawned := false
+	if spawn := session.Body.Spawn; spawn != nil && session.Body.Parent != "" {
+		parent, err := p.counting.sessionOf(ctx, anchoredKey{session.Provider, session.Body.Parent})
+		if err != nil {
+			return nil, err
+		}
+		if anchoredSameAccount(session, parent) && spawn.AtOrdinal < parent.Body.Records {
+			if spawned, err = p.reads(ctx, parent, spawn.AtOrdinal); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return session.PieceSince(share.Since, open, func(string, int) bool { return spawned }), nil
+}
+
+// reads reports whether this reader reads a record of a session: because
+// everybody does, or because its author shows it.
+func (p *anchoredPieces) reads(ctx context.Context, session domain.AnchoredSession, ordinal int) (bool, error) {
+	p.counting.know(session)
+	open, err := p.counting.of(ctx, anchoredKey{session.Provider, session.SessionID})
+	if err != nil {
+		return false, err
+	}
+	if domain.OrdinalOpen(open, ordinal) {
+		return true, nil
+	}
+	piece, err := p.of(ctx, session)
+	if err != nil {
+		return false, err
+	}
+	return piece != nil && ordinal >= piece.FirstOrdinal, nil
+}
+
+const (
+	// pieceSummaryDocs and pieceSummaryEvents bound what is remembered of the
+	// conversations whose summaries were looked for.
+	pieceSummaryDocs   = 2000
+	pieceSummaryEvents = 1 << 17
+)
+
+// pieceSummaries remembers which events of a conversation document retell
+// what was said before them, from the event it was looked at from on, and of
+// single events whether they do: a conversation that grew is another document
+// with the same events before the new ones.
+type pieceSummaries struct {
+	mutex  sync.Mutex
+	docs   map[domain.ContentHash]documentSummaries
+	events map[[32]byte]bool
+}
+
+type documentSummaries struct {
+	from int
+	at   []int
+}
+
+func (c *pieceSummaries) document(doc domain.ContentHash, from int) ([]int, bool) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	known, looked := c.docs[doc]
+	if !looked || known.from > from {
+		return nil, false
+	}
+	return known.at, true
+}
+
+func (c *pieceSummaries) learnDocument(doc domain.ContentHash, summaries documentSummaries) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	if c.docs == nil || len(c.docs) >= pieceSummaryDocs {
+		c.docs = map[domain.ContentHash]documentSummaries{}
+	}
+	c.docs[doc] = summaries
+}
+
+func pieceEventKey(event domain.ContentHash) (key [32]byte, ok bool) {
+	_, digits, _ := strings.Cut(string(event), ":")
+	count, err := hex.Decode(key[:], []byte(digits))
+	return key, err == nil && count == len(key)
+}
+
+// Event and LearnEvent are what a document read asks before it reads an event
+// and tells after it did.
+func (c *pieceSummaries) Event(event domain.ContentHash) (summary, known bool) {
+	key, ok := pieceEventKey(event)
+	if !ok {
+		return false, false
+	}
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	summary, known = c.events[key]
+	return summary, known
+}
+
+func (c *pieceSummaries) LearnEvent(event domain.ContentHash, summary bool) {
+	key, ok := pieceEventKey(event)
+	if !ok {
+		return
+	}
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	if c.events == nil || len(c.events) >= pieceSummaryEvents {
+		c.events = map[[32]byte]bool{}
+	}
+	c.events[key] = summary
+}
+
+// summariesFrom names the events of a conversation, from the one at from on,
+// that retell what was said before them. They are read from the documents
+// themselves, whatever the report says, with the server's own access, so the
+// caller has decided who reads the session. When that cannot be known the
+// answer is an error and nothing is shown.
+//
+// It reads documents, which may lie outside the database: call it after the
+// database read is over.
+func (s *Service) summariesFrom(ctx context.Context, repo domain.ContentHash, content *domain.AnchoredContent, from int) ([]int, error) {
+	if content == nil {
+		return nil, nil
+	}
+	var summaries []int
+	first := 0
+	for _, part := range content.Parts {
+		end := first + part.Events
+		if end > from {
+			at, err := s.documentSummaries(ctx, repo, part.Doc, max(from-first, 0))
+			if err != nil {
+				return nil, err
+			}
+			for _, index := range at {
+				if index += first; index >= from && index < end {
+					summaries = append(summaries, index)
+				}
+			}
+		}
+		first = end
+	}
+	return summaries, nil
+}
+
+func (s *Service) documentSummaries(ctx context.Context, repo, doc domain.ContentHash, from int) ([]int, error) {
+	if at, known := s.pieceSummaries.document(doc, from); known {
+		return at, nil
+	}
+	queries, err := s.newDocumentQueries(documentquery.LegacyCompatibility, false)
+	if err != nil {
+		return nil, err
+	}
+	at, err := queries.ReadDocSummaries(inbound.WithSystemActor(ctx), repo, doc, from, &s.pieceSummaries)
+	if err != nil {
+		return nil, err
+	}
+	s.pieceSummaries.learnDocument(doc, documentSummaries{from: from, at: at})
+	return at, nil
+}
+
+// pieceSpans returns the events of a piece as spans. open is what everybody
+// reads of the session.
+func (s *Service) pieceSpans(ctx context.Context, repo domain.ContentHash, body domain.AnchoredSessionBody, open []domain.AnchoredPublishedRange, piece domain.AnchoredPiece) ([][2]int, error) {
+	summaries, err := s.summariesFrom(ctx, repo, body.Content, piece.FirstEvent)
+	if err != nil {
+		return nil, err
+	}
+	return piece.Spans(body, open, summaries), nil
+}
+
+// restShown reports whether teammates are shown what an account says before
+// it is pushed: its choice is on and counts now.
+func (s *Service) restShown(ctx context.Context, repo domain.ContentHash, account string) (bool, error) {
+	share, err := s.anchoredPieces(repo, account, nil).shareOf(ctx, account)
+	return share != nil, err
+}
+
+func (s *Service) restShareStore() (outbound.RestShareStore, error) {
+	store, ok := s.meta.(outbound.RestShareStore)
+	if !ok {
+		return nil, fmt.Errorf("%w: storage for what is shown before it is pushed unavailable", domain.ErrConflict)
+	}
+	return store, nil
+}
+
+// GetRestShare answers the caller's own choice in a repository.
+func (s *Service) GetRestShare(ctx context.Context, repo domain.ContentHash) (domain.RestShareState, error) {
+	if err := validateHashes(repo); err != nil {
+		return domain.RestShareState{}, err
+	}
+	return repositoryRead(ctx, s, func(bound context.Context) (domain.RestShareState, error) {
+		share, _, err := s.ownRestShare(bound, repo)
+		return share.State(), err
+	})
+}
+
+// SetRestShare turns the caller's choice on or off. It is on from the moment
+// the server writes it: nothing said before is ever shown by it. Turned on
+// while it is on, it keeps its beginning; asking for what is so already
+// writes nothing. A public or an archived repository takes none.
+func (s *Service) SetRestShare(ctx context.Context, repo domain.ContentHash, on bool) (domain.RestShareState, error) {
+	if err := validateHashes(repo); err != nil {
+		return domain.RestShareState{}, err
+	}
+	// asked answers the state now, and whether it is what the caller asks for.
+	asked := func(bound context.Context) (*domain.RestShare, bool, error) {
+		share, repository, err := s.ownRestShare(bound, repo)
+		if err != nil {
+			return nil, false, err
+		}
+		if on && (repository.IsPublic() || repository.Archived) {
+			return nil, false, fmt.Errorf("%w: what is not pushed is not shown in a public or an archived repository", domain.ErrConflict)
+		}
+		return share, on == (share != nil && share.On()), nil
+	}
+	type answer struct {
+		share *domain.RestShare
+		same  bool
+	}
+	now, err := repositoryRead(ctx, s, func(bound context.Context) (answer, error) {
+		share, same, err := asked(bound)
+		return answer{share, same}, err
+	})
+	if err != nil || now.same {
+		return now.share.State(), err
+	}
+	action := "anchored_session.rest_hidden"
+	if on {
+		action = "anchored_session.rest_shown"
+	}
+	return repositoryWrite(auditOperation(ctx, action), s, repo, func(bound context.Context) (domain.RestShareState, error) {
+		// The write holds the repository and the caller's membership: neither
+		// changes between this look and the end of the write.
+		share, same, err := asked(bound)
+		if err != nil || same {
+			return share.State(), err
+		}
+		store, err := s.restShareStore()
+		if err != nil {
+			return domain.RestShareState{}, err
+		}
+		actor, err := anchoredSessionActor(bound)
+		if err != nil {
+			return domain.RestShareState{}, err
+		}
+		if !on {
+			return domain.RestShareState{}, store.DeleteRestShare(bound, repo, actor)
+		}
+		// The database keeps microseconds: the next one, never an earlier.
+		since := time.Now().UTC().Truncate(time.Microsecond).Add(time.Microsecond)
+		next := domain.RestShare{RepoID: repo, Account: actor, Since: since}
+		return next.State(), store.PutRestShare(bound, next)
+	})
+}
+
+// ownRestShare reads the caller's choice, nil for none, and the repository,
+// for a caller whose sessions the repository takes.
+func (s *Service) ownRestShare(ctx context.Context, repo domain.ContentHash) (*domain.RestShare, domain.Repository, error) {
+	store, err := s.restShareStore()
+	if err != nil {
+		return nil, domain.Repository{}, err
+	}
+	actor, err := anchoredSessionActor(ctx)
+	if err != nil {
+		return nil, domain.Repository{}, err
+	}
+	repository, err := s.restShareRepository(ctx, repo)
+	if err != nil {
+		return nil, domain.Repository{}, err
+	}
+	role, has, err := repositoryRoleFor(ctx, s.repositories, repository, actor)
+	if err != nil {
+		return nil, domain.Repository{}, err
+	}
+	if !has || !role.AtLeast(domain.RoleMember) {
+		return nil, domain.Repository{}, domain.ErrForbidden
+	}
+	shares, err := store.ListRestShares(ctx, repo)
+	if err != nil {
+		return nil, domain.Repository{}, err
+	}
+	for _, share := range shares {
+		if share.Account == actor {
+			return &share, repository, nil
+		}
+	}
+	return nil, repository, nil
+}
+
+var _ inbound.RestShares = (*Service)(nil)

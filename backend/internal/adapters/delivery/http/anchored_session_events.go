@@ -20,7 +20,7 @@ func (s *Server) anchoredContentAccess(w http.ResponseWriter, r *http.Request) (
 	if !ok {
 		return domain.AnchoredContentAccess{}, false
 	}
-	access, err := service.AnchoredSessionContentAccess(r.Context(), s.repoID(r), domain.ProviderKind(r.PathValue("provider")), r.PathValue("sessionID"))
+	access, err := service.AnchoredSessionShownAccess(r.Context(), s.repoID(r), domain.ProviderKind(r.PathValue("provider")), r.PathValue("sessionID"))
 	if err != nil {
 		s.respond(w, nil, err)
 		return domain.AnchoredContentAccess{}, false

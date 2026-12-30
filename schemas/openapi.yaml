@@ -1355,6 +1355,7 @@ components:
         revision: { type: integer, minimum: 1 }
         body_hash: { $ref: '#/components/schemas/ContentHash' }
         changed: { type: boolean, description: False when the stored report already had the same content. }
+        rest_shown: { type: boolean, description: "True while teammates read what the uploader says in this repository before it is pushed, because the uploader turned it on (`/repos/{repoID}/rest-share`). Absent otherwise." }
         send_again:
           type: array
           description: >-
@@ -1362,6 +1363,13 @@ components:
             the server does not know, as when it cannot tell where the record is now. Nothing is open by it until their
             reports are sent once more, unchanged or not. They are named each time until then.
           items: { type: string }
+    RestShareState:
+      type: object
+      required: ['on']
+      properties:
+        'on': { type: boolean }
+        since: { type: string, format: date-time, description: "Given while it is on. What was said before stays closed, but for the exception `setRestShare` names." }
+        ended_at: { type: string, format: date-time, description: "Given while it is off when a change ended it, not the caller: of the repository, or of the caller's membership." }
     AnchoredUsageSlot:
       type: object
       additionalProperties: false
@@ -3341,7 +3349,9 @@ paths:
         nobody but the uploader, nor does a spawned session whose spawn point only that opened. What was opened
         stays open for the records it was opened for, wherever a later report puts them; a part whose records a
         later report does not place closes, and opens again at once if that report names a commit for it that is
-        on the remote.
+        on the remote. A teammate, who has a role in the repository, is also given what an uploader shows before it
+        is pushed (`/repos/{repoID}/rest-share`): `shown` says where it begins, and `members_only` which commits and
+        whether the uncommitted part are read only because of it.
       tags: [anchored-sessions]
       responses:
         '200':
@@ -3379,7 +3389,9 @@ paths:
         agent calls, turn marks, commit author emails and the content document's hash are left out. The machine
         label, and the computer where each part was worked, are told only while the uploader shows its computers'
         names (`show_computer_name`); otherwise `machine` is a hidden computer and no part names a computer. A
-        session nothing is open of is reported as not found.
+        session nothing is open of is reported as not found. A teammate, who has a role in the repository, also
+        reads what the uploader shows before it is pushed (`/repos/{repoID}/rest-share`): `shown` says where it is,
+        `members_only` which parts are read only because of it, and `before_hidden` which of them begin before it.
       tags: [anchored-sessions]
       responses:
         '200':
@@ -3493,7 +3505,8 @@ paths:
         where they fit the byte budget and a part of one event where it alone is larger, so that a CLI can
         continue the conversation in a new session. Where the event asked for is not open, reading goes on at
         the next open part; a page never crosses into a part that is not open, and the document's hash is never
-        answered. The page a browser shows is read with the events route.
+        answered. The page a browser shows is read with the events route. What an uploader shows teammates before
+        it is pushed is never in it: the new session would keep it.
       tags: [anchored-sessions]
       parameters:
         - name: index
@@ -3562,7 +3575,7 @@ paths:
     get:
       operationId: listAnchoredCommitSegments
       summary: List the segments that end at a commit
-      description: Readable by whoever may view the repository, which is a viewer and, in a public repository, a visitor who is not signed in. Returns the segments of the caller's own sessions, and of other accounts' sessions those that are open.
+      description: Readable by whoever may view the repository, which is a viewer and, in a public repository, a visitor who is not signed in. Returns the segments of the caller's own sessions, of other accounts' sessions those that are open, and for a teammate those their uploader shows before they are pushed (`members_only`).
       tags: [anchored-sessions]
       responses:
         '200':
@@ -3877,7 +3890,7 @@ paths:
     get:
       operationId: readAnchoredSessionEvents
       summary: Read a session's conversation, as far as the caller may
-      description: Readable by whoever may view the repository, which is a viewer and, in a public repository, a visitor who is not signed in. The conversation is read by the session, never by the hash of the document that holds it. The uploader reads all of it; anyone else reads only the events that are open to the team. A page never crosses into what the caller may not read, and an offset there is not found.
+      description: Readable by whoever may view the repository, which is a viewer and, in a public repository, a visitor who is not signed in. The conversation is read by the session, never by the hash of the document that holds it. The uploader reads all of it; anyone else reads only the events that are open to the team, and a teammate those the uploader shows before they are pushed. A page never crosses into what the caller may not read, and an offset there is not found.
       tags: [anchored-sessions]
       responses:
         '200':
@@ -4404,6 +4417,67 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: Storage is unavailable }
         '503': { description: Collector reports unavailable }
+
+  /repos/{repoID}/rest-share:
+    parameters:
+      - $ref: '#/components/parameters/repoID'
+      - $ref: '#/components/parameters/DocIdentities'
+    get:
+      operationId: getRestShare
+      summary: Read whether teammates are shown what the caller says before it is pushed
+      description: >-
+        The caller's own choice for this repository, never anybody else's. For a member of the repository who is
+        signed in on the web: an MCP connection and a CLI sign-in are refused, so that no agent reads or changes it.
+      tags: [anchored-sessions]
+      responses:
+        '200':
+          description: The caller's choice
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RestShareState' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Storage is unavailable }
+        '503': { description: Anchored session service unavailable }
+    put:
+      operationId: setRestShare
+      summary: Show teammates what the caller says before it is pushed, or stop
+      description: >-
+        For the caller, who is signed in on the web and a member of the repository. While it is on, whoever has a
+        role in the repository reads what is said in the caller's sessions from then on, before it is pushed; it
+        stays shown when it is committed, and a push opens it to everyone who may view the repository. What was said
+        before stays closed, except that a turn from shortly before, which the server did not have yet, can count as
+        new when the computer's clock runs ahead. Turning it off closes at once what is not pushed. Turned on while
+        it is on, it keeps its beginning. It turns off by itself when the repository becomes public, is archived,
+        deleted or moved to another owner, and when the caller is removed from it, and it does not come back on by
+        itself.
+        Written to the organization's audit as `anchored_session.rest_shown` and `anchored_session.rest_hidden`;
+        asking for what is so already writes nothing. Moves the mark of `/repos/{repoID}/revision`.
+      tags: [anchored-sessions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: ['on']
+              properties:
+                'on': { type: boolean }
+      responses:
+        '200':
+          description: The caller's choice as it is now
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RestShareState' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: The repository is public or archived and it was to be turned on, or storage is unavailable }
+        '415': { description: Content-Type must be application/json }
+        '503': { description: Anchored session service unavailable }
 
   /repos/{repoID}/push-origins/wait:
     parameters:

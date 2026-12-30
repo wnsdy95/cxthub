@@ -1233,6 +1233,23 @@ func (s *IdentityService) ResolveSession(ctx context.Context, token string) (dom
 	return user, nil
 }
 
+// RequireWebSession refuses an account that is not signed in on the web with
+// this token: a CLI, an upload token and an AI tool are not the person's own
+// hand.
+func (s *IdentityService) RequireWebSession(ctx context.Context, actor, token string) error {
+	if actor == "" || !strings.HasPrefix(token, "sess_") {
+		return domain.ErrForbidden
+	}
+	sess, user, err := s.resolveSessionRecord(ctx, token)
+	if err != nil {
+		return err
+	}
+	if sess.Kind != "web" || user.ID != actor {
+		return domain.ErrForbidden
+	}
+	return nil
+}
+
 // ResolveUser interprets a Bearer token as a user: "sess_" prefix indicates a server session, otherwise validates and upserts an IDP token.
 // The requireUser middleware is used on all protected routes.
 func (s *IdentityService) ResolveUser(ctx context.Context, bearer string) (domain.User, error) {

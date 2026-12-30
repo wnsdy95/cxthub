@@ -20,6 +20,9 @@ type AnchoredSessions interface {
 	// AnchoredSessionContentAccess says what the caller may read of a
 	// session's conversation.
 	AnchoredSessionContentAccess(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) (domain.AnchoredContentAccess, error)
+	// AnchoredSessionShownAccess says the same with what the session's author
+	// shows teammates before it is pushed.
+	AnchoredSessionShownAccess(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) (domain.AnchoredContentAccess, error)
 	// SetAnchoredSessionArchived archives a session or restores it: its
 	// uploader may, and whoever manages the repository.
 	SetAnchoredSessionArchived(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string, archived bool) (domain.AnchoredSessionArchive, error)
@@ -34,8 +37,17 @@ type AnchoredSessions interface {
 	ListAnchoredSessionRemovals(ctx context.Context, repo domain.ContentHash) ([]domain.AnchoredSessionRemovalView, error)
 	// ReadAnchoredSessionFragments reads a session's conversation from one
 	// event on, as whole events within a byte budget, within what the
-	// caller may read.
+	// caller may read. A session is continued from it, so it never gives
+	// what an author shows teammates before it is pushed.
 	ReadAnchoredSessionFragments(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string, index, offset, limit, budget int) (domain.AnchoredFragmentPage, error)
+}
+
+// RestShares is each person's own choice to show teammates, in a repository,
+// what is said in the person's sessions from then on, before it is pushed.
+type RestShares interface {
+	GetRestShare(ctx context.Context, repo domain.ContentHash) (domain.RestShareState, error)
+	// SetRestShare turns the caller's choice on or off.
+	SetRestShare(ctx context.Context, repo domain.ContentHash, on bool) (domain.RestShareState, error)
 }
 
 // AnchoredUsage stores the token usage a member's CLI counted for one of that
@@ -89,7 +101,8 @@ type AnchoredQueries interface {
 	// PrepareAnchoredSearch says that a search of the repository may come. It returns at once and answers nothing.
 	PrepareAnchoredSearch(repo domain.ContentHash)
 	SearchAnchored(ctx context.Context, repo domain.ContentHash, query string) (domain.AnchoredSearchResult, error)
-	// ReadAnchoredSessionFragments reads a session's conversation from one
-	// event on, within a byte budget and within what the caller may read.
-	ReadAnchoredSessionFragments(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string, index, offset, limit, budget int) (domain.AnchoredFragmentPage, error)
+	// ReadShownSessionFragments reads a session's conversation from one
+	// event on, within a byte budget and within what the caller may read,
+	// what the author shows teammates before it is pushed included.
+	ReadShownSessionFragments(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string, index, offset, limit, budget int) (domain.AnchoredFragmentPage, error)
 }

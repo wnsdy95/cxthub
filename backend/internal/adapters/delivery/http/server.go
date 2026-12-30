@@ -197,6 +197,10 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/v1/repos/{repoID}/anchored-notes", s.guard(domain.RoleMember, s.createAnchoredNote))
 	mux.HandleFunc("PUT /api/v1/repos/{repoID}/anchored-notes/{noteID}", s.guard(domain.RoleMember, s.updateAnchoredNote))
 	mux.HandleFunc("DELETE /api/v1/repos/{repoID}/anchored-notes/{noteID}", s.guard(domain.RoleMember, s.deleteAnchoredNote))
+	// The caller's own choice. Whether its role is enough is the service's to
+	// say, so that an archived repository answers a conflict.
+	mux.HandleFunc("GET /api/v1/repos/{repoID}/rest-share", s.guard(domain.RoleViewer, s.getRestShare))
+	mux.HandleFunc("PUT /api/v1/repos/{repoID}/rest-share", s.guard(domain.RoleViewer, s.putRestShare))
 	mux.HandleFunc("GET /api/v1/repos/{repoID}/worktrees", s.guard(domain.RoleViewer, s.listWorktrees))
 	mux.HandleFunc("PUT /api/v1/repos/{repoID}/worktrees", s.guard(domain.RoleMember, s.putWorktrees))
 	mux.HandleFunc("PUT /api/v1/repos/{repoID}/collector", s.guard(domain.RoleMember, s.putCollector))

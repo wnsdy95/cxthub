@@ -68,6 +68,8 @@ type Service struct {
 	searchPacked, searchUnpacked atomic.Bool
 	// searchTurns has one person's searches run one after another.
 	searchTurns anchoredSearchTurns
+	// pieceSummaries remembers which events retell what was said before them.
+	pieceSummaries pieceSummaries
 }
 
 // SetRepositoryStoragePolicy has a repository whose visibility the GitHub
