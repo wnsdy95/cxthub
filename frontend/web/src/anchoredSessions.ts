@@ -93,9 +93,10 @@ export function anchoredSessionName(index: Pick<AnchoredIndex, 'sessions' | 'arc
 
 /**
  * A search snippet as text: the Markdown marks a message was written with (fences, emphasis, inline code, headings)
- * left out, and split around each place the query was found, so the view can mark them.
+ * left out, and split around each place the query was found, so the view can mark them. When the server looked for
+ * separate words, those are marked in its place: where a word begins with one, or inside words when none does.
  */
-export function anchoredSnippet(snippet: string, query: string): { text: string; found: boolean }[] {
+export function anchoredSnippet(snippet: string, query: string, words?: string[]): { text: string; found: boolean }[] {
   const text = snippet
     .replace(/```[\w-]*\n?/g, '')
     .replace(/\*\*(?=\S)((?:(?!\*\*)[\s\S])*\S)\*\*/g, (typed: string, words: string, at: number, whole: string) => (literalStars(whole, at, at + typed.length - 2, 2) ? typed : words))
@@ -103,17 +104,22 @@ export function anchoredSnippet(snippet: string, query: string): { text: string;
     .replace(/^\s{0,3}#{1,6}\s+/gm, '')
     .replace(/\s+/g, ' ')
     .trim();
-  const asked = query.trim().toLowerCase();
-  if (asked.length < 2) return [{ text, found: false }];
-  const parts: { text: string; found: boolean }[] = [];
   const lower = text.toLowerCase();
+  const places = (words ?? [query.trim().toLowerCase()]).filter(asked => asked.length > 1).flatMap(asked => {
+    const all: { at: number; end: number }[] = [];
+    for (let at = lower.indexOf(asked); at !== -1; at = lower.indexOf(asked, at + asked.length)) all.push({ at, end: at + asked.length });
+    const begins = words ? all.filter(({ at }) => !/[\p{L}\p{M}\p{N}_]$/u.test(lower.slice(0, at))) : [];
+    return begins.length > 0 ? begins : all;
+  }).sort((a, b) => a.at - b.at || b.end - a.end);
+  const parts: { text: string; found: boolean }[] = [];
   let from = 0;
-  for (let at = lower.indexOf(asked); at !== -1; at = lower.indexOf(asked, at + asked.length)) {
+  for (const { at, end } of places) {
+    if (at < from) continue;
     if (at > from) parts.push({ text: text.slice(from, at), found: false });
-    parts.push({ text: text.slice(at, at + asked.length), found: true });
-    from = at + asked.length;
+    parts.push({ text: text.slice(at, end), found: true });
+    from = end;
   }
-  if (from < text.length) parts.push({ text: text.slice(from), found: false });
+  if (from < text.length || parts.length === 0) parts.push({ text: text.slice(from), found: false });
   return parts;
 }
 

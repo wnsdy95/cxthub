@@ -410,6 +410,21 @@ func TestMalformedConversationPacksAreRefused(t *testing.T) {
 				})
 				check(err)
 			}
+			for _, word := range NewSearchWords(query) {
+				for _, way := range slices.Concat([]SearchWord{word}, word.Fewer(), word.Looser(true)) {
+					needles, fits := packTestWordsOf(pack, way)
+					if !fits || len(needles) == 0 {
+						continue
+					}
+					_, err := pack.Match(needles, func(group int) ([]byte, error) {
+						if group >= len(broken.Lists) {
+							return nil, errConversationPack("lists")
+						}
+						return broken.Lists[group], nil
+					})
+					check(err)
+				}
+			}
 		}
 		for _, group := range broken.Marks {
 			_, err := ReadConversationMarks(group)

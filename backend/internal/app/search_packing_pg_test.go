@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net/url"
 	"slices"
@@ -139,6 +140,100 @@ type packedSearchHit struct {
 	event   int
 }
 
+// looseWant looks for the words of a query as a search does after nothing had
+// the phrase, but in each text the reader is given.
+func looseWant(query string, directory *anchoredSearchDirectory, reader string, texts map[string][]string, titles []string) (string, []packedSearchHit) {
+	words := domain.NewSearchWords(query)
+	type part struct {
+		session     string
+		first, last int
+	}
+	var parts []part
+	open := func(visit func(session string, event int, text string)) {
+		for _, part := range parts {
+			for event := part.first; event < part.last; event++ {
+				visit(part.session, event, texts[part.session][event])
+			}
+		}
+	}
+	titles = slices.Clone(titles)
+	for _, report := range directory.reports {
+		view, ok := report.view(reader)
+		if !ok {
+			continue
+		}
+		for _, held := range view.Body.OpenParts() {
+			parts = append(parts, part{view.SessionID, held.FirstEvent, held.FirstEvent + held.Events})
+		}
+		for _, segment := range view.Body.Segments {
+			for _, commit := range segment.Commits {
+				titles = append(titles, strings.ToLower(commit.Subject))
+			}
+		}
+	}
+	for number, word := range words {
+		for _, way := range append([]domain.SearchWord{word}, word.Looser(true)...) {
+			held := slices.ContainsFunc(titles, way.Held)
+			open(func(_ string, _ int, text string) { held = held || way.Held(text) })
+			if held {
+				words[number] = way
+				break
+			}
+		}
+	}
+	count := func(text string) int { return len(heldWords(words, text)) }
+	list := func(need, most int) []packedSearchHit {
+		var hits []packedSearchHit
+		given := map[string]int{}
+		for held := most; held >= need; held-- {
+			open(func(session string, event int, text string) {
+				if count(text) == held && given[session] < domain.AnchoredSearchSessionHits && len(hits) < domain.AnchoredSearchKindLimit {
+					given[session]++
+					hits = append(hits, packedSearchHit{session, event})
+				}
+			})
+		}
+		return hits
+	}
+	titled := func(need int) bool {
+		return slices.ContainsFunc(titles, func(title string) bool { return count(title) >= need })
+	}
+	all := len(words)
+	if all == 0 {
+		return "", nil
+	}
+	if hits := list(all, all); len(hits) > 0 || titled(all) {
+		return "message", hits
+	}
+	var hits []packedSearchHit
+	given := map[string]int{}
+	for _, part := range parts {
+		together, best, most := map[int]bool{}, 0, 0
+		for event := part.first; event < part.last; event++ {
+			text := texts[part.session][event]
+			for number, word := range words {
+				together[number] = together[number] || word.Held(text)
+			}
+			if held := count(text); held > most {
+				best, most = event, held
+			}
+		}
+		if len(together) > 0 && !slices.Contains(slices.Collect(maps.Values(together)), false) && given[part.session] < domain.AnchoredSearchSessionHits && len(hits) < domain.AnchoredSearchKindLimit {
+			given[part.session]++
+			hits = append(hits, packedSearchHit{part.session, best})
+		}
+	}
+	if len(hits) > 0 {
+		return "segment", hits
+	}
+	if need := max(2, (3*all+4)/5); all > 2 {
+		if hits := list(need, all-1); len(hits) > 0 || titled(need) {
+			return "some", hits
+		}
+	}
+	return "", nil
+}
+
 // A search with packs finds what a look at each text the reader is given
 // finds, however old the packs are, and says the same of it as a search that
 // reads each document.
@@ -176,13 +271,30 @@ func TestPGPackedSearchFindsWhatTheTextsHold(t *testing.T) {
 	}
 	worker := fixture.packing(t)
 	kept := NewService(fixture.storage, fixture.storage, fixture.storage)
+	_, remote, err := kept.readSearchedRemote(systemTestContext(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	for _, commit := range remote.commits {
+		titles = append(titles, commit.Lower)
+	}
+	for _, branch := range remote.branches {
+		titles = append(titles, branch.low)
+	}
+	loosely := map[string]int{}
 	compare := func(when string, rounds int, whole bool) {
 		t.Helper()
 		plain := NewService(fixture.storage, fixture.storage, fixture.storage)
 		plain.searchUnkept.Store(true)
 		found := 0
-		for range rounds {
-			query, err := domain.NormalizeAnchoredSearchQuery(packedSearchQuery(random))
+		for round := range rounds {
+			asked := packedSearchQuery(random)
+			if round%4 == 3 {
+				// Words that seldom are in one message.
+				asked = fmt.Sprintf("word%d word%d", random.IntN(400), random.IntN(400))
+			}
+			query, err := domain.NormalizeAnchoredSearchQuery(asked)
 			if err != nil || len([]rune(query)) < domain.AnchoredSearchTextMin {
 				continue
 			}
@@ -229,6 +341,16 @@ func TestPGPackedSearchFindsWhatTheTextsHold(t *testing.T) {
 						if hit.Kind == domain.AnchoredHitSegment {
 							hits = append(hits, packedSearchHit{hit.SessionID, *hit.Event})
 						}
+					}
+					if len(want) == 0 && len(phraseAnswer(got).Hits) == 0 {
+						// Nothing has the phrase: the words are looked for.
+						if whole {
+							match, loose := looseWant(query, directory, fixture.users[name], texts, titles)
+							if loosely[match]++; got.Match != match || !slices.Equal(hits, loose) {
+								t.Fatalf("%s, %s asked for the words of %q (%s):\n got %s %v\nwant %s %v", when, name, query, from, got.Match, hits, match, loose)
+							}
+						}
+						continue
 					}
 					if !slices.Equal(hits, want) {
 						t.Fatalf("%s, %s asked for %q (%s):\n got %v\nwant %v", when, name, query, from, hits, want)
@@ -301,6 +423,11 @@ func TestPGPackedSearchFindsWhatTheTextsHold(t *testing.T) {
 	compare("after some were archived and one removed", 20, true)
 	fixture.pack(t, worker)
 	compare("after the packs were cleaned", 20, true)
+	for _, match := range []string{domain.AnchoredMatchMessage, domain.AnchoredMatchSegment, domain.AnchoredMatchSome, ""} {
+		if loosely[match] == 0 {
+			t.Errorf("no query without its phrase was answered with %q: %v", match, loosely)
+		}
+	}
 	set, err := kept.searchPacks(systemTestContext(), repo, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -752,8 +879,8 @@ func TestPGSearchPacksFromBeforeTheJoints(t *testing.T) {
 			if err != nil {
 				t.Fatal(when, err)
 			}
-			said, _ := json.Marshal(got.Hits)
-			if meant, _ := json.Marshal(want.Hits); string(said) != string(meant) {
+			said, _ := json.Marshal(phraseAnswer(got).Hits)
+			if meant, _ := json.Marshal(phraseAnswer(want).Hits); string(said) != string(meant) {
 				t.Fatalf("%s: %q is answered with\n%s\nwant\n%s", when, query, said, meant)
 			}
 		}

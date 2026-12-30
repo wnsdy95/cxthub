@@ -521,6 +521,20 @@ assert.match(searched, /More was found than is listed\./);
 assert.doesNotMatch(searched, /class="anchor-commits"/, 'the results stand in place of the commit graph');
 assert.match(renderSearch('parser', { truncated: false, hits: [] }), /Nothing was found\./);
 assert.match(renderSearch('p'), /Type at least two characters\./);
+assert.doesNotMatch(renderSearch('parser', { truncated: false, hits: [] }), /Not everything could be searched/);
+// Nothing found is not more than is listed, and not a sure answer either when not everything was searched.
+const partly = renderSearch('CI', { truncated: true, hits: [] });
+assert.match(partly, /Nothing was found\..*?<p class="anchor-card-meta">Not everything could be searched\. Try three characters or more, or the one word that tells most\.<\/p>/s);
+assert.doesNotMatch(partly, /More was found/);
+assert.doesNotMatch(searched, /Not everything could be searched/);
+assert.match(translate('ko', 'anchored.searchPartly'), /\uC138 \uAE00\uC790 \uC774\uC0C1/);
+// Without the phrase the server looks for the words: the view says so, and marks them in place of the phrase.
+assert.doesNotMatch(searched, /No exact match/);
+const byWords = renderSearch('parser committing', { truncated: false, match: 'message', words: ['parser', 'commit'], hits: [
+  { kind: 'segment', title: 'assistant', snippet: 'Committed the parser.', provider: 'claude', session_id: 'parent-session', segment_no: 2, event: 1 },
+] });
+assert.match(byWords, /<p class="anchor-card-meta">No exact match\. Found by separate words\.<\/p>.*?<mark>Commit<\/mark><span>ted the <\/span><mark>parser<\/mark>/s);
+assert.match(translate('ko', 'anchored.searchWords'), /\uB2E8\uC5B4\uBCC4\uB85C/);
 assert.match(translate('ko', 'anchored.hit_segment'), /\uC870\uAC01/);
 
 assert.match(translate('ko', 'anchored.heldOnlyYou'), /\uB098\uB9CC \uBD04/);

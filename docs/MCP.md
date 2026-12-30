@@ -195,7 +195,36 @@ session's message, a parent's request to its sub-agent), `notice` for what the
 coding tool itself wrote, and otherwise `user` or `assistant`. In a Claude
 sub-session, the user's side is the parent's unless it is a notice, also where
 an older CLI uploaded it without marks. Only what the caller may read is
-searched. `truncated` says when more was found than is listed.
+searched. `truncated` says when more was found than is listed, or when not
+everything could be searched.
+
+The query is looked for as one phrase first, in any letter case. When nothing
+holds it, it is looked for by its words, and `match` says how the hits have
+them:
+
+| `match` | The hits |
+|---|---|
+| absent | have the query as one phrase |
+| `message` | have every word, in one message, title or note, in any order |
+| `segment` | are in a segment that has every word, in whatever messages; each is the message with the most of them |
+| `some` | have at least two words and three in five of them, in one message, title or note; the ones with the most words come first |
+
+`words` lists what was looked for. Very common words are left out, common
+English endings and Korean particles are cut, and a word is found where another
+begins with it: `uploads` finds `upload` and `uploading`, and no synonym. A
+number and a word of up to three letters are found only whole, also with a
+Korean particle behind them. When too many words of the conversations begin
+with one of the query, or with a part of a name such as `parseConfig`, those
+have to hold it as it was asked, without its ending or with a common one, and
+`truncated` is true. Of a longer query the first eight words count.
+In a `segment` or `some` answer each hit lists its own `words`. These hits are
+weaker than a phrase, so read them before you rely on them. A query of two
+characters is looked for in the conversations only once the server has prepared
+them (see [ARCHITECTURE.md](ARCHITECTURE.md#session-search)): two letters or
+digits as a whole word, two Korean, Han or Kana characters anywhere.
+
+An answer without hits names the `repository` that was searched, and `note`
+says in one sentence why nothing was found and what to try.
 
 ### Following continuation cursors
 

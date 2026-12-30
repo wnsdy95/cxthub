@@ -464,6 +464,46 @@ func TestSessionCommitSummariesAndSearchTools(t *testing.T) {
 	if !reflect.DeepEqual(queries.asked, []string{"session-reader search parser"}) {
 		t.Fatalf("asked: %v", queries.asked)
 	}
+	for _, only := range []string{"match", "words", "repository", "note"} {
+		if _, has := answer[only]; has {
+			t.Fatalf("an answer to the phrase has %s: %v", only, answer)
+		}
+	}
+}
+
+// A search says when only the words were found, and which. One that found
+// nothing names the repository and says why.
+func TestSessionSearchSaysWhatWasLookedFor(t *testing.T) {
+	server, queries, user, repo := sessionToolFixture(t)
+	args := map[string]any{"repository": string(repo.ID), "query": "parser dates tomorrow"}
+	queries.found = domain.AnchoredSearchResult{Match: domain.AnchoredMatchSome, Words: []string{"parser", "date", "tomorrow"}, Hits: []domain.AnchoredSearchHit{
+		{Kind: domain.AnchoredHitCommit, Title: "Add the parser for dates", Words: []string{"parser", "date"}},
+	}}
+	answer, _ := sessionToolAnswer(t, server, user, "session_search", args)
+	want := map[string]any{"match": "some", "words": []any{"parser", "date", "tomorrow"}, "truncated": false, "hits": []any{
+		map[string]any{"kind": "commit", "title": "Add the parser for dates", "words": []any{"parser", "date"}},
+	}}
+	if !reflect.DeepEqual(answer, want) {
+		t.Fatalf("words that were found: %v", answer)
+	}
+	for nothing, note := range map[string]string{
+		domain.AnchoredNothingHeld:   "Nothing you can read in session-reader/sessions was found with these words (parser, date): try other words, or another repository.",
+		domain.AnchoredNothingShort:  "Nothing was found in session-reader/sessions, but not all conversations are searched for so short a query: use three characters or more.",
+		domain.AnchoredNothingPart:   "Nothing was found in session-reader/sessions, but not all of it could be searched for the separate words (parser, date): try the one word that tells most.",
+		domain.AnchoredNothingInTime: "Nothing was found in session-reader/sessions before the time limit of a search: use fewer words that tell more.",
+	} {
+		queries.found = domain.AnchoredSearchResult{Hits: []domain.AnchoredSearchHit{}, Words: []string{"parser", "date"}, Nothing: nothing}
+		answer, _ := sessionToolAnswer(t, server, user, "session_search", args)
+		if want := map[string]any{"hits": []any{}, "truncated": false, "words": []any{"parser", "date"}, "repository": "session-reader/sessions", "note": note}; !reflect.DeepEqual(answer, want) {
+			t.Fatalf("nothing was found: %v, want %v", answer, want)
+		}
+	}
+	// Whoever asked for one word has no other to pick from the query.
+	queries.found = domain.AnchoredSearchResult{Hits: []domain.AnchoredSearchHit{}, Words: []string{"parser"}, Nothing: domain.AnchoredNothingPart}
+	answer, _ = sessionToolAnswer(t, server, user, "session_search", args)
+	if note := "Nothing was found in session-reader/sessions, but not all of it could be searched for the word (parser): try a longer word, or one that is less common."; answer["note"] != note {
+		t.Fatalf("one word was not found: %v", answer["note"])
+	}
 }
 
 // The notes people wrote about a commit come with it, also when no session made

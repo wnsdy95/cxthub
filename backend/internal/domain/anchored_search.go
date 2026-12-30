@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Searching the sessions tab. One query is looked for in everything the tab
@@ -32,6 +34,9 @@ const (
 	anchoredSearchQueryMin = 2
 	anchoredSearchQueryMax = 256
 	anchoredSnippetRunes   = 160
+	// anchoredSnippetPlaces is how many places of one word are looked at for
+	// the one to show.
+	anchoredSnippetPlaces = 64
 )
 
 // AnchoredSearchHit is one thing the query was found in.
@@ -60,14 +65,50 @@ type AnchoredSearchHit struct {
 	Target *AnchoredNoteTarget `json:"target,omitempty"`
 
 	At *time.Time `json:"at,omitempty"`
+
+	// Words are those of the answer's words that are in the message or title
+	// itself, when the hit need not have all of them.
+	Words []string `json:"words,omitempty"`
 }
 
+// How an answer holds the words of a query that nothing has as one phrase.
+const (
+	// AnchoredMatchMessage: each hit has every word.
+	AnchoredMatchMessage = "message"
+	// AnchoredMatchSegment: every word is in the segment the hit is in, and no
+	// message there has more of them than the hit.
+	AnchoredMatchSegment = "segment"
+	// AnchoredMatchSome: each hit has most of the words.
+	AnchoredMatchSome = "some"
+)
+
+// Why an answer has no hit. None of them tells of a text the reader may not
+// read.
+const (
+	// AnchoredNothingHeld: nothing the reader may read has the words.
+	AnchoredNothingHeld = "held"
+	// AnchoredNothingShort: a query of two characters was not looked for in
+	// the conversations.
+	AnchoredNothingShort = "short"
+	// AnchoredNothingPart: some conversations were not looked in for the
+	// separate words, or not for every form of one.
+	AnchoredNothingPart = "part"
+	// AnchoredNothingInTime: the search stopped at its time limit.
+	AnchoredNothingInTime = "time"
+)
+
 // AnchoredSearchResult is the answer to one query. Truncated is true when a
-// kind reached its limit or not every conversation was read: a narrower
-// query finds what was left out.
+// kind reached its limit, not every conversation was read or a word was not
+// looked for in every form: a narrower query finds what was left out.
 type AnchoredSearchResult struct {
 	Hits      []AnchoredSearchHit `json:"hits"`
 	Truncated bool                `json:"truncated"`
+	// Match is empty when the hits have the query as one phrase. Otherwise
+	// nothing has it so, and Words are what was looked for in its place.
+	Match string   `json:"match,omitempty"`
+	Words []string `json:"words,omitempty"`
+	// Nothing says why there are no hits, for the tool that puts it in words.
+	Nothing string `json:"-"`
 }
 
 // NormalizeAnchoredSearchQuery returns the query as it is compared: without
@@ -84,15 +125,20 @@ func NormalizeAnchoredSearchQuery(raw string) (string, error) {
 // normalized, is found in text, on one line. It answers false when the query
 // is not in the text.
 func AnchoredSnippet(text, query string) (string, bool) {
-	runes, lowered := []rune(text), []rune(strings.ToLower(text))
-	// Lower case keeps the number of runes for the text this is used on; when
-	// it does not, the match is reported without a place.
-	at := strings.Index(string(lowered), query)
+	low := strings.ToLower(text)
+	at := strings.Index(low, query)
 	if at < 0 {
 		return "", false
 	}
-	start := len([]rune(string(lowered)[:at]))
-	if len(lowered) != len(runes) {
+	return anchoredSnippetAt(text, low, utf8.RuneCountInString(low[:at])), true
+}
+
+// anchoredSnippetAt returns the text around a character, on one line. low is
+// the text in lower case. That keeps the number of characters for the text
+// this is used on; when it does not, the text is given from its beginning.
+func anchoredSnippetAt(text, low string, start int) string {
+	runes := []rune(text)
+	if utf8.RuneCountInString(low) != len(runes) {
 		start = 0
 	}
 	from := start - anchoredSnippetRunes/4
@@ -110,7 +156,7 @@ func AnchoredSnippet(text, query string) (string, bool) {
 	if to < len(runes) {
 		snippet += "…"
 	}
-	return snippet, true
+	return snippet
 }
 
 // EventPart says which part of the session an event of its conversation is
@@ -129,16 +175,45 @@ func (b AnchoredSessionBody) EventPart(event int) (segmentNo int, rest bool, ok 
 	return 0, false, false
 }
 
-// HoldsEvents reports whether any event from first up to end, which is not
-// one of them, is in a part of the session: what EventPart answers for each.
-func (b AnchoredSessionBody) HoldsEvents(first, end int) bool {
+// OpenParts lists the parts of the session EventPart names, in their order.
+func (b AnchoredSessionBody) OpenParts() []AnchoredRange {
+	parts := make([]AnchoredRange, 0, len(b.Segments)+1)
 	for _, segment := range b.Segments {
-		if !segment.Hidden && first < segment.FirstEvent+segment.Events && segment.FirstEvent < end {
-			return true
+		if !segment.Hidden {
+			parts = append(parts, segment.AnchoredRange)
 		}
 	}
-	part := b.Uncommitted
-	return part != nil && first < part.FirstEvent+part.Events && part.FirstEvent < end
+	if b.Uncommitted != nil {
+		parts = append(parts, b.Uncommitted.AnchoredRange)
+	}
+	return parts
+}
+
+// EventRuns are events of a session that follow one another, each run by its
+// first event and the one after its last. The runs are in order, with other
+// events between them.
+type EventRuns [][2]int
+
+// OpenEvents are the events EventPart places in the session. Whether one is
+// open is found in them without going through all its segments.
+func (b AnchoredSessionBody) OpenEvents() EventRuns {
+	runs := EventRuns{}
+	for _, part := range b.OpenParts() {
+		first, end := part.FirstEvent, part.FirstEvent+part.Events
+		if last := len(runs) - 1; last >= 0 && runs[last][1] == first {
+			runs[last][1] = end
+		} else if first < end {
+			runs = append(runs, [2]int{first, end})
+		}
+	}
+	return runs
+}
+
+// Hold reports whether any event from first up to end, which is not one of
+// them, is in a run.
+func (r EventRuns) Hold(first, end int) bool {
+	at := sort.Search(len(r), func(run int) bool { return r[run][1] > first })
+	return at < len(r) && r[at][0] < end
 }
 
 // PartEndedAt is when the part of the body that EventPart names ended: a
@@ -178,10 +253,10 @@ var ErrSearchTooBroad = errors.New("the search took too long; use a longer or mo
 // search_busy).
 var ErrSearchBusy = errors.New("another search of yours is still running; try again when it ends")
 
-// AnchoredSearchTextMin is the shortest query the conversations are searched
-// for. Shorter ones (2 characters) search commits, branches, pull requests
-// and notes only: no trigram index can serve them, and scanning every
-// conversation for them is what overloaded the database.
+// AnchoredSearchTextMin is the shortest query every conversation is searched
+// for. Shorter ones (2 characters) are looked for in the search packs only
+// (NewConversationShortQuery): no trigram index can serve them, and scanning
+// every conversation for them is what overloaded the database.
 const AnchoredSearchTextMin = 3
 
 // AnchoredSessionMark says which stored version of a session's report, and of

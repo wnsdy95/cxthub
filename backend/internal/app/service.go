@@ -46,12 +46,13 @@ type Service struct {
 	// searchTexts and searchMarks keep what the searches last read of the
 	// conversations, and searchWarming is held while more of them is read
 	// for the searches to come, and searchListing while the older ones are
-	// listed. searchListed, when a test sets it, stands for
-	// conversationDocsListed.
+	// listed. searchListed and searchBudget, when a test sets them, stand for
+	// conversationDocsListed and anchoredSearchTextBudget.
 	searchTexts                  conversationTexts
 	searchMarks                  conversationMarks
 	searchWarming, searchListing sync.Mutex
 	searchListed                 int
+	searchBudget                 time.Duration
 	// searchKept and searchUnkept say, once a search asked, whether this
 	// server may read what keeping them takes (anchoredSearchStore).
 	searchKept, searchUnkept atomic.Bool

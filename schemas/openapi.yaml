@@ -1089,6 +1089,11 @@ components:
             in a Claude sub-session such a message that is neither a notice nor a summary is the parent's, and
             is agent.
         snippet: { type: string, description: The text around the match, for a conversation or a note. }
+        words:
+          type: array
+          items: { type: string }
+          description: >-
+            With `match` segment or some, those of the answer's words that this hit has.
         pull: { type: integer }
         branch: { type: string }
         commit: { type: string }
@@ -1107,7 +1112,21 @@ components:
         hits:
           type: array
           items: { $ref: '#/components/schemas/AnchoredSearchHit' }
-        truncated: { type: boolean, description: True when a kind reached its limit or not every conversation was read. }
+        truncated: { type: boolean, description: "True when a kind reached its limit, not every conversation was read, or a word of the query was not looked for in every form." }
+        match:
+          type: string
+          enum: [message, segment, some]
+          description: >-
+            Absent when the hits have the query as one phrase. Otherwise nothing has it so, and the hits have its
+            words: message, every word in one message, title or note; segment, every word somewhere in one segment,
+            and the hit is the message there with the most of them; some, at least two words and three in five of
+            them in one message, title or note.
+        words:
+          type: array
+          items: { type: string }
+          description: >-
+            The words that were looked for when nothing had the query as one phrase: without very common words and
+            endings, at most eight.
     AnchoredNote:
       type: object
       required: [repo_id, id, target, author, body, created_at, updated_at]
@@ -3856,7 +3875,8 @@ paths:
         commit numbers, in the conversations of sessions and in manual notes. Each hit says which of these it is.
         The caller is answered only from what that caller may read: a part of another account's session that is
         not open is never a hit. A kind lists at most 20 hits and a session at most 3; `truncated` says that
-        more was found, or that not every conversation could be read.
+        more was found, or that not every conversation could be read. When nothing has the query as one phrase, it
+        is looked for by its words, and `match` says so.
       tags: [anchored-sessions]
       parameters:
         - name: q
