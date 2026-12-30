@@ -15,7 +15,7 @@ We installed both in one small repository and ran one Claude Code session that m
 | Link from commit to conversation | An `Entire-Checkpoint` trailer in the commit message | None in the message; matched from the session and Git |
 | Where the conversation is stored | `refs/entire/checkpoints/...` in your Git remote | A CXTHub server, hosted or your own |
 | When it leaves your computer | With `git push`; one line about the goal can go earlier (see below) | As you work |
-| When teammates can read it | After the refs are pushed, which `git push` does for you | After the commit is on GitHub |
+| When teammates can read it | After the refs are pushed, which `git push` does for you | After the commit is on GitHub, or earlier if the author turns that on |
 | Who can read it | Anyone who can fetch the repository | Anyone who may view the repository on CXTHub |
 | Reading in a browser | On entire.com, once the repository is there | On the commit’s page on CXTHub |
 | Search | `entire search` and MCP, both with an account | On the website and over MCP |
@@ -49,7 +49,7 @@ We tried a case that comes up often. In one session the agent committed on a bra
 
 Entire keeps the session so far with each checkpoint, and by default `git push` uploads the checkpoints of other branches too. CXTHub opens one part of the session per pushed commit.
 
-The reverse matters as well. With Entire, the transcript stays on your computer until you push. One line with the session’s goal goes to Entire earlier if you are logged in and the repository is there; `entire configure --session-intent=false` turns that off. `cxt` uploads the conversation while you work, and until the push only you and whoever runs the server can read it.
+The reverse matters as well. With Entire, the transcript stays on your computer until you push. One line with the session’s goal goes to Entire earlier if you are logged in and the repository is there; `entire configure --session-intent=false` turns that off. `cxt` uploads the conversation while you work, and until the push only you and whoever runs the server can read it. In a private repository you can show teammates what is not pushed yet; it is off at first, and was off in this test.
 
 ## Secrets in the transcript
 

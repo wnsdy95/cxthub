@@ -40,7 +40,7 @@ Mina sees that a retry was removed and wants to know why.
 
 **With claude-mem** the note is in a database on Alex’s computer. Mina asks Alex. There is an optional shared workspace, TeamBrain, in which each person chooses which folders to share. We did not test it.
 
-**With CXTHub** Mina opens the commit and reads: “the bank blocks our key for an hour after five rejected requests”. That is Alex’s own sentence, with the commands that followed. We tested this with two accounts. Before the push Mina found nothing. After the push the sentence was there, and what Alex discussed after the last commit was not.
+**With CXTHub** Mina opens the commit and reads: “the bank blocks our key for an hour after five rejected requests”. That is Alex’s own sentence, with the commands that followed. We tested this with two accounts. Before the push Mina found nothing. After the push the sentence was there, and what Alex discussed after the last commit was not. In a private repository, the author can show teammates what is not pushed yet; it was off in this test.
 
 **Better fit: CXTHub.** The reader starts from the commit, not from a search.
 
@@ -65,7 +65,7 @@ By default claude-mem also keeps a copy of the original in its database, and the
 
 Both mask some secrets and miss others. In a note that we saved in claude-mem, a GitHub token and an AWS key were masked, and `DB_PASSWORD=...` was kept as we wrote it; a setting that is off by default masks that too. Text inside `<private>` tags is left out of automatic notes, but not of a note that you save yourself. cxt 0.7.0 masked all three kinds before upload. It let a long random string without a name through at the default setting, and a passphrase in a normal sentence.
 
-What claude-mem misses stays in its database on your computer, unless you turn on its sync or share a folder with a team. What CXTHub misses reaches a server and, after a push, your teammates. That is the price of sharing. Read [How to Prevent Sensitive Data Leaks in AI Agent Memory](https://cxthub.io/guide/agent-memory-privacy) before you connect a repository.
+What claude-mem misses stays in its database on your computer, unless you turn on its sync or share a folder with a team. What CXTHub misses reaches a server and, after a push, your teammates, or earlier if you show them what is not pushed yet. That is the price of sharing. Read [How to Prevent Sensitive Data Leaks in AI Agent Memory](https://cxthub.io/guide/agent-memory-privacy) before you connect a repository.
 
 ## Which one fits
 

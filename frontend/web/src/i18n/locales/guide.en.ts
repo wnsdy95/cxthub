@@ -40,20 +40,29 @@ export const guide: GuideText = {
         'The program on your computer is called cxt. At each commit it cuts the session: the part since the commit before is a **segment** and belongs to the new commit. Open a commit on CXTHub, and you read the conversation that made it.',
         { figure: 'commit', alt: 'A commit on CXTHub: its title, author and branch, the segment of the session that made it, the summary, and the conversation.', points: ['The commit, as it is in Git.', 'The summary: what was asked and what the agent answered, in short.', 'The conversation, from the first request to the commit.'] },
         { title: 'What is uploaded, and when others can read it', id: 'who-reads' },
-        'cxt uploads by itself while you work: when a turn of the conversation ends, and when you commit or push. Uploading does not show anything to others. A segment opens only when its commit is on GitHub.',
+        'cxt uploads by itself while you work: when a turn of the conversation ends, and when you commit or push. Uploading by itself does not show anything to others. A segment opens when its commit is on GitHub, or earlier to your teammates if you turn that on.',
         { table: {
           name: 'Who can read your work, and when',
           head: ['Your work', 'Who reads it on CXTHub'],
           rows: [
-            ['Not committed yet', 'Only you'],
-            ['Committed, not pushed', 'Only you'],
+            ['Not committed yet', 'Only you, or your teammates too if you turn that on'],
+            ['Committed, not pushed', 'Only you, or your teammates too if you turn that on'],
             ['Committed and pushed to GitHub', 'Everybody who may open the repository. If the repository is public, that is anybody.'],
           ],
         } },
-        'If an agent starts a sub-agent, the sub-session opens together with the part of the session that started it. What has opened stays open, even if a force push later removes the commit from the branch.',
+        'If an agent starts a sub-agent, the sub-session opens together with the part of the session that started it. What a push has opened stays open, even if a force push later removes the commit from the branch.',
+        { title: 'Showing your teammates what is not pushed yet', id: 'before-the-push' },
+        'When you turn it on for a repository, your teammates there can read what is said in your sessions from that moment on, before it is pushed. It is off at first. The switch is **Show teammates what is not pushed yet**, at the top of the list **On Hold** in the Sessions tab, for members, maintainers and owners. It cannot be used in a public or archived repository.',
+        { list: [
+          'Your teammates are everyone with a role in the repository, also through a team or the organization, and people who join later.',
+          'It stays shown when you commit, and opens to everyone who may view the repository when you push. If you turn it off, everything not pushed closes at once.',
+          'What was said before stays closed until it is pushed. Summaries of the earlier conversation and answers of the CXTHub tools are left out, but your agent may repeat what was said before in its own words. If your computer’s clock runs ahead, a turn from shortly before can count as new.',
+          'What a teammate already copied stays in their sessions, and others may read it there.',
+          'It works for sessions of cxt 0.8.0 or later.',
+        ] },
         { title: 'What others do not see', id: 'private' },
         { list: [
-          'Work that led to no pushed commit. Pushing the branch alone does not open it.',
+          'Work that led to no pushed commit, unless you show it to your teammates. Pushing the branch alone does not open it.',
           'The names of your worktrees and of your computer. Others read “alex’s computer”.',
           'The email address in your commits.',
           'Chats outside your coding sessions, such as the Chat tab of the Claude desktop app. cxt does not read them at all.',
@@ -188,7 +197,7 @@ ${said('●', story.limitPlan)}
 
 ⋯ the agent writes src/limit.js, src/signin.js and a test, and runs it
 
-${said('●', story.limitDone)}` }, { figure: 'held', alt: 'The list On Hold with one entry: the commit “Limit sign-in attempts” under “Committed, not pushed yet”.', points: ['Committed, but not on GitHub yet. Nobody but alex sees this.'] }] },
+${said('●', story.limitDone)}` }, { figure: 'held', alt: 'The list On Hold with one entry: the commit “Limit sign-in attempts” under “Committed, not pushed yet”.', points: ['Committed, but not on GitHub yet. Only alex sees this list.'] }] },
           { do: 'alex pushes.', run: 'git push', see: 'the commit in the **Sessions** tab, with the segment that made it, now for the whole team. If it is not there after two minutes, `cxt doctor` says why.' },
         ] },
         { title: 'sam finds the reason', id: 'find' },
@@ -206,7 +215,7 @@ ${said('●', story.limitDone)}` }, { figure: 'held', alt: 'The list On Hold wit
         { title: 'With a branch only', id: 'branch-only', under: true },
         { run: 'cxt fork --at 3f2a9c1 --branch sign-in-messages', use: 'This makes a Git branch at the commit. A session you start on it is told the newest summaries along the branch, up to three, but not the conversations. Take this for a new task that builds on the work: the agent starts with a clear head and knows what was done.' },
         { title: 'With the conversation too', id: 'with-conversation', under: true },
-        { run: 'cxt fork claude <session id> --at 3f2a9c1 --to codex', use: 'This writes a new session on your computer that holds the conversation up to the commit, as far as you may read it, and prints the command that starts it. Take this when the work is half done and the details of the discussion matter. With `--to`, a Claude Code session goes on in Codex, or the other way round; with `--branch <name>`, the branch is made as well.' },
+        { run: 'cxt fork claude <session id> --at 3f2a9c1 --to codex', use: 'This writes a new session on your computer that holds the conversation up to the commit, of a teammate’s session as far as it is pushed, and prints the command that starts it. Take this when the work is half done and the details of the discussion matter. With `--to`, a Claude Code session goes on in Codex, or the other way round; with `--branch <name>`, the branch is made as well.' },
         { screen: 'Terminal', text: `$ cxt fork claude 4b1c7e02-9d53-4f1a-8a60-2c7f5be91d34 --at 3f2a9c1 --to codex --branch sign-in-messages
 A new codex session continues claude 4b1c7e02-9d53-4f1a-8a60-2c7f5be91d34 up to commit 3f2a9c1d41d8cd98f00b204e9800998ecf8427e9: 20 events of its conversation.
 The conversation was recorded by claude and is rebuilt for codex; what only claude can read of it is not carried over.
@@ -299,7 +308,7 @@ ${said('•', story.officeDone)}` }], see: 'a way that keeps alex’s reason and
     'agents-in-the-team': {
       title: 'The AI as a member of the team',
       line: 'The tools that let an agent look up why the code is as it is, and what to ask it.',
-      lead: 'The CXTHub tools let the agent itself look up why the code is as it is. It signs in as you and reads what you may read: your own sessions whole, those of others as far as they are pushed. It can only read. It cannot change, upload or delete anything.',
+      lead: 'The CXTHub tools let the agent itself look up why the code is as it is. It signs in as you and reads what you may read: your own sessions whole, those of others as far as they are pushed or shown to you. It can only read. It cannot change, upload or delete anything.',
       blocks: [
         { title: 'The six tools', id: 'tools' },
         { table: {
@@ -320,7 +329,7 @@ ${said('•', story.officeDone)}` }], see: 'a way that keeps alex’s reason and
         { ask: [
           ['Before you change the sign-in limit, look up in CXTHub why it was built this way, and tell me what we decided.', 'The agent finds the commit that last changed those lines, reads the segment behind it, and answers with the reason before it touches the code.'],
           ['Read the CXTHub summaries along this branch and bring me up to date in five sentences.', 'Good in the morning, after a holiday, or on a branch somebody else began.'],
-          ['Search CXTHub for “rate limit”. Did we try this before, and why did we stop?', 'Finds dead ends too, as long as the session around them led to a pushed commit.'],
+          ['Search CXTHub for “rate limit”. Did we try this before, and why did we stop?', 'Finds dead ends too, as long as the session around them led to a pushed commit or is shown to you.'],
           ['Read the sessions behind the last three commits and list what was left to do.', 'A start for your own list of tasks. Let the agent check each point against the code: some may be done by now.'],
           ['I am reviewing this branch. Read the sessions behind its commits and list the decisions that the pull request does not mention.', 'Shows what the author and the agent talked about and nobody wrote down.'],
         ] },
@@ -350,7 +359,7 @@ ${said('●', story.why2)}
         { title: 'What the menu holds', id: 'menu' },
         { list: [
           '**All sessions**: every session you may read, not sorted into commits.',
-          '**On Hold**: your own work that others cannot read yet. Only you see it.',
+          '**On Hold**: your own work that is not pushed yet. Only you see this list.',
           '**Branches** and **Pull requests**: the commits of one branch or one pull request, with their sessions.',
           '**Worktrees**: the worktrees you worked in, on each of your computers. Nobody else sees them.',
         ] },
@@ -375,7 +384,7 @@ ${said('●', story.why2)}
         { title: 'Hand over work', id: 'hand-over' },
         { steps: [
           { do: 'Tell the agent at the end what is done, what is open and what you would try next. Whoever goes on reads these sentences.' },
-          { do: 'Commit and push, even if the work is not finished; a branch of its own is enough. What is not committed and pushed, nobody else can read.', run: 'git push -u origin sign-in-messages' },
+          { do: 'Commit and push, even if the work is not finished; a branch of its own is enough. What is not committed and pushed, nobody else can read, unless [you show it to your teammates](/guide/what-cxthub-keeps#before-the-push).', run: 'git push -u origin sign-in-messages' },
           { do: 'Send the address of the commit on CXTHub.', see: 'nothing more to do on your side. Your teammate opens the commit, reads the summary and goes on [with a branch or with the conversation](/guide/a-day-in-a-team#go-on).' },
         ] },
         { title: 'Review a pull request with the conversation beside it', id: 'review' },
@@ -413,7 +422,7 @@ ${said('●', story.why2)}
     2. Mask on this computer only S-KHEB
        It stays masked, and you are not asked about it again.
     3. Not a secret S-KHEB
-       Uploaded as written. Only you read it until it is committed and pushed; then others may.
+       Uploaded as written. Only you read it until it is committed and pushed, unless you show teammates what is not pushed yet.
     4. Type something else` },
         { run: 'cxt secrets suspected --scan-uploaded', use: 'What was uploaded before you turned this on is looked through only when you ask for it:' },
         { title: 'Take a session out', id: 'remove' },
@@ -447,7 +456,7 @@ The server takes none of these sessions again until it is allowed again, one ses
         ] },
         { title: 'Every day', id: 'every-day' },
         { list: [
-          'Push. What is not pushed, nobody else can read.',
+          'Push. What is not pushed, nobody else can read, unless you show it to your teammates.',
           'End the day by telling the agent what is left to do.',
           'Look at the list On Hold now and then, and run `cxt doctor` when something is missing.',
         ] },

@@ -71,7 +71,7 @@ Values you know can be listed in `.cxtsecrets` in the top folder of the clone, o
 | Claude Code alone | Your computer | Anyone with access to your account on it |
 | SpecStory CLI | A folder in the project; cloud if you sign in | Anyone who gets the folder, for example through Git |
 | Entire CLI | Your Git remote, when you push | Anyone who can fetch the repository |
-| CXTHub | A server, while you work | You, and whoever runs the server. After a push, everyone who may view the repository there can read the pushed parts |
+| CXTHub | A server, while you work | You, and whoever runs the server. In a private repository also your teammates, if you turn that on. After a push, everyone who may view the repository there can read the pushed parts |
 
 With each of them, the company that runs the model receives the conversation too.
 

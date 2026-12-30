@@ -41,6 +41,8 @@ function VisibilityForm({ repository }: SettingsProps) {
   // With GitHub sync on, the server sets the visibility; the form shows what is saved.
   const shownPublic = sync ? savedPublic : pub;
   const visibilityChanged = !sync && pub !== savedPublic;
+  // Teammates may have quoted what they were shown before a push: that opens with their sessions.
+  const quotes = savedPublic ? '' : ` ${t('settings.publicQuotes')}`;
   const word = (visibility?: string) => (visibility === 'public' ? t('common.public') : t('common.private'));
 
   const patch: RepositoryPatch = {};
@@ -55,8 +57,8 @@ function VisibilityForm({ repository }: SettingsProps) {
     if (!dirty || save.isPending) return;
     const send = () => save.mutate({ repositoryId: repository.id, patch });
     // What was public for a moment may have been read: this cannot be taken back. With GitHub's say it can happen later, unseen.
-    if (patch.gh_visibility_sync) ask({ text: t('settings.ghSyncConfirm'), action: t('settings.ghSyncDo'), keep: t('settings.ghSyncKeep'), run: send });
-    else if (patch.visibility === 'public') ask({ text: `${t('settings.publicConfirm')} ${t('settings.publicWarn')}`, action: t('settings.publicDo'), keep: t('settings.keepPrivate'), run: send });
+    if (patch.gh_visibility_sync) ask({ text: `${t('settings.ghSyncConfirm')}${quotes}`, action: t('settings.ghSyncDo'), keep: t('settings.ghSyncKeep'), run: send });
+    else if (patch.visibility === 'public') ask({ text: `${t('settings.publicConfirm')} ${t('settings.publicWarn')}${quotes}`, action: t('settings.publicDo'), keep: t('settings.keepPrivate'), run: send });
     // A public repository is free with unlimited storage; a private one has its plan's limit again.
     else if (patch.visibility === 'private') ask({ text: t('settings.privateStorageConfirm'), action: t('settings.privateDo'), keep: t('settings.keepPublic'), run: send });
     else send();
@@ -72,7 +74,7 @@ function VisibilityForm({ repository }: SettingsProps) {
             checked={shownPublic === isPublic} disabled={sync} onChange={() => setPub(isPublic)} />
         ))}
       </fieldset>
-      {visibilityChanged && <Note level="warn" word={pub ? t('common.public') : t('common.private')}><p>{pub ? t('settings.publicWarn') : t('settings.privateStorageWarn')}</p></Note>}
+      {visibilityChanged && <Note level="warn" word={pub ? t('common.public') : t('common.private')}><p>{pub ? `${t('settings.publicWarn')}${quotes}` : t('settings.privateStorageWarn')}</p></Note>}
       <div className="ds-stack ds-stack-s ds-one-column">
         <Check label={t('settings.ghSync')} hint={<Rich>{t('settings.ghSyncHint')}</Rich>} checked={sync} onChange={(event) => setSync(event.target.checked)} />
         {sync && <p className="ds-meta">{t('settings.ghManages')}{repository.gh_synced_at && ` ${t('settings.lastSync', { when: dateTime(repository.gh_synced_at) })}`}</p>}
