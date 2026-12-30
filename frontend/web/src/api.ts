@@ -173,7 +173,7 @@ async function send<T>(method: string, path: string, body?: unknown, idpToken?: 
 }
 
 /** The fields of PATCH /me; each one present is changed. */
-export type UserPatch = { username?: string; nickname?: string; avatar?: string; show_token_activity?: boolean; show_computer_name?: boolean };
+export type UserPatch = { username?: string; nickname?: string; avatar?: string; show_token_activity?: boolean; show_computer_name?: boolean; marketing_consent?: boolean };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -252,6 +252,8 @@ export const api = {
     call<import('./billing').BillingRedirect>('POST', '/billing/checkout', quantity > 0 ? { subject, tier, interval, quantity } : { subject, tier, interval }),
   billingConfirm: (subscription_id: string) => call<import('./billing').BillingOverview>('POST', '/billing/confirm', { subscription_id }),
   billingCancel: (subject: import('./billing').BillingSubject) => call<import('./billing').BillingOverview>('POST', '/billing/cancel', { subject }),
+  billingTrial: (subject: import('./billing').BillingSubject, tier: import('./billing').TrialTier, answers: import('./trialAnswers').TrialAnswers, /** The consent to advertising by e-mail; left out, it stays as it is. */ marketing?: boolean) =>
+    call<import('./billing').BillingOverview>('POST', '/billing/trial', { subject, tier, answers, marketing }),
   /** Basic, Pro or Enterprise: asks PayPal to change the seats or bundles (at least what the people need); the subscriber approves at approve_url when set. */
   billingQuantity: (subject: import('./billing').BillingSubject, quantity: number) => call<import('./billing').BillingRedirect>('POST', '/billing/quantity', { subject, quantity }),
   anchoredSessions: (repoId: string, signal?: AbortSignal) =>

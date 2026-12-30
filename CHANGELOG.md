@@ -22,8 +22,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   trial ends has seven days. In a space where somebody pays for a repository's Basic, a
   trial of Pro gives each private repository 10 GiB of its own, so that the others cannot
   use up what Basic gives. An e-mail says beforehand that the trial ends. The answers are
-  deleted after twelve months or with the account; `cxt-admin billing-trials` shows the
-  operator the trials and the answers. **Trials open on 2027-01-07 at 00:00 in Seoul**;
+  deleted after twelve months or with the account, or by the operator for a person who asks
+  for it (`cxt-admin billing-trials --delete-answers`); `cxt-admin billing-trials` shows
+  the trials and the answers. **Trials open on 2027-01-07 at 00:00 in Seoul**;
   `BILLING_TRIALS_FROM` takes another time, or `off`.
 - An account can agree to advertising by e-mail, when it starts a trial (`marketing`) or
   at any time (`marketing_consent` in `PATCH /me`), and take that back; `GET /me` says
@@ -49,6 +50,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The files of the landing page and of the price list hold their whole text in English,
   so a search engine or a reader without JavaScript gets the page. The landing page also
   says in the words of schema.org whose site it is.
+- Basic and Pro can each be tried for free for 14 days without a card, from the price
+  list and from Settings > Billing. Five short questions start a trial, and it ends by
+  itself. Billing says how long it still runs, what follows, what a purchase does to it,
+  and which pages of the guide to begin with, chosen from the answers. A consent to
+  advertising by e-mail is asked for apart from it, is never needed to start, and can be
+  given and taken back in the account settings. Trials open on 2027-01-07 at 00:00 in
+  Seoul, and until then nothing of this shows.
 
 ### Changed
 
@@ -108,6 +116,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in see a notice of it.
   The first version of the privacy policy stays readable at `/legal/privacy/2027-01-01`,
   and the policy links to it.
+- The timings of the web app in Sentry keep the numbers of the web vitals, and no longer
+  the element each was measured on.
 
 ### Fixed
 
@@ -120,6 +130,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   "CXTHub cannot be reached right now".
 - When the server fails, the page of a user, an organization or a public repository says so
   and offers to try again. It said that nobody has the address, or asked to sign in.
+- A change in the account settings while the browser is offline says at once that it was
+  not saved. Before, it waited for the connection, and a switch looked changed meanwhile.
 
 ## [0.7.0] - 2026-12-30
 

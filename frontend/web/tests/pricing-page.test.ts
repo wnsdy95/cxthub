@@ -126,6 +126,17 @@ test('a chosen plan is remembered for one return after sign-in', () => {
   assert.equal(checkoutPath(choice, { kind: 'namespace', id: 'ns_1' }), '/settings/billing?tier=pro&interval=annual&for=ns_1', 'for the place chosen in the list');
 });
 
+test('a plan chosen to be tried is remembered as such, and opens the form instead of the checkout', () => {
+  const store = memoryStore();
+  const choice: PlanChoice = { tier: 'pro', interval: 'monthly', trial: true };
+  rememberChoice(choice, 1_000, store);
+  const taken = takeChoice(2_000, store);
+  assert.deepEqual(taken, choice);
+  assert.equal(checkoutPath(taken!), '/settings/billing?tier=pro&interval=monthly&trial=1');
+  store.setItem('cxtPricingChoice', JSON.stringify({ ...choice, trial: 'yes', at: 1_000 }));
+  assert.deepEqual(takeChoice(2_000, store), { tier: 'pro', interval: 'monthly' }, 'anything else is no trial');
+});
+
 test('an old, odd or foreign choice is never followed', () => {
   const store = memoryStore();
   rememberChoice({ tier: 'pro', interval: 'monthly' }, 1_000, store);

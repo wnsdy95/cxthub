@@ -299,7 +299,8 @@ every start with 503, and nothing about trials shows.
   what CXTHub is for. A trial starts only when every question is answered: the
   answers decide which pages of the guide the person is shown first, and what to
   improve. The server keeps the last ones of each account for twelve months, or
-  until the account is deleted, and writes none of them to its log.
+  until the account is deleted or the person asks for them to be deleted, and
+  writes none of them to its log.
 - **Advertising by e-mail:** whoever starts a trial may also agree to it. That is
   a question of its own, and no condition: the trial is the same without it. They
   can give the consent or take it back at any time in the account settings. The
@@ -314,6 +315,8 @@ every start with 503, and nothing about trials shows.
 cxt-admin billing-trials             # trials with their end, whether the plan was bought, and how often each answer was given
 cxt-admin billing-trials --answers   # each account's answers too: personal data
 cxt-admin billing-trials --mail-list # who agreed to advertising by e-mail: address, name and answers
+cxt-admin billing-trials --delete-answers NAME           # whether the account with this handle has answers
+cxt-admin billing-trials --delete-answers NAME --apply   # delete them, for a person who asked for it
 cxt-admin billing-grant --revoke TRIAL_ID --actor NAME --apply   # end one early
 ```
 

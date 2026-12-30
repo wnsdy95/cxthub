@@ -1,5 +1,6 @@
 import { ENTERPRISE_FEATURES, LEGAL_LINKS, bytesLabel, contactLink, legalLinksReady, planOf, type BillingCatalog, type BillingTier } from '../billing';
 import { useT } from '../i18n';
+import type { TrialT } from '../i18n/trial';
 import { track } from '../telemetry/events';
 import { WideTable } from './WideTable';
 
@@ -89,22 +90,27 @@ export function PricingRules() {
 const QUESTIONS = [
   { id: 'public' },
   { id: 'seats' },
-  { id: 'renew', policy: 'refund' },
-  { id: 'cancel', policy: 'refund' },
+  { id: 'renew', policy: 'refund', trial: 'faq_renew' },
+  { id: 'cancel', policy: 'refund', trial: 'faq_cancel' },
   { id: 'refund', policy: 'refund' },
   { id: 'storage' },
-  { id: 'pay', policy: 'terms' },
+  { id: 'pay', policy: 'terms', trial: 'faq_pay' },
 ] as const;
 
-export function PricingFaq() {
+/** `tt`: the words about trials, where a plan can be tried. */
+export function PricingFaq({ tt }: { tt?: TrialT | null }) {
   const t = useT();
   const published = legalLinksReady();
   return <section className="pub-band" aria-labelledby="pricing-faq-title">
     <div className="pub-band-head"><h2 id="pricing-faq-title" className="pub-h">{t('pricing.faqTitle')}</h2></div>
     <div className="pub-matrix">
+      {tt && <section>
+        <h3 className="pub-h">{tt('faq_q')}</h3>
+        <p>{tt('faq_a')}</p>
+      </section>}
       {QUESTIONS.map((question) => <section key={question.id}>
         <h3 className="pub-h">{t(`pricing.faq_${question.id}_q`)}</h3>
-        <p>{t(`pricing.faq_${question.id}_a`)}</p>
+        <p>{t(`pricing.faq_${question.id}_a`)}{tt && 'trial' in question && ` ${tt(question.trial)}`}</p>
         {'policy' in question && published && <p>
           <a href={LEGAL_LINKS[question.policy]} target="_blank" rel="noopener noreferrer">{t(question.policy === 'refund' ? 'pricing.legalRefund' : 'pricing.legalTerms')}</a>
         </p>}

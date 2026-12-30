@@ -7,9 +7,12 @@
 // writer; Enterprise is for an enterprise account, in bundles of ten people.
 
 import { OPERATOR, ownTermsPage } from './legal';
+import type { TrialAnswers } from './trialAnswers';
 
 export type BillingTier = 'free' | 'basic' | 'pro' | 'enterprise';
 export type PaidTier = Exclude<BillingTier, 'free'>;
+/** The plans that can be tried. */
+export type TrialTier = Exclude<PaidTier, 'enterprise'>;
 export type BillingInterval = 'monthly' | 'annual';
 export type BillingStatus = 'APPROVAL_PENDING' | 'APPROVED' | 'ACTIVE' | 'SUSPENDED' | 'CANCELLED' | 'EXPIRED';
 
@@ -39,6 +42,8 @@ export interface CatalogPlan {
   annual_promotion: Schedule | null;
   annual_promotion_percent: number;
   available: boolean;
+  /** How long a trial of the plan lasts; left out while trials cannot be started on this server. */
+  trial_days?: number;
 }
 export interface BillingCatalog { promotion_until: string; promotion_active: boolean; plans: CatalogPlan[] }
 
@@ -110,6 +115,10 @@ export interface BillingSpace {
    * (a repository of a space with a plan the operator provisioned).
    */
   covered_by?: 'pro' | 'enterprise' | 'operator';
+  /** The space's Pro is a trial until then: the repository's own plan goes on beside it, and can be bought. */
+  covered_until?: string;
+  /** Left out where there is nothing to try. */
+  trial?: SpaceTrial;
   /** A public repository: free, with unlimited storage (fair use); it buys no Basic. */
   public?: boolean;
   entitlement: { tier: BillingTier; quantity: number; storage_bytes: number; subscription_id?: string };
@@ -133,6 +142,11 @@ export interface BillingSpace {
   /** The latest refund of an organization's own plan, ended when its enterprise's Enterprise plan began to cover it. */
   coverage_refund?: CoverageRefund | null;
 }
+/**
+ * A trial of the plan a subject buys: this account may start one (offered), it runs or ended at ends_at, or the account
+ * has used its one trial of that plan for something else.
+ */
+export interface SpaceTrial { state: 'offered' | 'running' | 'ended' | 'account_used'; ends_at?: string }
 export interface CoverageRefund {
   subscription_id: string;
   ended_at: string;
@@ -161,6 +175,8 @@ export interface BillingOverview {
   spaces: BillingSpace[];
   /** Absent from a server that does not list them yet. */
   paused?: PausedPlan[];
+  /** What this account answered when it last started a trial. */
+  trial_answers?: TrialAnswers;
   promotion_until: string;
 }
 export interface BillingRedirect { subscription_id: string; approve_url: string }
@@ -216,13 +232,19 @@ export const ENTERPRISE_FEATURES: { key: EnterpriseFeature; ready: boolean }[] =
   { key: 'auditExport', ready: true },
 ];
 
+/** The plan above that takes the place of a subject's own. A trial above does not: it ends, and the own plan goes on. */
+export const coveredFor = (space: Pick<BillingSpace, 'covered_by' | 'covered_until'>) => (space.covered_until ? undefined : space.covered_by);
+
+/** Whether a subject's own plan is a trial now. */
+export const isTrying = (space: Pick<BillingSpace, 'trial'>): boolean => space.trial?.state === 'running';
+
 /**
  * The tier a subject buys: Basic for a repository, Pro for a personal space
  * or an organization, Enterprise for an enterprise account; none for what a
  * plan already covers from above, nor for a public repository, which is free.
  */
-export function tierFor(space: Pick<BillingSpace, 'kind' | 'covered_by' | 'public'>): PaidTier | undefined {
-  if (space.covered_by || (space.kind === 'repository' && space.public)) return undefined;
+export function tierFor(space: Pick<BillingSpace, 'kind' | 'covered_by' | 'covered_until' | 'public'>): PaidTier | undefined {
+  if (coveredFor(space) || (space.kind === 'repository' && space.public)) return undefined;
   switch (space.kind) {
     case 'repository': return 'basic';
     case 'user': case 'organization': return 'pro';
@@ -231,17 +253,17 @@ export function tierFor(space: Pick<BillingSpace, 'kind' | 'covered_by' | 'publi
   }
 }
 
-/** Whether a subject can subscribe now: it has no plan, or it cancelled the one whose paid period still runs. */
+/** Whether a subject can subscribe now: it has no plan, or a trial, or it cancelled the one whose paid period still runs. */
 export function canSubscribe(space: BillingSpace): boolean {
   const sub = space.subscription;
   if (!tierFor(space) || sub?.status === 'SUSPENDED') return false;
-  return space.entitlement.tier === 'free' || (sub?.provider === 'paypal' && sub.status === 'CANCELLED');
+  return space.entitlement.tier === 'free' || isTrying(space) || (sub?.provider === 'paypal' && sub.status === 'CANCELLED');
 }
 
-/** The subject a tier is bought for first: one without a plan before one that cancelled its own. */
+/** The subject a tier is bought for first: the one that tries it, then one without a plan before one that cancelled its own. */
 export function buyerOf(spaces: readonly BillingSpace[], tier: BillingTier): BillingSpace | undefined {
   const able = spaces.filter((space) => tierFor(space) === tier && canSubscribe(space));
-  return able.find((space) => space.entitlement.tier === 'free') ?? able[0];
+  return able.find(isTrying) ?? able.find((space) => space.entitlement.tier === 'free') ?? able[0];
 }
 
 /**
@@ -253,7 +275,7 @@ const PLACE_ORDER: PlaceState[] = ['open', 'subscribed', 'given', 'stopped', 'co
 const TIER_OF_KIND: Record<BillingSpace['kind'], BillingTier> = { repository: 'basic', user: 'pro', organization: 'pro', enterprise: 'enterprise' };
 
 function placeState(space: BillingSpace): PlaceState {
-  if (space.covered_by) return 'covered';
+  if (coveredFor(space)) return 'covered';
   if (space.kind === 'repository' && space.public) return 'public';
   if (canSubscribe(space)) return 'open';
   const sub = space.subscription;
@@ -261,9 +283,9 @@ function placeState(space: BillingSpace): PlaceState {
   return sub?.provider === 'operator' && !space.contract && sub.current_period_end ? 'given' : 'subscribed';
 }
 
-/** Every place an account manages that a tier is for, those it can be bought for first, and among them those without a plan. */
+/** Every place an account manages that a tier is for, those it can be bought for first: one that tries it, then those without a plan. */
 export function placesFor(spaces: readonly BillingSpace[], tier: BillingTier): { space: BillingSpace; state: PlaceState }[] {
-  const rank = ({ space, state }: { space: BillingSpace; state: PlaceState }) => PLACE_ORDER.indexOf(state) * 2 + (state === 'open' && space.entitlement.tier !== 'free' ? 1 : 0);
+  const rank = ({ space, state }: { space: BillingSpace; state: PlaceState }) => PLACE_ORDER.indexOf(state) * 3 + (state !== 'open' || isTrying(space) ? 0 : space.entitlement.tier === 'free' ? 1 : 2);
   return spaces.filter((space) => TIER_OF_KIND[space.kind] === tier).map((space) => ({ space, state: placeState(space) })).sort((a, b) => rank(a) - rank(b));
 }
 

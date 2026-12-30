@@ -68,6 +68,11 @@ export const en: Messages = {
   computerNameLabel: "Show my computer's name on my sessions",
   computerNameHint: "Shows your computers' names, including the computer recorded for each part of a session, to everyone who can read your sessions. cxt sends the name of the computer it runs on, which often holds your own name. When this is off, other people see “alex's computer” or “alex's computer 2” instead; you always see the names. It applies to everything you uploaded, before and after you change it.",
   computerNameError: 'Could not change this setting. Try again.',
+  marketingLabel: 'Advertising by e-mail',
+  marketingHint: '{operator}, which runs CXTHub, **will e-mail you advertising about its plans, discounts and new features.** It uses your e-mail address, your name and your answers from a trial **until you withdraw or your account is deleted**; the answers are erased after 12 months. The Service works the same without this.',
+  marketingAgreed: 'On {date} you agreed to receive advertising by e-mail from {operator} (CXTHub). It can now be sent to you.',
+  marketingWithdrawn: 'On {date} you withdrew your consent to advertising by e-mail from {operator} (CXTHub). Nothing more is sent.',
+  marketingError: 'Could not change this setting. Try again.',
  },
  accountNav: {
   addressTaken: 'This address is already taken. Choose another.',

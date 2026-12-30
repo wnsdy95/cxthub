@@ -7,7 +7,7 @@
 import { newCollectionStarted } from './collectionStart';
 import { analyticsDeclined, followOtherTabs, onConsentChange, storesAnonymousId } from './consent';
 import { currentLocale, setAnalyticsSink } from './events';
-import { routeTab, routeTemplate } from './routeTemplate';
+import { isUntold, routeTab, routeTemplate } from './routeTemplate';
 
 export interface AnalyticsConfig {
   key: string;
@@ -63,6 +63,19 @@ export function startAnalytics(): void {
   runAnalytics(config, () => import('./posthog'));
 }
 
+let holds = 0;
+let onHold = () => {};
+
+/**
+ * Holds clicks, heatmaps and the recording off, whatever the visitor chose, until the function it returns is called. For a
+ * part of a page about the person: the place of a click in a list says what was answered. Page views and product events go on.
+ */
+export function holdInteractions(): () => void {
+  const count = (by: number) => { holds += by; onHold(); };
+  count(1);
+  return () => count(-1);
+}
+
 /** What analytics needs of posthog.ts, which a test can stand in for. */
 export type AnalyticsSdk = Pick<typeof import('./posthog'), 'initPostHog' | 'setInteractions' | 'setStoresId' | 'setSending' | 'captureEvent' | 'capturePageView'>;
 
@@ -97,6 +110,7 @@ export function runAnalytics(config: AnalyticsConfig, load: () => Promise<Analyt
     const key = `${path}\n${tab ?? ''}`;
     if (key === last) return;
     last = key;
+    if (isUntold(search)) return;
     sdk.capturePageView(routeTemplate(path), { locale: currentLocale(), ...(tab ? { tab } : {}) });
   };
   const begin = (module: AnalyticsSdk) => {
@@ -127,7 +141,7 @@ export function runAnalytics(config: AnalyticsConfig, load: () => Promise<Analyt
         if (analyticsDeclined()) return;
         sdk = module;
         stores = storesAnonymousId();
-        module.initPostHog(config, stores, started, started && stores);
+        module.initPostHog(config, stores, started, started && stores && !holds);
         page.onMove(view);
         begin(module);
       }).catch(() => undefined);
@@ -141,10 +155,11 @@ export function runAnalytics(config: AnalyticsConfig, load: () => Promise<Analyt
       stores = next;
       if (!next) sdk.setInteractions(false);
       sdk.setStoresId(next);
-      if (next && started) sdk.setInteractions(true);
+      if (next && started && !holds) sdk.setInteractions(true);
     }
     if (resumed) begin(sdk);
   };
+  onHold = () => { if (sending && stores && started) sdk?.setInteractions(!holds); };
   onConsentChange(follow);
   follow();
 }

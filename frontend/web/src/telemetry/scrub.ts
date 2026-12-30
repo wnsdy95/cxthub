@@ -4,7 +4,7 @@
 // none of those is on a list, and the text that stays is redacted.
 import type { BrowserOptions, Breadcrumb, ErrorEvent } from '@sentry/react';
 import { redactText } from './redactText';
-import { routeTemplate, UNMATCHED_ROUTE } from './routeTemplate';
+import { isUntold, routeTemplate, UNMATCHED_ROUTE } from './routeTemplate';
 
 /** The span the SDK hands to beforeSendSpan. */
 export type StreamedSpanJSON = Parameters<NonNullable<BrowserOptions['beforeSendSpan']>>[0];
@@ -30,7 +30,10 @@ const ALLOWED_ATTRIBUTES = new Set([
   'performance.activationStart', 'performance.navigationType', 'effectiveConnectionType', 'deviceMemory', 'hardwareConcurrency',
   'lcp.size', 'cls.source', 'inp.interaction_id',
 ]);
-const ALLOWED_ATTRIBUTE_PREFIXES = ['browser.web_vital.', 'ui.', 'resource.render_blocking_status'];
+const ALLOWED_ATTRIBUTE_PREFIXES = ['ui.', 'resource.render_blocking_status'];
+/** What a web vital measured, and how. Its other words describe an element by its id and its texts, so only numbers stay beside these. */
+const WEB_VITAL = 'browser.web_vital.';
+const WEB_VITAL_WORDS = new Set(['browser.web_vital.inp.interaction_type', 'browser.web_vital.lcp.report_event', 'browser.web_vital.cls.report_event']);
 /** Attributes whose value is an address: it is reduced to a route template. */
 const ADDRESS_ATTRIBUTES = new Set(['url.full', 'http.url', 'url.path', 'url.template']);
 
@@ -61,7 +64,7 @@ function scrubException(value: NonNullable<ErrorEvent['exception']>['values'] ex
     // location are not part of a file's name.
     for (const key of ['filename', 'abs_path'] as const) {
       const file = frame[key];
-      if (typeof file === 'string') frame[key] = file.split(/[?#]/, 1)[0];
+      if (typeof file === 'string') frame[key] = isUntold(file) ? scrubAddress(file) : file.split(/[?#]/, 1)[0];
     }
     delete frame.vars;
     delete frame.pre_context;
@@ -72,6 +75,9 @@ function scrubException(value: NonNullable<ErrorEvent['exception']>['values'] ex
 
 /** An error event reduced to what is on the lists. */
 export function scrubEvent<E extends ErrorEvent>(event: E): E {
+  // The SDK names the transaction after the path alone, without the mark of a page that is not to be named.
+  const address = event.request?.url ?? '';
+  if (event.transaction) event.transaction = isUntold(address) ? routeTemplate(address) : scrubName(event.transaction);
   if (event.request) {
     const request: NonNullable<E['request']> = {};
     if (event.request.url) request.url = scrubAddress(event.request.url);
@@ -88,7 +94,6 @@ export function scrubEvent<E extends ErrorEvent>(event: E): E {
   delete event.server_name;
   delete event.modules;
   delete event.fingerprint;
-  if (event.transaction) event.transaction = scrubName(event.transaction);
   if (event.message) event.message = redactText(event.message);
   if (event.logentry) event.logentry = { message: redactText(event.logentry.message ?? '') };
   for (const value of event.exception?.values ?? []) scrubException(value);
@@ -128,13 +133,18 @@ export function scrubBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb | null {
   return kept;
 }
 
-function allowedAttribute(name: string): boolean {
-  return ALLOWED_ATTRIBUTES.has(name) || ALLOWED_ATTRIBUTE_PREFIXES.some((prefix) => name.startsWith(prefix));
+function attributeValue(attribute: unknown): unknown {
+  return attribute !== null && typeof attribute === 'object' && 'value' in attribute ? (attribute as { value: unknown }).value : attribute;
 }
 
 function attributeText(attribute: unknown): string | undefined {
-  const value = attribute !== null && typeof attribute === 'object' && 'value' in attribute ? (attribute as { value: unknown }).value : attribute;
+  const value = attributeValue(attribute);
   return typeof value === 'string' ? value : undefined;
+}
+
+function allowedAttribute(name: string, attribute: unknown): boolean {
+  if (name.startsWith(WEB_VITAL)) return typeof attributeValue(attribute) === 'number' || WEB_VITAL_WORDS.has(name);
+  return ALLOWED_ATTRIBUTES.has(name) || ALLOWED_ATTRIBUTE_PREFIXES.some((prefix) => name.startsWith(prefix));
 }
 
 /**
@@ -145,16 +155,19 @@ function attributeText(attribute: unknown): string | undefined {
 export function scrubSpan(span: StreamedSpanJSON): StreamedSpanJSON {
   const attributes: StreamedSpanJSON['attributes'] = {};
   let template: string | undefined;
+  // Only the whole address has the mark of a page that is not to be named: with it, the path is read from there too.
+  const whole = attributeText(span.attributes?.['url.full']);
+  const untold = isUntold(whole) ? whole : undefined;
   for (const [name, attribute] of Object.entries(span.attributes ?? {})) {
     if (ADDRESS_ATTRIBUTES.has(name)) {
-      const address = attributeText(attribute);
+      const address = untold ?? attributeText(attribute);
       if (address === undefined) continue;
       const reduced = routeTemplate(address);
       attributes[name] = name === 'url.full' ? scrubAddress(address) : reduced;
       if (name === 'url.path' || (name === 'url.full' && template === undefined)) template = reduced;
       continue;
     }
-    if (allowedAttribute(name)) attributes[name] = attribute;
+    if (allowedAttribute(name, attribute)) attributes[name] = attribute;
   }
   const op = attributeText(attributes['sentry.op']);
   const method = attributeText(attributes['http.request.method']);

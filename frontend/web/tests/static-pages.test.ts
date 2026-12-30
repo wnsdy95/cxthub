@@ -7,7 +7,9 @@ import { ARTICLES, articlePath } from '../src/articles';
 import { DEFAULT_CATALOG, cycleTotal, planOf, usd } from '../src/billing';
 import { landingHtml, pricingHtml } from '../src/components/StaticPages';
 import { en } from '../src/i18n/locales/en';
+import { enTrial } from '../src/i18n/locales/en.trial';
 import { ko } from '../src/i18n/locales/ko';
+import { TRIAL_TEXTS } from '../src/i18n/trial';
 
 const read = (html: string) => html.replace(/<[^>]+>/g, ' ').replaceAll('&#x27;', "'").replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&').replace(/\s+/g, ' ');
 const headings = (html: string, level: number) => [...html.matchAll(new RegExp(`<h${level}[ >][^]*?</h${level}>`, 'g'))].map(([each]) => read(each).trim());
@@ -53,6 +55,16 @@ test('the file of the prices holds what the page has built in, and nothing that 
   assert.ok(text.split(' ').length > 1600, `${text.split(' ').length} words`);
   // The launch offer is on only when the server says so.
   for (const words of [en.pricing.promoMonthly, en.pricing.promoUntil.split('{')[0]!, en.pricing.ctaAuthed, en.pricing.unavailable]) assert.ok(!text.includes(words), words);
+});
+
+test('the files promise no trial: only the server says whether a plan can be tried', async () => {
+  // Read already, so that the words are left out because no trial is offered, and not because they are not there yet.
+  await TRIAL_TEXTS.en.load();
+  for (const html of [await pricingHtml(), await landingHtml()]) {
+    const text = read(html);
+    for (const words of [enTrial.faq_q, enTrial.faq_renew, enTrial.faq_cancel, enTrial.faq_pay, enTrial.legalNote, enTrial.noCard, enTrial.cardTry.split('{')[0]!]) assert.ok(!text.includes(words), words);
+    assert.doesNotMatch(text, /\btrials?\b/i);
+  }
 });
 
 test('the files say where the terms and the refund policy are, and whom to ask, when the build is told', async () => {

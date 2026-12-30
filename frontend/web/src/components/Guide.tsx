@@ -5,6 +5,8 @@ import { GUIDE_PAGES, guidePath, type GuideSlug } from '../guidePages';
 import { useMe } from '../hooks';
 import { useLocale, useT } from '../i18n';
 import { replacePath } from '../route';
+import { isUntold } from '../telemetry/routeTemplate';
+import { useUntold } from '../telemetry/untold';
 import { AppLink } from './AppLink';
 import { FORMER_SECTIONS, GuideOverview, GuidePage, type GuideTexts } from './GuidePages';
 import { useArrival } from './GuideFrame';
@@ -21,6 +23,7 @@ export function guideIn(texts: GuideTexts) {
     const t = useT();
     const locale = useLocale();
     const known = useMe().isFetched;
+    useUntold(isUntold(location.search));
     // An address from the time when the guide was one page leads to the page its section has become.
     const moved = page ? undefined : GUIDE_PAGES.find(({ slug }) => `#${FORMER_SECTIONS[slug]}` === location.hash)?.slug;
     // Before the page begins: the name of the section is none of its own.

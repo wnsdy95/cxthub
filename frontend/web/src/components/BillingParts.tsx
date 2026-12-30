@@ -2,10 +2,11 @@
 import { ApiError, ApiTransportError } from '../api';
 import { errorText, refusedByEnterprise } from '../accountText';
 import {
-  LEGAL_LINKS, bytesLabel, chosenQuantity, isPayPalApproval, legalLinksReady, quantityFor,
+  LEGAL_LINKS, bytesLabel, chosenQuantity, coveredFor, isPayPalApproval, isTrying, legalLinksReady, quantityFor,
   type BillingSpace, type BillingStatus, type BillingStorage, type PaidTier, type PlanTerms,
 } from '../billing';
 import { useT } from '../i18n';
+import { CoveredByTrial, TrialStatus } from './BillingTrial';
 import { Failure } from './Failure';
 import { Note } from './Form';
 import { useDateFormat } from './SpaceParts';
@@ -49,14 +50,15 @@ const STATUS_BADGE: Partial<Record<BillingStatus, string>> = { ACTIVE: ' ds-b-ok
 
 /**
  * The state of a subject's plan in words: subscribed, monthly, with the launch offer. What another plan covers, or the
- * operator gave, is subscribed too: beside it stands why there is nothing to buy or to cancel.
+ * operator gave, is subscribed too: beside it stands why there is nothing to buy or to cancel. A trial is not.
  */
 export function PlanStatus({ space }: { space: BillingSpace }) {
   const t = useT();
   const { date } = useDateFormat();
   const sub = space.subscription;
   const subscribed = <span className="ds-b ds-b-ok">{t('billing.status_ACTIVE')}</span>;
-  if (space.covered_by) return space.kind === 'repository' ? null : <p className="ds-row">{subscribed}</p>;
+  if (coveredFor(space)) return space.kind === 'repository' ? null : <p className="ds-row">{subscribed}</p>;
+  if (isTrying(space)) return <TrialStatus space={space} />;
   if (!sub || (space.entitlement.tier === 'free' && sub.status !== 'SUSPENDED')) return null;
   if (space.contract) return <p className="ds-row"><span className="ds-b">{t('billing.contract', { reference: space.contract.reference })}</span></p>;
   if (sub.provider === 'operator') return <p className="ds-row">{subscribed}<span className="ds-b">{t('billing.operatorGrant')}</span>{sub.current_period_end && <span className="ds-small">{t('billing.endsAt', { date: date(sub.current_period_end) })}</span>}</p>;
@@ -70,9 +72,10 @@ export function PlanStatus({ space }: { space: BillingSpace }) {
 /** Why there is nothing to buy for a subject, or nothing to cancel. */
 export function PlanReason({ space }: { space: BillingSpace }) {
   const t = useT();
+  if (space.covered_until) return <CoveredByTrial space={space} />;
   const why = space.covered_by ? `${t(`billing.coveredBy_${space.covered_by}`)}${space.kind === 'organization' ? ` ${t('billing.coveredHow')}` : ''}`
     : space.kind === 'repository' && space.public ? t('billing.publicRepository')
-      : space.entitlement.tier !== 'free' && space.subscription?.provider === 'operator' && !space.contract ? t('billing.grantHow') : '';
+      : space.entitlement.tier !== 'free' && space.subscription?.provider === 'operator' && !space.contract && !isTrying(space) ? t('billing.grantHow') : '';
   return why ? <p className="ds-meta ds-read">{why}</p> : null;
 }
 

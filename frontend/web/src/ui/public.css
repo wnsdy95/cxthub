@@ -132,6 +132,8 @@
 .pub-plan > * { align-self: start; }
 .pub-plan-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2); }
 .pub-plan .pub-btn { margin-top: var(--space-5); }
+.pub-plan-try { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+.pub-plan-try > .ds-quiet { justify-self: start; margin-top: var(--space-1); text-align: left; }
 .pub-plan-more { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-self: stretch; align-content: start; margin-top: var(--space-5); padding-top: var(--space-5); border-top: var(--border-width-hairline) solid var(--color-ink); }
 .pub-plan-more .pub-list + .ds-lbl { margin-top: var(--space-2); }
 .pub-legal { max-width: var(--layout-width-6); margin: var(--space-5) 0 var(--space-4); color: var(--color-ink-soft); }

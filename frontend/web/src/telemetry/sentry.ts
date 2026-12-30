@@ -16,14 +16,15 @@ const DROPPED_INTEGRATIONS = new Set(['BrowserSession', 'CultureContext', 'Conso
 /**
  * Nothing the SDK could collect on its own is collected. In version 11 these are the only data settings (the
  * older sendDefaultPii is gone): every category is off, and what each event and span still holds is cut down by
- * scrub.ts.
+ * scrub.ts. One name in the query is let through to it, the mark of a page that is not to be named (UNTOLD in
+ * routeTemplate.ts): scrub.ts names the page by it, and sends no query.
  */
 const NO_DATA_COLLECTION: NonNullable<Sentry.BrowserOptions['dataCollection']> = {
   userInfo: false,
   cookies: false,
   httpHeaders: false,
   httpBodies: [],
-  urlQueryParams: false,
+  urlQueryParams: { allow: ['from'] },
   graphQL: { document: false, variables: false },
   genAI: { inputs: false, outputs: false },
   mcp: { inputs: false, outputs: false },
@@ -51,7 +52,7 @@ export function initSentry(config: ErrorTrackingConfig): void {
     tracePropagationTargets: [],
     // The app's router has no templates of its own; routeTemplate reads them from its parse of the path. The
     // SDK names page loads, navigations and the scope's transaction after what this returns.
-    routeProvider: Sentry.createUrlRouteProvider((url) => routeTemplate(url.pathname)),
+    routeProvider: Sentry.createUrlRouteProvider((url) => routeTemplate(`${url.pathname}${url.search}`)),
     beforeSend: (event, hint) => {
       // The server is known to be down, and this is a request the page itself refused or saw cut off by that.
       if (hint?.originalException instanceof ServerDownError) return null;

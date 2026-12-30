@@ -5,6 +5,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Messages } from './locales/ko';
 import type { LegalTexts } from './locales/ko.legal';
+import type { TrialTexts } from './locales/ko.trial';
 import type { PrivacyEdition } from '../privacyEditions';
 import { browserLocale, legalTextsOf, loadLegal, loadLocale, messagesOf, readerLocale, setReaderLocale, type DocumentTexts, type Locale } from './messages';
 import { stayWithout } from '../reload';
@@ -12,7 +13,7 @@ import { stayWithout } from '../reload';
 export { browserLocale, type Locale } from './messages';
 
 // Derives point path key union from ko tree — t('common.save') is OK, t('common.svae') is compile error.
-type Leaves<T> = {
+export type Leaves<T> = {
   [K in keyof T & string]: T[K] extends string ? K : T[K] extends object ? `${K}.${Leaves<T[K]>}` : never;
 }[keyof T & string];
 export type MsgKey = Leaves<Messages>;
@@ -34,7 +35,7 @@ export function startLanguage(language: Locale = browserLocale()): void {
   }
 }
 
-function lookup(texts: Messages | DocumentTexts | undefined, key: string): string | undefined {
+export function lookup(texts: Messages | DocumentTexts | TrialTexts | undefined, key: string): string | undefined {
   let cur: unknown = texts;
   for (const part of key.split('.')) {
     if (cur && typeof cur === 'object' && part in (cur as Record<string, unknown>)) {
@@ -47,7 +48,7 @@ function lookup(texts: Messages | DocumentTexts | undefined, key: string): strin
 }
 
 // {name} interpolation + plurality ("singular|plural" selected by vars.count).
-function format(tmpl: string, vars?: Vars): string {
+export function format(tmpl: string, vars?: Vars): string {
   let s = tmpl;
   if (s.includes('|') && vars && typeof vars.count === 'number') {
     const [one, other] = s.split('|');

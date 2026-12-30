@@ -275,6 +275,14 @@ func (s *PostgresStore) ListBillingTrialAnswers(ctx context.Context) ([]domain.B
 	return pgx.CollectRows(rows, scanBillingTrialAnswers)
 }
 
+// DeleteBillingTrialAnswers deletes an account's answers for a person who asked
+// for it (cxt-admin billing-trials --delete-answers), and answers whether there
+// were any.
+func (s *PostgresStore) DeleteBillingTrialAnswers(ctx context.Context, account string) (bool, error) {
+	tag, err := s.db(ctx).Exec(ctx, `DELETE FROM billing_trial_answers WHERE account_id=$1`, account)
+	return tag.RowsAffected() > 0, err
+}
+
 func (s *PostgresStore) PruneBillingTrialAnswers(ctx context.Context, before time.Time) error {
 	_, err := s.db(ctx).Exec(ctx, `DELETE FROM billing_trial_answers WHERE answered_at<$1`, before)
 	return err

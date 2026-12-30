@@ -306,6 +306,13 @@ test('one failed request, an error of the server\'s own and the reader\'s own ne
   await expect(page.locator(`${PAGE}, ${BAND}`)).toHaveCount(0);
 });
 
+test('a browser that wrongly says it is offline still shows that the server is down', async ({ page }) => {
+  await page.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => false }); });
+  await setUp(page, { down: true, now: '2031-03-01T00:00:00Z' });
+  await page.goto('/alice/app?tab=members');
+  await untilDown(page, PAGE);
+});
+
 test('in a planned window the page comes after the first failed try, and the next tries follow soon', async ({ page }) => {
   const state = await setUp(page, { down: true });
   await page.goto('/alice/app?tab=members');

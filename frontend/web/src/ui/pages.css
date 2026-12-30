@@ -117,6 +117,8 @@ nav + .ds-wide > .ds-sec:first-child { padding-top: 0; border-top: 0; }
 .bill-compare > summary { font-weight: var(--font-weight-bold); line-height: var(--layout-target-min); }
 .bill-compare > .ds-stack { margin-top: var(--space-4); }
 .bill-compare .pub-compare { width: 100%; }
+fieldset.ds-field { min-inline-size: 0; padding: 0; border: 0; }
+.bill-uses { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-4); margin-top: var(--space-1); }
 .bill-charged { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); width: 100%; }
 .bill-charged:empty { display: none; }
 .bill-charges > div { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4); padding: var(--space-2) 0; border-top: var(--border-width-hairline) solid var(--color-ink); }
@@ -144,6 +146,7 @@ nav + .ds-wide > .ds-sec:first-child { padding-top: 0; border-top: 0; }
   .bill-total > div:last-child { border-bottom: 0; }
   .bill-due { font-size: var(--font-size-43); line-height: var(--line-height-43); letter-spacing: var(--letter-spacing-display-small); }
 }
+@media (max-width: 600px) { .bill-uses { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---- A page of one card (EntryCard) ---- */
 .entry-main { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; place-items: center; padding: var(--space-9) var(--space-6); background: var(--color-panel); }
