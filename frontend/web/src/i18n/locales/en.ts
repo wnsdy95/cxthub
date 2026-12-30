@@ -1673,7 +1673,7 @@ export const en: Messages = {
       'Open any part of a session to read it: the prompts and the agent’s answers first, with the tool work before each answer one click away. Requests to sub-agents and their reports are rows of their own, linked to the sub-session.',
     f5Title: 'Mask secrets before anything leaves your computer',
     f5Body:
-      'Known secret formats and the values you list in `.cxtsecrets` are masked before a conversation is uploaded. The shared `.cxtsecrets` list is end-to-end encrypted (AES-256-GCM): the server never sees it in plain text. Share the team’s agent settings (.claude · .agents · .codex) too, so a new teammate starts in one step. The conversation itself is kept on the server. Once its commit is pushed, whoever may view the repository reads it; in a public repository that is anyone.',
+      'Known secret formats, values after a name such as `DB_PASSWORD`, and the values you list in `.cxtsecrets` are masked before a conversation is uploaded. The shared `.cxtsecrets` list is end-to-end encrypted (AES-256-GCM): the server never sees it in plain text. Share the team’s agent settings (.claude · .agents · .codex) too, so a new teammate starts in one step. The conversation itself is kept on the server. Once its commit is pushed, whoever may view the repository reads it; in a public repository that is anyone.',
     f5Why: 'Masking lowers the risk. It does not replace revoking a key that entered a session.',
     f6Title: 'Public or private, five roles',
     f6Body:

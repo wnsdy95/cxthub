@@ -391,7 +391,7 @@ ${said('●', story.why2)}
     secrets: {
       title: 'Secrets, and taking a session out',
       line: 'What cxt masks before it uploads, and how to take a session off the server.',
-      lead: 'Before anything is uploaded, cxt masks the values your team listed as secrets, and text in the known formats of keys and tokens. This lowers the risk; it does not remove it.',
+      lead: 'Before anything is uploaded, cxt masks the values your team listed as secrets, text in the known formats of keys and tokens, and a value that follows the name of a secret, such as `DB_PASSWORD=…`. This lowers the risk; it does not remove it.',
       blocks: [
         { title: 'What cxt cannot know', id: 'limits' },
         'A password in a sentence looks like any other word. Paths on your computer are written without your home folder, but the rest of a conversation is uploaded as it is.',

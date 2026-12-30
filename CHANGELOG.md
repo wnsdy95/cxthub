@@ -37,6 +37,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The guide and the landing page say what `cxt` 0.7.0 masks: also a value that follows the
+  name of a secret, such as `DB_PASSWORD=…`.
 - The MCP server's instructions begin with the arguments each tool requires. Some
   clients call a tool before they have read what it needs, and failed.
 - The web's build has two pages where it had one: `index.html` is the landing page, and
