@@ -968,8 +968,8 @@ Earlier servers opened a part up to the turns begun by the time the server saw
 a branch move; what they opened that way is kept but no longer shown to anyone
 but you, nor anything spawned at a point only that opened.
 
-The server decides this from its own read of the Git hosting provider, never
-from what a CLI says. What a push opened stays open: a forced push that removes
+The server decides what a push opens from its own read of the Git hosting
+provider, never from what a CLI says. What a push opened stays open: a forced push that removes
 the commit, or cutting the session another way, takes nothing back, nor does a
 later run that finds a sub-session spawned elsewhere in its parent, or cannot
 read the parent. When a later run finds records before or between those it
@@ -980,8 +980,9 @@ names a commit for it that is on the remote. A sub-session whose place in its
 parent the server cannot tell is closed until cxt sends it once more, which it
 does in the same run or in the next automatic one.
 
-Anyone but the uploader reads only the open parts, and is given the uploader's
-public handle with them. Worktree names, the computer's host
+Anyone but the uploader reads only the open parts, a teammate also what the
+uploader shows teammates, and is given the uploader's public handle with them.
+Worktree names, the computer's host
 name, the agent calls, and the author email of a commit stay with the
 uploader. Only a member writes a note. The conversation is read through the session; the hash of the
 document that holds it is shown to nobody else. That document is still an
@@ -1568,7 +1569,8 @@ cxt segments resend claude|codex <session id> --drop-missing [--json]
 ```
 
 - `refresh` asks the server to read the repository from GitHub again soon. A
-  part of a session opens to teammates when the server sees its commit there.
+  part of a session opens to whoever may view the repository when the server
+  sees its commit there.
   The collector asks the same by itself after a push, so this command is for a
   push made where cxt does not run.
 - `archive` and `unarchive` do what the Sessions tab does: an archived session
@@ -1746,8 +1748,9 @@ It differs from `cxt segments push` in two ways only:
   Code session it uploads once more, unchanged, so that the server names its
   hash, and then the session's counts; it uploads no conversation for that.
 
-**After a push.** The server opens a part of a session to others once it has
-seen the part's commit on the Git host. On a server with a GitHub App it
+**After a push.** The server opens a part of a session to whoever may view the
+repository once it has seen the part's commit on the Git host. On a server with
+a GitHub App it
 reads only a repository connected through the App, and learns of a push from
 the App's own notification. A server without a GitHub App reads public GitHub
 repositories without a credential and has no notification. Either server also

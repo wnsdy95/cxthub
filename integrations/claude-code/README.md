@@ -88,7 +88,8 @@ read-only tools:
 Every tool except `repository_list` needs an explicit `repository`. A session
 is named by its tool and identifier, a part of it by its segment number, and a
 commit by its number or the first 7 or more digits of it. You read your own
-sessions in full and, of another account's session, the parts that are pushed.
+sessions in full and, of another account's session, the parts that are pushed or
+shown to you.
 
 There are no MCP tools for push, fork, remove, archive, settings or secrets.
 
