@@ -41,7 +41,7 @@ func TestPrivateFilesAreReplacedWholeForThisUserOnly(t *testing.T) {
 		}},
 		{"send counter", filepath.Join(string(place), sessionLockName(key)+".sends"), func(string) error { return held.Sending() }},
 		{"given branch", given, func(round string) error {
-			return (&BranchSummaryGiven{}).SetGivenBranch(ctx, repo, domain.ProviderClaude, "s1", "branch-"+round)
+			return (&BranchSummaryGiven{}).SetGivenBranch(ctx, repo, domain.ProviderClaude, "s1", "branch-"+round, false)
 		}},
 	} {
 		t.Run(kept.name, func(t *testing.T) {

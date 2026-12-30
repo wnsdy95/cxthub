@@ -434,6 +434,12 @@ type SuspectedRefusal struct {
 	Why     SuspectedDoubt
 }
 
+var suspectedCodeRe = regexp.MustCompile(`\bS-[0-9A-Z]{4,}\b`)
+
+// NamesSuspectedCode reports whether a text names a suspected string by its
+// code, as every question of cxt about one and every answer to it does.
+func NamesSuspectedCode(text string) bool { return suspectedCodeRe.MatchString(text) }
+
 var suspectedReplyRe = regexp.MustCompile(`^(Mask and add to team keys|Mask all and add to team keys|Mask on this computer only|Mask all on this computer only|Not a secret) (S-[0-9A-Z]+(?:\.[0-9]+)?)$`)
 
 // Take applies the answers in the records of a session, in order, to the

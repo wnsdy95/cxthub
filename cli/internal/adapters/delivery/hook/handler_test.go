@@ -125,6 +125,31 @@ func TestHandlerGivesTheBranchSummary(t *testing.T) {
 	}
 }
 
+// roomySummaries fills the room the hook leaves it.
+type roomySummaries struct{}
+
+func (roomySummaries) DeliverBranchSummary(_ context.Context, in inbound.BranchSummaryInput, emit func(string) error) error {
+	return emit(strings.Repeat("s", domain.HookContextMaxText-in.Taken))
+}
+
+// What a hook gives is never longer than what the tool takes. A line that
+// asks the person something goes out whole, and the summary has what it
+// leaves.
+func TestHandlerGivesTheSummaryTheRoomTheLinesLeave(t *testing.T) {
+	cwd := gitRepository(t, true)
+	line := strings.Repeat("\uac00 ", 2000) + "?"
+	h := NewHandler().WithBranchSummaries(roomySummaries{}).WithSuspected(func(context.Context, domain.ProviderKind, string, string, bool) (string, func()) {
+		return line, func() {}
+	})
+	var output bytes.Buffer
+	if err := run(t, h, domain.ProviderClaude, "SessionStart", hookPayload{Cwd: cwd, SessionID: "44444444-4444-4444-8444-444444444444"}, &output); err != nil {
+		t.Fatal(err)
+	}
+	if text := givenContext(t, output.Bytes(), "SessionStart"); domain.TextUnits(text) != domain.HookContextMaxText || !strings.HasPrefix(text, line+"\n\ns") {
+		t.Fatalf("%d characters: %.60q", domain.TextUnits(text), text)
+	}
+}
+
 // A summary that could not be read, or did not reach the tool, is reported
 // and left to the service to try again.
 func TestHandlerReportsABranchSummaryThatWasNotGiven(t *testing.T) {

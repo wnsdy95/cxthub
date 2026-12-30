@@ -58,7 +58,7 @@
 //	                          hide a session from lists, the search and the summaries on the server, or bring it back
 //	refresh                   ask the server to read the repository from GitHub again, so that a push it has not seen opens what it explains
 //	fork --at <commit> --branch <name> [--json]
-//	                          make a Git branch at a commit; a session started on it is given the summaries along it
+//	                          make a Git branch at a commit; a session started on it is told what its newest commits did
 //	fork claude|codex <session> [--at <commit>] [--to claude|codex] [--branch <name>] [--json]
 //	                          continue a session's conversation, up to the commit, as a new session of a tool in this folder
 //	                          (every command of this group is also cxt segments <command>)

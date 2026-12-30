@@ -84,7 +84,7 @@ var commandCatalog = []commandGroup{
 			{names: []string{"refresh"}, usage: "refresh", reference: "`cxt segments refresh`, `archive`, `unarchive` and `resend`",
 				summary: "ask the server to read the repository from GitHub again, so that a push it has not seen opens what it explains"},
 			{names: []string{"fork"}, usage: "fork --at <commit> --branch <name> [--json]", reference: "`cxt segments fork`",
-				summary: "make a Git branch at a commit; a session started on it is given the summaries along it"},
+				summary: "make a Git branch at a commit; a session started on it is told what its newest commits did"},
 			{names: []string{"fork"}, usage: "fork claude|codex <session> [--at <commit>] [--to claude|codex] [--branch <name>] [--json]", reference: "`cxt segments fork`",
 				summary: "continue a session's conversation, up to the commit, as a new session of a tool in this folder"},
 		}},

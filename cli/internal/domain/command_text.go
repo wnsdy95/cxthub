@@ -102,6 +102,14 @@ func (c *RecordedCommand) ReadTextFrom(text, home string) {
 	}
 }
 
+// MakesCommit reports whether a command's text runs a git command that makes
+// a commit.
+func MakesCommit(text string) bool {
+	command := RecordedCommand{Folder: "/"}
+	command.ReadText(text)
+	return len(command.Commits) > 0
+}
+
 // RanIn returns the folders the command ran in: the recorded folder, unless
 // its text moved it.
 func (c RecordedCommand) RanIn() []string {

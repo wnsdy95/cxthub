@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
@@ -111,6 +112,29 @@ func TestSessionSummarizerMasksTheWritersHome(t *testing.T) {
 		windows := NewSessionSummarizer(nil, summarizerDigestFake{digest: domain.MemoryDigest{Summary: `Ran go test in /d/people/q/app and D:\people\q\app.`}}, func(_ string, native domain.NativeMemory) (domain.NativeMemory, error) { return native, nil })
 		if digests, err := windows.Summarize(context.Background(), "", domain.ProviderClaude, "session-1", summarizerConversation(1), []domain.EventSpan{{End: 1}}); err != nil || len(digests) != 1 || digests[0].Summary != `Ran go test in ~/app and ~\app.` {
 			t.Fatalf("a Windows home: %+v %v", digests, err)
+		}
+	}
+}
+
+// A task or a decision that is cut inside the writer's home folder still says
+// nothing of it.
+func TestSessionSummarizerMasksTheHomeBeforeItCutsAText(t *testing.T) {
+	long := strings.Repeat("\uac00", 280) + "/srv/people/quentin/app"
+	conversation := summarizerConversation(1)
+	conversation.Events = append(conversation.Events,
+		domain.Event{Kind: domain.EventToolCall, CallID: "plan", ToolName: "update_plan", Input: map[string]interface{}{"plan": []interface{}{map[string]interface{}{"step": long, "status": "pending"}}}},
+		domain.Event{Kind: domain.EventToolResult, CallID: "plan", Output: "ok"},
+		domain.Event{Kind: domain.EventToolCall, CallID: "form", ToolName: "unknown:AskUserQuestion", Input: map[string]interface{}{"questions": []interface{}{map[string]interface{}{"question": "Where?"}}}},
+		domain.Event{Kind: domain.EventToolResult, CallID: "form", Output: `"Where?"="` + long[len("\uac00")*100:] + `"`})
+	summarizer := NewSessionSummarizer(nil, summarizerDigestFake{}, func(_ string, native domain.NativeMemory) (domain.NativeMemory, error) { return native, nil })
+	summarizer.homes = []string{"/srv/people/quentin"}
+	digests, err := summarizer.Summarize(context.Background(), "", domain.ProviderClaude, "session-1", conversation, []domain.EventSpan{{End: len(conversation.Events)}})
+	if err != nil || len(digests) != 1 || len(digests[0].OpenTasks) != 1 || len(digests[0].KeyFacts) != 1 {
+		t.Fatalf("digests: %+v %v", digests, err)
+	}
+	for _, text := range []string{digests[0].OpenTasks[0], digests[0].KeyFacts[0]} {
+		if strings.Contains(text, "people") {
+			t.Fatalf("a part of the home folder is left: %q", text)
 		}
 	}
 }

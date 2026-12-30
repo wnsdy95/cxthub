@@ -327,7 +327,7 @@ func (r *uploadRun) sentConversation(u *sessionUpload) (attachedContent, bool) {
 			return attachedContent{state: domain.SegmentContentNone}, true
 		case u.upload.Body.AttachContent(u.remembered.Content.Parts, u.remembered.FirstEvent, u.remembered.Events):
 			settled := slices.Concat(u.remembered.Summarized, u.remembered.SummaryNotTaken)
-			owed := r.service.writesSummaries() && domain.AnchoredSummaryOwed(u.upload.Body, settled)
+			owed := r.service.writesSummaries() && domain.AnchoredSummaryOwed(u.upload.Body, settled, u.remembered.SummarizedFrom)
 			return attachedContent{state: domain.SegmentContentStored}, !owed
 		}
 	}
@@ -358,7 +358,7 @@ func (r *uploadRun) sendConversation(ctx context.Context, u *sessionUpload) (att
 	case domain.SegmentContentNone:
 		u.remembered.ContentKey = r.contentKey(u)
 	}
-	if attached.whole != nil && r.service.writesSummaries() && domain.AnchoredSummaryOwed(u.upload.Body, u.remembered.Summarized) {
+	if attached.whole != nil && r.service.writesSummaries() && domain.AnchoredSummaryOwed(u.upload.Body, u.remembered.Summarized, u.remembered.SummarizedFrom) {
 		// Until its summaries are settled the conversation is one the
 		// next run reads again, however this one ends: they are
 		// written only by a run that reads it.

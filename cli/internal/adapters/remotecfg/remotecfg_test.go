@@ -120,6 +120,21 @@ func TestCanonicalURLValidates(t *testing.T) {
 	}
 }
 
+// The path of a repository URL is the name the MCP tools take it by.
+func TestRepositoryPathNamesTheRepository(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://CXTHUB.example.com/acme/app/":             "acme/app",
+		"https://cxthub.example.com/alex/platform/backend": "alex/platform/backend",
+		"":                                 "",
+		"https://cxthub.example.com/acme":  "",
+		"https://token@cxthub.io/acme/app": "",
+	} {
+		if got := RepositoryPath(raw); got != want {
+			t.Errorf("RepositoryPath(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
 func TestSaveCanonicalizesAndLoadRejectsPoisonedRemote(t *testing.T) {
 	repo := t.TempDir()
 	if err := configFixtureSave(repo, Remotes{"origin": "HTTPS://CXTHUB.EXAMPLE.COM/Alice/Orders/"}); err != nil {

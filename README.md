@@ -43,7 +43,7 @@ branch. A hook that did not run is made up for by the next one that does.
 |---|---|
 | `git commit` | The session that made the commit is cut at it. That part is a segment linked to the commit, and a summary of the session is written at that commit |
 | `git push` | Once the server has read the commit from GitHub, the segments that explain it open to whoever may view the repository, with the sub-agent sessions started in them. The work after a session's last commit does not open with a push of its branch: it opens once it is committed and that commit is pushed |
-| `git switch` / `git checkout` | Nothing is restored or replaced. At its start or next prompt, a session on the branch is given the most recent summaries other sessions wrote along that branch, at commits the folder has |
+| `git switch` / `git checkout` | Nothing is restored or replaced. At its start or next prompt, a session on the branch is told what the newest commits of that branch did, and what the sessions that made them answered last |
 | `git rebase` / `git cherry-pick` | The server recognizes the copy of a commit by its author time, author and subject, so the segment still opens when the copy is pushed |
 
 ## What CXTHub carries forward
@@ -58,10 +58,10 @@ branch. A hook that did not run is made up for by the next one that does.
   fixed rules, without calling a model, from that part's conversation and,
   when it can read it, the tool's own memory. A summary the coding tool wrote
   when it compacted the conversation is never taken for a commit's summary.
-- **Branch handoff** — a new session is given the most recent summaries, up to
-  three, that other sessions wrote along the branch its folder is on, at
-  commits that folder has. They record those sessions' work; their own
-  requests, tasks and plans are left out.
+- **Branch handoff** — a new session is told what the newest commits of the
+  branch its folder is on did, read from your Git, and the last answer of the
+  sessions that made them. What those sessions were asked and planned is left
+  out.
 - **Team reading** — among the server's users, a part of a session is read by
   you alone until what it explains is pushed. After that it is read by whoever
   may view the repository on the server. The limits are under
@@ -242,17 +242,16 @@ or another server named `cxt`, is left as it is; see
 
 An agent hook does one of two things. At the end of a turn and of a session it
 wakes the collector, which then reads the rest of a turn that committed or
-pushed in its middle. At session start and at a prompt it gives the session
-the most recent summaries, up to three, that other sessions wrote along the
-branch its folder is on, once for each branch the session comes to. The server
-walks that branch back from the newest of the folder's commits it has seen on
-GitHub, so what is given stands at commits the folder has. That text is at
-most 16 KiB (16,384 bytes) for all the summaries together and leaves out those
-sessions' own requests, tasks and plans. At session start it also gives a
-short note on when to use the MCP tools: `session_commit` for the commit that
-last changed the lines about to change, `session_search` for earlier
-decisions. A hook carries no conversation to the server, and it never writes
-to the tool's own files.
+pushed in its middle. At session start and at a prompt it tells the session
+what the newest commits of the branch its folder is on did, once for each
+branch the session comes to: eight commits from this folder's own Git, the
+newest three with their message and files, and at those three the last answer
+of the session that made the commit, from the server. That text is at most
+8,000 characters and leaves out what those sessions were asked and planned. At
+session start it also gives a short note on when to use the MCP tools:
+`session_commit` for the commit that last changed the lines about to change,
+`session_search` for earlier decisions. A hook carries no conversation to the
+server, and it never writes to the tool's own files.
 
 Claude Desktop's general **Chat** tab is not a Claude Code session and does not
 run these hooks. It is outside this integration.

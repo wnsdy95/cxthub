@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/outbound"
@@ -136,11 +137,19 @@ const (
 // and synthetic branch seeds can be very large. So are the user-side
 // messages that are not what the session was asked (userIntent: notices,
 // sub-agents' reports, other sessions' messages) and messages between agents
-// on the assistant's side. Selection is recent-first but rendered
-// chronologically.
+// on the assistant's side. Of the assistant's texts only the answers that
+// close a turn are taken (sessionTurn). Selection is recent-first but
+// rendered chronologically.
 func extractiveConversationDigest(events []domain.Event, header string) string {
-	var users, assistants []string
+	var users []string
+	// The first events may continue a turn that began before them.
+	turns, last := []sessionTurn{{asked: true}}, ""
 	for _, ev := range events {
+		turn := &turns[len(turns)-1]
+		if ev.Kind == domain.EventToolCall {
+			turn.answer, turn.wrote = "", turn.wrote || writesWork(ev)
+			continue
+		}
 		if ev.Kind != domain.EventMessage || ev.CompactSummary {
 			continue
 		}
@@ -150,19 +159,61 @@ func extractiveConversationDigest(events []domain.Event, header string) string {
 		}
 		switch ev.Role {
 		case "user":
-			if userIntent(ev, text) {
+			asked := userIntent(ev, text)
+			if asked {
 				users = appendRecentDistinct(users, text, extractiveItemsPerRole)
 			}
+			turns = append(turns, sessionTurn{asked: asked})
 		case "assistant":
 			if !ev.AgentMessage {
-				assistants = appendRecentDistinct(assistants, text, extractiveItemsPerRole)
+				turn.answer, last = text, text
 			}
 		}
+	}
+	var assistants []string
+	for index, turn := range turns {
+		// A segment ends with the turn its commit was made in.
+		if turn.asked || turn.wrote || index == len(turns)-1 {
+			assistants = appendRecentDistinct(assistants, turn.answer, extractiveItemsPerRole)
+		}
+	}
+	if len(assistants) == 0 {
+		assistants = appendRecentDistinct(assistants, last, extractiveItemsPerRole)
 	}
 	if len(users) == 0 && len(assistants) == 0 {
 		return ""
 	}
-	return truncate(domain.RenderExtractiveConversation(header, users, assistants), extractiveDigestMaxRunes-1)
+	for {
+		digest := domain.RenderExtractiveConversation(header, users, assistants)
+		if utf8.RuneCountInString(digest) <= extractiveDigestMaxRunes {
+			return digest
+		}
+		// The oldest go: the last answer tells how the conversation ended.
+		if len(users) >= len(assistants) {
+			users = users[1:]
+		} else {
+			assistants = assistants[1:]
+		}
+	}
+}
+
+// sessionTurn is what runs from one user-side message to the next. answer is
+// the text that closes it: a text with a tool call after it is a note on what
+// comes next. The answer counts when a person or a parent agent began the
+// turn (asked), or when the turn wrote a file or made a commit (wrote);
+// otherwise it answers a notice after which nothing was done.
+type sessionTurn struct {
+	asked, wrote bool
+	answer       string
+}
+
+// writesWork reports whether a tool call writes a file or makes a commit.
+func writesWork(call domain.Event) bool {
+	if call.ToolName == "apply_patch" {
+		return true
+	}
+	command, _ := call.Input["command"].(string)
+	return call.ToolName == "shell" && domain.MakesCommit(command)
 }
 
 // userIntent reports whether a user-role message is what the session was

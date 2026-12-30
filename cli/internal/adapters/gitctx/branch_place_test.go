@@ -119,36 +119,167 @@ func TestInHistoryAsksGitWhetherHEADDescendsFromACommit(t *testing.T) {
 	}
 }
 
+// commitAs makes a commit of everything in the folder.
+func commitAs(t *testing.T, repo string, message ...string) string {
+	t.Helper()
+	branchIDTestGit(t, repo, "add", "-A")
+	args := []string{"commit", "-q", "--allow-empty"}
+	for _, part := range message {
+		args = append(args, "-m", part)
+	}
+	branchIDTestGit(t, repo, args...)
+	return branchIDTestGit(t, repo, "rev-parse", "HEAD")
+}
+
+func writeIn(t *testing.T, folder string, files ...string) {
+	t.Helper()
+	for _, file := range files {
+		file = filepath.Join(folder, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(file+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The newest commits come with their messages and files: a merge as one
+// commit against the branch it was made on, and a file name as Git holds it.
+func TestBranchPlaceReadsWhatTheNewestCommitsDid(t *testing.T) {
+	repo := branchIDTestRepo(t)
+	ctx := context.Background()
+	place := NewBranchPlace()
+	place.logWait = time.Minute
+	first := branchIDTestGit(t, repo, "rev-parse", "HEAD")
+	writeIn(t, repo, "parser.go", "docs/\uac00 name.md")
+	second := commitAs(t, repo, "feat: read TOML", "The parser reads it.\n\n"+first, "Signed-off-by: Mina <mina@example.com>")
+	branchIDTestGit(t, repo, "checkout", "-q", "-b", "topic")
+	writeIn(t, repo, "topic/one.go")
+	commitAs(t, repo, "wip")
+	writeIn(t, repo, "topic/two.go")
+	commitAs(t, repo, "wip 2")
+	branchIDTestGit(t, repo, "checkout", "-q", "main")
+	empty := commitAs(t, repo, "chore: nothing changed")
+	branchIDTestGit(t, repo, "merge", "-q", "--no-ff", "-m", "Merge topic", "topic")
+	merge := branchIDTestGit(t, repo, "rev-parse", "HEAD")
+	day := branchIDTestGit(t, repo, "log", "-1", "--date=short", "--format=%cd")
+
+	got, err := place.BranchCommits(ctx, repo, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := range got {
+		got[index].Date, got[index].Body = strings.Replace(got[index].Date, day, "today", 1), strings.TrimSpace(got[index].Body)
+	}
+	want := []domain.BranchCommit{
+		{SHA: merge, Date: "today", Subject: "Merge topic", Files: []string{"topic/one.go", "topic/two.go"}},
+		{SHA: empty, Date: "today", Subject: "chore: nothing changed"},
+		{SHA: second, Date: "today", Subject: "feat: read TOML", Body: "The parser reads it.\n\n" + first + "\n\nSigned-off-by: Mina <mina@example.com>", Files: []string{"docs/\uac00 name.md", "parser.go"}},
+	}
+	if len(got) != 4 || !reflect.DeepEqual(got[:3], want) || got[3].SHA != first || got[3].Files != nil {
+		t.Fatalf("the commits:\n%+v\nwant:\n%+v", got, want)
+	}
+	// Whatever the person's own Git lists for a merge.
+	for _, format := range []string{"combined", "off"} {
+		branchIDTestGit(t, repo, "config", "log.diffMerges", format)
+		if again, err := place.BranchCommits(ctx, repo, 1); err != nil || len(again) != 1 || !reflect.DeepEqual(again[0].Files, want[0].Files) {
+			t.Fatalf("with log.diffMerges %s: %+v %v", format, again, err)
+		}
+	}
+	if got, err := place.BranchCommits(ctx, repo, 2); err != nil || len(got) != 2 || got[1].SHA != empty {
+		t.Fatalf("the newest two: %+v %v", got, err)
+	}
+	// A shallow clone ends at a commit whose parent it lacks: Git would list
+	// all its files.
+	shallow := filepath.Join(filepath.Dir(repo), "shallow")
+	branchIDTestGit(t, filepath.Dir(repo), "clone", "-q", "--depth", "1", "file://"+repo, shallow)
+	if got, err := place.BranchCommits(ctx, shallow, 8); err != nil || len(got) != 1 || got[0].Subject != "Merge topic" || got[0].Files != nil {
+		t.Fatalf("a shallow clone: %+v %v", got, err)
+	}
+	// A branch without a commit, and a folder without a repository.
+	branchIDTestGit(t, repo, "checkout", "-q", "--orphan", "fresh")
+	for _, folder := range []string{repo, t.TempDir()} {
+		if got, err := place.BranchCommits(ctx, folder, 8); err == nil {
+			t.Fatalf("%s has commits: %+v", folder, got)
+		}
+	}
+}
+
+// A clone without the folders' contents tells the messages, and fetches
+// nothing for the files.
+func TestBranchPlaceFetchesNothingForTheFiles(t *testing.T) {
+	repo := branchIDTestRepo(t)
+	writeIn(t, repo, "parser.go")
+	commitAs(t, repo, "feat: read TOML", "The parser reads it.")
+	branchIDTestGit(t, repo, "config", "uploadpack.allowFilter", "true")
+	partial := filepath.Join(filepath.Dir(repo), "partial")
+	branchIDTestGit(t, filepath.Dir(repo), "clone", "-q", "--no-checkout", "--filter=tree:0", "file://"+repo, partial)
+	before := branchIDTestGit(t, partial, "count-objects", "-v")
+	place := NewBranchPlace()
+	place.logWait = time.Minute
+	got, err := place.BranchCommits(context.Background(), partial, 8)
+	if err != nil || len(got) != 2 || got[0].Subject != "feat: read TOML" || strings.TrimSpace(got[0].Body) != "The parser reads it." || got[0].Files != nil {
+		t.Fatalf("a partial clone: %+v %v", got, err)
+	}
+	if after := branchIDTestGit(t, partial, "count-objects", "-v"); after != before {
+		t.Fatalf("objects were fetched:\n%s\nbefore:\n%s", after, before)
+	}
+}
+
+// Only the commits may have been given: that is remembered under the branch.
+// A file of an earlier cxt, the branch alone, reads as all given.
+func TestBranchSummaryGivenRemembersThatOnlyTheCommitsWereGiven(t *testing.T) {
+	repo := branchIDTestRepo(t)
+	ctx := context.Background()
+	given := NewBranchSummaryGiven()
+	for _, only := range []bool{true, false} {
+		if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-1", "topic", only); err != nil {
+			t.Fatal(err)
+		}
+		if branch, commitsOnly, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || branch != "topic" || commitsOnly != only {
+			t.Fatalf("only the commits %v: %q %v %v", only, branch, commitsOnly, err)
+		}
+	}
+	file, err := branchSummaryGivenFile(ctx, repo, domain.ProviderClaude, "session-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(file); err != nil || string(raw) != "topic\n" {
+		t.Fatalf("all given is written as %q (%v)", raw, err)
+	}
+}
+
 // What a session was given is remembered beside Git's files, a file a session.
 func TestBranchSummaryGivenRemembersABranchForEachSession(t *testing.T) {
 	repo := branchIDTestRepo(t)
 	ctx := context.Background()
 	given := NewBranchSummaryGiven()
-	if branch, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || branch != "" {
+	if branch, _, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || branch != "" {
 		t.Fatalf("nothing given yet: %q %v", branch, err)
 	}
-	if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-1", "topic/parser"); err != nil {
+	if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-1", "topic/parser", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := given.SetGivenBranch(ctx, repo, domain.ProviderCodex, "session-1", "main"); err != nil {
+	if err := given.SetGivenBranch(ctx, repo, domain.ProviderCodex, "session-1", "main", false); err != nil {
 		t.Fatal(err)
 	}
-	if branch, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || branch != "topic/parser" {
+	if branch, _, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || branch != "topic/parser" {
 		t.Fatalf("what was given: %q %v", branch, err)
 	}
-	if branch, err := given.GivenBranch(ctx, repo, domain.ProviderCodex, "session-1"); err != nil || branch != "main" {
+	if branch, _, err := given.GivenBranch(ctx, repo, domain.ProviderCodex, "session-1"); err != nil || branch != "main" {
 		t.Fatalf("the same ID of the other tool: %q %v", branch, err)
 	}
-	if branch, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-2"); err != nil || branch != "" {
+	if branch, _, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-2"); err != nil || branch != "" {
 		t.Fatalf("another session: %q %v", branch, err)
 	}
-	if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-1", "main"); err != nil {
+	if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-1", "main", false); err != nil {
 		t.Fatal(err)
 	}
 	// Every worktree shares it, and none shows it.
 	linked := filepath.Join(filepath.Dir(repo), "linked")
 	branchIDTestGit(t, repo, "worktree", "add", "-q", "-b", "linked", linked)
-	if branch, err := given.GivenBranch(ctx, linked, domain.ProviderClaude, "session-1"); err != nil || branch != "main" {
+	if branch, _, err := given.GivenBranch(ctx, linked, domain.ProviderClaude, "session-1"); err != nil || branch != "main" {
 		t.Fatalf("from a linked worktree: %q %v", branch, err)
 	}
 	if status := branchIDTestGit(t, repo, "status", "--porcelain"); status != "" {
@@ -166,34 +297,34 @@ func TestBranchSummaryGivenRemembersABranchForEachSession(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(dir, "codex-session-1"), old, old); err != nil {
 		t.Fatal(err)
 	}
-	if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-3", "main"); err != nil {
+	if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-3", "main", false); err != nil {
 		t.Fatal(err)
 	}
-	if branch, err := given.GivenBranch(ctx, repo, domain.ProviderCodex, "session-1"); err != nil || branch != "" {
+	if branch, _, err := given.GivenBranch(ctx, repo, domain.ProviderCodex, "session-1"); err != nil || branch != "" {
 		t.Fatalf("a session of long ago: %q %v", branch, err)
 	}
-	if branch, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || branch != "main" {
+	if branch, _, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || branch != "main" {
 		t.Fatalf("a recent session: %q %v", branch, err)
 	}
 
 	// Only a session ID that can name a file, and a branch name of one line.
 	for _, id := range []string{"", "..", "a/b", strings.Repeat("s", 129)} {
-		if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, id, "main"); err == nil {
+		if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, id, "main", false); err == nil {
 			t.Fatalf("session ID %q was accepted", id)
 		}
-		if _, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, id); err == nil {
+		if _, _, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, id); err == nil {
 			t.Fatalf("session ID %q was read", id)
 		}
 	}
 	for _, branch := range []string{"", "two\nlines"} {
-		if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-1", branch); err == nil {
+		if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-1", branch, false); err == nil {
 			t.Fatalf("branch %q was accepted", branch)
 		}
 	}
-	if err := given.SetGivenBranch(ctx, repo, domain.ProviderKind("other"), "session-1", "main"); err == nil {
+	if err := given.SetGivenBranch(ctx, repo, domain.ProviderKind("other"), "session-1", "main", false); err == nil {
 		t.Fatal("an unknown tool was accepted")
 	}
-	if _, err := given.GivenBranch(ctx, t.TempDir(), domain.ProviderClaude, "session-1"); err == nil {
+	if _, _, err := given.GivenBranch(ctx, t.TempDir(), domain.ProviderClaude, "session-1"); err == nil {
 		t.Fatal("a folder that is not a repository must fail")
 	}
 }

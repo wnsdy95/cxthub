@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -267,7 +266,6 @@ func TestSummaryForAnotherSessionFollowsTheSharedCases(t *testing.T) {
 	if len(cases) == 0 {
 		t.Fatal("the fixture has no summary_projection_cases")
 	}
-	room := BranchSummaryMaxBytes / 2
 	names := map[string]bool{}
 	for _, c := range cases {
 		if c.Name == "" || names[c.Name] {
@@ -275,18 +273,17 @@ func TestSummaryForAnotherSessionFollowsTheSharedCases(t *testing.T) {
 		}
 		names[c.Name] = true
 		t.Run(c.Name, func(t *testing.T) {
-			if len(c.Input) > room || WithoutLocalPaths(c.Input) != c.Input {
-				t.Fatalf("a case is at most %d bytes and holds no home folder", room)
+			if WithoutLocalPaths(c.Input) != c.Input {
+				t.Fatal("a case holds no home folder")
 			}
 			if got := SummaryForAnotherSession(c.Input); got != c.Output {
 				t.Fatalf("given:\n%s\n--- the fixture says:\n%s", got, c.Output)
 			}
-			// As renderBranchSummary reads an anchored-memory answer: the
-			// historical projection (tasks not the tool's own), this one, the
-			// home folders and the room.
+			// As a session's text reads an anchored-memory answer: the
+			// historical projection, this one and the home folders.
 			for name, body := range map[string]string{"stored": c.Input, "served": c.Output} {
 				projected := HistoricalPromptProjection(MemoryDigest{Summary: body}).Summary
-				if got := FitSummarySections(WithoutLocalPaths(SummaryForAnotherSession(projected)), room); got != c.Output {
+				if got := WithoutLocalPaths(SummaryForAnotherSession(projected)); got != c.Output {
 					t.Errorf("%s, through what the CLI does with it:\n%s", name, got)
 				}
 			}
@@ -328,71 +325,16 @@ func TestSummaryForAnotherSessionDropsRemindersAsWholeBlocksOnly(t *testing.T) {
 	}
 }
 
-func TestFitSummarySectionsDropsTheLeastUsefulSectionFirst(t *testing.T) {
-	body := SummaryForAnotherSession(carriedBody)
-	withoutFiles := WithoutNumberedSections(body, func(title string) bool { return strings.HasPrefix(title, "files") })
-	withoutErrors := WithoutNumberedSections(withoutFiles, func(title string) bool { return strings.HasPrefix(title, "errors") })
-	if got := FitSummarySections(body, len(body)); got != body {
-		t.Fatalf("a summary that fits changed:\n%s", got)
-	}
-	if got := FitSummarySections(body, len(body)-1); got != withoutFiles || strings.Contains(got, "parser.go") || !strings.Contains(got, "4. Errors and fixes:") {
-		t.Fatalf("one byte too long:\n%s", got)
-	}
-	if got := FitSummarySections(body, len(withoutFiles)-1); got != withoutErrors {
-		t.Fatalf("without files still too long:\n%s", got)
-	}
-	// When nothing is left to drop the rest is given back, for the caller to
-	// cut.
-	if got := FitSummarySections(body, 1); got != "" {
-		t.Fatalf("nothing left to drop:\n%s", got)
-	}
-	if got := FitSummarySections("A note without sections.", 1); got != "A note without sections." {
-		t.Fatalf("a text without sections:\n%s", got)
-	}
-}
-
-// After the files and the errors, the conversation after the summary loses
-// its oldest lines, down to half of the room, before the concepts and the
-// problems solved go; then it loses the rest of them.
-func TestFitSummarySectionsShortensTheConversationFromItsOldestLine(t *testing.T) {
-	outcomes := make([]string, 6)
-	for index := range outcomes {
-		outcomes[index] = fmt.Sprintf("Outcome %d: %s", index+1, strings.Repeat("the parser was changed and tested. ", 28))
-	}
-	body := func(concepts int) (string, string) {
-		sections := "2. Key Technical Concepts:\n" + strings.Repeat("   - A concept the session used in its work.\n", concepts) +
-			"3. Files and Code Sections:\n   - parser.go\n4. Errors and fixes:\n   - A nil map.\n5. Problem Solving:\n   - Streaming was chosen."
-		work := WithoutNumberedSections(sections, func(title string) bool {
-			return strings.HasPrefix(title, "files") || strings.HasPrefix(title, "errors")
-		})
-		return sections + "\n\n" + extractiveFallbackDeltaMarker + "\n" + RenderExtractiveConversation(extractiveConversationDeltaHeader, nil, outcomes), work
-	}
-	withDigest := func(work string, kept []string) string {
-		return work + "\n\n" + extractiveFallbackDeltaMarker + "\n" + RenderExtractiveConversation(extractiveConversationDeltaHeader, nil, kept)
-	}
-	// Room for the concepts, the problems solved and the newest three lines.
-	full, work := body(1)
-	room := len(withDigest(work, outcomes[3:]))
-	if got := FitSummarySections(full, room); got != withDigest(work, outcomes[3:]) {
-		t.Fatalf("the oldest three lines:\n%s", got)
-	}
-	// Long concepts: the conversation is kept to half of the room, and the
-	// concepts go before the rest of it.
-	full, _ = body(80)
-	got := FitSummarySections(full, 4000)
-	if strings.Contains(got, "2. Key Technical Concepts") || !strings.Contains(got, "5. Problem Solving:") || strings.Contains(got, "Outcome 5:") || !strings.Contains(got, "Outcome 6:") || len(got) > 4000 {
-		t.Fatalf("half of the room, %d bytes:\n%s", len(got), got)
-	}
-	// Once the sections are gone the rest of the lines go, the newest last,
-	// and a digest without a line goes with them; a section of a name not
-	// known is left for the caller to cut.
-	full, _ = body(1)
-	other := strings.Replace(full, "5. Problem Solving:", "5. Testing:\n"+strings.Repeat("   - A test the session ran.\n", 120)+"6. Problem Solving:", 1)
-	if got := FitSummarySections(other, 4000); !strings.HasPrefix(got, "5. Testing:") || strings.Contains(got, "Outcome 6:") || strings.Contains(got, extractiveFallbackDeltaMarker) || len(got) > 4000 {
-		t.Fatalf("after the sections, %d bytes:\n%s", len(got), got)
-	}
-	if got := FitSummarySections(full, 10); got != "" {
-		t.Fatalf("no room:\n%s", got)
+func TestLastAssistantOutcomeIsTheLastAnswerOfTheDigest(t *testing.T) {
+	for name, c := range map[string]struct{ summary, want string }{
+		"a digest":                         {RenderExtractiveFallbackSummary([]string{"Do it."}, []string{"First.", "Last."}), "Last."},
+		"a digest under a summary":         {carriedBody, "Inline tables are parsed; the tests pass."},
+		"a digest without an answer":       {RenderExtractiveFallbackSummary([]string{"Do it."}, nil), ""},
+		"a summary with a list of its own": {"5. Problem Solving:\n   - Streaming.", ""},
+	} {
+		if got := LastAssistantOutcome(c.summary); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
 	}
 }
 

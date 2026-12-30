@@ -85,6 +85,10 @@ type CollectorSessionState struct {
 	// Summarized lists the session's commits whose summary the server
 	// stored, so that a later run does not write them down again.
 	Summarized []string `json:"summarized,omitempty"`
+	// SummarizedFrom is, for these commits, how many events of the segment
+	// the summary was written from. A commit summarized by an earlier cxt is
+	// not in it and is not summarized again.
+	SummarizedFrom map[string]int `json:"summarized_from,omitempty"`
 	// SummaryNotTaken lists the commits whose summary the server would not
 	// take: it is not offered again until the conversation is read again for
 	// another reason.

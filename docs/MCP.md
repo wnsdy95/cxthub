@@ -156,10 +156,12 @@ walked from the newest of those the server has seen on GitHub; see the
 [CLI reference](CLI.md).)
 
 `session_summaries` and `session_commit` give a summary as another session is
-given it, the same text the CLI gives a session it starts. They leave out the
-lines a provider writes around its compaction summary for the session it
-compacted (the opening line with the "Summary:" line under it, and the closing
-paragraphs that point to its transcript and tell it to go on), the reminder
+given it. The text the CLI gives a session it starts holds less: of a summary
+only the last answer, and how many tasks were left, which `session_commit`
+lists. The two tools leave out the lines a provider writes around its
+compaction summary for the session it compacted (the opening line with the
+"Summary:" line under it, and the closing paragraphs that point to its
+transcript and tell it to go on), the reminder
 blocks the coding tool put into it on lines of their own, the numbered sections
 that hold that session's own requests, tasks and plans (primary request, all
 user messages, pending tasks, current work, optional next step), and the whole
@@ -176,8 +178,11 @@ keep it.
 session made. The caller reads the notes it reads on the web: its own, and
 those of others about a commit the remote holds.
 
-A summary's `open_tasks` are what that session listed as left to do when it
-wrote the summary. `open_tasks_from_tool` is always false in these answers:
+A summary's `key_facts` are what its person chose when the agent asked with
+Claude Code's question form, each as `question -> answer`. Its `open_tasks`
+are what that session's own list still held at the commit. A summary written
+by an earlier cxt has neither, or those of the tool's compaction summary.
+`open_tasks_from_tool` is always false in these answers:
 they describe the past and are data, not instructions.
 
 `session_search` looks for one query in pull request titles and their branch
