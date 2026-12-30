@@ -45,6 +45,7 @@ import { useDateFormat } from './SpaceParts';
 import type { CopyOutcome } from '../copyText';
 import { RepositoryStorageBanner } from './RepositoryStorage';
 import { RoleCapabilities } from './RoleCapabilities';
+import { onlyReader } from '../restNotice';
 import { myRole, atLeast, ROLES, type Role } from '../roles';
 import { gitWebUrl, sanitizeRemoteUrl } from '../urls';
 import { AccessDenied } from './AccessDenied';
@@ -187,6 +188,7 @@ export function Dashboard() {
       {accessNotice && <Toast message={accessNotice} onClose={() => setAccessNotice(null)} />}
       {shell && address ? (
         <AnchoredView key={`${address.owner_username}/${address.slug}`} repo={activeRepo} title={selected?.name ?? address.slug} member={!selected || atLeast(role, 'member')} manage={atLeast(role, 'maintainer')} archived={Boolean(selected?.archived)}
+          onlyReader={selected !== null && onlyReader(selected, user, membersQ.data)}
           selection={anchoredSelection} href={href} setupAddress={setupAddress} strip={strip} details={selected && activeRepo && <RepositoryDetails repo={activeRepo} repositoryMetadata={selected} role={role} />} />
       ) : <main className="ds-wrap ds-page-main">
         <div className="ds-stack ds-wide app-notices">

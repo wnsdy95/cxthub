@@ -80,12 +80,13 @@ func (f *codexFixture) rows(_ context.Context, database, query string, row func(
 			}
 		}
 	case strings.Contains(query, "FROM thread_items"):
+		said := strings.HasPrefix(query, codexSaidQuery)
 		named := map[string]bool{}
 		for _, id := range strings.Split(codexInList.FindStringSubmatch(query)[1], ",") {
 			named[strings.Trim(id, "'")] = true
 		}
 		for _, item := range f.items {
-			if named[item["thread_id"].(string)] {
+			if named[item["thread_id"].(string)] && (!said || item["item_type"] == "userMessage") {
 				rows = append(rows, item)
 			}
 		}
@@ -146,6 +147,14 @@ func codexCommand(thread, turn, item string, created int64, started, completed a
 func codexOther(thread, turn, item, kind string, created int64) map[string]any {
 	return map[string]any{"thread_id": thread, "turn_id": turn, "item_id": item, "item_type": kind, "created_at_ms": created,
 		"started_at_ms": nil, "completed_at_ms": nil, "cwd": nil, "duration_ms": nil, "output": nil, "tool": nil, "sender": nil, "receivers": nil, "status": nil}
+}
+
+// codexMessage is a message of a person, with the parts of its text.
+func codexMessage(thread, turn, item string, created int64, parts ...string) map[string]any {
+	row := codexOther(thread, turn, item, "userMessage", created)
+	said, _ := json.Marshal(parts)
+	row["said"] = string(said)
+	return row
 }
 
 func codexCall(thread, turn, item, tool string, created int64, receivers []string, status string) map[string]any {

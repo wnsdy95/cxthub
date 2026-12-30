@@ -692,6 +692,18 @@ test('a session is named by the newest commit it made, else by where its uncommi
   assert.equal(anchoredSessionTitle(summary('s', { commits: [], uncommitted: { commands: 0, unplaced: true, places: [] } })), undefined, 'nothing is guessed');
 });
 
+test('a session goes by the title it has in its tool, before anything else its report says', () => {
+  const words = { within: (segment: number, subject: string) => `in ${segment}: ${subject}`, notCommitted: (place: string) => `not committed on ${place}` };
+  const title = { text: 'Main work session', by: 'person' as const };
+  const commits = [{ sha: sha('a'), segment_no: 1, rule: 'printed-number' as const, subject: 'Add the parser', created_at: at(10) }];
+  const titled = summary('one', { title, commits });
+  const index = buildAnchoredIndex([titled, summary('two', { title: { ...title, by: 'tool' }, commits: [] }),
+    summary('helper', { title, sub: true, parent: 'one', commits: [], spawned_in: { segment_no: 1, rule: 'tool-call' } })], []);
+  assert.deepEqual(anchoredSessionTitle(titled), { title: 'Main work session' });
+  for (const id of ['one', 'two', 'helper']) assert.equal(anchoredSessionName(index, index.sessions.get(`claude:${id}`), words), 'Main work session', id);
+  assert.deepEqual(anchoredSessionTitle({ ...titled, title: undefined }), { subject: 'Add the parser' }, 'as before, where the report has none or the reader may not read it');
+});
+
 test('a sub-session without a commit of its own is named by the segment of its parent it worked in, never by a parent that is not listed', () => {
   const words = { within: (segment: number, subject: string) => `in ${segment}: ${subject}`, notCommitted: (place: string) => `not committed on ${place}` };
   const uncommitted = { commands: 1, unplaced: false, places: [{ worktree: 'app', branch: 'feature', rule: 'recorded-by-tool' as const }] };

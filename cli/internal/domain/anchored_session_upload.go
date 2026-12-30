@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"cmp"
 	"path/filepath"
 	"slices"
 	"time"
@@ -206,8 +207,11 @@ type AnchoredAgentCall struct {
 // AnchoredSessionBody is what the server stores for one session. It replaces
 // the session's earlier report as a whole.
 type AnchoredSessionBody struct {
-	RuleVersion   int                  `json:"rule_version"`
-	Sub           bool                 `json:"sub"`
+	RuleVersion int  `json:"rule_version"`
+	Sub         bool `json:"sub"`
+	// Title is the title the session has in its tool, when the tool's records
+	// give one.
+	Title         *SessionTitle        `json:"title,omitempty"`
 	Parent        string               `json:"parent,omitempty"`
 	Spawn         *AnchoredSpawn       `json:"spawn,omitempty"`
 	Scope         SessionScopeRule     `json:"scope"`
@@ -295,6 +299,16 @@ type AnchoredSessionReceipt struct {
 	// the server took the report only without where it was worked: what it
 	// stored is Body.WithoutOrigin().
 	WithoutOrigin bool `json:"-"`
+	// WithoutTitle is set, by this computer and never by the server, when the
+	// server took the report only without the session's title: what it stored
+	// is Body.WithoutTitle().
+	WithoutTitle bool `json:"-"`
+}
+
+// LeftOut reports whether the server took the report only without a field it
+// does not know, so that what it stored is Sent.
+func (r AnchoredSessionReceipt) LeftOut() bool {
+	return r.WithoutSpawnCall || r.WithoutOrigin || r.WithoutTitle
 }
 
 // Sent is the body the server stored when it took upload with this receipt.
@@ -304,6 +318,9 @@ func (r AnchoredSessionReceipt) Sent(body AnchoredSessionBody) AnchoredSessionBo
 	}
 	if r.WithoutOrigin {
 		body = body.WithoutOrigin()
+	}
+	if r.WithoutTitle {
+		body = body.WithoutTitle()
 	}
 	return body
 }
@@ -460,6 +477,22 @@ func (b AnchoredSessionBody) HoldsPlace(next AnchoredSessionBody, ordinal int) b
 	})
 }
 
+// HeldAfterLastCommit reports whether what the session holds after its last
+// commit, or all of it when it made none, is work its person may want to
+// commit, as only they can read it until then. It goes by the limits of the web's On Hold list: a part whose last
+// record is under an hour old is still being worked on, and one of 14 days or
+// more was set aside. A sub-session opens with its parent, and a single turn
+// that ran no command, such as a closing question, is not worth a word.
+func (b AnchoredSessionBody) HeldAfterLastCommit(now time.Time) bool {
+	part := b.Uncommitted
+	if part == nil || b.Sub || len(part.Turns) < 2 && part.Commands == 0 {
+		return false
+	}
+	ended, err := time.Parse(time.RFC3339Nano, cmp.Or(part.EndedAt, b.EndedAt))
+	age := now.Sub(ended)
+	return err == nil && age >= time.Hour && age < 14*24*time.Hour
+}
+
 // ValidAnchoredSessionID reports whether a tool's session identifier can be
 // used as a key on the server. One that cannot is reported, never rewritten.
 func ValidAnchoredSessionID(id string) bool {
@@ -566,6 +599,13 @@ type SegmentPushResult struct {
 	// ContentNotUploaded counts sessions whose report went up without their
 	// conversation; each one says why.
 	ContentNotUploaded int `json:"content_not_uploaded"`
+	// AfterLastCommit counts, in a run a person asked for, the sessions
+	// whose report is on the server and which hold conversation that waits to
+	// be committed (HeldAfterLastCommit). The run does not know which of them
+	// are archived on the server. CommitToNote is set when one of them made a
+	// commit, where a note can be written.
+	AfterLastCommit int  `json:"after_last_commit,omitempty"`
+	CommitToNote    bool `json:"-"`
 	// Summaries counts the summaries this run stored: one for a session at
 	// each commit it made. It is absent when the run writes no summaries.
 	Summaries int                  `json:"summaries,omitempty"`

@@ -18,6 +18,10 @@ func TestSharedRuleVectorsOnTheCLI(t *testing.T) {
 	if got := len(AnchoredCommitSubject(strings.Repeat("s", vectors.CommitSubjectBytes+1))); got != vectors.CommitSubjectBytes {
 		t.Errorf("a subject is cut to %d bytes", got)
 	}
+	title := SessionTitle{Text: strings.Repeat("\uac00", vectors.TitleLetters+1), By: SessionTitleByTool}
+	if got := len([]rune(title.masked(func(text string) string { return text }).Text)); got != vectors.TitleLetters {
+		t.Errorf("a title is cut to %d letters", got)
+	}
 	limits := vectors.SummaryLimits
 	long := slices.Repeat([]string{strings.Repeat("i", limits.ItemBytes+1)}, limits.Items+1)
 	body, _ := AnchoredSummaryOf(MemoryDigest{Summary: strings.Repeat("t", limits.TextBytes+1), KeyFacts: long, OpenTasks: long})
@@ -35,6 +39,7 @@ func TestSharedRuleVectorsOnTheCLI(t *testing.T) {
 		string(SegmentLinkPrintedNumber), string(SegmentLinkFolderAndTime), string(SegmentLinkHeldWork),
 		string(SessionScopeFolder), string(SessionScopeOriginURL), string(SpawnPointToolCall), string(SpawnPointStartTime),
 		string(SessionPlaceRecorded), string(SessionPlaceHeadLog), string(SessionPlaceCurrentBranch), string(SessionPlaceRemovedFolder),
+		string(SessionTitleByPerson), string(SessionTitleByTool),
 	} {
 		if !strings.Contains(sent.String(), `"`+name+`"`) {
 			t.Errorf("no vector holds the rule %q", name)

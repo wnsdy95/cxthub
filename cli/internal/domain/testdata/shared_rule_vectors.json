@@ -231,6 +231,7 @@
    "valid": false
   }
  ],
+ "session_title_letters": 200,
  "commit_subject_bytes": 1024,
  "summary_limits": {
   "text_bytes": 65536,
@@ -629,6 +630,11 @@
     "rule": "tool-call",
     "call_id": "call-1"
    },
+   "title": {
+    "text": "Plan the orders page",
+    "by": "person",
+    "at_ordinal": 2
+   },
    "scope": "working-folder",
    "machine": "desk",
    "started_at": "2026-12-01T10:00:00Z",
@@ -781,6 +787,10 @@
     "at_record": "r1",
     "at_ordinal": 0,
     "rule": "start-time"
+   },
+   "title": {
+    "text": "Orders page follow-up",
+    "by": "tool"
    },
    "scope": "origin-url",
    "records": 1,

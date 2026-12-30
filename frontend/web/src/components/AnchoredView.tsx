@@ -32,7 +32,7 @@ import { AnchoredCommitPane } from './AnchoredCommitPane';
 import { AnchoredCommits } from './AnchoredGraph';
 import { ProviderMark } from './ProviderMark';
 import { AnchoredMenu } from './AnchoredMenu';
-import { CommitRefs, Member, Notes, OriginNote, PullLink, SessionCard, SessionLinks, SessionName, Reading, SessionsKnown, type AnchoredReading, restTitle, sessionTitle, type AnchoredHref } from './AnchoredParts';
+import { CommitRefs, Member, Notes, OriginNote, PullLink, SessionCard, SessionLinks, SessionName, Reading, SessionsKnown, type AnchoredReading, partialTitle, restTitle, sessionTitle, type AnchoredHref } from './AnchoredParts';
 import { AnchoredSessionView } from './AnchoredSessionView';
 import { AppLink } from './AppLink';
 import { CollectorNaming, WaitingSection, type CollectorContext } from './CollectorWaiting';
@@ -46,7 +46,7 @@ import { SplitPanes } from './SplitPanes';
 
 /** How many commits the list draws at first, and how many more each time they are asked for. */
 const COMMIT_STEP = 100;
-export function AnchoredView({ repo, title, member = true, manage = false, archived = false, selection, href, setupAddress, strip, details }: {
+export function AnchoredView({ repo, title, member = true, manage = false, archived = false, onlyReader = false, selection, href, setupAddress, strip, details }: {
   /** The repository's name, for the page's heading. */
   title: string;
   /** Notices that stand above everything on the page. */
@@ -64,6 +64,8 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   manage?: boolean;
   /** True for an archived repository, which takes no writes. */
   archived?: boolean;
+  /** True once nobody else is known to have access: then nobody is told what others cannot read. */
+  onlyReader?: boolean;
 }) {
   const t = useT();
   const repoId = repo?.id ?? null;
@@ -235,7 +237,7 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
     : !repo && !ofSessions ? shown.kind === 'session' ? <Part shape={<PageShape selection={shown} />} /> : inPanes ? undefined : <Part shape={<RefsShape rows={8} />} />
     : shown.kind === 'session' ? repo && (
       <AnchoredSessionView key={anchoredKey(shown.provider, shown.id)} repo={repo} provider={shown.provider} sessionId={shown.id}
-        segment={shown.segment} rest={shown.rest} event={shown.event} view={shown.view} index={index} href={href} manage={manage} />
+        segment={shown.segment} rest={shown.rest} event={shown.event} view={shown.view} index={index} href={href} manage={manage} writes={member && !archived} onlyReader={onlyReader} />
     ) : ofSessions && !known ? sessionsQ.error ? <></> : <Part shape={<PageShape selection={shown} />} />
     : shown.kind === 'all' ? nothing ? setup : <AllSessions index={index} href={href} member={member} />
     : shown.kind === 'held' ? <HeldDetail index={index} href={href} />
@@ -620,8 +622,7 @@ function HeldPart({ entry, index, href, root }: { entry: AnchoredHeldEntry; inde
       )}
       {partial && (
         <p className="anchor-card-meta" data-held-partial={partial.unstored ? 'unstored' : ''}>
-          {partial.unstored ? (partial.turns ? t('anchored.heldPartialUnstored', { count: partial.turns }) : t('anchored.heldPartialUnstoredRest'))
-            : partial.turns ? t('anchored.heldPartial', { count: partial.turns }) : t('anchored.heldPartialSome')}
+          {partialTitle(partial, t)}
         </p>
       )}
       <HeldSubs keys={entry.subs} index={index} href={href} />

@@ -16,7 +16,7 @@ records and Git.
 
 | Thing | What it is |
 |---|---|
-| Session report | One per (repository, tool, session identifier). It holds the session's segments, the commits each segment ends at with the rule that linked them, and the uncommitted part with the worktrees and branches it passed through. Uploading again replaces the report as a whole. It belongs to the account that first reported the session. |
+| Session report | One per (repository, tool, session identifier). It holds the session's segments, the commits each segment ends at with the rule that linked them, the uncommitted part with the worktrees and branches it passed through, and the title the session has in its tool with the record it was given after. Uploading again replaces the report as a whole. It belongs to the account that first reported the session. |
 | Conversation document | One document per session, holding the session's own records after masking. It is stored through the chunked document path and read through the read index stored with it. |
 | Summary | What a CLI wrote of a session at one commit a segment of that session ends at. |
 | Open ranges | Which parts of a session are readable by others. What was opened stays open, for the records it was opened for. |
@@ -40,6 +40,11 @@ hosting provider and never from what a CLI says:
   author and subject, is on the remote;
 - a spawned session, when the point of its parent that spawned it is open and
   the same account reported the parent.
+
+The session's title is shown to that reader when the record it was given after
+is open to them (`AnchoredSessionTitle.shared`), as a title is made from what was
+said until then. One the session had before its first own record can be the name
+of the session it was begun from, so it is shown to the uploader only.
 
 The part after a session's last commit does not open by itself: it opens with
 the session when the session was spawned at an open point, and otherwise once
@@ -221,7 +226,12 @@ listed in `.cxtsecrets`, then the local paths (a path in a checkout of the
 repository is written relative to it, any other path under the home folder as
 `~/...`, unless `segments.hide_paths` is off), then the pattern scrub of the
 configured tier, which also masks the value after the name of a secret. Paths are hidden whatever the tier. All three steps run in
-`capture.ScrubDoc` for Claude Code and Codex alike.
+`capture.ScrubDoc` for Claude Code and Codex alike. A session's title goes through
+the same steps in `capture.TitleMask`, which leaves out one that holds a named
+secret or a suspected string. Before all of them, the answers a Claude Code
+session got about a cloud session (`get_session`, `set_session_title`) are taken
+out of the conversation (`sessionrecords.claudeAsked`): the title is read from
+them, and nothing else of them is kept or uploaded.
 
 Where `secrets.suspected` is `ask`, `capture.SuspectedReading` runs in place of
 `ScrubDoc` and adds a fourth step before the strict tier's patterns: each part
@@ -465,10 +475,21 @@ folded away; and what the server opens as a whole without having stored it is
 shown as the server's problem. None of those count. The list never says that
 pushing a branch opens a part: a part not committed yet is listed as "not
 committed yet: commit and push to open". Without the marks, as from
-an older server, every item counts as before, folded by root session. The
-other tabs are
-Connections, Members and Settings. An address that still names the earlier
-`onhold` tab leads to the On Hold list, and one that names the earlier
+an older server, every item counts as before, folded by root session.
+
+The page of the reader's own session says the same about its part after the last
+commit, from the same marks and classes (`restNotice.ts`). While others cannot
+read that part, its row and its divider in the conversation are marked "only
+you", and a line under the title says so once the part's last record is an hour
+old, if the part has more than one turn or ran a command; its first words lead
+to the part. A part open up to a point has that said instead. To a reader who
+may write notes the line also names a note at the session's last commit, with a
+link to that commit's page. The page says nothing of a session another account
+uploaded, of an archived one, without the marks, or in a private repository of
+the reader's own that has no other member.
+
+The other tabs are Connections, Members and Settings. An address that still
+names the earlier `onhold` tab leads to the On Hold list, and one that names the earlier
 `context` tab leads to the Sessions tab.
 
 The tab draws the commit graph as the server read it from the hosting

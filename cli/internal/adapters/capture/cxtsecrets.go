@@ -186,6 +186,10 @@ func SubjectMask(repoRoot string) (func(string) string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return subjectMask(repoRoot, secrets), nil
+}
+
+func subjectMask(repoRoot string, secrets []string) func(string) string {
 	tier := LoadScrubOptions(repoRoot).Tier
 	return func(subject string) string {
 		subject = string(scrubValues([]byte(subject), secrets, repoRoot))
@@ -193,6 +197,29 @@ func SubjectMask(repoRoot string) (func(string) string, error) {
 			return subject
 		}
 		return maskString(subject, tier)
+	}
+}
+
+// TitleMask masks a session's title for upload as repoRoot's conversations are
+// masked. A title is made from what the person wrote, and nobody is asked about
+// it: one that holds a value named as a secret or a suspected string is left
+// out, and the empty text stands for it. The list is read once, here.
+func TitleMask(repoRoot string) (func(string) string, error) {
+	secrets, err := LoadSecrets(repoRoot)
+	if err != nil {
+		return nil, err
+	}
+	mask, looker := subjectMask(repoRoot, secrets), NewSuspectedLooker(repoRoot)
+	return func(title string) string {
+		title = string(scrubValues([]byte(title), secrets, repoRoot))
+		found := map[string]SuspectedKind{}
+		if looker.Text(title, found); len(found) > 0 {
+			return ""
+		}
+		if looker.paths != nil {
+			title = hidePaths(looker.paths, title)
+		}
+		return mask(title)
 	}, nil
 }
 

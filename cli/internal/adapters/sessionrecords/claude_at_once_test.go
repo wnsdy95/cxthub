@@ -17,15 +17,16 @@ import (
 // atOnceLines are the lines of a made-up session file, from random: records
 // with commands and their results, calls, runs and written files, copies of
 // earlier records, queued messages, other attachments, blank lines, lines
-// that cannot be read and records without a time. ids are the records.
+// that cannot be read, titles, questions for the session's title with their
+// answers, and records without a time. ids are the records.
 func atOnceLines(random *rand.Rand, prefix string, count int) (lines, ids []string) {
-	var open []string
+	var open, asked []string
 	for number := 0; number < count; number++ {
 		id := fmt.Sprintf("%s-%d", prefix, number)
 		record := map[string]any{"type": "user", "uuid": id, "sessionId": "session-1", "timestamp": fmt.Sprintf("2031-01-02T03:%02d:%02d.000Z", number/60%60, number%60),
 			"cwd": []string{"/work/app", "/work/app/pkg"}[random.Intn(2)], "gitBranch": []string{"main", "HEAD"}[random.Intn(2)]}
 		listed := true
-		switch random.Intn(11) {
+		switch random.Intn(14) {
 		case 0, 1, 2:
 			call := "call-" + id
 			open = append(open, call)
@@ -61,6 +62,20 @@ func atOnceLines(random *rand.Rand, prefix string, count int) (lines, ids []stri
 			record["timestamp"] = "soon"
 			record["message"] = map[string]any{"role": "user", "content": "without a time"}
 			listed = false
+		case 10:
+			title := []any{"Title " + id, "Title", "", 7}[random.Intn(4)]
+			record = map[string]any{"type": []string{"custom-title", "ai-title"}[random.Intn(2)], "customTitle": title, "aiTitle": title, "sessionId": "session-1"}
+			listed = false
+		case 11:
+			asked = append(asked, "ask-"+id)
+			record["type"] = "assistant"
+			record["message"] = map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": "ask-" + id, "name": claudeGetSessionTool, "input": map[string]any{}}}}
+		case 12:
+			call := "none"
+			if len(asked) > 0 {
+				call = asked[random.Intn(len(asked))]
+			}
+			record["message"] = map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": call, "content": namesSession("session_01Synthetic", "Shown "+id)}}}
 		default:
 			record["promptId"] = "p" + id
 			record["entrypoint"] = "cli"
@@ -83,7 +98,7 @@ func atOnceLines(random *rand.Rand, prefix string, count int) (lines, ids []stri
 func TestClaudeFileAtOnceReadsWhatLineByLineReads(t *testing.T) {
 	random := rand.New(rand.NewSource(3))
 	path := filepath.Join(t.TempDir(), "session-1.jsonl")
-	commands, runs, bad := 0, 0, 0
+	commands, runs, bad, titles := 0, 0, 0, map[string]bool{}
 	for round := 0; round < 150; round++ {
 		lines, ids := atOnceLines(random, "r", random.Intn(60))
 		raw := strings.Join(lines, "")
@@ -106,6 +121,8 @@ func TestClaudeFileAtOnceReadsWhatLineByLineReads(t *testing.T) {
 			commands += len(item.Commands)
 		}
 		runs, bad = runs+len(want.runs), bad+want.badLines+want.badEntries
+		kind, _, _ := strings.Cut(want.titles.Named.Text, " ")
+		titles[kind] = true
 		for _, size := range []int{1, 97, 1000, 1 << 20} {
 			got := readClaudeFileInWindows(path, wanted, NewClaudeLineIndex(), size)
 			if !reflect.DeepEqual(got, want) {
@@ -113,8 +130,8 @@ func TestClaudeFileAtOnceReadsWhatLineByLineReads(t *testing.T) {
 			}
 		}
 	}
-	if commands == 0 || runs == 0 || bad == 0 {
-		t.Fatalf("the files held %d commands, %d runs, %d unread lines", commands, runs, bad)
+	if commands == 0 || runs == 0 || bad == 0 || !titles["Title"] || !titles["Shown"] {
+		t.Fatalf("the files held %d commands, %d runs, %d unread lines, titles %v", commands, runs, bad, titles)
 	}
 }
 

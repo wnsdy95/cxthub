@@ -33,6 +33,7 @@ var errSQLiteMissing = errors.New("sqlite3 program not found")
 //
 //	state_<n>.sqlite            threads, and which thread spawned which
 //	thread_history_<n>.sqlite   the items of each thread
+//	session_index.jsonl         when each thread was named
 //
 // The number in a file name is the tool's format version. The newest of each
 // is read; a query that no longer fits it is reported as an unread record.
@@ -269,10 +270,12 @@ func (r *CodexRecords) ReadSessionRecords(ctx context.Context, scope domain.Sess
 		batch, _, err := r.read(ctx, scope, inScope)
 		inScope.giveAliases(&batch)
 		r.addRollouts(&batch)
+		r.addNames(ctx, &batch)
 		return batch, err
 	}
 	batch, err := r.readWithCache(ctx, scope, state, latestVersionedFile(r.home, "thread_history_", ".sqlite"))
 	r.addRollouts(&batch)
+	r.addNames(ctx, &batch)
 	return batch, err
 }
 

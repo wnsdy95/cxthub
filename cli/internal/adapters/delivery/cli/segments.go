@@ -392,6 +392,17 @@ func writeSegmentPushResult(w io.Writer, result domain.SegmentPushResult) {
 		}
 	}
 	fmt.Fprintln(w, "On the server a report is read by you alone until what it explains is pushed; a pushed part is read by whoever may view the repository.")
+	if waiting := result.AfterLastCommit; waiting > 0 {
+		have := "1 session has"
+		if waiting > 1 {
+			have = fmt.Sprintf("%d sessions have", waiting)
+		}
+		note := ""
+		if result.CommitToNote {
+			note = " Or write a note at a session's last commit, on the web."
+		}
+		fmt.Fprintf(w, "%s conversation that is not committed yet and only you can read: it opens once it is committed and pushed.%s\n", have, note)
+	}
 	switch {
 	case result.Branches != nil && result.LocalRecords != nil:
 		fmt.Fprintln(w, "On this computer, branch IDs were written into Git's branch configuration and the copies into .cxt/sessions.")

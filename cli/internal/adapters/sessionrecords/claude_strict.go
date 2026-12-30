@@ -571,7 +571,8 @@ func strictLine(line []byte, look *claudeLook) (out claudeParsedLine, ok bool) {
 		return out, out.peek.kind == claudePeekOther
 	}
 	if !claudeConversation(*entry) {
-		return out, true
+		// A title is the record reader's to read.
+		return out, !claudeTitleType(entry.Type)
 	}
 	out.conversation = true
 	entry.Cwd = platform.FolderKey(entry.Cwd)
@@ -775,6 +776,9 @@ func (r *strictReader) blocks(out *claudeParsedLine, said *strictMessageRead, su
 		read := claudeBlock{Type: texts[0], ID: texts[1], Name: texts[2], ToolUseID: texts[3]}
 		switch read.Type {
 		case "tool_use":
+			if claudeTitleTool(read.Name) {
+				return false
+			}
 			look.open(out, claudeLookedEvent{kind: domain.EventToolCall, call: read.ID, tool: codec.CanonicalToolName(read.Name)})
 			ok = r.input(&read, block, look.wants(out), takeNamed)
 		case "tool_result":
@@ -857,7 +861,7 @@ func (r *strictReader) result(out *claudeBlock, block *strictBlock, looks bool, 
 			return false
 		}
 		value, ok := r.borrow(text)
-		if !ok {
+		if !ok || claudeMayNameSession(value) {
 			return false
 		}
 		out.tokens, out.tokensRead = strictTokens(value), true
@@ -877,7 +881,7 @@ func (r *strictReader) result(out *claudeBlock, block *strictBlock, looks bool, 
 				return false
 			}
 			value, ok := r.value(text)
-			if !ok {
+			if !ok || claudeMayNameSession(value) {
 				return false
 			}
 			parts = append(parts, value)

@@ -28,6 +28,9 @@ It covers Claude Code and Codex. Gemini CLI is out of scope.
 - **Commit subjects are outside it.** In the subject of a commit that a report
   names, only registered values and the known formats are masked; a named secret or
   a suspected string there is neither masked nor asked about.
+- **A session's title is never asked about.** It is masked as the conversation is.
+  One that holds a named secret or a suspected string is left out of the report,
+  also where the setting is off.
 - **Nothing is blocked.** Git and the agent run as today. The step changes
   what is uploaded, never whether a command or a turn completes.
 - **No answer means masked.** A suspected string leaves the computer only

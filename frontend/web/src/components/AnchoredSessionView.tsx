@@ -11,12 +11,13 @@ import {
   anchoredKey, anchoredMainPlace, anchoredPartIndex, anchoredPartners, anchoredParts, anchoredShortId, anchoredShortSha,
   anchoredStart, type AnchoredIndex, type AnchoredPart, type AnchoredPartner,
 } from '../anchoredSessions';
+import { lastCommit, restNotice } from '../restNotice';
 import { when } from '../timeFormat';
 import { useT } from '../i18n';
 import { AppLink } from './AppLink';
 import { CopyCommand } from './CopyCommand';
 import { WorkedIn } from './WorkedIn';
-import { Member, Reading, restTitle, sessionTitle } from './AnchoredParts';
+import { Member, partialTitle, Reading, restTitle, SessionAbout, sessionTitle } from './AnchoredParts';
 import { AnchoredEvents } from './AnchoredEvents';
 import { Failure } from './Failure';
 import { ProviderMark } from './ProviderMark';
@@ -29,7 +30,7 @@ import { computerText } from '../computerName';
 
 type Href = (selection?: AnchoredSelection) => string;
 
-export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, event, view, index, href, manage = false }: {
+export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, event, view, index, href, manage = false, writes = false, onlyReader = false }: {
   repo: Repo; provider: AnchoredProvider; sessionId: string; segment?: number; rest?: boolean; index: AnchoredIndex; href: Href;
   /** The event a link points to, as a search hit: the conversation is read and scrolled to it. */
   event?: number;
@@ -37,6 +38,10 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   view?: 'prompts' | 'all';
   /** True for a reader who manages the repository and so archives and restores any member's session. */
   manage?: boolean;
+  /** True for a reader who may write notes in the repository. */
+  writes?: boolean;
+  /** True once nobody else is known to have access to the repository. */
+  onlyReader?: boolean;
 }) {
   const t = useT();
   // An archived session is in no list of the index but the one of archived sessions.
@@ -81,8 +86,9 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   }
   const key = anchoredKey(provider, sessionId);
   const summary = listed;
-  // The page is headed by the name the lists give the session; its first prompt, when read, says what it began with.
-  const title = sessionTitle(index, summary, t);
+  // The page is headed by the name the lists give the session; its first prompt, when read, says what it began with. Its
+  // own report has its title before the lists are read.
+  const title = sessionTitle(index, summary, t) ?? body.title?.text;
   const name = title ?? lead ?? undefined;
   // All parts are of this one session: where it was worked is said once, and again only for a part worked elsewhere.
   const place = anchoredMainPlace(parts);
@@ -109,6 +115,10 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   };
   // A session that made no commit has only the part a commit would have closed.
   const restLabel = restTitle(index, summary, body.segments.length > 0, t);
+  // Of the reader's own session: what others do not read of it, where there are others.
+  const restPart = parts.find(part => part.kind === 'uncommitted');
+  const notice = own && !onlyReader ? restNotice(index.held, key, body.uncommitted) : undefined;
+  const noteAt = writes && notice ? lastCommit(body.segments, summary) : undefined;
   // A long list of segments shows the open one and those next to it until all are asked for.
   const shownParts = allParts || parts.length <= 5 ? parts.map((part, position) => ({ part, position }))
     : parts.map((part, position) => ({ part, position })).filter(({ position }) => Math.abs(position - first) <= 1);
@@ -121,10 +131,17 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
           <code title={sessionId}>{name ? anchoredShortId(sessionId) : sessionId}</code>
         </p>
         {name ? <h2 className="ds-h1">{name}</h2> : (leadUnread || unlisted) && <h2 className="ds-h1"><span className="ds-vh">{anchoredShortId(sessionId)}</span><Word>Make retries safe to repeat</Word></h2>}
+        <SessionAbout index={index} summary={summary} />
         {lead && lead !== name && <p className="anchor-card-meta anchor-session-lead">{t('anchored.firstPrompt', { text: lead })}</p>}
         {leadUnread && title && <p className="anchor-card-meta anchor-session-lead"><Word>{t('anchored.firstPrompt', { text: 'Make retries safe to repeat' })}</Word></p>}
         {shared && (
           <p className="anchor-card-meta anchor-shared">{t('anchored.sharedBy', { name: listed?.uploader_name || t('anchored.aMember') })}</p>
+        )}
+        {(notice?.held || notice?.partial) && (
+          <p className="anchor-card-meta anchor-rest-notice">
+            <AppLink href={href(session(restPart))}>{restLabel}</AppLink>: {notice.partial ? partialTitle(notice.partial, t) : t('anchored.restHeld')}
+            {noteAt && <>{notice.partial ? '. ' : ' '}<AppLink href={href({ kind: 'commit', sha: noteAt })}>{t('anchored.restNote')}</AppLink></>}
+          </p>
         )}
         <p className="anchor-card-meta">
           {body.machine && !unlisted && <><em>{computerText(body.machine, listed?.uploader_display_name || listed?.uploader_name, t('anchored.aMember'), t)}</em> · </>}
@@ -199,6 +216,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
                   <>
                     <AppLink href={href(session(part))}>{part.kind === 'segment' ? t('anchored.segmentNo', { no: part.no }) : restLabel}</AppLink>
                     {!part.partial && <span className="anchor-card-meta">{t('anchored.commandCount', { count: part.range.commands })}</span>}
+                    {notice?.onlyYou && part === restPart && <span className="ds-b">{t('anchored.heldOnlyYou')}</span>}
                     {part.partial && <span className="ds-b ds-b-info">{t('anchored.partlyOpen')}</span>}
                     {place.elsewhere(part) && <span className="anchor-card-meta"><WorkedIn origin={part.origin ?? { kind: 'unknown' }} title={title} /></span>}
                   </>
@@ -256,7 +274,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
         {first > 0 && <p className="anchor-card-meta anchor-from-start"><AppLink href={href(session())}>{t('anchored.fromStart')}</AppLink></p>}
         {readable && body.content ? (
           <AnchoredEvents key={first} repoId={repo.id} provider={provider} sessionId={sessionId} revision={sessionQ.data?.revision ?? 0}
-            total={body.content.events} parts={parts} first={first} mode={mode} target={event} onLead={setLead} restLabel={restLabel}
+            total={body.content.events} parts={parts} first={first} mode={mode} target={event} onLead={setLead} restLabel={restLabel} restOnlyYou={notice?.onlyYou}
             exchanges={{ sub: body.sub, parent: body.parent, parentHref, children, index, href }} />
         ) : (
           <p className="ds-soft anchor-empty">{t('anchored.noContent')}</p>

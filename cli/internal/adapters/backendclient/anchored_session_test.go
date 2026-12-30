@@ -242,6 +242,23 @@ func TestPutAnchoredSessionSendsAgainWithoutTheOriginAServerDoesNotKnow(t *testi
 	if receipt, err := client.PutAnchoredSession(context.Background(), repo, upload); err != nil || !receipt.WithoutOrigin || receipt.WithoutSpawnCall || len(bodies) != 2 {
 		t.Fatalf("a server that knows the call: %+v %v, %d requests", receipt, err, len(bodies))
 	}
+	// A server that knows both, and is from before the title of a session,
+	// is sent the report without that alone.
+	titled := upload
+	titled.Body.Title = &domain.SessionTitle{Text: "Main work session", By: domain.SessionTitleByPerson}
+	bodies, refuse = nil, func(body string) (int, string) {
+		if strings.Contains(body, `"title":`) {
+			return http.StatusBadRequest, unknown("title")
+		}
+		return http.StatusOK, ""
+	}
+	receipt, err = client.PutAnchoredSession(context.Background(), repo, titled)
+	if err != nil || !receipt.WithoutTitle || receipt.WithoutOrigin || receipt.WithoutSpawnCall || len(bodies) != 2 || !strings.Contains(bodies[1], `"origin":`) {
+		t.Fatalf("a server from before titles: %+v %v, %d requests", receipt, err, len(bodies))
+	}
+	if sent := receipt.Sent(titled.Body); sent.Title != nil || !sent.NamesOrigin() || titled.Body.Title == nil {
+		t.Fatalf("what a server from before titles stored: %+v", sent)
+	}
 	// A body that says nothing of where it was worked is not sent again for
 	// those fields.
 	bare := upload

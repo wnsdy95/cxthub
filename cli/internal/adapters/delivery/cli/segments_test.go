@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -266,6 +267,40 @@ func TestRunSegmentsPushListsSessionsTheServerKeptAsTheyWere(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "Refused") || strings.Count(out.String(), "claude kept:") != 1 {
 		t.Fatalf("a kept session is listed as refused or twice:\n%s", out.String())
+	}
+}
+
+// A person is told how many sessions hold conversation that is not committed and
+// that only they can read, and nothing when there is none. A note is named as
+// another way only where one of them has a commit to write it at.
+func TestRunSegmentsPushSaysWhatOnlyThePersonCanRead(t *testing.T) {
+	type waiting struct {
+		sessions int
+		commit   bool
+	}
+	for given, want := range map[waiting]string{
+		{0, false}: "",
+		{1, false}: "\n1 session has conversation that is not committed yet and only you can read: it opens once it is committed and pushed.\n",
+		{2, true}:  "\n2 sessions have conversation that is not committed yet and only you can read: it opens once it is committed and pushed. Or write a note at a session's last commit, on the web.\n",
+	} {
+		count := given.sessions
+		result := domain.SegmentPushResult{Version: 1, Stored: 2, AfterLastCommit: count, CommitToNote: given.commit, Sessions: []domain.SegmentPushSession{
+			{Provider: domain.ProviderClaude, ID: "one", State: domain.SegmentPushStored, Revision: 1}, {Provider: domain.ProviderClaude, ID: "two", State: domain.SegmentPushStored, Revision: 1}}}
+		uploader := segmentUploaderFunc(func(context.Context, string) (domain.SegmentPushResult, error) { return result, nil })
+		var out bytes.Buffer
+		if err := RunSegmentsPush(context.Background(), uploader, "/work/app", nil, false, &out); err != nil {
+			t.Fatal(err)
+		}
+		if said := strings.Contains(out.String(), "only you can read"); said != (count > 0) || !strings.Contains(out.String(), want) {
+			t.Fatalf("%d sessions:\n%s", count, out.String())
+		}
+		out.Reset()
+		if err := RunSegmentsPush(context.Background(), uploader, "/work/app", nil, true, &out); err != nil {
+			t.Fatal(err)
+		}
+		if named := strings.Contains(out.String(), fmt.Sprintf(`"after_last_commit":%d`, count)); named != (count > 0) {
+			t.Fatalf("%d sessions as JSON: %s", count, out.String())
+		}
 	}
 }
 

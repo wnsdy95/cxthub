@@ -68,6 +68,8 @@ type SegmentUploadService struct {
 	takeAnswers func(ctx context.Context, cwd string)
 	// subjects masks the commit subjects of a repository (WithSubjectMask).
 	subjects func(ctx context.Context, folder string) (func(string) string, error)
+	// titles masks the titles of a repository's sessions (WithTitleMask).
+	titles func(ctx context.Context, folder string) (func(string) string, error)
 }
 
 // timeNow is the collector's time, or the computer's without a collector
@@ -94,13 +96,24 @@ func (s *SegmentUploadService) WithSubjectMask(open func(ctx context.Context, fo
 	return s
 }
 
+// WithTitleMask has the titles of the sessions masked in the same way. What it
+// answers gives an empty text for a title that is to be left out.
+func (s *SegmentUploadService) WithTitleMask(open func(ctx context.Context, folder string) (func(string) string, error)) *SegmentUploadService {
+	s.titles = open
+	return s
+}
+
 // subjectMask is what masks the subjects of one run, or nil when they are to
 // be left out.
 func (s *SegmentUploadService) subjectMask(ctx context.Context, folder string) func(string) string {
-	if s.subjects == nil {
+	return openMask(ctx, s.subjects, folder)
+}
+
+func openMask(ctx context.Context, open func(ctx context.Context, folder string) (func(string) string, error), folder string) func(string) string {
+	if open == nil {
 		return nil
 	}
-	mask, err := s.subjects(ctx, folder)
+	mask, err := open(ctx, folder)
 	if err != nil {
 		return nil
 	}
@@ -767,7 +780,8 @@ func (s *SegmentUploadService) openRun(ctx context.Context, cwd string, auto *co
 		}
 	}
 	r.maskSubject = s.subjectMask(ctx, r.inputs.Git.Root)
-	r.plan = domain.BuildAnchoredUploadPlan(r.report, r.inputs.Git.Commits, r.maskSubject, s.machine, s.place)
+	r.maskTitle = openMask(ctx, s.titles, r.inputs.Git.Root)
+	r.makePlan()
 	r.order = domain.UploadOrder(r.report.Sessions)
 	r.result.Unread = append(r.result.Unread, r.report.Unread...)
 	r.result.AgentCallsWithoutSender = r.plan.CallsWithoutSender
@@ -776,6 +790,7 @@ func (s *SegmentUploadService) openRun(ctx context.Context, cwd string, auto *co
 		r.result.Usage = r.usage.out
 	}
 	r.withoutOrigin = auto != nil && auto.state.OriginRefusedSince(s.timeNow())
+	r.withoutTitle = auto != nil && auto.state.TitleRefusedSince(s.timeNow())
 	return r, nil
 }
 
@@ -1099,6 +1114,17 @@ func (s *SegmentUploadService) resend(ctx context.Context, cwd string, key domai
 		}
 		upload.Body, remasked = upload.Body.WithSubjects(mask)
 	}
+	// So is the session's title, which is not sent without its mask.
+	if upload.Body.Title != nil {
+		var mask func(string) string
+		if s.titles != nil {
+			if mask, err = s.titles(ctx, cwd); err != nil {
+				return result, err
+			}
+		}
+		titled, changed := upload.Body.WithTitle(mask)
+		upload.Body, remasked = titled, remasked || changed
+	}
 	session := domain.SegmentPushSession{Provider: key.Provider, ID: key.SessionID}
 	var removals []domain.AnchoredSessionRemoval
 	if s.removalRemote != nil {
@@ -1201,7 +1227,7 @@ func (s *SegmentUploadService) resend(ctx context.Context, cwd string, key domai
 	}
 	s.sending(held, key)
 	receipt, err := s.remote.PutAnchoredSession(ctx, string(repo.ID), upload)
-	if err == nil && (receipt.WithoutSpawnCall || receipt.WithoutOrigin) {
+	if err == nil && receipt.LeftOut() {
 		upload.Body = receipt.Sent(upload.Body)
 	}
 	for _, id := range receipt.SendAgain {

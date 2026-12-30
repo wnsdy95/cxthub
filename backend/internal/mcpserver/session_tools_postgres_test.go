@@ -194,7 +194,7 @@ func TestPGSessionToolsReadThroughTheIndependentServer(t *testing.T) {
 	read := func() {
 		t.Helper()
 		mine, theirs := token(uploader), token(teammate)
-		if listed := whole(mine, "session_list", map[string]any{}); !strings.Contains(listed, `"session":"session-1"`) || !strings.Contains(listed, `"own":true`) || !strings.Contains(listed, sha) || !strings.Contains(listed, `"uncommitted_on":["topic"]`) {
+		if listed := whole(mine, "session_list", map[string]any{}); !strings.Contains(listed, `"session":"session-1"`) || !strings.Contains(listed, `"own":true`) || !strings.Contains(listed, sha) || !strings.Contains(listed, `"uncommitted_on":["topic"]`) || !strings.Contains(listed, `"uncommitted_open":"none"`) {
 			t.Fatalf("the uploader's list: %s", listed)
 		}
 		conversation, failed := call(mine, "session_read", map[string]any{"provider": "claude", "session": "session-1"})

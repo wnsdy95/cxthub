@@ -28,4 +28,9 @@ package sessionrecords
 // the Claude desktop app (its "Background (from the session that started
 // this one)" block) as that session's message, without the shared notes
 // folder line.
+//
+// The answers about cloud sessions are left out (claude_answers.go) without a
+// new version, as only few conversations hold one and each would be built and
+// uploaded again: one uploaded before stays until "cxt segments push" sends
+// the session anew.
 const ContentVersion = "content-4"

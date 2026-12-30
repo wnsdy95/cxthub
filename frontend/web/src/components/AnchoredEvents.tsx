@@ -20,13 +20,14 @@ import { delegateResultCandidates, messageText, notificationName, taskNotificati
 type Href = (selection?: AnchoredSelection) => string;
 
 // Where a part begins in the conversation: a heading, so that a screen reader says it and moves from one to the next.
-function PartDivider({ part, restLabel }: { part: AnchoredPart; restLabel: string }) {
+function PartDivider({ part, restLabel, onlyYou }: { part: AnchoredPart; restLabel: string; onlyYou: boolean }) {
   const t = useT();
   return (
     <h4 className={part.hidden ? 'session-divider anchor-divider hidden' : 'session-divider anchor-divider'} data-part={part.kind === 'segment' ? part.no : 'rest'}>
       {part.kind === 'segment' ? t('anchored.segmentNo', { no: part.no }) : restLabel}
       {part.commits.map(commit => <code key={commit.sha}>{anchoredShortSha(commit.sha)}</code>)}
       {part.hidden && <span> · {t('anchored.notOpenYet')}</span>}
+      {onlyYou && <span> · {t('anchored.heldOnlyYou')}</span>}
     </h4>
   );
 }
@@ -36,14 +37,17 @@ export interface AnchoredExchanges {
   sub: boolean; parent?: string; parentHref?: string; children: AnchoredSessionSummary[]; index: AnchoredIndex; href: Href;
 }
 
-export function AnchoredEvents({ repoId, provider, sessionId, revision, total, parts, first, alone = false, after, mode, target, onLead, restLabel, exchanges }: {
+export function AnchoredEvents({ repoId, provider, sessionId, revision, total, parts, first, alone = false, after, mode, target, onLead, restLabel, restOnlyYou = false, exchanges }: {
   repoId: string; provider: AnchoredProvider; sessionId: string; revision: number; total: number; parts: AnchoredPart[]; first: number; mode: ConversationMode;
   target?: number; onLead?: (lead: string | undefined) => void;
   /** Shows the first part alone, without its divider, and reads no further than its end. */
   alone?: boolean;
   /** What stands below the last event, once all of them are read. */
   after?: ReactNode;
-  restLabel: string; exchanges: AnchoredExchanges;
+  restLabel: string;
+  /** Nobody but the reader reads the part after the last commit. */
+  restOnlyYou?: boolean;
+  exchanges: AnchoredExchanges;
 }) {
   const t = useT();
   const start = anchoredStart(parts, first) ?? total;
@@ -159,7 +163,7 @@ export function AnchoredEvents({ repoId, provider, sessionId, revision, total, p
     <AgentExchangeContext.Provider value={links}>
       {anchoredStream(runs, alone ? parts.slice(0, first + 1) : parts, first).map(item => item.kind === 'divider'
         ? <Fragment key={`divider:${item.part.kind}:${item.part.no}`}>
-          {!alone && <PartDivider part={item.part} restLabel={restLabel} />}
+          {!alone && <PartDivider part={item.part} restLabel={restLabel} onlyYou={restOnlyYou && item.part.kind === 'uncommitted'} />}
           <ToolsUsed repoId={repoId} provider={provider} sessionId={sessionId} revision={revision} part={item.part} ready={pages !== undefined} />
         </Fragment>
         : <EventStream key={`events:${item.part.kind}:${item.part.no}`} events={item.events} repoId={repoId} hash={hash} mode={mode}

@@ -23,6 +23,7 @@ type sharedRuleVectors struct {
 	} `json:"hashed"`
 	RefNames           []sharedRuleCase `json:"ref_names"`
 	SessionIDs         []sharedRuleCase `json:"session_ids"`
+	TitleLetters       int              `json:"session_title_letters"`
 	CommitSubjectBytes int              `json:"commit_subject_bytes"`
 	SummaryLimits      struct {
 		TextBytes int `json:"text_bytes"`

@@ -74,7 +74,7 @@ const notes: AnchoredNote[] = [
   { repo_id: repo.id, id: `note_${'a'.repeat(32)}`, target: { kind: 'commit', commit: sha('d') }, author: 'alice-id', body: 'Applied by hand.\nSee the ticket.', created_at: at(31), updated_at: at(32) },
 ];
 
-function render(selection?: AnchoredSelection, withRemote = false, sessions = summaries): string {
+function render(selection?: AnchoredSelection, withRemote = false, sessions = summaries, reader: { member?: boolean; archived?: boolean } = {}): string {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   // Without it the server answers that it has not read GitHub yet.
   if (!withRemote) client.setQueryData(['remote-git', repo.id], { pageParams: [''], pages: [{ commits: [] }] });
@@ -95,7 +95,7 @@ function render(selection?: AnchoredSelection, withRemote = false, sessions = su
   ] }] });
   client.setQueryData(['anchored-events', repo.id, 'claude', 'parent-session', 2, 2], { pageParams: [2], pages: [{ offset: 2, next: 3, events: [message(2, 'assistant', 'Fixed the parser.')] }] });
   return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
-    createElement(AnchoredView, { repo, selection, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
+    createElement(AnchoredView, { repo, ...reader, selection, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
 }
 const count = (html: string, pattern: RegExp) => html.match(pattern)?.length ?? 0;
 
@@ -315,6 +315,31 @@ assert.match(sharedOpened, /Write the parser\..*?Committed the parser\..*?class=
   'reading goes on past the part that is not open');
 assert.doesNotMatch(sharedOpened, /Fixed the parser\./);
 assert.doesNotMatch(sharedOpened, /Calls between agents/);
+// The reader's own session says that its part after the last commit is the reader's alone, and what opens it: in the head
+// with a link to the part, in the list of parts and where the part begins. A teammate's says none of it, also if a mark
+// came with it.
+{
+  const old = (summary: AnchoredSessionSummary, open: 'none' | 'partial' | 'whole'): AnchoredSessionSummary =>
+    ({ ...summary, uncommitted: { ...summary.uncommitted!, started_at: '2021-01-02T03:40:00Z', ended_at: '2021-01-02T03:50:00Z', open } });
+  const only = { kind: 'session', provider: 'claude', id: 'parent-session' } as const;
+  const held = render(only, false, [old(summaries[0], 'none'), summaries[1]]);
+  assert.match(held, /<p class="anchor-card-meta anchor-rest-notice"><a href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session&amp;segment=rest">After the last commit<\/a>: Teammates cannot read this part\. They can once this session commits and you push\. <a href="\/alice\/app\?tab=sessions&amp;commit=c{40}">You can also write a note at the last commit\.<\/a><\/p>/);
+  assert.match(held, />After the last commit<\/a><span class="anchor-card-meta">1 command<\/span><span class="ds-b">only you<\/span>/);
+  assert.match(held, /data-part="rest">After the last commit<span> · only you<\/span><\/h4>/);
+  assert.equal(count(held, /<span class="ds-b">only you<\/span>/g), 1, 'a segment is not marked');
+  const partly = render(only, false, [old(summaries[0], 'partial'), summaries[1]]);
+  assert.match(partly, /class="anchor-card-meta anchor-rest-notice">.*?<\/a>: Open in part; what came after is not\. <a [^>]*commit=c{40}">You can also write a note at the last commit\.<\/a><\/p>/);
+  assert.doesNotMatch(partly.slice(partly.indexOf('<article')), /only you/);
+  // The note is named to one who may write it.
+  for (const reader of [{ member: false }, { archived: true }]) {
+    const unable = render(only, false, [old(summaries[0], 'none'), summaries[1]], reader);
+    assert.match(unable, /They can once this session commits and you push\.<\/p>/);
+  }
+  for (const quiet of [opened, render(only, false, [old(summaries[0], 'whole'), summaries[1]]), renderShared({ kind: 'session', provider: 'claude', id: 'their-session' }, { listed: old(theirs, 'none') })]) {
+    assert.doesNotMatch(quiet.slice(quiet.indexOf('<article')), /only you|Teammates cannot read|anchor-rest-notice/);
+  }
+}
+assert.match(translate('ko', 'anchored.restHeld'), /^\uD300\uC6D0\uC740 /);
 const sharedNote = renderShared({ kind: 'commit', sha: sha('d') });
 assert.match(sharedNote, /data-note="note_a{32}".*?manual note<\/span><em>bob<\/em>.*?Applied by hand\./s);
 assert.doesNotMatch(sharedNote, /class="ds-btn ds-btn-s"[^>]*>(Edit|Delete)<\/button>/, 'only its author changes or removes a note');

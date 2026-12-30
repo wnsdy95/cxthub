@@ -85,6 +85,14 @@ requests on the way out.
 
 New sessions in the environment then upload.
 
+CXTHub names a session by its title in the app, for example "Main work
+session", once the session has asked for its own title with the `get_session`
+tool; cxt says so to each session when it begins. A session begun before cxt
+said so can be asked to call it once. Of the answer only the title is uploaded.
+A title changed in the app later is read when the session asks again. A name
+typed with `/rename` needs no such call. Without either the session is named by
+the subject of its newest commit.
+
 How it works: in a Claude Code cloud container (`CLAUDE_CODE_REMOTE` is set),
 a cxt with no login and no `CXT_UPLOAD_TOKEN` sends `Cxt-Upload-Token` with a
 fixed placeholder. The proxy puts the real token in its place. Without the

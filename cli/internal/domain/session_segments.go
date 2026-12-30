@@ -211,7 +211,15 @@ type RecordedSession struct {
 	// Aside is what the reader set aside of the session's files, nil when
 	// it read every one of them with the others.
 	Aside *RecordedAside
+	// title is unexported for the same reason as RecordedItem.origin.
+	title RecordedTitle
 }
+
+// Title is the title the tool's records give the session (SetTitle).
+func (s RecordedSession) Title() RecordedTitle { return s.title }
+
+// SetTitle records the title the tool's records give the session.
+func (s *RecordedSession) SetTitle(title RecordedTitle) { s.title = title }
 
 // RecordedAgentCall is one agent-to-agent call a tool recorded. Sender and
 // receivers are taken as recorded and never inferred.
@@ -451,6 +459,8 @@ type SegmentedSession struct {
 	FileCopies    int              `json:"file_copies,omitempty"`
 	Segments      []SessionSegment `json:"segments"`
 	Uncommitted   *UncommittedPart `json:"uncommitted,omitempty"`
+	// Title is the title the session has in its tool, as the tool wrote it.
+	Title *SessionTitle `json:"title,omitempty"`
 }
 
 // SegmentCommitSession names a session linked to a commit.
@@ -1515,7 +1525,7 @@ func assembleSegmentReport(in SegmentInputs, states []*segmentSessionState, root
 		session := SegmentedSession{
 			Provider: record.Provider, ID: record.ID, Sub: record.Sub, Parent: record.Parent, Scope: record.Scope,
 			Records: len(state.own), CopiedRecords: state.copied, FileCopies: record.FileCopies,
-			Segments: []SessionSegment{},
+			Segments: []SessionSegment{}, Title: state.title(),
 		}
 		for owner := range state.copiedFrom {
 			session.CopiedFrom = append(session.CopiedFrom, states[owner].record.ID)

@@ -45,6 +45,9 @@ type ClaudeRecords struct {
 	narrow bool
 	// index, when set, is told what the lines of each file decoded are.
 	index *ClaudeLineIndex
+	// remote is the cloud session this program runs in, as its environment
+	// names it, when it does.
+	remote string
 }
 
 // NewClaudeRecords reads the session files under the given projects directory.
@@ -68,6 +71,14 @@ func (r *ClaudeRecords) Narrowed() *ClaudeRecords {
 	return r
 }
 
+// WithRemoteSession says which cloud session the records are of
+// (CLAUDE_CODE_REMOTE_SESSION_ID): a title the service gave is this session's
+// only when it is of that one (claude_title.go).
+func (r *ClaudeRecords) WithRemoteSession(id string) *ClaudeRecords {
+	r.remote = id
+	return r
+}
+
 // WithLineIndex fills index for a ClaudeContent, when Narrowed and without a
 // cache.
 func (r *ClaudeRecords) WithLineIndex(index *ClaudeLineIndex) *ClaudeRecords {
@@ -82,15 +93,15 @@ func (r *ClaudeRecords) read(path string, wanted map[string]struct{}) claudeFile
 		return readClaudeFileAtOnce(path, wanted, r.index)
 	}
 	if r.cache == "" {
-		return readClaudeFile(path, wanted, false)
+		return readClaudeFileOf(path, r.remote, wanted, false)
 	}
 	before, ok := stampOf(path)
 	if !ok {
-		return readClaudeFile(path, wanted, false)
+		return readClaudeFileOf(path, r.remote, wanted, false)
 	}
 	entry := cacheFile(r.cache, "claude", path)
 	var cached claudeFileCache
-	known := loadCache(entry, &cached) && cached.Version == recordCacheVersion && cached.Layout == claudeCacheLayout
+	known := loadCache(entry, &cached) && cached.Version == recordCacheVersion && cached.Layout == claudeCacheLayout && cached.Remote == r.remote
 	if !known || cached.Stamp != before {
 		// The file is another one than it was. When it only grew, the read
 		// goes on where the last one ended; in every other case, and as the
@@ -100,7 +111,7 @@ func (r *ClaudeRecords) read(path string, wanted map[string]struct{}) claudeFile
 			file, went = continueClaudeFile(cached.file(path), nil, true)
 		}
 		if !went {
-			file = readClaudeFile(path, nil, true)
+			file = readClaudeFileOf(path, r.remote, nil, true)
 		}
 		if file.openErr != nil || file.readErr != nil {
 			return wantedCalls(file, wanted)
@@ -130,8 +141,8 @@ func cacheOfClaudeFile(file claudeFile, stamp sourceStamp) claudeFileCache {
 		wrote[index] = item.Wrote()
 	}
 	return claudeFileCache{Version: recordCacheVersion, Layout: claudeCacheLayout, Stamp: stamp, Session: file.session, Items: file.items, Origins: origins, Wrote: wrote, Calls: file.calls, Runs: file.runs,
-		BadLines: file.badLines, FirstBadLine: file.firstBadLine, BadEntries: file.badEntries,
-		Offset: file.end.offset, PrefixHash: file.end.hash, Lines: file.end.lines, Turn: file.end.turn, Pending: pending}
+		BadLines: file.badLines, FirstBadLine: file.firstBadLine, BadEntries: file.badEntries, Titles: file.titles, Remote: file.remote,
+		Offset: file.end.offset, PrefixHash: file.end.hash, Lines: file.end.lines, Turn: file.end.turn, Pending: pending, Asked: file.end.asked}
 }
 
 // file is the read a cache entry was kept of.
@@ -152,8 +163,8 @@ func (c claudeFileCache) file(path string) claudeFile {
 		}
 	}
 	return claudeFile{path: path, session: c.Session, items: items, calls: c.Calls, runs: c.Runs,
-		badLines: c.BadLines, firstBadLine: c.FirstBadLine, badEntries: c.BadEntries,
-		end: claudeEnd{offset: c.Offset, hash: c.PrefixHash, lines: c.Lines, turn: c.Turn, pending: pending}}
+		badLines: c.BadLines, firstBadLine: c.FirstBadLine, badEntries: c.BadEntries, titles: c.Titles, remote: c.Remote,
+		end: claudeEnd{offset: c.Offset, hash: c.PrefixHash, lines: c.Lines, turn: c.Turn, pending: pending, asked: c.Asked}}
 }
 
 // wantedCalls narrows a file read with every tool call to the wanted ones.
@@ -244,11 +255,12 @@ type claudeBlock struct {
 }
 
 // claudeToolInput is what is read of a tool call's input: the command a Bash
-// call runs, and the file a file-writing call writes. Nothing in an input
-// fails the record.
+// call runs, the file a file-writing call writes, and whether a call names a
+// cloud session. Nothing in an input fails the record.
 type claudeToolInput struct {
-	Command string
-	File    string
+	Command   string
+	File      string
+	OfSession bool
 }
 
 func (in *claudeToolInput) UnmarshalJSON(raw []byte) error {
@@ -259,8 +271,10 @@ func (in *claudeToolInput) UnmarshalJSON(raw []byte) error {
 		Command  claudeLenientString `json:"command"`
 		FilePath claudeLenientString `json:"file_path"`
 		Notebook claudeLenientString `json:"notebook_path"`
+		Session  json.RawMessage     `json:"session_id"`
 	}
 	if json.Unmarshal(raw, &named) == nil {
+		in.OfSession = len(named.Session) > 0
 		in.Command = string(named.Command)
 		in.File = string(named.FilePath)
 		if in.File == "" {
@@ -304,6 +318,10 @@ type claudeFile struct {
 	openErr, readErr       error
 	badLines, firstBadLine int
 	badEntries             int
+	// titles are the titles the file gives the session, and remote the cloud
+	// session it was read as a file of (ClaudeRecords.WithRemoteSession).
+	titles claudeTitles
+	remote string
 	// end is where the read ended.
 	end claudeEnd
 }
@@ -439,6 +457,7 @@ func (r *ClaudeRecords) ReadSessionRecords(ctx context.Context, scope domain.Ses
 		calls[id], runs[id] = merged.calls, merged.runs
 		session := domain.RecordedSession{Provider: domain.ProviderClaude, ID: id, Scope: domain.SessionScopeFolder,
 			Source: merged.sources[0], Continued: merged.sources[1:], UsageRead: true, Items: merged.items, Aside: claudeAside(files[id], aside)}
+		session.SetTitle(merged.titles.recorded())
 		addClaudeSession(&batch, session, inScope, merged.files...)
 	}
 	for _, key := range order {
@@ -482,6 +501,7 @@ type claudeSessionFiles struct {
 	items   []domain.RecordedItem
 	calls   map[string]string
 	runs    map[string]claudeRun
+	titles  claudeTitles
 }
 
 // mergeClaudeFiles reads the files of one session as one. A record is the
@@ -543,7 +563,7 @@ func mergeClaudeFiles(files []claudeFile) claudeSessionFiles {
 		}
 	}
 	if len(ordered) == 1 {
-		out.items = ordered[0].items
+		out.items, out.titles = ordered[0].items, ordered[0].titles
 		return out
 	}
 	// What each file holds of its own: the records no earlier file holds.
@@ -558,6 +578,7 @@ func mergeClaudeFiles(files []claudeFile) claudeSessionFiles {
 			owned[index] = append(owned[index], item)
 		}
 	}
+	out.titles = mergeClaudeTitles(ordered, owned)
 	next := make([]int, len(owned))
 	for {
 		pick := -1
@@ -784,6 +805,8 @@ type claudeEnd struct {
 	turn   string
 	// pending holds the commands that had started and not ended.
 	pending map[string]claudePending
+	// asked holds the calls for the session's title without an answer yet.
+	asked map[string]bool
 }
 
 // readClaudeFile reads one session file. Only user and assistant records are
@@ -792,7 +815,12 @@ type claudeEnd struct {
 //
 // calls records the tool calls in wanted, or every tool call when all is set.
 func readClaudeFile(path string, wanted map[string]struct{}, all bool) claudeFile {
-	out, _ := continueClaudeFile(claudeFile{path: path, calls: map[string]string{}, runs: map[string]claudeRun{}}, wanted, all)
+	return readClaudeFileOf(path, "", wanted, all)
+}
+
+// readClaudeFileOf is readClaudeFile for a file of the cloud session remote.
+func readClaudeFileOf(path, remote string, wanted map[string]struct{}, all bool) claudeFile {
+	out, _ := continueClaudeFile(claudeFile{path: path, remote: remote, calls: map[string]string{}, runs: map[string]claudeRun{}}, wanted, all)
 	return out
 }
 
@@ -833,7 +861,7 @@ func continueClaudeFile(earlier claudeFile, wanted map[string]struct{}, all bool
 	offset, lines := out.end.offset, out.end.lines
 	ended := func() claudeFile {
 		out = fold.file()
-		out.end = claudeEnd{offset: offset, hash: read.Sum(nil), lines: lines, turn: fold.turn, pending: fold.pending}
+		out.end = claudeEnd{offset: offset, hash: read.Sum(nil), lines: lines, turn: fold.turn, pending: fold.pending, asked: fold.asked}
 		return out
 	}
 	for number := lines + 1; ; number++ {
@@ -864,6 +892,8 @@ type claudeParsedLine struct {
 	usage        *domain.RecordedUsage
 	blocks       []claudeBlock
 	peek         claudePeek
+	// title is what a line that is no record says of the session's title.
+	title claudeTitleLine
 	// looked is what a search for suspected strings made of the line, when
 	// one was asked for (claude_look.go).
 	looked claudeLooked
@@ -879,6 +909,9 @@ func parseClaudeLine(line []byte) claudeParsedLine {
 	}
 	out.peek = peekClaudeEntry(line, out.entry)
 	if !claudeConversation(out.entry) {
+		if claudeTitleType(out.entry.Type) {
+			return claudeParsedLine{peek: out.peek, title: readClaudeTitleLine(line, out.entry)}
+		}
 		return claudeParsedLine{peek: out.peek}
 	}
 	out.conversation = true
@@ -906,6 +939,10 @@ type claudeFold struct {
 	seen    map[string]struct{}
 	pending map[string]claudePending
 	turn    string
+	// id is the session the file is named by, and asked the calls for its
+	// title without an answer yet (claude_title.go).
+	id    string
+	asked map[string]bool
 	// later, when set, is given each commit search of a command's output
 	// instead of its being made at once (readClaudeFileAtOnce).
 	later func(content json.RawMessage, item, command int)
@@ -914,12 +951,16 @@ type claudeFold struct {
 // newClaudeFold goes on from what was read before.
 func newClaudeFold(out claudeFile, wanted map[string]struct{}, all bool) *claudeFold {
 	f := &claudeFold{out: out, wanted: wanted, all: all, turn: out.end.turn,
-		seen: make(map[string]struct{}, len(out.items)), pending: make(map[string]claudePending, len(out.end.pending))}
+		seen: make(map[string]struct{}, len(out.items)), pending: make(map[string]claudePending, len(out.end.pending)),
+		id: strings.TrimSuffix(filepath.Base(out.path), ".jsonl"), asked: make(map[string]bool, len(out.end.asked))}
 	for _, item := range out.items {
 		f.seen[item.ID] = struct{}{}
 	}
 	for id, command := range out.end.pending {
 		f.pending[id] = command
+	}
+	for id := range out.end.asked {
+		f.asked[id] = true
 	}
 	return f
 }
@@ -938,6 +979,7 @@ func (f *claudeFold) take(number int, line claudeParsedLine) {
 		out.badLines++
 		return
 	case !line.conversation:
+		f.takeTitleLine(line.title)
 		return
 	case entry.UUID == "" || line.timeErr != nil:
 		out.badEntries++
@@ -981,6 +1023,7 @@ func (f *claudeFold) take(number int, line claudeParsedLine) {
 				command.ReadTextFrom(block.Input.Command, claudeHome())
 				f.pending[block.ID] = command
 			}
+			f.askTitle(block, entry)
 			if _, want := f.wanted[block.ID]; (want || f.all) && block.ID != "" {
 				out.calls[block.ID] = entry.UUID
 			}
@@ -991,6 +1034,7 @@ func (f *claudeFold) take(number int, line claudeParsedLine) {
 				out.runs[run] = claudeRun{Call: block.ToolUseID, Record: string(entry.SourceToolAssistantUUID)}
 			}
 			run = ""
+			f.takeTitleAnswer(block, entry.UUID)
 			started, running := f.pending[block.ToolUseID]
 			if !running {
 				continue

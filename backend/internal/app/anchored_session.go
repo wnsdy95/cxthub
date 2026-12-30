@@ -782,7 +782,7 @@ func (s *Service) AnchoredCommitSegments(ctx context.Context, repo domain.Conten
 			if !ok || view.Body.Segments[link.SegmentNo-1].Hidden {
 				continue
 			}
-			segments = append(segments, domain.AnchoredCommitSegment{Provider: link.Provider, SessionID: link.SessionID,
+			segments = append(segments, domain.AnchoredCommitSegment{Provider: link.Provider, SessionID: link.SessionID, Title: view.Body.Title,
 				SegmentNo: link.SegmentNo, Rule: link.Rule, Segment: view.Body.Segments[link.SegmentNo-1]})
 		}
 		return segments, nil

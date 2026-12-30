@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -243,5 +244,39 @@ func TestAnchoredSpawnNamesItsCallOnlyAtTheCall(t *testing.T) {
 	parent := BuildAnchoredUploadPlan(report, commits, sameSubject, "laptop", UploadingPlace{}).Uploads[0].Body
 	if !reflect.DeepEqual(parent.WithoutSpawnCall(), parent) {
 		t.Fatal("a body without a spawn changed")
+	}
+}
+
+func TestHeldAfterLastCommitGoesByTheLimitsOfTheOnHoldList(t *testing.T) {
+	now := time.Date(2031, 1, 20, 12, 0, 0, 0, time.UTC)
+	body := func(age time.Duration, turns, commands int) AnchoredSessionBody {
+		part := &AnchoredUncommitted{AnchoredRange: AnchoredRange{Commands: commands, EndedAt: now.Add(-age).Format(time.RFC3339Nano)}, Turns: make([]AnchoredTurnMark, turns)}
+		return AnchoredSessionBody{Uncommitted: part}
+	}
+	sub := body(2*time.Hour, 3, 4)
+	sub.Sub = true
+	undated := body(0, 3, 4)
+	undated.Uncommitted.EndedAt = ""
+	ended := undated
+	ended.EndedAt = now.Add(-2 * time.Hour).Format(time.RFC3339Nano)
+	for name, c := range map[string]struct {
+		body AnchoredSessionBody
+		want bool
+	}{
+		"two turns without a command":     {body(2*time.Hour, 2, 0), true},
+		"one turn with a command":         {body(2*time.Hour, 1, 1), true},
+		"one turn without a command":      {body(2*time.Hour, 1, 0), false},
+		"an hour old":                     {body(time.Hour, 3, 4), true},
+		"under an hour old":               {body(59*time.Minute, 3, 4), false},
+		"under 14 days old":               {body(14*24*time.Hour-time.Minute, 3, 4), true},
+		"14 days old":                     {body(14*24*time.Hour, 3, 4), false},
+		"a sub-session":                   {sub, false},
+		"no part after the last commit":   {AnchoredSessionBody{}, false},
+		"no time":                         {undated, false},
+		"the time of the session instead": {ended, true},
+	} {
+		if got := c.body.HeldAfterLastCommit(now); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }

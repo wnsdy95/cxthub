@@ -49,6 +49,7 @@ type uploadRun struct {
 	// memory is read for it.
 	folders     map[string]string
 	maskSubject func(string) string
+	maskTitle   func(string) string
 	// plan holds one upload per session of report, in the same order.
 	plan domain.AnchoredUploadPlan
 	// order is the order they are sent in, by their place in plan. It is
@@ -80,6 +81,11 @@ type uploadRun struct {
 	// withoutOrigin is set once the server refused where reports were worked,
 	// in this run or, for an automatic run, less than a day ago.
 	withoutOrigin bool
+	// withoutTitle is set, in the same way, once it refused a session's title.
+	withoutTitle bool
+	// titlesWait names the sessions whose title a later run sends. It is made
+	// once, by the first session that asks (titleWaits).
+	titlesWait map[string]bool
 	// skipped names the sessions an automatic run took as unchanged without
 	// asking the server, as their report is the one it last sent. The server
 	// may hold another report of such a session by now: one sent from
@@ -146,6 +152,9 @@ func (r *uploadRun) uploadSession(ctx context.Context, u *sessionUpload) (upload
 	}
 	r.recall(u)
 	attached, reused := r.sentConversation(u)
+	if reused && r.titleWaits(u) {
+		u.upload.Body = u.upload.Body.WithoutTitle()
+	}
 	known := reused && r.serverHolds(u)
 	if !known && !r.spawnPlaced(ctx, u) {
 		// It names the point it was last sent with, and the server is asked
@@ -190,6 +199,11 @@ func (r *uploadRun) uploadSession(ctx context.Context, u *sessionUpload) (upload
 	}
 	r.remember(u)
 	r.keep(ctx, u, attached, receipt, refusal)
+	onServer := u.session.State == domain.SegmentPushStored || u.session.State == domain.SegmentPushUnchanged
+	if r.auto == nil && onServer && u.upload.Body.HeldAfterLastCommit(r.service.timeNow()) {
+		r.result.AfterLastCommit++
+		r.result.CommitToNote = r.result.CommitToNote || len(u.upload.Body.Segments) > 0
+	}
 	r.result.Sessions = append(r.result.Sessions, u.session)
 	return nextSession, nil
 }
@@ -289,10 +303,14 @@ func (r *uploadRun) recall(u *sessionUpload) {
 	if r.auto != nil {
 		u.remembered = r.auto.state.Sessions[u.key]
 	}
-	// A server that refused where reports were worked is sent them
-	// without it, and they are remembered so, until it is asked again.
+	// A server that refused where reports were worked, or a session's title,
+	// is sent them without it, and they are remembered so, until it is asked
+	// again.
 	if r.withoutOrigin {
 		u.upload.Body = u.upload.Body.WithoutOrigin()
+	}
+	if r.withoutTitle {
+		u.upload.Body = u.upload.Body.WithoutTitle()
 	}
 	// Whether the last run held the session back is for the guard only:
 	// a run that does not hold it back forgets it. After another run sent
@@ -390,6 +408,50 @@ func (r *uploadRun) serverHolds(u *sessionUpload) bool {
 	// earlier cxt did not keep: the report is sent again, unchanged, and the
 	// server names it.
 	return u.remembered.BodyHash != "" || !r.usage.wants(r.records[u.index])
+}
+
+// titlesPerRun is how many reports an automatic run sends only for their
+// title. After a cxt that first reads titles is installed, or once the server
+// takes them, every session the collector sent before is one of these.
+const titlesPerRun = 20
+
+// titleWaits reports whether the session's title is left to a later run: the
+// report was sent without one, nothing else of it changed, and titlesPerRun
+// newer sessions are in the same place. A session that takes no part in the run,
+// or was held back by the last one, is not counted among those, so the others
+// are not kept waiting for it.
+func (r *uploadRun) titleWaits(u *sessionUpload) bool {
+	if !r.titleIsNew(u) {
+		return false
+	}
+	if r.titlesWait == nil {
+		r.titlesWait = map[string]bool{}
+		newer := 0
+		for index := len(r.plan.Uploads) - 1; index >= 0; index-- {
+			other := r.sessionUpload(index)
+			if !r.isFor(other.key) || !domain.InAutomaticScope(r.report.Sessions[index], r.auto.enabledAt) {
+				continue
+			}
+			r.recall(other)
+			if _, reused := r.sentConversation(other); !reused || other.heldBack != "" || !r.titleIsNew(other) {
+				continue
+			}
+			r.titlesWait[other.key] = newer >= titlesPerRun
+			newer++
+		}
+	}
+	return r.titlesWait[u.key]
+}
+
+// titleIsNew reports whether the report is, but for its title, the one the
+// server stored last, which had none.
+func (r *uploadRun) titleIsNew(u *sessionUpload) bool {
+	if r.auto == nil || u.upload.Body.Title == nil {
+		return false
+	}
+	untitled := *u
+	untitled.upload.Body = u.upload.Body.WithoutTitle()
+	return r.serverHolds(&untitled)
 }
 
 // spawnPlaced looks at the spawn point the report of a sub-session names
@@ -564,10 +626,10 @@ func (r *uploadRun) sendReport(ctx context.Context, u *sessionUpload) (domain.An
 	r.service.sending(u.held, u.id)
 	receipt, err := r.service.remote.PutAnchoredSession(ctx, r.repoID, u.upload)
 	u.remembered.Sent, u.remembered.BodyHash = "", ""
-	if err == nil && (receipt.WithoutSpawnCall || receipt.WithoutOrigin) {
+	if err == nil && receipt.LeftOut() {
 		// The server took the report only without the spawning
-		// call's identifier, or without where it was worked. What it
-		// holds is what was sent and is remembered, so a later run
+		// call's identifier, where it was worked or the session's title.
+		// What it holds is what was sent and is remembered, so a later run
 		// offers them again.
 		u.upload.Body = receipt.Sent(u.upload.Body)
 	}
@@ -579,6 +641,15 @@ func (r *uploadRun) sendReport(ctx context.Context, u *sessionUpload) (domain.An
 		}
 	case err == nil && u.upload.Body.NamesOrigin() && r.auto != nil:
 		r.auto.state.OriginRefusedAt = ""
+	}
+	switch {
+	case err == nil && receipt.WithoutTitle:
+		r.withoutTitle = true
+		if r.auto != nil {
+			r.auto.state.TitleRefusedAt = r.service.timeNow().UTC().Format(time.RFC3339Nano)
+		}
+	case err == nil && u.upload.Body.Title != nil && r.auto != nil:
+		r.auto.state.TitleRefusedAt = ""
 	}
 	return receipt, err
 }
@@ -804,10 +875,16 @@ func (r *uploadRun) consider(ctx context.Context) (bool, error) {
 	if err := r.ownedWithoutRemoved(ctx, true); err != nil {
 		return false, err
 	}
-	r.plan = domain.BuildAnchoredUploadPlan(r.report, r.inputs.Git.Commits, r.maskSubject, r.service.machine, r.service.place)
+	r.makePlan()
 	r.result.AgentCallsWithoutSender = r.plan.CallsWithoutSender
 	r.owners = nil
 	return true, nil
+}
+
+// makePlan makes the uploads of the reports.
+func (r *uploadRun) makePlan() {
+	r.plan = domain.BuildAnchoredUploadPlan(r.report, r.inputs.Git.Commits, r.maskSubject, r.service.machine, r.service.place)
+	r.plan.AddTitles(r.report, r.maskTitle)
 }
 
 func (r *uploadRun) listRemoved(ctx context.Context) (map[string]domain.AnchoredSessionRemoval, error) {

@@ -46,6 +46,11 @@ type CollectorState struct {
 	// server from before that rule. Until OriginProbeAfter has passed since,
 	// reports are built without it; empty until a server refuses it.
 	HeldWorkRefusedAt string `json:"held_work_refused_at,omitempty"`
+	// TitleRefusedAt is when the server last took a report only without the
+	// session's title (AnchoredSessionBody.WithoutTitle): a server from before
+	// that field. Until OriginProbeAfter has passed since, reports are sent
+	// and compared without it; empty once the server takes it.
+	TitleRefusedAt string `json:"title_refused_at,omitempty"`
 }
 
 // OriginProbeAfter is how long reports go without where they were worked
@@ -63,6 +68,13 @@ func (s CollectorState) OriginRefusedSince(now time.Time) bool {
 // work less than OriginProbeAfter before now.
 func (s CollectorState) HeldWorkRefusedSince(now time.Time) bool {
 	at, err := time.Parse(time.RFC3339Nano, s.HeldWorkRefusedAt)
+	return err == nil && now.Sub(at) < OriginProbeAfter
+}
+
+// TitleRefusedSince reports whether the server refused a session's title less
+// than OriginProbeAfter before now.
+func (s CollectorState) TitleRefusedSince(now time.Time) bool {
+	at, err := time.Parse(time.RFC3339Nano, s.TitleRefusedAt)
 	return err == nil && now.Sub(at) < OriginProbeAfter
 }
 

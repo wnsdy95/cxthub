@@ -283,9 +283,17 @@ func (c *codexCounter) String() string {
 	return fmt.Sprintf("statements %v, item rows read %v", c.statements, c.rows)
 }
 
+// codexRecordFiles matches the cache files of what the threads hold, and not
+// the one of their names.
+const codexRecordFiles = "codex[^n]*"
+
 // codexStatementKind names what a statement of either reader reads.
 func codexStatementKind(query string) string {
 	switch {
+	case query == codexNamesQuery:
+		return "names"
+	case strings.HasPrefix(query, codexSaidQuery):
+		return "said"
 	case strings.Contains(query, "FROM threads"):
 		return "threads"
 	case strings.Contains(query, "thread_spawn_edges"):
@@ -561,12 +569,13 @@ func TestCodexRecordsWithCacheReadOnlyWhatChanged(t *testing.T) {
 	if counted.total() != 3 || counted.rows["folders"] != 1 || counted.itemRows() != 31 || len(sessionItems(t, got, "t-003")) != 31 {
 		t.Fatalf("(e): %s", counted)
 	}
-	// A new thread starts in the repository: the thread list, and its items.
+	// A new thread starts in the repository: the thread list and its names,
+	// and its items.
 	d.write(d.state, threadRow("t-new", "/work/app-feature", nil, "paginated"))
 	var script strings.Builder
 	d.items(&script, "t-new", "/work/app-feature", 7)
 	d.write(d.history, script.String())
-	if _, counted := readers.read("(e) a new thread in the repository", scope); counted.total() != 4 || counted.statements["threads"] != 1 || counted.itemRows() != 7 {
+	if _, counted := readers.read("(e) a new thread in the repository", scope); counted.total() != 5 || counted.statements["threads"] != 1 || counted.statements["names"] != 1 || counted.itemRows() != 7 {
 		t.Fatalf("(e) new thread: %s", counted)
 	}
 	// A thread whose identifier cannot be queried runs a command here: it is
@@ -624,7 +633,7 @@ func TestCodexRecordsWithCacheReadOnlyWhatChanged(t *testing.T) {
 	if _, counted := readers.read("(a) nothing changed since", scope); counted.total() != 0 {
 		t.Fatalf("after the migration: %s", counted)
 	}
-	if entries, err := filepath.Glob(filepath.Join(readers.cache, "*")); err != nil || len(entries) != 1 {
+	if entries, err := filepath.Glob(filepath.Join(readers.cache, codexRecordFiles)); err != nil || len(entries) != 1 {
 		t.Fatalf("cache files: %v %v", entries, err)
 	}
 }
@@ -950,7 +959,7 @@ COMMIT;`
 	gaveWay := func(counted *codexCounter) bool { return counted.statements["full items"] > 0 }
 	files := func(step string, want int) {
 		t.Helper()
-		if found, err := filepath.Glob(filepath.Join(readers.cache, "*")); err != nil || len(found) != want {
+		if found, err := filepath.Glob(filepath.Join(readers.cache, codexRecordFiles)); err != nil || len(found) != want {
 			t.Fatalf("%s: cache files %v %v, want %d", step, found, err, want)
 		}
 	}
@@ -1872,7 +1881,7 @@ func TestCodexRecordsWithCacheReplaceAnEntryOfAnEarlierLayout(t *testing.T) {
 	if _, counted := readers.read("an entry of an earlier layout", testScope); counted.statements["everything"] != 1 {
 		t.Fatalf("the earlier entry was used: %s", counted)
 	}
-	if entries, err := filepath.Glob(filepath.Join(readers.cache, "*")); err != nil || len(entries) != 1 || entries[0] != path {
+	if entries, err := filepath.Glob(filepath.Join(readers.cache, codexRecordFiles)); err != nil || len(entries) != 1 || entries[0] != path {
 		t.Fatalf("cache files: %v %v", entries, err)
 	}
 	// An earlier cxt does not take this entry for one of its own: it finds no
@@ -1997,7 +2006,7 @@ func TestCodexRecordsWithCacheReadEverythingAgainAtLeastOnceADay(t *testing.T) {
 	if counted := at("the run after", back); counted.total() != 0 {
 		t.Fatalf("the run after the clock moved back: %s", counted)
 	}
-	if files, err := filepath.Glob(filepath.Join(readers.cache, "*")); err != nil || len(files) != 1 {
+	if files, err := filepath.Glob(filepath.Join(readers.cache, codexRecordFiles)); err != nil || len(files) != 1 {
 		t.Fatalf("cache files: %v %v", files, err)
 	}
 }
@@ -2392,7 +2401,7 @@ func TestCodexRecordsWithCacheTryAWholeReadThatDidNotMakeTheEntryAgainAnHourLate
 		t.Fatalf("the whole read, tried again: %s", counted)
 	}
 	tries("the whole read made the entry anew", fourth, time.Time{})
-	if files, err := filepath.Glob(filepath.Join(readers.cache, "*")); err != nil || len(files) != 1 {
+	if files, err := filepath.Glob(filepath.Join(readers.cache, codexRecordFiles)); err != nil || len(files) != 1 {
 		t.Fatalf("cache files: %v %v", files, err)
 	}
 }
@@ -2482,7 +2491,7 @@ func TestCodexRecordsWithCacheWithoutAHistoryDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	readers := d.readers()
-	if got, counted := readers.read("no history database", testScope); counted.total() != 2 || len(got.Sessions) == 0 {
+	if got, counted := readers.read("no history database", testScope); counted.total() != 3 || counted.statements["names"] != 1 || len(got.Sessions) == 0 {
 		t.Fatalf("no history database: %s", counted)
 	}
 	if _, counted := readers.read("still none", testScope); counted.total() != 0 {

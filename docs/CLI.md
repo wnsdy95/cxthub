@@ -451,6 +451,27 @@ What is read:
   newer cxt is needed. Nothing is lost meanwhile: the threads stay where Codex
   keeps them, and `cxt segments push` uploads them once cxt reads them again.
 
+The title of a session is read with it, where the tool keeps one:
+
+- **Claude Code:** the name you gave the session (`/rename`), else the title
+  the tool made. Both are lines of the session file, and the last of each
+  counts. A cloud session's file does not hold the title its app shows. That
+  title is read where the session asked for its own: in the answer of
+  `get_session` or `set_session_title` of the `claude-code-remote` tools, only
+  when the answer is this session's, never another's. With a name in the file
+  too, the newer of the two counts. Claude Code writes the name's line again
+  when the session is opened again; a line that only repeats the last name does
+  not make it the newer one.
+- **Codex:** the name in its thread list: one you gave (`/rename`), or one
+  Codex asked a model for. When Codex gets none from the model, the first
+  message sent since the thread was opened is the name, whole or cut to 60
+  characters. Such a name is not taken, nor is any that ends in `…` or `...`,
+  nor one that ends inside what looks like a key: Codex cuts the model's names
+  to 36 characters. To tell them, cxt compares the name with the messages you
+  wrote in the thread and in every thread of the same name. That happens on
+  this computer, and no more is uploaded for it. While the messages cannot be
+  read, the thread has no title. A Codex that keeps no names gives none.
+
 A session belongs to the repository when a working folder its records name is
 inside one of the repository's worktrees. The one fallback is a Codex thread
 whose recorded remote address is the repository's `origin`, for a thread whose
@@ -638,6 +659,24 @@ What is uploaded for a session:
   turn's first record, its place in the conversation and its time). The server
   shows you by them how many turns of the part are not open; no turn opens by
   its mark;
+- its title, on one line and at most 200 characters, who gave it (`person` where
+  the tool recorded that a person did, else `tool`) and the position of the
+  record it was given after. Others see it once that record is open to them. A
+  session begun from another one (by `/clear` or as a fork) can carry that one's
+  name, so a title that stands before a session's first own record is sent
+  without a position and only you see it. That is also so for a name given on
+  the command line when the session starts, and for a Codex name of which Codex
+  does not say when it was given; another name given later is shown like any
+  other. A title is masked as the conversation is, before it is cut.
+  One that holds a value named as a secret, or a string that looks like a
+  secret, is left out whole, whatever `secrets.suspected` says; while
+  `.cxtsecrets` cannot be read, every title is. A server from before that field
+  refuses it; the report is then sent once more without it, and automatic
+  uploads offer it again a day later. After a cxt that first reads titles is
+  installed, the report of each session that has one is sent once more, without
+  its conversation: an automatic run sends up to 20 reports only for that, the
+  newest sessions first, and the next runs the others, while `cxt segments
+  push` sends them all;
 - how many of its records are copies that belong to an earlier session, and the
   agent-to-agent calls the session recorded;
 - for a Claude Code session, its token counts, after its report (see Token
@@ -686,6 +725,12 @@ The conversation is uploaded in documents, one or more per session:
   the personal one in the Codex home included. The instructions a repository
   holds are already in it. The conversation view shows the line collapsed like
   any other notice. What you typed in the same message stays yours.
+- What the `get_session` and `set_session_title` tools of a Claude Code cloud
+  session answered is not in it, nor in the copy on this computer: it also
+  holds that session's to-do list and other things that are no part of the
+  conversation. `[answer about a cloud session, not uploaded]` stands in its
+  place. An answer that an earlier cxt uploaded stays until
+  `cxt segments push claude <session id>` sends the conversation anew.
 - When a session starts another in the Claude desktop app, the new session's
   first message is written by the app: "Background (from the session that
   started this one)", the starting session's background and task, and a line
@@ -898,6 +943,14 @@ when a branch it passed through is pushed: a branch name says nothing of what
 the commit it moved to holds, and anyone's push of that name moves it. It
 opens once its work is committed and that commit is pushed, as a segment, or
 with the session as a whole when the session was spawned at an open point.
+`cxt segments push` says below its list how many of the sessions on the server
+have conversation that is not committed yet and that only you can read, a
+session without any commit included. Not counted are a spawned session, a part
+whose last record is under an hour or 14 days or more old, and a single turn
+that ran no command. A session you archived is counted, as the run does not ask
+the server which are. Until such a part is committed and pushed, a note at the
+session's last commit, written on the web, can tell others what was decided
+since.
 Earlier servers opened it up to the turns begun by the time the server saw a
 branch move; what they opened that way is kept but no longer shown to anyone
 but you, nor anything spawned at a point only that opened.
@@ -1259,7 +1312,8 @@ uploaded with no session.
 `--json` prints one JSON object with `version`, `stored`, `unchanged`,
 `refused`, `paused` (the refused sessions an automatic run held back after an earlier refusal), `removed`, `kept` and `protected` (when not zero),
 `content_not_uploaded` (the reports that went up without their conversation; kept and refused sessions
-are not counted), `sessions`, `unread`,
+are not counted), `after_last_commit` (the sessions on the server with
+conversation that waits to be committed, when not zero), `sessions`, `unread`,
 `agent_calls_without_sender` and `branches` (`with_id`, `assigned`,
 `on_origin`, `registered`, and `not_assigned` or `not_registered` with the
 reason when a step did not happen), `local_records` and `usage` (`stored`,
@@ -1960,7 +2014,12 @@ instructions. It names the repository as the tools take it, from the CXTHub
 address this folder is connected to, so that a session need not list the
 repositories first. The note is given at every start of a session in a folder whose
 repository has a server, also when the server or Git did not answer, and not
-at a prompt.
+at a prompt. When a Claude Code cloud session begins and has no title yet, it
+also says that CXTHub names the session as the app does when it can read its
+title, that one call of `get_session` without arguments, where that tool exists,
+is enough, and that only the title is uploaded of the answer. That line stands
+before the rest and takes its room from it. A session that goes on, or whose
+context was compacted, is not told again.
 
 When the server did not answer within four seconds, the commits are given
 alone, and the sessions follow at the next hook at which it answers, each with
