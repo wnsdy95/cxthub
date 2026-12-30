@@ -18,6 +18,9 @@ async function open(page: Page, path: string, options: PagesOptions = {}) {
   return () => { expect(errors).toEqual([]); expect(unexpected).toEqual([]); };
 }
 
+/** Said only where going public can open what teammates were shown before a push. */
+const QUOTED = 'Sessions that quoted what was not pushed yet become public too.';
+
 /** Nothing wider than the window, and nothing cut off at its right side. */
 async function expectNoSidewaysScroll(page: Page, where: string) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), where).toBeLessThanOrEqual(0);
@@ -197,6 +200,7 @@ test('making a private repository public asks in a sheet that says who can read 
   const sheet = page.getByRole('dialog', { name: 'Make this repository public?', exact: true });
   await expect(sheet).toContainText('lets anyone, member or not, read this repository');
   await expect(sheet).toContainText('cannot be taken back');
+  await expect(sheet).toContainText(QUOTED);
   await expect(sheet.getByRole('button', { name: 'Keep it private', exact: true })).toBeFocused();
   await expectAccessible(page, 'the question about going public');
   await page.keyboard.press('Escape');
@@ -258,10 +262,22 @@ test('turning on the GitHub sync says first that the repository may become publi
   await visibility.getByRole('checkbox', { name: /^Sync with GitHub/ }).check();
   await visibility.getByRole('button', { name: 'Save', exact: true }).click();
   const sheet = page.getByRole('dialog', { name: 'Let GitHub decide who can read this repository?', exact: true });
+  await expect(sheet).toContainText(QUOTED);
   await expect(sheet.getByRole('button', { name: 'Decide here', exact: true })).toBeFocused();
   expect(patches).toEqual([]);
   await sheet.getByRole('button', { name: 'Follow GitHub', exact: true }).click();
   await expect.poll(() => patches).toEqual([{ gh_visibility_sync: true }]);
+  done();
+});
+
+test('a repository that is public already is not told of what teammates quoted before a push', async ({ page }) => {
+  const done = await open(page, PAGES.settings, { repository: { visibility: 'public' } });
+  const visibility = page.getByRole('region', { name: 'Visibility', exact: true });
+  await visibility.getByRole('checkbox', { name: /^Sync with GitHub/ }).check();
+  await visibility.getByRole('button', { name: 'Save', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: 'Let GitHub decide who can read this repository?', exact: true });
+  await expect(sheet).toContainText('cannot be taken back');
+  await expect(sheet).not.toContainText(QUOTED);
   done();
 });
 

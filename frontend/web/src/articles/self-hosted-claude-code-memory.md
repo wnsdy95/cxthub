@@ -49,7 +49,7 @@ cxt doctor
 
 - **There is no real sign-in.** Anyone who can open the page can enter as anyone. Keep it on `127.0.0.1`; the server refuses to listen on other addresses in this mode unless you insist.
 - **There is no MCP server.** The MCP service needs PostgreSQL, also on one computer.
-- **Other people see sessions only for commits on GitHub.com.** The server asks GitHub what was pushed. In our trial with a plain Git remote, the author saw three sessions and a second member saw none.
+- **A push opens sessions to other people only for commits on GitHub.com.** The server asks GitHub what was pushed. In our trial with a plain Git remote, the author saw three sessions and a second member saw none. In a private repository, the author can show teammates what is not pushed yet; it was off in this trial.
 
 ## What a team server needs
 

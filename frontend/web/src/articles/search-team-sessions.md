@@ -80,7 +80,7 @@ A search that shows too much is worse than none. We searched the same private re
 | Sam, signed in, not a member | Refused | Refused |
 | A visitor | Refused | Refused |
 
-Alex had also asked a question after the last commit: “Could `upload()` wait between tries?” Mina could not find it, before or after.
+Alex had also asked a question after the last commit: “Could `upload()` wait between tries?” Mina could not find it, before or after. In a private repository, the author can show teammates what is not pushed yet, and then their search finds it too. This was off in our test.
 
 For this test our own server read a local stand-in for GitHub. In a public repository, visitors can search the pushed parts as well.
 
