@@ -817,10 +817,11 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Two parts took up to 8.6 of these ten minutes, and a slow download of Chromium the rest.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -858,7 +859,7 @@ jobs:
           ls -l "$packages"
       - name: Browser UI E2E
         working-directory: frontend/web
-        run: npm run test:e2e -- --shard=${{ matrix.shard }}/2
+        run: npm run test:e2e -- --shard=${{ matrix.shard }}/3
         env:
           CXT_E2E_FULLSTACK: "1"
           CXT_E2E_DSN: postgres://cxt:cxt@localhost:5432/cxthub_browser_test?sslmode=disable
