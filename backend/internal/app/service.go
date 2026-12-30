@@ -64,8 +64,8 @@ type Service struct {
 	// searchedSaid keeps where the sessions a search looks at are known to be
 	// new from.
 	searchedSaid searchedSaid
-	// pieceSummaries remembers which events retell what was said before them.
-	pieceSummaries pieceSummaries
+	// pieceRetold remembers which events can hold what was said before them.
+	pieceRetold pieceRetold
 }
 
 // SetRepositoryStoragePolicy has a repository whose visibility the GitHub
