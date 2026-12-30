@@ -271,11 +271,13 @@ func (r *CodexRecords) ReadSessionRecords(ctx context.Context, scope domain.Sess
 		inScope.giveAliases(&batch)
 		r.addRollouts(&batch)
 		r.addNames(ctx, &batch)
+		inScope.markCodexSaid(&batch)
 		return batch, err
 	}
 	batch, err := r.readWithCache(ctx, scope, state, latestVersionedFile(r.home, "thread_history_", ".sqlite"))
 	r.addRollouts(&batch)
 	r.addNames(ctx, &batch)
+	newScopeMemo(scope).markCodexSaid(&batch)
 	return batch, err
 }
 

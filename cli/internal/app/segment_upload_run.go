@@ -83,9 +83,12 @@ type uploadRun struct {
 	withoutOrigin bool
 	// withoutTitle is set, in the same way, once it refused a session's title.
 	withoutTitle bool
-	// titlesWait names the sessions whose title a later run sends. It is made
-	// once, by the first session that asks (titleWaits).
-	titlesWait map[string]bool
+	// withoutSaid is set, in the same way, once it refused the marks of what
+	// was said when.
+	withoutSaid bool
+	// fieldsWait names the sessions whose title and marks a later run sends. It
+	// is made once, by the first session that asks (fieldsLeft).
+	fieldsWait map[string]bool
 	// skipped names the sessions an automatic run took as unchanged without
 	// asking the server, as their report is the one it last sent. The server
 	// may hold another report of such a session by now: one sent from
@@ -152,8 +155,8 @@ func (r *uploadRun) uploadSession(ctx context.Context, u *sessionUpload) (upload
 	}
 	r.recall(u)
 	attached, reused := r.sentConversation(u)
-	if reused && r.titleWaits(u) {
-		u.upload.Body = u.upload.Body.WithoutTitle()
+	if sent, left := r.fieldsLeft(u); left {
+		attached, reused = sent, true
 	}
 	known := reused && r.serverHolds(u)
 	if !known && !r.spawnPlaced(ctx, u) {
@@ -200,7 +203,10 @@ func (r *uploadRun) uploadSession(ctx context.Context, u *sessionUpload) (upload
 	r.remember(u)
 	r.keep(ctx, u, attached, receipt, refusal)
 	onServer := u.session.State == domain.SegmentPushStored || u.session.State == domain.SegmentPushUnchanged
-	if r.auto == nil && onServer && u.upload.Body.HeldAfterLastCommit(r.service.timeNow()) {
+	r.result.RestShown = r.result.RestShown || receipt.RestShown
+	// What teammates may read already is not said to wait for them.
+	mayBeShown := receipt.RestShown && len(u.upload.Body.Said) > 0
+	if r.auto == nil && onServer && !mayBeShown && u.upload.Body.HeldAfterLastCommit(r.service.timeNow()) {
 		r.result.AfterLastCommit++
 		r.result.CommitToNote = r.result.CommitToNote || len(u.upload.Body.Segments) > 0
 	}
@@ -303,14 +309,17 @@ func (r *uploadRun) recall(u *sessionUpload) {
 	if r.auto != nil {
 		u.remembered = r.auto.state.Sessions[u.key]
 	}
-	// A server that refused where reports were worked, or a session's title,
-	// is sent them without it, and they are remembered so, until it is asked
-	// again.
+	// A server that refused where reports were worked, a session's title or
+	// the marks of what was said when is sent them without it, and they are
+	// remembered so, until it is asked again.
 	if r.withoutOrigin {
 		u.upload.Body = u.upload.Body.WithoutOrigin()
 	}
 	if r.withoutTitle {
 		u.upload.Body = u.upload.Body.WithoutTitle()
+	}
+	if r.withoutSaid {
+		u.upload.Body = u.upload.Body.WithoutSaid()
 	}
 	// Whether the last run held the session back is for the guard only:
 	// a run that does not hold it back forgets it. After another run sent
@@ -334,7 +343,8 @@ func (r *uploadRun) contentKey(u *sessionUpload) string {
 // its records and the epoch are the same. It says whether there is nothing to
 // read. A commit made after the conversation was sent changes neither, but the
 // segment that ends at it now is owed its summary, which is written from the
-// conversation: it is read again.
+// conversation: it is read again. So it is for a mark of what was said when
+// that the last run did not place.
 func (r *uploadRun) sentConversation(u *sessionUpload) (attachedContent, bool) {
 	if r.service.contentRemote == nil {
 		return attachedContent{}, true
@@ -343,7 +353,7 @@ func (r *uploadRun) sentConversation(u *sessionUpload) (attachedContent, bool) {
 		switch {
 		case u.remembered.Content == nil:
 			return attachedContent{state: domain.SegmentContentNone}, true
-		case u.upload.Body.AttachContent(u.remembered.Content.Parts, u.remembered.FirstEvent, u.remembered.Events):
+		case u.upload.Body.AttachContent(u.remembered.Content.Parts, u.remembered.FirstEvent, u.remembered.Events, u.remembered.Said):
 			settled := slices.Concat(u.remembered.Summarized, u.remembered.SummaryNotTaken)
 			owed := r.service.writesSummaries() && domain.AnchoredSummaryOwed(u.upload.Body, settled, u.remembered.SummarizedFrom)
 			return attachedContent{state: domain.SegmentContentStored}, !owed
@@ -361,14 +371,15 @@ func (r *uploadRun) sendConversation(ctx context.Context, u *sessionUpload) (att
 	if r.auto != nil && u.remembered.PartsEpoch == r.auto.epoch {
 		sealed = u.remembered.Parts
 	}
-	attached, err := r.service.attachContent(ctx, r.repoID, r.inputs.Git.Root, r.records[u.index], &u.upload.Body, sealed)
+	attached, err := r.service.attachContent(ctx, r.repoID, r.inputs.Git.Root, r.records[u.index], &u.upload.Body, r.plan.Uploads[u.index].Body.Said, sealed)
 	if err != nil {
 		return attached, err
 	}
-	u.remembered.ContentKey, u.remembered.Content, u.remembered.FirstEvent, u.remembered.Events = "", nil, nil, nil
+	u.remembered.ContentKey, u.remembered.Content, u.remembered.FirstEvent, u.remembered.Events, u.remembered.Said = "", nil, nil, nil, nil
 	switch attached.state {
 	case domain.SegmentContentStored:
 		u.remembered.ContentKey, u.remembered.Content, u.remembered.FirstEvent, u.remembered.Events = r.contentKey(u), u.upload.Body.Content, attached.first, attached.count
+		u.remembered.Said = attached.said
 		u.remembered.PartsEpoch, u.remembered.Parts = "", attached.sealed
 		if r.auto != nil {
 			u.remembered.PartsEpoch = r.auto.epoch
@@ -410,22 +421,25 @@ func (r *uploadRun) serverHolds(u *sessionUpload) bool {
 	return u.remembered.BodyHash != "" || !r.usage.wants(r.records[u.index])
 }
 
-// titlesPerRun is how many reports an automatic run sends only for their
-// title. After a cxt that first reads titles is installed, or once the server
-// takes them, every session the collector sent before is one of these.
-const titlesPerRun = 20
+// lateReportsPerRun is how many reports an automatic run sends only for a field
+// that later versions brought: the session's title, and the marks of what was
+// said when. After a cxt that first makes one is installed, or once the server
+// takes it, every session the collector sent before is one of these.
+const lateReportsPerRun = 20
 
-// titleWaits reports whether the session's title is left to a later run: the
-// report was sent without one, nothing else of it changed, and titlesPerRun
-// newer sessions are in the same place. A session that takes no part in the run,
-// or was held back by the last one, is not counted among those, so the others
-// are not kept waiting for it.
-func (r *uploadRun) titleWaits(u *sessionUpload) bool {
-	if !r.titleIsNew(u) {
-		return false
+// fieldsLeft takes the title or the marks out of the session's report where they
+// are left to a later run, and then says so, with the conversation the report
+// was sent with. They are left when the report was sent without them, nothing
+// else of it changed, and lateReportsPerRun newer sessions are in the same
+// place. A session that takes no part in the run, or was held back by the last
+// one, is not counted among those, so the others are not kept waiting for it.
+func (r *uploadRun) fieldsLeft(u *sessionUpload) (attachedContent, bool) {
+	sent, attached, late := r.sentWithout(u)
+	if !late {
+		return attachedContent{}, false
 	}
-	if r.titlesWait == nil {
-		r.titlesWait = map[string]bool{}
+	if r.fieldsWait == nil {
+		r.fieldsWait = map[string]bool{}
 		newer := 0
 		for index := len(r.plan.Uploads) - 1; index >= 0; index-- {
 			other := r.sessionUpload(index)
@@ -433,25 +447,38 @@ func (r *uploadRun) titleWaits(u *sessionUpload) bool {
 				continue
 			}
 			r.recall(other)
-			if _, reused := r.sentConversation(other); !reused || other.heldBack != "" || !r.titleIsNew(other) {
+			r.sentConversation(other)
+			if _, _, late := r.sentWithout(other); !late || other.heldBack != "" {
 				continue
 			}
-			r.titlesWait[other.key] = newer >= titlesPerRun
+			r.fieldsWait[other.key] = newer >= lateReportsPerRun
 			newer++
 		}
 	}
-	return r.titlesWait[u.key]
+	if r.fieldsWait[u.key] {
+		u.upload.Body = sent
+		return attached, true
+	}
+	return attachedContent{}, false
 }
 
-// titleIsNew reports whether the report is, but for its title, the one the
-// server stored last, which had none.
-func (r *uploadRun) titleIsNew(u *sessionUpload) bool {
-	if r.auto == nil || u.upload.Body.Title == nil {
-		return false
+// sentWithout is the report the server stored last, and the conversation it was
+// sent with, when it is this one but for the title or the marks, which it had
+// none of. An earlier cxt did not keep where the marks stand in the
+// conversation, so this one can be without it yet.
+func (r *uploadRun) sentWithout(u *sessionUpload) (domain.AnchoredSessionBody, attachedContent, bool) {
+	body := u.upload.Body
+	if r.auto == nil || body.Title == nil && len(body.Said) == 0 || r.serverHolds(u) {
+		return body, attachedContent{}, false
 	}
-	untitled := *u
-	untitled.upload.Body = u.upload.Body.WithoutTitle()
-	return r.serverHolds(&untitled)
+	for _, sent := range []domain.AnchoredSessionBody{body.WithoutSaid(), body.WithoutTitle(), body.WithoutTitle().WithoutSaid()} {
+		without := *u
+		without.upload.Body = sent
+		if attached, reused := r.sentConversation(&without); reused && r.serverHolds(&without) {
+			return without.upload.Body, attached, true
+		}
+	}
+	return body, attachedContent{}, false
 }
 
 // spawnPlaced looks at the spawn point the report of a sub-session names
@@ -628,9 +655,9 @@ func (r *uploadRun) sendReport(ctx context.Context, u *sessionUpload) (domain.An
 	u.remembered.Sent, u.remembered.BodyHash = "", ""
 	if err == nil && receipt.LeftOut() {
 		// The server took the report only without the spawning
-		// call's identifier, where it was worked or the session's title.
-		// What it holds is what was sent and is remembered, so a later run
-		// offers them again.
+		// call's identifier, where it was worked, the session's title or
+		// the marks of what was said when. What it holds is what was sent
+		// and is remembered, so a later run offers them again.
 		u.upload.Body = receipt.Sent(u.upload.Body)
 	}
 	switch {
@@ -650,6 +677,15 @@ func (r *uploadRun) sendReport(ctx context.Context, u *sessionUpload) (domain.An
 		}
 	case err == nil && u.upload.Body.Title != nil && r.auto != nil:
 		r.auto.state.TitleRefusedAt = ""
+	}
+	switch {
+	case err == nil && receipt.WithoutSaid:
+		r.withoutSaid = true
+		if r.auto != nil {
+			r.auto.state.SaidRefusedAt = r.service.timeNow().UTC().Format(time.RFC3339Nano)
+		}
+	case err == nil && len(u.upload.Body.Said) > 0 && r.auto != nil:
+		r.auto.state.SaidRefusedAt = ""
 	}
 	return receipt, err
 }
@@ -689,7 +725,7 @@ func (r *uploadRun) settle(u *sessionUpload, known bool, receipt domain.Anchored
 		}
 		// Whatever this run made of the records, the next one reads
 		// them again.
-		u.remembered.ContentKey, u.remembered.Content, u.remembered.FirstEvent, u.remembered.Events = "", nil, nil, nil
+		u.remembered.ContentKey, u.remembered.Content, u.remembered.FirstEvent, u.remembered.Events, u.remembered.Said = "", nil, nil, nil, nil
 	case refusesHeldWork(err, u.upload.Body):
 		// A server from before the rule refuses the whole report. It is
 		// not refused for good: runs build reports without the rule for
@@ -730,7 +766,7 @@ func (r *uploadRun) settle(u *sessionUpload, known bool, receipt domain.Anchored
 			// this run did not upload again, and the server no longer
 			// holds it. The next run reads the whole conversation and
 			// uploads every part.
-			u.remembered.ContentKey, u.remembered.Content, u.remembered.FirstEvent, u.remembered.Events = "", nil, nil, nil
+			u.remembered.ContentKey, u.remembered.Content, u.remembered.FirstEvent, u.remembered.Events, u.remembered.Said = "", nil, nil, nil, nil
 			u.remembered.PartsEpoch, u.remembered.Parts = "", nil
 		}
 	default:

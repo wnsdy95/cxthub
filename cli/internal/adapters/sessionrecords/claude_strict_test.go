@@ -24,7 +24,7 @@ func strictTestText(random *rand.Rand) string {
 	var b strings.Builder
 	b.WriteByte('"')
 	for range random.Intn(9) {
-		switch random.Intn(16) {
+		switch random.Intn(17) {
 		case 0:
 			b.WriteString(`\n`)
 		case 1:
@@ -51,6 +51,8 @@ func strictTestText(random *rand.Rand) string {
 			b.WriteString("listed-value-1 ")
 		case 11:
 			b.WriteString(strictTestPick(random, "/Users/dev/x", "<cross-session-message from=\\\"bridge:a1\\\">", "Another Claude session sent a message:\\n"))
+		case 12:
+			b.WriteString(strictTestPick(random, `<task-notification>`, `<task-notification>\n<task-id>b1<\/task-id>\n<tool-use-id> call-1 </tool-use-id>`, `</task-notification>`, `<task-id>b2</task-id>`))
 		default:
 			b.WriteString("some words ")
 		}
@@ -65,7 +67,7 @@ func strictTestValue(random *rand.Rand, depth int) string {
 	case n < 5:
 		return strictTestText(random)
 	case n < 7 && depth < 4:
-		return strictTestObject(random, depth, "command", "file_path", "notebook_path", "media_type", "data", "text", "type", "old_string", "runId")
+		return strictTestObject(random, depth, "command", "file_path", "notebook_path", "media_type", "data", "text", "type", "old_string", "runId", "agentId", "taskId", "backgroundTaskId", "senderTaskId")
 	case n < 9 && depth < 4:
 		var parts []string
 		for range random.Intn(4) {
@@ -98,7 +100,8 @@ func strictTestObject(random *rand.Rand, depth int, names ...string) string {
 
 // strictTestLine is a line of a session file: mostly as Claude Code writes
 // it, with now and then a field missing, twice, or of another type or name.
-func strictTestLine(random *rand.Rand, number int) string {
+// said adds what tells when a record was said.
+func strictTestLine(random *rand.Rand, number int, said bool) string {
 	odd := func(field string, usual string) string {
 		value := usual
 		switch random.Intn(400) {
@@ -125,12 +128,15 @@ func strictTestLine(random *rand.Rand, number int) string {
 	}
 	quoted := func(text string) string { return `"` + text + `"` }
 	kind := strictTestPick(random, "user", "user", "user", "assistant", "assistant", "assistant", "attachment", "system", "progress")
+	if said && random.Intn(60) == 0 {
+		kind = "queue-operation"
+	}
 	call := quoted(fmt.Sprintf("call-%d", number/3))
 	block := func() string {
 		switch strictTestPick(random, "text", "use", "use", "result", "result", "thinking", "other") {
 		case "use":
 			return object(odd("type", `"tool_use"`), odd("id", call), odd("name", quoted(strictTestPick(random, "Bash", "Read", "Write", "Edit", "Grep", "mcp__x"))),
-				odd("input", strictTestObject(random, 1, "command", "file_path", "notebook_path", "content", "edits", "media_type", "data")))
+				odd("input", strictTestObject(random, 1, "command", "file_path", "notebook_path", "content", "edits", "media_type", "data", "task_id", "agentId", "bash_id")))
 		case "result":
 			content := strictTestText(random)
 			switch random.Intn(6) {
@@ -165,10 +171,16 @@ func strictTestLine(random *rand.Rand, number int) string {
 		odd("gitBranch", strictTestPick(random, `"main"`, `"HEAD"`)), odd("message", message)}
 	for _, more := range []string{odd("version", `"1.0"`), odd("subtype", `"compact_boundary"`), odd("isCompactSummary", strictTestPick(random, "true", "false")), odd("isMeta", "true"),
 		odd("entrypoint", `"cli"`), odd("cxtCopied", `"conversation"`), odd("promptId", quoted(fmt.Sprintf("p%d", number/5))), odd("sourceToolAssistantUUID", `"r1"`), odd("toolUseResult", strictTestValue(random, 1)),
-		odd("isSidechain", "true"), odd("agentId", `"a1"`), odd("origin", `{"kind":"peer","from":"bridge:b2"}`)} {
+		odd("isSidechain", "true"), odd("agentId", `"a1"`), odd("origin", strictTestPick(random, `{"kind":"peer","from":"bridge:b2"}`, `{"kind":"peer","from":"a1","senderTaskId":"a1"}`))} {
 		if random.Intn(5) == 0 {
 			fields = append(fields, more)
 		}
+	}
+	if said && random.Intn(5) == 0 {
+		fields = append(fields, odd("forkedFrom", `{"sessionId":"s0"}`))
+	}
+	if said && random.Intn(5) == 0 {
+		fields = append(fields, odd("sentAtMs", strictTestPick(random, "1925000000000", "1925000000001", "1925000000002", "0", "12", strictTestPick(random, "-1", "1.5", `"5"`))))
 	}
 	if kind == "attachment" {
 		fields = append(fields, `"attachment":{"type":"`+strictTestPick(random, "queued_command", "file")+`","prompt":`+strictTestText(random)+`},`)
@@ -192,7 +204,7 @@ func TestStrictLineReadsWhatTheDecoderReads(t *testing.T) {
 	random := rand.New(rand.NewSource(11))
 	strict, records, broken := 0, 0, 0
 	for number := range 100000 {
-		line := []byte(strictTestLine(random, number))
+		line := []byte(strictTestLine(random, number, true))
 		got, ok := strictLine(line, nil)
 		want := parseClaudeLine(line)
 		if !json.Valid(line) {
@@ -207,7 +219,7 @@ func TestStrictLineReadsWhatTheDecoderReads(t *testing.T) {
 		if want.bad || want.blank {
 			t.Fatalf("%q was read, and the decoder reads nothing", line)
 		}
-		if got.conversation != want.conversation || got.peek != want.peek {
+		if got.conversation != want.conversation || got.peek != want.peek || got.queue != want.queue {
 			t.Fatalf("%q: %+v, want %+v", line, got, want)
 		}
 		if !want.conversation {
@@ -272,11 +284,11 @@ func TestLookingWhileReadingFindsWhatTheConversationHolds(t *testing.T) {
 		files := []string{filepath.Join(root, "a", "session-1.jsonl"), filepath.Join(root, "b", "session-1.jsonl")}
 		var one, two []string
 		for number := range 1 + random.Intn(40) {
-			one = append(one, strictTestLine(random, number))
+			one = append(one, strictTestLine(random, number, false))
 		}
 		two = append(two, one[:len(one)/2]...)
 		for number := range random.Intn(30) {
-			two = append(two, strictTestLine(random, 20+number))
+			two = append(two, strictTestLine(random, 20+number, false))
 		}
 		writeClaudeContent(t, files[0], one...)
 		writeClaudeContent(t, files[1], two...)

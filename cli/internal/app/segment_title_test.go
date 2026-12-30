@@ -61,7 +61,7 @@ func TestCollectorSendsTheTitleOfASession(t *testing.T) {
 // once more. They send the newest ones first and only so many at a time, and a
 // session that went on with the others. A person's push sends them all.
 func TestCollectorSendsTheTitlesOfSessionsSentBeforeInParts(t *testing.T) {
-	const sessions = 2*titlesPerRun + 5
+	const sessions = 2*lateReportsPerRun + 5
 	begin := func(t *testing.T) *collectorFixture {
 		f := newCollectorFixture(t)
 		f.claude.batch.Sessions = nil

@@ -585,6 +585,17 @@ components:
         first_ordinal: { type: integer, minimum: 0, description: Position of the turn's first record among the session's own records. }
         first_event: { type: integer, minimum: 0, description: Where the turn begins in the content document. Absent when zero. }
         started_at: { type: string, format: date-time }
+    AnchoredSaidMark:
+      type: object
+      additionalProperties: false
+      required: [first_ordinal, from]
+      description: >-
+        From this record on, all of the session was said in it, not copied into it, in a folder of this repository or
+        of none, and at `from` or later. The marks go forward in both place and time.
+      properties:
+        first_ordinal: { type: integer, minimum: 0, description: "Position of the record among the session's own records." }
+        first_event: { type: integer, minimum: 0, description: Where the record begins in the content document. Absent when zero. }
+        from: { type: string, format: date-time }
     AnchoredSpawn:
       type: object
       description: Where in the parent session a session was spawned.
@@ -644,6 +655,11 @@ components:
         file_copies: { type: integer, minimum: 0 }
         segments: { type: array, items: { $ref: '#/components/schemas/AnchoredSegment' } }
         uncommitted: { $ref: '#/components/schemas/AnchoredUncommitted' }
+        said:
+          type: array
+          maxItems: 1000
+          description: From which places on the session is known to be new. Only the uploader reads it.
+          items: { $ref: '#/components/schemas/AnchoredSaidMark' }
         agent_calls: { type: array, items: { $ref: '#/components/schemas/AnchoredAgentCall' } }
         content: { $ref: '#/components/schemas/AnchoredContent' }
     BranchRegistration:

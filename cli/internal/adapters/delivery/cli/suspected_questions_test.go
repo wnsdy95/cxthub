@@ -123,7 +123,7 @@ func TestASuspectedQuestionSaysWhatWasUploadedAsWritten(t *testing.T) {
 		}
 		out := &bytes.Buffer{}
 		writeSuspectedAsked(out, asked, time.UTC, time.Now())
-		if !strings.HasSuffix(out.String(), "may open once pushed\n"+c.want) {
+		if !strings.HasSuffix(out.String(), "may open once pushed, or earlier if you show teammates what is not pushed yet\n"+c.want) {
 			t.Errorf("%s:\n%s", name, out)
 		}
 		gone := asked
@@ -154,7 +154,7 @@ func TestASuspectedQuestionSaysWhatIsUploadedAsAnswered(t *testing.T) {
 	}{
 		"one of two":            {[]int{2}, nil, false, "S-AAAA.2 is uploaded as written, as you answered.\nThe rest is masked in what is uploaded.\n", gone + "\n", 0, 1},
 		"one, the other before": {[]int{2}, []int{1}, false, "Also change it if it is a real key.\nS-AAAA.2 is uploaded as written, as you answered.\n", gone + " S-AAAA.1 was uploaded as written before: change it if it is a real key.\n", 1, 1},
-		"both":                  {[]int{1, 2}, []int{2}, false, "pushed\nThese are uploaded as written, as you answered.\n", gone + "\n", 0, 1},
+		"both":                  {[]int{1, 2}, []int{2}, false, "yet\nThese are uploaded as written, as you answered.\n", gone + "\n", 0, 1},
 		"one was":               {[]int{2}, nil, true, "All 2 are masked in what is uploaded.\nAn earlier upload may hold S-AAAA.2 as written: change it if it is a real key.\n", gone + "\n", 0, 0},
 	} {
 		asked := suspectedAskedForTest()[0]

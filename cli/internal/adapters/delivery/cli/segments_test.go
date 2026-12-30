@@ -304,6 +304,21 @@ func TestRunSegmentsPushSaysWhatOnlyThePersonCanRead(t *testing.T) {
 	}
 }
 
+// Who shows teammates what is not pushed yet is told so, and nobody else.
+func TestRunSegmentsPushSaysThatTeammatesReadAlong(t *testing.T) {
+	for _, shown := range []bool{true, false} {
+		result := domain.SegmentPushResult{Version: 1, Stored: 1, RestShown: shown, Sessions: []domain.SegmentPushSession{{Provider: domain.ProviderClaude, ID: "one", State: domain.SegmentPushStored, Revision: 1}}}
+		uploader := segmentUploaderFunc(func(context.Context, string) (domain.SegmentPushResult, error) { return result, nil })
+		var out bytes.Buffer
+		if err := RunSegmentsPush(context.Background(), uploader, "/work/app", nil, false, &out); err != nil {
+			t.Fatal(err)
+		}
+		if said := strings.Contains(out.String(), "\nYou show teammates here what is not pushed yet: "); said != shown {
+			t.Fatalf("shown %v:\n%s", shown, out.String())
+		}
+	}
+}
+
 func TestRunSegmentsPushListsWhatIsNotOnTheServer(t *testing.T) {
 	result := domain.SegmentPushResult{Version: 1, Stored: 1, Unchanged: 1, Refused: 1, ContentNotUploaded: 1, AgentCallsWithoutSender: 2,
 		Sessions: []domain.SegmentPushSession{

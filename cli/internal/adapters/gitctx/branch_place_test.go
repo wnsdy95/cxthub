@@ -234,11 +234,11 @@ func TestBranchSummaryGivenRemembersThatOnlyTheCommitsWereGiven(t *testing.T) {
 	ctx := context.Background()
 	given := NewBranchSummaryGiven()
 	for _, only := range []bool{true, false} {
-		if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-1", "topic", only); err != nil {
+		if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-1", domain.BranchGiven{Branch: "topic", CommitsOnly: only}); err != nil {
 			t.Fatal(err)
 		}
-		if branch, commitsOnly, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || branch != "topic" || commitsOnly != only {
-			t.Fatalf("only the commits %v: %q %v %v", only, branch, commitsOnly, err)
+		if told, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || told.Branch != "topic" || told.CommitsOnly != only {
+			t.Fatalf("only the commits %v: %+v %v", only, told, err)
 		}
 	}
 	file, err := branchSummaryGivenFile(ctx, repo, domain.ProviderClaude, "session-1")
@@ -248,6 +248,19 @@ func TestBranchSummaryGivenRemembersThatOnlyTheCommitsWereGiven(t *testing.T) {
 	if raw, err := os.ReadFile(file); err != nil || string(raw) != "topic\n" {
 		t.Fatalf("all given is written as %q (%v)", raw, err)
 	}
+	// The parts not pushed yet it was told of stand under both.
+	for _, only := range []bool{true, false} {
+		want := domain.BranchGiven{Branch: "topic", CommitsOnly: only, Rests: []string{"codex/s-1 2031-01-02T03:04:05Z", "claude/s-2 2031-01-02T03:04:06Z"}}
+		if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-1", want); err != nil {
+			t.Fatal(err)
+		}
+		if told, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || !reflect.DeepEqual(told, want) {
+			t.Fatalf("with parts not pushed yet: %+v %v", told, err)
+		}
+	}
+	if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-1", domain.BranchGiven{Branch: "topic", Rests: []string{"two\nlines"}}); err == nil {
+		t.Fatal("a part of two lines was accepted")
+	}
 }
 
 // What a session was given is remembered beside Git's files, a file a session.
@@ -255,32 +268,32 @@ func TestBranchSummaryGivenRemembersABranchForEachSession(t *testing.T) {
 	repo := branchIDTestRepo(t)
 	ctx := context.Background()
 	given := NewBranchSummaryGiven()
-	if branch, _, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || branch != "" {
-		t.Fatalf("nothing given yet: %q %v", branch, err)
+	if told, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || told.Branch != "" {
+		t.Fatalf("nothing given yet: %q %v", told.Branch, err)
 	}
-	if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-1", "topic/parser", false); err != nil {
+	if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-1", domain.BranchGiven{Branch: "topic/parser"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := given.SetGivenBranch(ctx, repo, domain.ProviderCodex, "session-1", "main", false); err != nil {
+	if err := given.SetGivenBranch(ctx, repo, domain.ProviderCodex, "session-1", domain.BranchGiven{Branch: "main"}); err != nil {
 		t.Fatal(err)
 	}
-	if branch, _, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || branch != "topic/parser" {
-		t.Fatalf("what was given: %q %v", branch, err)
+	if told, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || told.Branch != "topic/parser" {
+		t.Fatalf("what was given: %q %v", told.Branch, err)
 	}
-	if branch, _, err := given.GivenBranch(ctx, repo, domain.ProviderCodex, "session-1"); err != nil || branch != "main" {
-		t.Fatalf("the same ID of the other tool: %q %v", branch, err)
+	if told, err := given.GivenBranch(ctx, repo, domain.ProviderCodex, "session-1"); err != nil || told.Branch != "main" {
+		t.Fatalf("the same ID of the other tool: %q %v", told.Branch, err)
 	}
-	if branch, _, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-2"); err != nil || branch != "" {
-		t.Fatalf("another session: %q %v", branch, err)
+	if told, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-2"); err != nil || told.Branch != "" {
+		t.Fatalf("another session: %q %v", told.Branch, err)
 	}
-	if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-1", "main", false); err != nil {
+	if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-1", domain.BranchGiven{Branch: "main"}); err != nil {
 		t.Fatal(err)
 	}
 	// Every worktree shares it, and none shows it.
 	linked := filepath.Join(filepath.Dir(repo), "linked")
 	branchIDTestGit(t, repo, "worktree", "add", "-q", "-b", "linked", linked)
-	if branch, _, err := given.GivenBranch(ctx, linked, domain.ProviderClaude, "session-1"); err != nil || branch != "main" {
-		t.Fatalf("from a linked worktree: %q %v", branch, err)
+	if told, err := given.GivenBranch(ctx, linked, domain.ProviderClaude, "session-1"); err != nil || told.Branch != "main" {
+		t.Fatalf("from a linked worktree: %q %v", told.Branch, err)
 	}
 	if status := branchIDTestGit(t, repo, "status", "--porcelain"); status != "" {
 		t.Fatalf("the memory shows in the working tree: %s", status)
@@ -297,34 +310,34 @@ func TestBranchSummaryGivenRemembersABranchForEachSession(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(dir, "codex-session-1"), old, old); err != nil {
 		t.Fatal(err)
 	}
-	if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-3", "main", false); err != nil {
+	if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-3", domain.BranchGiven{Branch: "main"}); err != nil {
 		t.Fatal(err)
 	}
-	if branch, _, err := given.GivenBranch(ctx, repo, domain.ProviderCodex, "session-1"); err != nil || branch != "" {
-		t.Fatalf("a session of long ago: %q %v", branch, err)
+	if told, err := given.GivenBranch(ctx, repo, domain.ProviderCodex, "session-1"); err != nil || told.Branch != "" {
+		t.Fatalf("a session of long ago: %q %v", told.Branch, err)
 	}
-	if branch, _, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || branch != "main" {
-		t.Fatalf("a recent session: %q %v", branch, err)
+	if told, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, "session-1"); err != nil || told.Branch != "main" {
+		t.Fatalf("a recent session: %q %v", told.Branch, err)
 	}
 
 	// Only a session ID that can name a file, and a branch name of one line.
 	for _, id := range []string{"", "..", "a/b", strings.Repeat("s", 129)} {
-		if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, id, "main", false); err == nil {
+		if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, id, domain.BranchGiven{Branch: "main"}); err == nil {
 			t.Fatalf("session ID %q was accepted", id)
 		}
-		if _, _, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, id); err == nil {
+		if _, err := given.GivenBranch(ctx, repo, domain.ProviderClaude, id); err == nil {
 			t.Fatalf("session ID %q was read", id)
 		}
 	}
 	for _, branch := range []string{"", "two\nlines"} {
-		if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-1", branch, false); err == nil {
+		if err := given.SetGivenBranch(ctx, repo, domain.ProviderClaude, "session-1", domain.BranchGiven{Branch: branch}); err == nil {
 			t.Fatalf("branch %q was accepted", branch)
 		}
 	}
-	if err := given.SetGivenBranch(ctx, repo, domain.ProviderKind("other"), "session-1", "main", false); err == nil {
+	if err := given.SetGivenBranch(ctx, repo, domain.ProviderKind("other"), "session-1", domain.BranchGiven{Branch: "main"}); err == nil {
 		t.Fatal("an unknown tool was accepted")
 	}
-	if _, _, err := given.GivenBranch(ctx, t.TempDir(), domain.ProviderClaude, "session-1"); err == nil {
+	if _, err := given.GivenBranch(ctx, t.TempDir(), domain.ProviderClaude, "session-1"); err == nil {
 		t.Fatal("a folder that is not a repository must fail")
 	}
 }

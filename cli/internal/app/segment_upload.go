@@ -791,6 +791,7 @@ func (s *SegmentUploadService) openRun(ctx context.Context, cwd string, auto *co
 	}
 	r.withoutOrigin = auto != nil && auto.state.OriginRefusedSince(s.timeNow())
 	r.withoutTitle = auto != nil && auto.state.TitleRefusedSince(s.timeNow())
+	r.withoutSaid = auto != nil && auto.state.SaidRefusedSince(s.timeNow())
 	return r, nil
 }
 
@@ -798,8 +799,10 @@ func (s *SegmentUploadService) openRun(ctx context.Context, cwd string, auto *co
 type attachedContent struct {
 	state  domain.SegmentContentState
 	reason string
-	// first and count place the report's ranges in the conversation.
+	// first and count place the report's ranges in the conversation, and said
+	// its marks of what was said when.
 	first, count []int
+	said         []domain.AnchoredSaidMark
 	// built holds the documents this run built and sent: the parts that
 	// follow the sealed ones it went on from.
 	built []domain.SessionPartDocument
@@ -819,7 +822,9 @@ type attachedContent struct {
 // neither read nor sent again, and what follows them is. A session whose
 // content cannot be read back or is refused keeps its report without content
 // and a reason; an error is returned only for what would stop every session.
-func (s *SegmentUploadService) attachContent(ctx context.Context, repoID, repoRoot string, records domain.SessionRecordRanges, body *domain.AnchoredSessionBody, remembered []domain.SessionPartState) (attachedContent, error) {
+// said are the session's marks of what was said when, which are placed also
+// where the report goes without them.
+func (s *SegmentUploadService) attachContent(ctx context.Context, repoID, repoRoot string, records domain.SessionRecordRanges, body *domain.AnchoredSessionBody, said []domain.AnchoredSaidMark, remembered []domain.SessionPartState) (attachedContent, error) {
 	notUploaded := func(reason string) (attachedContent, error) {
 		return attachedContent{state: domain.SegmentContentNotUploaded, reason: reason}, nil
 	}
@@ -910,10 +915,11 @@ func (s *SegmentUploadService) attachContent(ctx context.Context, repoID, repoRo
 	if len(parts) == 0 {
 		return attachedContent{state: domain.SegmentContentNone}, nil
 	}
-	if !body.AttachContent(parts, first, count) {
+	said = domain.PlaceSaid(said, counts)
+	if !body.AttachContent(parts, first, count, said) {
 		return notUploaded("the conversation was read in other ranges than the report has")
 	}
-	out.state, out.first, out.count = domain.SegmentContentStored, first, count
+	out.state, out.first, out.count, out.said = domain.SegmentContentStored, first, count, said
 	out.whole = func() (domain.CIRDocument, error) {
 		if len(sealed) == 0 {
 			// This run read the conversation from its start.

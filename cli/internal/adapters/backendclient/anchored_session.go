@@ -17,11 +17,11 @@ import (
 // earlier report as a whole.
 //
 // A server from before the spawning call's identifier, from before where a
-// segment was worked, or from before a session's title, refuses a body that
-// names them, because it refuses every field it does not know. Only that
-// refusal is answered by sending the report once more without the field it
-// named; the receipt then says so, and the caller remembers what was really
-// sent.
+// segment was worked, from before a session's title, or from before the marks
+// of what was said when, refuses a body that names them, because it refuses
+// every field it does not know. Only that refusal is answered by sending the
+// report once more without the field it named; the receipt then says so, and
+// the caller remembers what was really sent.
 func (c *BackendClient) PutAnchoredSession(ctx context.Context, repoID string, upload domain.AnchoredSessionUpload) (domain.AnchoredSessionReceipt, error) {
 	var receipt domain.AnchoredSessionReceipt
 	if err := domain.ValidateContentHash(domain.ContentHash(repoID)); err != nil {
@@ -29,10 +29,10 @@ func (c *BackendClient) PutAnchoredSession(ctx context.Context, repoID string, u
 	}
 	path := c.reposPath(repoID) + "/anchored-sessions/" + url.PathEscape(string(upload.Provider)) + "/" + url.PathEscape(upload.SessionID)
 	body := upload.Body
-	withoutSpawnCall, withoutOrigin, withoutTitle := false, false, false
+	withoutSpawnCall, withoutOrigin, withoutTitle, withoutSaid := false, false, false, false
 	err := c.doLimited(ctx, http.MethodPut, path, body, &receipt, 1<<20)
-	// Each field is dropped at most once, so at most three more tries.
-	for attempt := 0; err != nil && attempt < 3; attempt++ {
+	// Each field is dropped at most once, so at most four more tries.
+	for attempt := 0; err != nil && attempt < 4; attempt++ {
 		switch {
 		case !withoutSpawnCall && body.Spawn != nil && body.Spawn.CallID != "" && refusesField(err, "call_id"):
 			body, withoutSpawnCall = body.WithoutSpawnCall(), true
@@ -40,6 +40,8 @@ func (c *BackendClient) PutAnchoredSession(ctx context.Context, repoID string, u
 			body, withoutOrigin = body.WithoutOrigin(), true
 		case !withoutTitle && body.Title != nil && refusesField(err, "title"):
 			body, withoutTitle = body.WithoutTitle(), true
+		case !withoutSaid && len(body.Said) > 0 && refusesField(err, "said"):
+			body, withoutSaid = body.WithoutSaid(), true
 		default:
 			return domain.AnchoredSessionReceipt{}, err
 		}
@@ -49,7 +51,8 @@ func (c *BackendClient) PutAnchoredSession(ctx context.Context, repoID string, u
 	if err != nil {
 		return domain.AnchoredSessionReceipt{}, err
 	}
-	receipt.WithoutSpawnCall, receipt.WithoutOrigin, receipt.WithoutTitle = withoutSpawnCall, withoutOrigin, withoutTitle
+	receipt.WithoutSpawnCall, receipt.WithoutOrigin = withoutSpawnCall, withoutOrigin
+	receipt.WithoutTitle, receipt.WithoutSaid = withoutTitle, withoutSaid
 	return receipt, nil
 }
 

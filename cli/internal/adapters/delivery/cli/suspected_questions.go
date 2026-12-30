@@ -556,9 +556,9 @@ func writeSuspectedAsked(w io.Writer, asked domain.SuspectedAsked, zone *time.Lo
 	case domain.SuspectedOpen:
 		fmt.Fprintf(w, "Opens to the team: already open, in commit %s. Others read the masked text; \"not a secret\" would show them the string.\n", commit)
 	case domain.SuspectedMayOpen:
-		fmt.Fprintf(w, "Opens to the team: in commit %s, may open once pushed\n", commit)
+		fmt.Fprintf(w, "Opens to the team: in commit %s, may open once pushed, or earlier if you show teammates what is not pushed yet\n", commit)
 	default:
-		fmt.Fprintln(w, "Opens to the team: not committed; only you read it until it is committed and pushed")
+		fmt.Fprintln(w, "Opens to the team: not committed; only you read it until it is committed and pushed, unless you show teammates what is not pushed yet")
 	}
 }
 

@@ -15,8 +15,9 @@ import (
 // BranchSummaryGiven keeps, beside the collector's files in Git's own
 // directory, one small file for each session: the branch the session was last
 // told of, and under it branchSummaryGivenCommits while only the commits were
-// given. The worktrees of a repository share it. A cxt from before the second
-// line reads both as another branch's name and gives its text once more.
+// given, and a line for each part not pushed yet it was told of. The worktrees
+// of a repository share it. A cxt from before the lines under the branch reads
+// all of them as another branch's name and gives its text once more.
 type BranchSummaryGiven struct{}
 
 // NewBranchSummaryGiven creates the adapter.
@@ -30,6 +31,7 @@ const (
 	// branchSummaryGivenCommits is the second line of a file whose session
 	// was given the commits and not yet the sessions.
 	branchSummaryGivenCommits = "commits"
+	branchSummaryGivenRest    = "rest "
 )
 
 func branchSummaryGivenFile(ctx context.Context, cwd string, provider domain.ProviderKind, sessionID string) (string, error) {
@@ -47,34 +49,47 @@ func branchSummaryGivenFile(ctx context.Context, cwd string, provider domain.Pro
 	return filepath.Join(dir, string(provider)+"-"+sessionID), nil
 }
 
-// GivenBranch returns the branch the session was last told of, empty when
-// there is none, and whether only its commits were given.
-func (*BranchSummaryGiven) GivenBranch(ctx context.Context, cwd string, provider domain.ProviderKind, sessionID string) (string, bool, error) {
+// GivenBranch returns what the session was last told, no branch when nothing.
+func (*BranchSummaryGiven) GivenBranch(ctx context.Context, cwd string, provider domain.ProviderKind, sessionID string) (domain.BranchGiven, error) {
 	file, err := branchSummaryGivenFile(ctx, cwd, provider, sessionID)
 	if err != nil {
-		return "", false, err
+		return domain.BranchGiven{}, err
 	}
 	raw, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) || len(raw) > branchSummaryGivenMax {
-		return "", false, nil
+		return domain.BranchGiven{}, nil
 	}
-	branch, state, _ := strings.Cut(strings.TrimSpace(string(raw)), "\n")
-	return branch, state == branchSummaryGivenCommits, err
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	given := domain.BranchGiven{Branch: lines[0]}
+	for _, line := range lines[1:] {
+		if line == branchSummaryGivenCommits {
+			given.CommitsOnly = true
+		} else if rest, ok := strings.CutPrefix(line, branchSummaryGivenRest); ok {
+			given.Rests = append(given.Rests, rest)
+		}
+	}
+	return given, err
 }
 
-// SetGivenBranch remembers the branch, and forgets the sessions that were
-// given nothing for a long time.
-func (*BranchSummaryGiven) SetGivenBranch(ctx context.Context, cwd string, provider domain.ProviderKind, sessionID, branch string, commitsOnly bool) error {
+// SetGivenBranch remembers what the session was told, and forgets the sessions
+// that were given nothing for a long time.
+func (*BranchSummaryGiven) SetGivenBranch(ctx context.Context, cwd string, provider domain.ProviderKind, sessionID string, given domain.BranchGiven) error {
 	file, err := branchSummaryGivenFile(ctx, cwd, provider, sessionID)
 	if err != nil {
 		return err
 	}
-	if branch == "" || len(branch) > branchSummaryGivenMax || strings.ContainsAny(branch, "\n\x00") {
+	if given.Branch == "" || strings.ContainsAny(given.Branch+strings.Join(given.Rests, ""), "\n\x00") {
 		return domain.ErrInvalidRef
 	}
-	text := branch + "\n"
-	if commitsOnly {
+	text := given.Branch + "\n"
+	if given.CommitsOnly {
 		text += branchSummaryGivenCommits + "\n"
+	}
+	for _, rest := range given.Rests {
+		text += branchSummaryGivenRest + rest + "\n"
+	}
+	if len(text) > branchSummaryGivenMax {
+		return domain.ErrInvalidRef
 	}
 	if err := platform.ReplacePrivateFile(file, ".pending-*", []byte(text)); err != nil {
 		return err

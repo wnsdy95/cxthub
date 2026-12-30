@@ -292,8 +292,10 @@ type AnchoredSessionBody struct {
 	FileCopies    int                   `json:"file_copies,omitempty"`
 	Segments      []AnchoredSegment     `json:"segments"`
 	Uncommitted   *AnchoredUncommitted  `json:"uncommitted,omitempty"`
-	AgentCalls    []AnchoredAgentCall   `json:"agent_calls,omitempty"`
-	Content       *AnchoredContent      `json:"content,omitempty"`
+	// Said tells from which places on the session is known to be new.
+	Said       []AnchoredSaidMark  `json:"said,omitempty"`
+	AgentCalls []AnchoredAgentCall `json:"agent_calls,omitempty"`
+	Content    *AnchoredContent    `json:"content,omitempty"`
 }
 
 // AnchoredSession is a stored report with what the server attached to it.
@@ -721,6 +723,9 @@ func (b AnchoredSessionBody) Validate() error {
 	} else if nextEvent != 0 {
 		return anchoredInvalid("a range names events, the report names no content")
 	}
+	if err := b.validateSaid(); err != nil {
+		return err
+	}
 	if len(b.AgentCalls) > anchoredAgentCallLimit {
 		return anchoredInvalid("too many agent calls")
 	}
@@ -785,6 +790,7 @@ func (b AnchoredSessionBody) Canonical() AnchoredSessionBody {
 		}
 		out.Uncommitted = &part
 	}
+	out.Said = canonicalSaid(b.Said)
 	out.AgentCalls = nil
 	for _, call := range b.AgentCalls {
 		call.At = utc(call.At)

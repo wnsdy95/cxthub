@@ -51,6 +51,9 @@ type CollectorState struct {
 	// that field. Until OriginProbeAfter has passed since, reports are sent
 	// and compared without it; empty once the server takes it.
 	TitleRefusedAt string `json:"title_refused_at,omitempty"`
+	// SaidRefusedAt is the same for the marks of what was said when
+	// (AnchoredSessionBody.WithoutSaid).
+	SaidRefusedAt string `json:"said_refused_at,omitempty"`
 }
 
 // OriginProbeAfter is how long reports go without where they were worked
@@ -78,6 +81,13 @@ func (s CollectorState) TitleRefusedSince(now time.Time) bool {
 	return err == nil && now.Sub(at) < OriginProbeAfter
 }
 
+// SaidRefusedSince reports whether the server refused the marks of what was
+// said when less than OriginProbeAfter before now.
+func (s CollectorState) SaidRefusedSince(now time.Time) bool {
+	at, err := time.Parse(time.RFC3339Nano, s.SaidRefusedAt)
+	return err == nil && now.Sub(at) < OriginProbeAfter
+}
+
 // CollectorSessionState is what was last sent for one session.
 type CollectorSessionState struct {
 	// Sent is the fingerprint of the report the server last stored.
@@ -88,6 +98,9 @@ type CollectorSessionState struct {
 	Content    *AnchoredContent `json:"content,omitempty"`
 	FirstEvent []int            `json:"first_event,omitempty"`
 	Events     []int            `json:"events,omitempty"`
+	// Said is where the marks of what was said when stand in that content. A
+	// mark that is not among them has the conversation read once more.
+	Said []AnchoredSaidMark `json:"said,omitempty"`
 	// PartsEpoch and Parts remember the sealed parts of the conversation, so
 	// that a session that went on is read from where they end. PartsEpoch is
 	// the content epoch they were built in: in another epoch they are other

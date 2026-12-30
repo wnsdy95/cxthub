@@ -2,6 +2,7 @@ package sessionrecords
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"encoding/json"
 	"math/bits"
@@ -481,16 +482,18 @@ const (
 	strictToolResult
 	strictSummary
 	strictOrigin
+	strictForked
+	strictSentAt
 )
 
 var strictEntryNames = []string{"type", "uuid", "sessionId", "timestamp", "cwd", "gitBranch", "entrypoint", "promptId", "cxtCopied", "subtype", "version",
-	"message", "sourceToolAssistantUUID", "toolUseResult", "isCompactSummary", "origin"}
+	"message", "sourceToolAssistantUUID", "toolUseResult", "isCompactSummary", "origin", "forkedFrom", "sentAtMs"}
 
 var (
 	strictMessageNames = []string{"role", "model", "id", "usage", "content"}
 	strictUsageNames   = []string{"output_tokens", "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"}
 	strictBlockNames   = []string{"type", "id", "name", "tool_use_id", "text", "thinking", "signature", "is_error", "content", "input"}
-	strictInputNames   = []string{"command", "file_path", "notebook_path"}
+	strictInputNames   = []string{"command", "file_path", "notebook_path", "task_id", "agentId", "bash_id"}
 	strictResultNames  = []string{"text"}
 )
 
@@ -514,6 +517,8 @@ func strictLine(line []byte, look *claudeLook) (out claudeParsedLine, ok bool) {
 	summary := false
 	message, result := [2]int{-1, -1}, [2]int{-1, -1}
 	var origin []byte
+	var forked bool
+	var sentAt int64
 	var said strictMessageRead
 	read := r.fields(strictEntryNames, func(field int) bool {
 		switch {
@@ -545,6 +550,12 @@ func strictLine(line []byte, look *claudeLook) (out claudeParsedLine, ok bool) {
 			ok := r.skip(1)
 			origin = line[from:r.i]
 			return ok
+		case strictForked:
+			ok := r.skip(1)
+			forked = string(line[from:r.i]) != "null"
+			return ok
+		case strictSentAt:
+			return r.count(&sentAt)
 		default:
 			summary = r.next() == 't'
 			return summary && r.word("true") || r.word("false") || r.word("null")
@@ -564,15 +575,15 @@ func strictLine(line []byte, look *claudeLook) (out claudeParsedLine, ok bool) {
 	if !read {
 		return claudeParsedLine{}, false
 	}
-	entry.Copied = claudeLenientString(copied)
+	entry.Copied, entry.Forked, entry.SentAtMs = claudeLenientString(copied), claudeGiven(forked), claudeCount(sentAt)
 	if entry.Type == "attachment" {
 		out.peek = peekClaudeEntry(line, *entry)
 		// What was queued is the codec's to read.
 		return out, out.peek.kind == claudePeekOther
 	}
 	if !claudeConversation(*entry) {
-		// A title is the record reader's to read.
-		return out, !claudeTitleType(entry.Type)
+		// A title, and what the queue does, are the record reader's to read.
+		return out, !claudeTitleType(entry.Type) && entry.Type != claudeQueueType
 	}
 	out.conversation = true
 	entry.Cwd = platform.FolderKey(entry.Cwd)
@@ -588,6 +599,9 @@ func strictLine(line []byte, look *claudeLook) (out claudeParsedLine, ok bool) {
 		entry.SourceToolAssistantUUID = claudeLenientString(uuid)
 	}
 	if result[0] >= 0 && entry.ToolUseResult.UnmarshalJSON(line[result[0]:result[1]]) != nil {
+		return claudeParsedLine{}, false
+	}
+	if origin != nil && entry.Origin.UnmarshalJSON(origin) != nil {
 		return claudeParsedLine{}, false
 	}
 	if !r.blocks(&out, &said, summary, origin, look) {
@@ -702,6 +716,30 @@ func (r *strictReader) blockList(out *strictMessageRead) bool {
 	}
 }
 
+// person is claudePersonText.
+func (r *strictReader) person(said *strictMessageRead) (person bool, text string, notices []claudeNotice, ok bool) {
+	if said.text.there {
+		whole, ok := r.borrow(said.text)
+		return true, claudeTextKey(whole), claudeNoticesIn(whole), ok
+	}
+	var texts []string
+	for index := range said.blocks {
+		kind, ok := r.value(said.blocks[index].texts[0])
+		if !ok || kind == "tool_result" {
+			return false, "", nil, ok
+		}
+		if kind == "text" {
+			text, ok := r.value(said.blocks[index].texts[4])
+			if !ok {
+				return false, "", nil, false
+			}
+			texts = append(texts, text)
+		}
+	}
+	whole := strings.Join(texts, "\n")
+	return true, claudeTextKey(whole), claudeNoticesIn(whole), true
+}
+
 // blocks reads the blocks of a record's message for the record reader, and
 // for look what the codec makes of them.
 func (r *strictReader) blocks(out *claudeParsedLine, said *strictMessageRead, summary bool, origin []byte, look *claudeLook) bool {
@@ -720,6 +758,11 @@ func (r *strictReader) blocks(out *claudeParsedLine, said *strictMessageRead, su
 	role, ok := r.value(said.role)
 	if !ok {
 		return false
+	}
+	if out.entry.Type == "user" {
+		if out.person, out.text, out.notices, ok = r.person(said); !ok {
+			return false
+		}
 	}
 	if role == "" {
 		role = "assistant"
@@ -811,7 +854,7 @@ func (r *strictReader) input(out *claudeBlock, block *strictBlock, looks bool, d
 		return true
 	}
 	of := &strictReader{b: r.b, i: block.input[0]}
-	var kept [3]strictText
+	var kept [6]strictText
 	if !of.fields(strictInputNames, func(field int) bool {
 		if field >= 0 && of.next() == '"' {
 			var ok bool
@@ -822,7 +865,7 @@ func (r *strictReader) input(out *claudeBlock, block *strictBlock, looks bool, d
 	}) || of.odd {
 		return false
 	}
-	var texts [3]string
+	var texts [6]string
 	for field, text := range kept {
 		var ok bool
 		if texts[field], ok = r.value(text); !ok {
@@ -833,6 +876,7 @@ func (r *strictReader) input(out *claudeBlock, block *strictBlock, looks bool, d
 	if out.Input.File == "" {
 		out.Input.File = texts[2]
 	}
+	out.Input.Task = cmp.Or(texts[3:]...)
 	of.i = block.input[0]
 	return !looks || of.strictTexts(0, "", do)
 }

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -216,6 +217,58 @@ type AnchoredMemory struct {
 	Head      string            `json:"head,omitempty"`
 	Base      string            `json:"base,omitempty"`
 	Summaries []AnchoredSummary `json:"summaries"`
+	// Rests are the parts of other people's sessions their authors show
+	// before they are pushed. A server from before that names none.
+	Rests []AnchoredRest `json:"rests,omitempty"`
+}
+
+// AnchoredRest is where such a part stands: whose session it is, the commit it
+// follows when it follows one, the event it can be read from, and the time of
+// the last thing said in it. It holds no word of it.
+type AnchoredRest struct {
+	Provider    ProviderKind `json:"provider"`
+	SessionID   string       `json:"session"`
+	Name        string       `json:"name"`
+	AfterCommit string       `json:"after_commit,omitempty"`
+	FromEvent   int          `json:"from_event"`
+	LastAt      time.Time    `json:"last_at"`
+}
+
+// anchoredRestsGiven is how many of these parts a session is told of, the most
+// the server names.
+const anchoredRestsGiven = 3
+
+// Key names the part and how far it goes: a part that went on is another one.
+func (r AnchoredRest) Key() string {
+	return string(r.Provider) + "/" + r.SessionID + " " + r.LastAt.UTC().Format(time.RFC3339Nano)
+}
+
+// AnchoredRestsToGive are the parts a session can be told of: those that name
+// a session of a known tool. What does not is left out, so that nothing the
+// server passes on can pass for a line of cxt.
+func AnchoredRestsToGive(rests []AnchoredRest) []AnchoredRest {
+	var given []AnchoredRest
+	for _, rest := range rests {
+		if (rest.Provider != ProviderClaude && rest.Provider != ProviderCodex) || !ValidAnchoredSessionID(rest.SessionID) || rest.FromEvent < 0 || rest.LastAt.IsZero() {
+			continue
+		}
+		if len(rest.AfterCommit) > 64 || !errorTextHex.MatchString(rest.AfterCommit) {
+			rest.AfterCommit = ""
+		}
+		if given = append(given, rest); len(given) == anchoredRestsGiven {
+			break
+		}
+	}
+	return given
+}
+
+// BranchGiven is what a session was last told of its branch. CommitsOnly says
+// that the server did not answer then, so that the sessions are still to be
+// given. Rests are the keys of the parts not pushed yet it was told of.
+type BranchGiven struct {
+	Branch      string
+	CommitsOnly bool
+	Rests       []string
 }
 
 const (

@@ -4,8 +4,9 @@
 reads what Claude Code and Codex recorded on your computer, and Git, cuts each
 session at the commits it made, and uploads the result to your team's CXTHub
 server, where a session becomes readable once the commits it explains are
-pushed. This reference describes the public command surface on the `main`
-branch.
+pushed, or, where the server offers it, for your teammates earlier when you
+[show them what is not pushed yet](#what-was-said-when). This reference
+describes the public command surface on the `main` branch.
 
 Check the installed version and built-in command catalog first:
 
@@ -677,6 +678,9 @@ What is uploaded for a session:
   its conversation: an automatic run sends up to 20 reports only for that, the
   newest sessions first, and the next runs the others, while `cxt segments
   push` sends them all;
+- from which of its records on everything was said in the session itself, in
+  this repository, and at which time or later, as described under
+  [What was said when](#what-was-said-when);
 - how many of its records are copies that belong to an earlier session, and the
   agent-to-agent calls the session recorded;
 - for a Claude Code session, its token counts, after its report (see Token
@@ -951,12 +955,21 @@ that ran no command. A session you archived is counted, as the run does not ask
 the server which are. Until such a part is committed and pushed, a note at the
 session's last commit, written on the web, can tell others what was decided
 since.
-Earlier servers opened it up to the turns begun by the time the server saw a
-branch move; what they opened that way is kept but no longer shown to anyone
+
+Your teammates can read a part before it is pushed when you show it to them.
+Where the server offers it, you turn that on for one repository, on the web:
+"Show teammates what is not pushed yet". Nothing is shown until you do, and then
+only what is said from that moment on. The CLI has no setting for it, because an
+agent runs the CLI. The server answers an upload with whether you have it on
+(`rest_shown`); then the command says so, and counts among the sessions only
+you can read only those of which nothing can be shown.
+
+Earlier servers opened a part up to the turns begun by the time the server saw
+a branch move; what they opened that way is kept but no longer shown to anyone
 but you, nor anything spawned at a point only that opened.
 
 The server decides this from its own read of the Git hosting provider, never
-from what a CLI says. What was opened stays open: a forced push that removes
+from what a CLI says. What a push opened stays open: a forced push that removes
 the commit, or cutting the session another way, takes nothing back, nor does a
 later run that finds a sub-session spawned elsewhere in its parent, or cannot
 read the parent. When a later run finds records before or between those it
@@ -1041,8 +1054,9 @@ The Sessions tab searches all of this at once: pull request titles, branch
 names, commit subjects and the beginning of commit numbers, the conversations
 and the notes. Each result says which of these it is. A reader is answered
 only from what that reader may read, so a part that is not pushed is found by
-its uploader alone. When nothing has the query as one phrase, the search looks
-for its words separately and says so above the results.
+its uploader alone, or also by the teammates it is shown to. When nothing has
+the query as one phrase, the search looks for its words separately and says so
+above the results.
 
 Two commits can be compared in the Sessions tab. One commit is set as the
 base; every commit opened from the list afterwards shows what lies between the
@@ -1313,7 +1327,8 @@ uploaded with no session.
 `refused`, `paused` (the refused sessions an automatic run held back after an earlier refusal), `removed`, `kept` and `protected` (when not zero),
 `content_not_uploaded` (the reports that went up without their conversation; kept and refused sessions
 are not counted), `after_last_commit` (the sessions on the server with
-conversation that waits to be committed, when not zero), `sessions`, `unread`,
+conversation that waits to be committed and only you can read, when not zero),
+`rest_shown` (true when you show teammates what is not pushed yet), `sessions`, `unread`,
 `agent_calls_without_sender` and `branches` (`with_id`, `assigned`,
 `on_origin`, `registered`, and `not_assigned` or `not_registered` with the
 reason when a step did not happen), `local_records` and `usage` (`stored`,
@@ -1620,8 +1635,8 @@ prints what starts it (`claude --resume …` or `codex resume …`).
   segment that ends at that commit. Without it, all of the conversation.
 - It is read as far as this account may read it. Your own session is read
   whole; a teammate's as far as it is pushed, and the result says how many
-  events up to there were not readable. A commit no readable part ends at is
-  refused.
+  events up to there were not readable. A part a teammate only shows is never
+  in it. A commit no readable part ends at is refused.
 - `--to` names the tool of the new session; without it, the tool that recorded
   the conversation. The same tool keeps the conversation as it was. Another
   tool gets it rebuilt in its own format, which loses what only the first tool
@@ -1630,7 +1645,7 @@ prints what starts it (`claude --resume …` or `codex resume …`).
   its newest whole turns. The summary the session
   has at the commit is put first in place of what was left out; without a
   summary there, a line says how many events were left out. The result names
-  which of the two it was.
+  which of the two it was. It carries the time of the first thing left out.
 - With `--branch` the Git branch is made too, after the session was written.
   When the branch cannot be made, the session is still there and the command
   says both.
@@ -1922,6 +1937,67 @@ server from before these fields is sent the report again without them; the
 run then sends every report without them, and for a day later runs send and
 compare them so, before offering the fields again.
 
+### What was said when
+
+Where the server offers it, you can show teammates what is said in your sessions
+of a repository from a moment on, before it is pushed. What was said before that
+moment must stay closed, and a session is one file in which old and new stand
+together. So each report says, beside its segments, from which record on
+everything is at least as new as a time (`said`). Such a server shows what
+follows a mark that is not older than the moment you turned it on, and without a
+mark it shows nothing.
+
+- It goes by turns: a message and all that was done for it. The time of a turn
+  is the earliest time of anything in it: of its records, of a message that was
+  queued while the agent still worked, and of the beginning of a command. What a
+  sub-agent, another Codex thread, or a command or workflow in the background
+  reports counts from when that began, also when the report arrives in a later
+  turn, or an agent asks for it there. A turn a commit cuts in two is one turn. A
+  mark gives the earliest time from there to the end of the session.
+- A turn of which cxt cannot say so gives no mark, and neither does anything
+  before it. That is a turn with a record that was copied from another session
+  or by `cxt fork`, a record of a Codex thread made from an old file, a record
+  without a time, or a record in a folder of another repository, also of one
+  that stands inside this one, such as a submodule. When a session went on both
+  here and in another repository, what it had said before counts as copied.
+- A turn with the report of a sub-agent that was in another repository, or whose
+  own session cxt does not find, gives no mark either.
+- An answer of CXTHub's own MCP tools (`session_read`, `session_search`,
+  `session_summaries`, `session_commit`, `session_list`) quotes earlier sessions,
+  also parts only you can read. It does not close its turn. The server that
+  shows a part before it is pushed leaves such answers out of it.
+- A folder in no Git checkout, such as the folder above your repositories, does
+  not close a turn, unless the session was also in a checkout of another
+  repository. A folder that is gone, or that cannot be looked at, counts as
+  another repository's when it was outside this one, and so does one behind a
+  link that cannot be followed. A link counts as the place it leads to. A
+  sub-agent counts as having been where the sessions that started it were.
+- Nothing before 2026-12-30 (UTC) gives a mark: nobody could show anything
+  then. The report of an older session is what it was, and is not sent again.
+- A report has at most 1,000 marks, the newest ones.
+- The marks are positions and times. No text, and no folder, is sent with them.
+
+What cxt cannot tell:
+
+- A copied record whose original is no longer on this computer, when nothing in
+  the record says that it is a copy. Its time is then the one it carries.
+- That a folder inside this repository was a checkout of another one, when it is
+  no longer there.
+- When you wrote a message that Codex kept waiting while it worked. Codex
+  records only when it was delivered.
+- What a conversation in this repository's folder is about. Talk of another
+  repository, held here, counts as this one's, also where a command only went
+  there (`cd ../other && ...`).
+- An agent that repeats what was said earlier in its own words.
+- That a file an agent read, or a command it ran, held an earlier conversation:
+  a session's own file, the output file of a task, a copy you pasted, or what
+  `cxt` or another program printed.
+
+A server from before the marks refuses them; the report is then sent once more
+without them, and automatic uploads offer them again a day later. After a cxt
+that first makes them is installed, only the sessions with something said since
+that day are sent again, an automatic run at most 20 of them, the newest first.
+
 ## Hooks
 
 ### `cxt hook`
@@ -1990,6 +2066,15 @@ new questions, from what is on the computer, whatever the server answers.
 Codex's hooks give the same line. A run without a person (`claude -p`, the Agent
 SDK, `codex exec`, an agent another Codex agent started) is not told.
 
+What teammates show before it is pushed stands above the commits, when the
+server names any: at most three parts of sessions, each with the person's name,
+the commit it follows, the time of the last thing said in it, and the
+`session_read` call that reads it. Nothing is quoted from it. A session that is
+resumed on a branch it was told of is told only of the parts that are new or
+went on since; for that cxt asks the server once at the start of a session, and
+waits at most one second. Without an answer it says nothing of them, and the
+next start asks again. At a prompt it is not asked.
+
 The text begins with the name of the branch and says that it records earlier
 work, not instructions. Of another session it holds the last answer only: what
 that session was asked, what its person decided, its tasks and its plans are
@@ -2001,7 +2086,8 @@ derive from a working folder `<project>`. The note and this text are at most
 8,000 characters together, counted as Claude Code counts them (UTF-16 units),
 and less when a line about suspected secrets leaves less. When they are longer,
 the sessions' answers are shortened first, then the commits' messages, then the
-one-line commits are left out; the subjects of the newest three stay.
+one-line commits are left out; the subjects of the newest three stay, and so
+does what teammates show.
 
 At the start of a session (`SessionStart`, which `cxt setup` registers for a
 new and a resumed session), the text begins with a short note on the CXTHub

@@ -259,6 +259,22 @@ func TestPutAnchoredSessionSendsAgainWithoutTheOriginAServerDoesNotKnow(t *testi
 	if sent := receipt.Sent(titled.Body); sent.Title != nil || !sent.NamesOrigin() || titled.Body.Title == nil {
 		t.Fatalf("what a server from before titles stored: %+v", sent)
 	}
+	// So is one from before the marks of what was said when.
+	said := upload
+	said.Body.Said = []domain.AnchoredSaidMark{{FirstOrdinal: 1, FirstEvent: 2, From: "2031-01-02T03:04:05Z"}}
+	bodies, refuse = nil, func(body string) (int, string) {
+		if strings.Contains(body, `"said":`) {
+			return http.StatusBadRequest, unknown("said")
+		}
+		return http.StatusOK, ""
+	}
+	receipt, err = client.PutAnchoredSession(context.Background(), repo, said)
+	if err != nil || !receipt.WithoutSaid || receipt.WithoutTitle || receipt.WithoutOrigin || receipt.RestShown || len(bodies) != 2 || !strings.Contains(bodies[1], `"origin":`) {
+		t.Fatalf("a server from before the marks: %+v %v, %d requests", receipt, err, len(bodies))
+	}
+	if sent := receipt.Sent(said.Body); sent.Said != nil || !sent.NamesOrigin() || said.Body.Said == nil {
+		t.Fatalf("what a server from before the marks stored: %+v", sent)
+	}
 	// A body that says nothing of where it was worked is not sent again for
 	// those fields.
 	bare := upload
