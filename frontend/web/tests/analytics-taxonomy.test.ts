@@ -30,6 +30,8 @@ assert.equal(allowedValue('github_repository_paired', 'action', 'unpaired'), tru
 assert.equal(allowedValue('plan_selected', 'plan', 'free'), true);
 assert.equal(allowedValue('profile_changed', 'field', 'email'), false);
 assert.equal(allowedValue('plan_selected', 'plan', 'gold'), false);
+assert.deepEqual([allowedValue('trial_started', 'subject_type', 'space'), allowedValue('trial_started', 'plan', 'enterprise')], [true, false], 'an Enterprise plan is not tried');
+assert.deepEqual([Object.keys(ANALYTICS_EVENTS.trial_started), Object.keys(ANALYTICS_EVENTS.trial_failed)], [['plan', 'subject_type'], ['plan', 'error_category']], 'no answer of the form is a property');
 assert.equal('locale_changed' in ANALYTICS_EVENTS, false, 'there is no language to switch');
 assert.ok('token_changed' in ANALYTICS_EVENTS && 'mcp_app_changed' in ANALYTICS_EVENTS);
 console.log('analytics taxonomy: ok');

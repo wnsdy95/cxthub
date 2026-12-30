@@ -71,6 +71,11 @@ export const ko = {
   computerNameLabel: '내 세션에 컴퓨터 이름 표시',
   computerNameHint: '세션의 각 부분이 작업된 컴퓨터를 포함해, 내 컴퓨터 이름을 내 세션을 읽을 수 있는 모든 사람에게 보여 줍니다. cxt는 실행 중인 컴퓨터의 이름을 보내며, 이 이름에는 흔히 본인 이름이 들어 있습니다. 이 설정이 꺼져 있으면 다른 사람에게는 “alex의 컴퓨터” 또는 “alex의 컴퓨터 2”가 대신 보입니다. 본인에게는 항상 이름이 보입니다. 바꾸기 전과 후에 올린 모든 것에 적용됩니다.',
   computerNameError: '이 설정을 바꾸지 못했습니다. 다시 시도하세요.',
+  marketingLabel: '광고성 정보 이메일 수신 동의',
+  marketingHint: 'CXTHub를 운영하는 {operator}가 **요금제, 할인, 새 기능을 알리는 광고를 이메일로 보냅니다.** 이메일 주소와 이름, 무료 체험 때의 답변을 **동의를 철회하거나 계정을 삭제할 때까지** 쓰며, 답변은 12개월이 지나면 지웁니다. 동의하지 않아도 서비스를 똑같이 쓸 수 있습니다.',
+  marketingAgreed: '{date}에 {operator}(CXTHub)의 광고성 정보를 이메일로 받는 데 동의하셨습니다. 이제 보내 드릴 수 있습니다.',
+  marketingWithdrawn: '{date}에 {operator}(CXTHub)의 광고성 정보 수신 동의를 철회하셨습니다. 더 보내지 않습니다.',
+  marketingError: '이 설정을 바꾸지 못했습니다. 다시 시도하세요.',
  },
  accountNav: {
   addressTaken: '이미 사용 중인 주소입니다. 다른 주소를 입력하세요.',

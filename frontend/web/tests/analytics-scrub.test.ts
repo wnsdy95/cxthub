@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { CaptureResult } from 'posthog-js';
 import { PAGE_VIEW, scrubCapture, scrubPageAddress } from '../src/telemetry/analyticsScrub';
 import { ANALYTICS_EVENTS, allowedValue, errorCategory, setAnalyticsSink, track } from '../src/telemetry/events';
-import { routeTab } from '../src/telemetry/routeTemplate';
+import { UNTOLD, isUntold, routeTab } from '../src/telemetry/routeTemplate';
 
 const origin = 'https://cxthub.io';
 const CANARIES = ['alice', 'private-repo', 'sess-4f3a9c', 'abc123secret', 'fragment-secret', 'Secret Document Title', 'cookievalue123', 'Mozilla', 'bob@example.com'];
@@ -204,4 +204,21 @@ console.log('analytics scrub: ok');
   assert.equal(expected.$lib, 'web');
   assert.equal('$referrer' in expected || '$prev_pageview_pathname' in expected, false);
   for (const event of Object.keys(events)) assert.deepEqual(addresses(event), expected, `${event} reduces the shared properties as a page view does`);
+}
+
+// A page of the guide that was chosen by an answer ("Where to begin") is in no event: not one that is sent there, nor a
+// later one that says where the visit began, where it came from or where a click was.
+{
+  const chosen = `${origin}/guide/secrets?${UNTOLD}`;
+  assert.deepEqual([chosen, `${chosen}#top`, `?a=1&${UNTOLD}&b=2`, `?${UNTOLD}s`, `/guide?x#?${UNTOLD}`, '/guide/secrets', undefined].map(isUntold), [true, true, true, false, false, false, false]);
+  const metric = { name: 'LCP', value: 1, delta: 1, rating: 'good', $current_url: chosen };
+  const kinds: [string, Record<string, unknown>][] = [[PAGE_VIEW, {}], ['conversation_opened', {}], ['$web_vitals', { $web_vitals_LCP_value: 1, $web_vitals_LCP_event: metric }],
+    ['$autocapture', { $elements: [{ tag_name: 'button' }] }], ['$$heatmap', { $heatmap_data: { [chosen]: [{ x: 1, y: 1, type: 'click' }], [`${origin}/pricing`]: [{ x: 1, y: 1, type: 'click' }] } }]];
+  for (const [event, own] of kinds) {
+    const on = (properties: Record<string, unknown>) => scrubCapture(dirty({ event, properties: { ...dirty().properties, ...own, ...properties } }), origin, true);
+    assert.equal(on({ $current_url: chosen, $pathname: '/guide/secrets' }), null, `${event} there`);
+    const after = on({ $current_url: `${origin}/pricing`, $pathname: '/pricing', $session_entry_url: chosen, $session_entry_pathname: '/guide/secrets', $referrer: chosen, $session_entry_referrer: `${origin}/settings/billing` });
+    assert.ok(after, `${event} later`);
+    assert.ok(!JSON.stringify(after).includes('/guide'), `${event} later: ${JSON.stringify(after)}`);
+  }
 }

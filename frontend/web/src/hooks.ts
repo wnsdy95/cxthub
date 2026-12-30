@@ -137,7 +137,7 @@ export function useCreateOrganizationRepository() {
     },
   });
 }
-/** The profile fields a change sets, as product analytics names them. */
+/** The profile fields a change sets, as product analytics names them. The consent to advertising by e-mail is in no event. */
 function profileFields(patch: UserPatch): ('username' | 'nickname' | 'avatar' | 'token_activity' | 'computer_name')[] {
   const fields: ('username' | 'nickname' | 'avatar' | 'token_activity' | 'computer_name')[] = [];
   if (patch.username !== undefined) fields.push('username');
@@ -152,6 +152,8 @@ function profileFields(patch: UserPatch): ('username' | 'nickname' | 'avatar' | 
 export function useUpdateMe() {
   const qc = useQueryClient();
   return useMutation({
+    // Without a connection it fails, and says so. Otherwise it would wait, and show as changed what the server does not have.
+    networkMode: 'always',
     mutationFn: (patch: UserPatch) => api.updateMe(patch),
     onError: (error, patch) => {
       const category = errorCategory(error);

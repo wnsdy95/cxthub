@@ -65,6 +65,14 @@ export function legalDateVars(iso: string, locale: string): { year: number; mont
 
 export type LegalDocument = 'terms' | 'refund' | 'privacy';
 
+/**
+ * Whether to ask people for the consent to advertising by e-mail outside a trial, in the account settings: from the day the
+ * clause on it takes effect, and only where this operator's own policy is the one that holds.
+ */
+export function asksForAdvertising(terms: string, now: number = Date.now(), origin?: string): boolean {
+  return ownTermsPage(terms, origin) && now >= legalDayStart(TRIAL_EFFECTIVE_DATE);
+}
+
 /** Where each document is published. */
 export const LEGAL_PATHS: Record<LegalDocument, string> = {
   terms: '/legal/terms',

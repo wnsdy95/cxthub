@@ -37,9 +37,10 @@ treat a change that adds to a list as a change to this page's promises.
 - **Errors.** Uncaught errors, unhandled promise rejections, and errors the
   app's error boundary catches while drawing a page. The boundary shows the
   visitor a plain "Something went wrong" page with a button to reload.
-- **Performance.** Page loads and navigations (with web vitals) and the
-  requests the page makes, named by **route template** (`/:owner/:repo`,
-  `/invite/:token`, `/api/v1/repos/*`), never by address.
+- **Performance.** Page loads and navigations (with web vitals: their numbers,
+  not the element they were measured on) and the requests the page makes, named
+  by **route template** (`/:owner/:repo`, `/invite/:token`, `/api/v1/repos/*`),
+  never by address.
 - **Where it ran.** The environment, the release (the commit the web host built),
   the browser and operating system, and the page's route template.
 - **Breadcrumbs.** The method, status and route template of requests and
@@ -218,6 +219,23 @@ observers are stopped. The dead-click observer is bundled with the SDK's chunk
 (`posthog-js/dist/dead-clicks-autocapture`), so nothing is fetched from
 PostHog.
 
+Neither these nor the recording below run, consent or not, while the page
+shows one of these, because the place of a click there, or the shape of what is
+shown, would say what a person answered. They go on once it is gone:
+
+- the form that starts a trial, with its questions and the checkbox for the
+  consent to advertising by e-mail;
+- "Where to begin" in Settings > Billing, two or three pages of the guide
+  chosen in the browser from those answers;
+- the switch for advertising by e-mail in the account settings.
+
+What is answered and ticked there goes to CXTHub's own API and is in no event.
+A page of the guide that was opened from "Where to begin" would tell the
+answer too. Its address is marked (`?from=trial`): it has no page view, no
+event is sent while the visitor is on it, also after a reload or in another
+tab, and no later event names it as where the visit came from or began. An
+error report and the timings of such a page call it only `/guide`.
+
 ### Masked session recording (with consent)
 
 From the same date, a visitor who accepted the banner is also recorded: a
@@ -314,6 +332,8 @@ the error's text.
 | `checkout_started` | A plan's checkout form was submitted. | `plan`: `basic`, `pro`, `enterprise`; `billing_period`: `monthly`, `annual`; `subject_type`: `repository`, `space`, `enterprise` |
 | `checkout_completed` | PayPal sent the browser back and the server confirmed the subscription. | `plan`; `billing_period` |
 | `checkout_failed` | Checkout did not finish. | `stage`: `start` (the server refused to start it), `redirect` (the browser refused to go to PayPal), `approval` (the visitor cancelled at PayPal), `confirm` (the server could not confirm it); `error_category` |
+| `trial_started` | The server started a free trial. What was answered in its form is not sent, nor whether advertising was agreed to. | `plan`: `basic`, `pro`; `subject_type`: `repository`, `space` |
+| `trial_failed` | The server did not start one. | `plan`; `error_category` |
 | `plan_changed` | The server accepted a cancellation, or a change of seats or bundles (PayPal may still ask the subscriber to approve the change). | `plan`; `change`: `cancelled`, `quantity_changed` |
 | `auth_opened` | The sign-in card opened, or switched between sign-in and sign-up. | `mode`: `login`, `signup`; `source`: `header`, `hero`, `cta_bottom`, `pricing_plan`, `profile`, `gate` (a page that needs an account), `switch` |
 | `login_failed` | A sign-in did not finish. A step that asks for more (verify the address, give one, link the other provider) is not counted. | `method`: `email`, `google`, `github`; `error_category` (a closed popup is `cancelled`, refused credentials `refused`) |
@@ -537,7 +557,11 @@ for web vitals and covers the start date; `analytics-interactions.test.ts`
 does the same for clicks and heatmaps, and `analytics-replay.test.ts` for
 recordings, with the SDK's masking bypassed; `analytics-consent.test.ts` covers
 the choice and the privacy signals, and `analytics-decline.test.ts` that
-nothing is loaded or sent after Decline. `e2e/analytics-payload.spec.ts` runs the
+nothing is loaded or sent after Decline. `e2e/analytics-trial.spec.ts` fills in
+the form that starts a trial, with consent, turns the switch for advertising and
+opens a page from "Where to begin", and fails if a click, a heatmap, a
+recording or an answer leaves meanwhile, or if any request names that page,
+those of error reports and timings included. `e2e/analytics-payload.spec.ts` runs the
 app's PostHog setup in Chromium on a page full of private-looking text,
 clicks, types, rage-clicks, dead-clicks, changes the page and moves to another
 address through it, and fails if any of that text reaches the requests

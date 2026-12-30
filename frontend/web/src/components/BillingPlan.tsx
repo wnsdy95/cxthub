@@ -3,10 +3,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
-import { bytesLabel, chosenQuantity, cycleTotal, legalLinksReady, nextPayment, planOf, scheduleFor, shortfallDue, storageOf, usd, type BillingInterval, type BillingSpace, type BillingSubject, type PaidTier, type PausedPlan } from '../billing';
+import { bytesLabel, chosenQuantity, cycleTotal, isTrying, legalLinksReady, nextPayment, planOf, scheduleFor, shortfallDue, storageOf, usd, type BillingInterval, type BillingSpace, type BillingSubject, type PaidTier, type PausedPlan } from '../billing';
 import { useT } from '../i18n';
 import { errorCategory, track } from '../telemetry/events';
 import { BillingFailure, LegalLinks, RedirectRefused, Stepper, WritersNote, bySeat, goToPayPal, requiredOf } from './BillingParts';
+import { TrialEnds } from './BillingTrial';
 import { Note } from './Form';
 import { promotionActive, useBillingCatalogState } from './Pricing';
 import { ContactLink } from './PricingDetails';
@@ -106,6 +107,7 @@ export function CheckoutSheet({ space, tier, first, onClose }: { space: BillingS
       <p className="ds-small">{included <= 0 ? t('billing.includesUnlimited')
         : plan.terms.storage_per_unit ? t('billing.includesSeats', { size: bytesLabel(included), each: bytesLabel(plan.terms.storage_bytes) })
           : t('billing.includes_basic', { size: bytesLabel(included) })}{tier === 'basic' && ` ${t('billing.basicPrivateOnly')}`}</p>
+      {isTrying(space) && <TrialEnds space={space} />}
       <div className="bill-charged" aria-live="polite">
         {schedule && sum && !tooMany && <dl className="bill-charges">
           <div className="is-today"><dt>{t('billing.chargedToday')}</dt><dd>{usd(cycleTotal(schedule.trial ?? schedule.regular, quantity))}</dd></div>

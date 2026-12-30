@@ -4,7 +4,7 @@
 // the document title. A product event keeps only the properties events.ts lists for it, each with a listed value.
 import type { CaptureResult } from 'posthog-js';
 import { allowedPageViewValue, allowedValue, isProductEvent } from './events';
-import { routeTemplate } from './routeTemplate';
+import { isUntold, routeTemplate } from './routeTemplate';
 
 /** What PostHog calls a visit with no referrer. */
 const DIRECT = '$direct';
@@ -69,7 +69,7 @@ function appOrigin(): string {
  * written with one); an address on another site is only that site's origin, since its path is not ours to name.
  */
 export function scrubPageAddress(address: string, ownOrigin: string = appOrigin()): string {
-  if (!address) return '';
+  if (!address || isUntold(address)) return '';
   // PostHog writes "$direct" for a visit that came from nowhere. Anything else that is not an address says nothing we know.
   if (address === DIRECT) return address;
   if (!address.startsWith('/') && !/^[a-z][a-z0-9+.-]*:\/\//i.test(address)) return '';
@@ -102,6 +102,9 @@ function keepCommon(properties: Record<string, unknown>, name: string, value: un
  * and heatmaps pass only when `interactions` says the visitor consented and their collection has begun.
  */
 export function scrubCapture(result: CaptureResult | null, ownOrigin: string = appOrigin(), interactions = false): CaptureResult | null {
+  // Nothing is said of a page that was chosen by an answer, and no later event of the visit says that it began there.
+  if (isUntold(result?.properties?.$current_url)) return null;
+  if (isUntold(result?.properties?.$session_entry_url)) result = { ...result!, properties: { ...result!.properties, $session_entry_pathname: '' } };
   if (result?.event === WEB_VITALS) return scrubWebVitals(result, ownOrigin);
   if (result?.event === SNAPSHOT) return interactions ? scrubSnapshot(result, ownOrigin) : null;
   if (result && INTERACTIONS.has(result.event)) return interactions ? scrubInteraction(result, ownOrigin) : null;

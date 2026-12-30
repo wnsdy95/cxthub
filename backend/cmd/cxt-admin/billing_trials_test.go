@@ -18,7 +18,7 @@ import (
 )
 
 func TestBillingTrialsOptions(t *testing.T) {
-	for _, args := range [][]string{{"extra"}, {"--apply"}, {"--answers", "--mail-list"}} {
+	for _, args := range [][]string{{"extra"}, {"--apply"}, {"--answers", "--mail-list"}, {"--answers", "--delete-answers", "alex"}, {"--answers", "--apply"}} {
 		if _, err := parseBillingTrialsOptions(args, ""); err == nil || !strings.Contains(err.Error(), "usage: cxt-admin billing-trials") {
 			t.Errorf("%v: %v", args, err)
 		}
@@ -31,6 +31,9 @@ func TestBillingTrialsOptions(t *testing.T) {
 	}
 	if o, err := parseBillingTrialsOptions([]string{"--mail-list"}, ""); err != nil || !o.mailList || o.answers {
 		t.Fatalf("the mail list %+v %v", o, err)
+	}
+	if o, err := parseBillingTrialsOptions([]string{"--delete-answers", "alex", "--apply"}, ""); err != nil || o.forget != "alex" || !o.apply {
+		t.Fatalf("deleting answers %+v %v", o, err)
 	}
 }
 
@@ -177,6 +180,52 @@ func TestBillingTrialsPGCommandLists(t *testing.T) {
 		if strings.Contains(text, user.Username) || strings.Contains(text, user.ID) || mailed[user.Email] != nil {
 			t.Fatalf("%s is on the mail list: %s", user.Name, text)
 		}
+	}
+
+	// A person asks for the answers to be deleted: theirs go, and nothing else.
+	deletion := func(name string, args ...string) billingTrialAnswersDeletion {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if err := runBillingTrials(ctx, append([]string{"--delete-answers", name}, args...), &stdout, &stderr); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(stdout.String(), "Answer of") {
+			t.Fatalf("answers in the report: %s", stdout.String())
+		}
+		var done billingTrialAnswersDeletion
+		if err := json.Unmarshal(stdout.Bytes(), &done); err != nil || done.Username != name {
+			t.Fatalf("%s: %v", stdout.String(), err)
+		}
+		return done
+	}
+	answered := func(user domain.User) bool {
+		t.Helper()
+		_, err := storage.BillingTrialAnswers(ctx, user.ID)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			t.Fatal(err)
+		}
+		return err == nil
+	}
+	if done := deletion(alex.Username); !done.Answered || done.Deleted || !answered(alex) {
+		t.Fatalf("before --apply: %+v", done)
+	}
+	if done := deletion(alex.Username, "--apply"); !done.Deleted || answered(alex) || !answered(mina) {
+		t.Fatalf("with --apply: %+v", done)
+	}
+	if done := deletion(alex.Username, "--apply"); done.Answered || done.Deleted {
+		t.Fatalf("a second time: %+v", done)
+	}
+	if done := deletion(sam.Username); done.Answered || done.Deleted {
+		t.Fatalf("somebody who never answered: %+v", done)
+	}
+	if err := runBillingTrials(ctx, []string{"--delete-answers", "nobody-" + alex.Username, "--apply"}, &bytes.Buffer{}, &bytes.Buffer{}); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("an unknown handle: %v", err)
+	}
+	if answer, _ := listed(); len(answer.Trials) < 2 {
+		t.Fatalf("the trials stay: %+v", answer.Trials)
+	}
+	if consent, err := storage.MarketingConsent(ctx, alex.ID); err != nil || !consent.Consented {
+		t.Fatalf("the consent stays: %+v %v", consent, err)
 	}
 
 	var stdout, stderr bytes.Buffer

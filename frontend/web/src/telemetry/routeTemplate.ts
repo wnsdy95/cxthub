@@ -10,6 +10,16 @@ import { parseRoute, type Route } from '../route';
 /** What an address no route matches is called. It says nothing about the address. */
 export const UNMATCHED_ROUTE = '/*';
 
+/**
+ * The query of a link that was chosen by what a person answered about themselves ("Where to begin", BillingTrial.tsx). The
+ * page it leads to would tell the answer, so an address with it is in no event of the analytics, also after a reload or in
+ * another tab, and error tracking calls it only the guide.
+ */
+export const UNTOLD = 'from=trial';
+
+/** Whether an address, or its query alone, has that mark. */
+export const isUntold = (address: unknown): boolean => typeof address === 'string' && /^[^#]*[?&]from=trial(?:[&#]|$)/.test(address);
+
 /** The API's own prefix. Its paths are reported by their first segment: "/api/v1/repos/*". */
 const API_PREFIX = '/api/v1/';
 
@@ -52,12 +62,14 @@ function templateOfRoute(route: Route): string {
 /**
  * The route template of an address: the path of the app's own routes by what the router matches
  * ("/:owner/:repo", "/invite/:token"), the API's by its first segment ("/api/v1/repos/*"), anything else by
- * {@link UNMATCHED_ROUTE}. The query, the hash, the host and any credentials in the address are dropped.
+ * {@link UNMATCHED_ROUTE}. The query, the hash, the host and any credentials in the address are dropped. Of an address
+ * with the mark of {@link UNTOLD} it says only that it is in the guide.
  *
  * It is read from the router's own parse of the path, never from the text of the path, so a new route
  * is a compile error here until it has a template.
  */
 export function routeTemplate(address: string): string {
+  if (isUntold(address)) return guidePath();
   const path = pathOf(address);
   if (path.startsWith(API_PREFIX) || path === API_PREFIX.slice(0, -1)) {
     const first = path.slice(API_PREFIX.length).split('/').filter(Boolean)[0];

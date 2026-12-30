@@ -18,8 +18,8 @@ export function Select({ small, className, ...select }: SelectHTMLAttributes<HTM
 
 export interface FieldControl { id: string; 'aria-describedby'?: string; 'aria-invalid'?: true }
 
-/** The form whose field the server refused: focus goes to that field, which names what is wrong with it. */
-export function useFocusRefused(refused: boolean) {
+/** The form whose field was refused: focus goes to that field, which names what is wrong with it. With a count, each time it was. */
+export function useFocusRefused(refused: boolean | number) {
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => { if (refused) form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(); }, [refused]);
   return form;
@@ -70,15 +70,15 @@ export function Switch({ label, hint, error, checked, busy, disabled, onChange }
   );
 }
 
-/** Asks before the page is left while a form holds what was typed and not saved. Draw what it returns: the question. A form that is only a shape holds nothing. */
-export function useLeaveGuard(typed: boolean): ReactNode {
+/** Asks before the page is left while a form holds what was typed and not saved. Draw what it returns: the question. A form that is only a shape holds nothing. `sent`: what is asked while the form is on its way. */
+export function useLeaveGuard(typed: boolean, sent?: string): ReactNode {
   const t = useT();
   const dirty = !useUnread() && typed;
   const [ask, sheet] = useAsk();
   useEffect(() => {
     if (!dirty) return;
-    return askBeforeLeaving((go) => ask({ text: t('settings.leaveConfirm'), action: t('settings.leaveDo'), keep: t('settings.leaveStay'), run: go }));
-  }, [dirty, ask, t]);
+    return askBeforeLeaving((go) => ask({ text: sent ?? t('settings.leaveConfirm'), action: t(sent ? 'common.close' : 'settings.leaveDo'), keep: t('settings.leaveStay'), run: go }));
+  }, [dirty, ask, t, sent]);
   return sheet;
 }
 

@@ -31,9 +31,9 @@ function flatten(obj, prefix = '', out = {}) {
 // Unique interpolation-variable set. Count a repeated {var} only once across plural forms.
 const ph = (s) => [...new Set([...String(s).matchAll(/\{(\w+)\}/g)].map((m) => m[1]))].sort().join(',');
 
-// The legal documents are files of their own (messages.ts), with keys under `legal`.
-const ko = { ...flatten(load('ko.ts', 'ko')), ...flatten(load('ko.legal.ts', 'koLegal'), 'legal') };
-const en = { ...flatten(load('en.ts', 'en')), ...flatten(load('en.legal.ts', 'enLegal'), 'legal') };
+// The legal documents and the texts about trials are files of their own (messages.ts, trial.ts), here with keys under `legal` and `trial`.
+const ko = { ...flatten(load('ko.ts', 'ko')), ...flatten(load('ko.legal.ts', 'koLegal'), 'legal'), ...flatten(load('ko.trial.ts', 'koTrial'), 'trial') };
+const en = { ...flatten(load('en.ts', 'en')), ...flatten(load('en.legal.ts', 'enLegal'), 'legal'), ...flatten(load('en.trial.ts', 'enTrial'), 'trial') };
 
 let fail = 0;
 const err = (m) => { console.error('✗ ' + m); fail++; };

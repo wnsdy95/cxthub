@@ -130,6 +130,15 @@ assert.equal(pageload.attributes['browser.web_vital.lcp.value'], 812);
 assert.equal('url.query' in pageload.attributes || 'http.query' in pageload.attributes || 'document.title' in pageload.attributes || 'http.referrer' in pageload.attributes, false);
 assert.equal('network.connection.rtt' in pageload.attributes, false);
 
+// Of a web vital the numbers stay, and how it was measured. Its element is described by ids and texts.
+const vital = scrubSpan(span({
+  'browser.web_vital.lcp.value': 812, 'browser.web_vital.lcp.size': { value: 22104, type: 'integer' }, 'browser.web_vital.lcp.report_event': 'pagehide', 'browser.web_vital.inp.interaction_type': 'click',
+  'browser.web_vital.lcp.element': 'h1#private-repo', 'browser.web_vital.lcp.id': 'private-repo', 'browser.web_vital.lcp.url': page, 'browser.web_vital.cls.source.1': { value: 'a[title="Secret Document Title"]', type: 'string' }, 'browser.web_vital.inp.target': 'button#private-repo',
+}, { name: 'Largest contentful paint', is_segment: false }));
+assert.deepEqual(vital.attributes, {
+  'browser.web_vital.lcp.value': 812, 'browser.web_vital.lcp.size': { value: 22104, type: 'integer' }, 'browser.web_vital.lcp.report_event': 'pagehide', 'browser.web_vital.inp.interaction_type': 'click',
+});
+
 const request = scrubSpan(span({
   'sentry.op': 'http.client', 'http.request.method': 'GET', 'url.full': 'https://cxthub.io/api/v1/repos/0123abc/anchored-sessions/claude/sess-4f3a9c/events?cursor=abc123secret',
   'url.path': '/api/v1/repos/0123abc/anchored-sessions/claude/sess-4f3a9c/events', 'http.response.status_code': 200,
@@ -147,4 +156,23 @@ const serialized = scrubSpan(span({ 'url.path': { value: '/alice/private-repo', 
 assert.deepEqual(leaked(serialized), []);
 assert.equal(serialized.name, '/:owner/:repo');
 assert.doesNotThrow(() => scrubSpan({ ...span({}), attributes: undefined } as unknown as StreamedSpanJSON));
+
+// A page that was opened from "Where to begin" would tell an answer: with its mark it is only the guide, wherever it is named.
+const told = 'https://cxthub.io/guide/secrets?from=trial#rules';
+const untold = scrubEvent({
+  type: undefined, transaction: '/guide/secrets', request: { url: told },
+  exception: { values: [{ type: 'Error', value: 'x', stacktrace: { frames: [{ filename: told, abs_path: told }] } }] },
+  breadcrumbs: [{ category: 'navigation', data: { from: '/settings/billing', to: '/guide/secrets?from=trial' } }, { category: 'navigation', data: { from: '/guide/secrets?from=trial#rules', to: '/guide/habits' } }],
+} as unknown as ErrorEvent);
+assert.equal(untold.transaction, '/guide');
+assert.equal(untold.request?.url, 'https://cxthub.io/guide');
+assert.equal(untold.exception?.values?.[0].stacktrace?.frames?.[0].filename, 'https://cxthub.io/guide');
+assert.deepEqual(untold.breadcrumbs?.map((breadcrumb) => breadcrumb.data), [{ from: '/settings/billing', to: '/guide' }, { from: '/guide', to: '/guide/habits' }]);
+// The path of a span comes without the query: the whole address has it, in whatever order they come.
+for (const address of [{ 'url.path': '/guide/secrets', 'url.full': told }, { 'url.full': { value: told, type: 'string' }, 'url.path': { value: '/guide/secrets', type: 'string' } }]) {
+  const visit = scrubSpan(span({ 'sentry.op': 'navigation', ...address }, { name: 'Navigation' }));
+  assert.equal(visit.name, '/guide');
+  assert.equal(JSON.stringify([untold, visit]).includes('secrets'), false);
+}
+assert.equal(scrubSpan(span({ 'url.path': '/guide/secrets', 'url.full': 'https://cxthub.io/guide/secrets' })).name, '/guide/secrets', 'without the mark it has its name');
 console.log('error tracking scrub: ok');

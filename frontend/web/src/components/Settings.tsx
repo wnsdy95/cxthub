@@ -10,6 +10,9 @@ import {
 } from '../hooks';
 import { useT, Rich } from '../i18n';
 import { copiedCommand } from '../telemetry/events';
+import { useUntold } from '../telemetry/untold';
+import { LEGAL_LINKS } from '../billing';
+import { OPERATOR, asksForAdvertising } from '../legal';
 import type { User } from '../types';
 import { safeAvatarUrl } from '../urls';
 import { AppLink } from './AppLink';
@@ -27,7 +30,7 @@ import { Read } from './Skeleton';
 import { PersonalStorageUsage } from './StorageUsage';
 import { UploadTokens } from './UploadTokens';
 
-export function AccountSettings({ user }: { user: User }) {
+export function AccountSettings({ user, terms = LEGAL_LINKS.terms }: { user: User; terms?: string }) {
   const t = useT();
   return (
     <>
@@ -45,6 +48,7 @@ export function AccountSettings({ user }: { user: User }) {
           <div>
             <TokenActivityPreference user={user} />
             <ComputerNamePreference user={user} />
+            {(user.marketing_consent || asksForAdvertising(terms)) && <MarketingPreference consent={user.marketing_consent} />}
           </div>
         </div>
       </Section>
@@ -137,6 +141,19 @@ export function ComputerNamePreference({ user }: { user: User }) {
   const shown = update.isPending ? update.variables?.show_computer_name === true : user.show_computer_name;
   return <Switch label={t('accountUI.computerNameLabel')} hint={t('accountUI.computerNameHint')} error={update.isError && t('accountUI.computerNameError')}
     checked={shown} busy={update.isPending} onChange={(checked) => update.mutate({ show_computer_name: checked })} />;
+}
+
+// Whether CXTHub may send this person advertising by e-mail. It is asked when a trial starts (TrialSheet.tsx), and can be
+// given and taken back here from the day the privacy policy says so (asksForAdvertising), with or without a trial.
+export function MarketingPreference({ consent }: { consent: User['marketing_consent'] }) {
+  const t = useT();
+  const update = useUpdateMe();
+  const { date } = useDateFormat();
+  useUntold();
+  const agreed = update.isPending ? update.variables?.marketing_consent === true : consent?.consented ?? false;
+  const said = consent && t(consent.consented ? 'accountUI.marketingAgreed' : 'accountUI.marketingWithdrawn', { date: date(consent.at), operator: OPERATOR.name });
+  return <Switch label={t('accountUI.marketingLabel')} hint={<><Rich>{t('accountUI.marketingHint', { operator: OPERATOR.name })}</Rich>{said && <br />}<span role="status">{said}</span></>} error={update.isError && t('accountUI.marketingError')}
+    checked={agreed} busy={update.isPending} onChange={(checked) => update.mutate({ marketing_consent: checked })} />;
 }
 
 /** The browsers signed in to this account. Signing out the one in use signs out at once. */

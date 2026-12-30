@@ -81,9 +81,9 @@ function Pages({ list, here, after }: { list: GuideList; /** The address of this
       if (event.detail === 0 || event.currentTarget.matches(':focus-visible')) pressed = address;
       return;
     }
-    // The page is open already: its link leads to its top.
+    // The page is open already: its link leads to its top. The address keeps the mark that a page not to be named may have (UNTOLD in routeTemplate.ts).
     event.preventDefault();
-    if (location.hash) replacePath(here);
+    if (location.hash) replacePath(here + location.search);
     window.scrollTo({ top: 0, left: 0 });
   };
   const item = (address: string, name: string) => <li key={address}><AppLink className="app-side-item" href={address} aria-current={address === here ? 'page' : undefined} onClick={(event) => press(event, address)}>{name}</AppLink></li>;

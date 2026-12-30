@@ -49,6 +49,9 @@ export const ANALYTICS_EVENTS = {
   checkout_completed: { plan: PLANS, billing_period: BILLING_PERIODS },
   checkout_failed: { stage: ['start', 'redirect', 'approval', 'confirm'], error_category: ERROR_CATEGORIES },
   plan_changed: { plan: PLANS, change: ['cancelled', 'quantity_changed'] },
+  /** What is answered before a trial starts is never a property here. */
+  trial_started: { plan: ['basic', 'pro'], subject_type: ['repository', 'space'] },
+  trial_failed: { plan: ['basic', 'pro'], error_category: ERROR_CATEGORIES },
   auth_opened: { mode: ['login', 'signup'], source: AUTH_SOURCES },
   login_failed: { method: SIGN_IN_METHODS, error_category: ERROR_CATEGORIES },
   signup_failed: { method: ['email'], error_category: ERROR_CATEGORIES },

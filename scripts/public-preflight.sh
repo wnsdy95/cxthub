@@ -179,6 +179,7 @@ while IFS= read -r -d '' file; do
   if [ -f "$file" ] && [ "$file" != "frontend/web/src/i18n/locales/ko.ts" ] &&
     [ "$file" != "frontend/web/src/i18n/locales/ko.legal.ts" ] &&
     [ "$file" != "frontend/web/src/i18n/locales/ko.privacy-2027-01-01.ts" ] &&
+    [ "$file" != "frontend/web/src/i18n/locales/ko.trial.ts" ] &&
     [ "$file" != "frontend/web/src/i18n/locales/guide.ko.ts" ] &&
     [ "$file" != "frontend/web/src/i18n/locales/guideList.ko.ts" ]; then
     printf '%s\0' "$file" >&3
@@ -199,8 +200,8 @@ then
 fi
 
 # Korean is intentionally retained only in the product's Korean locale: its
-# texts, its legal documents beside them, and the Korean text of the guide and
-# of its list, which are read with its pages.
+# texts, its legal documents and its texts about trials beside them, and the
+# Korean text of the guide and of its list, which are read with its pages.
 # Reject CJK scripts elsewhere so accidental untranslated or machine-generated
 # fragments cannot enter the English-only public source tree. grep names the
 # text files, and rg searches those. xargs exits the same way when one call

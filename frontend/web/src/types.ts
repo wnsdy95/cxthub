@@ -16,6 +16,8 @@ export interface User {
   show_token_activity?: boolean;
 /** Whether other readers are told the names of this person's computers. Off by default; missing on a server that has no such setting. */
   show_computer_name?: boolean;
+/** What this person last said of advertising by e-mail, and when. Missing when they were never asked, or never answered. */
+  marketing_consent?: { consented: boolean; at: string };
 }
 
 /** Allowlist user field for anonymous/profile public endpoint. No account ID, email, or personal settings. */

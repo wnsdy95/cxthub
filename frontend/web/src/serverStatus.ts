@@ -102,6 +102,11 @@ async function settle(): Promise<boolean> {
     }
     // In a planned window one try is enough to say so. The other tries follow while it is shown, should it be wrong.
     if (n === 0 && await readPlanned() && outageAt(status.windows, serverTime()).kind === 'planned') return goDown(TRIES.slice(1));
+    // The browser says it is offline, and the web host does not answer either: whoever waits is told at once.
+    if (!navigator.onLine && !await readPlanned()) {
+      set({ phase: 'up' });
+      return false;
+    }
   }
   if (await readPlanned()) return goDown([]);
   set({ phase: 'up' });
