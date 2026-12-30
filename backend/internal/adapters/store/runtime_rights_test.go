@@ -807,8 +807,8 @@ func TestRuntimeRights0216NameTheTablesTheMigrationCreates(t *testing.T) {
 	if writersOnly := runtimeRightsWritersOnly(t, runtimeRights0216); !slices.Equal(writersOnly, want) {
 		t.Fatalf("the script lets readers read %v of %v", writersOnly, want)
 	}
-	// No code of this release uses the tables. The one that starts trials
-	// checks this list against its statements (checkRuntimeRightsDeletes).
+	// Both go with an account, whose deletion names its tables in a list and
+	// not in a statement (accountDeletedRows).
 	if deleted := runtimeRightsDeleted(t, runtimeRights0216); !slices.Equal(deleted, want) {
 		t.Fatalf("the script lets writers delete from %v of %v", deleted, want)
 	}

@@ -349,6 +349,72 @@ func TestPGAccountRemovalForgetsTrialAnswersAndConsent(t *testing.T) {
 	}
 }
 
+// The answers given when starting a trial go with the account, and the trial
+// of its own space ends. One it started for others runs on, and that the
+// account had its trials stays known by its bare ID. A request that was on its
+// way when the account was deleted stores nothing for it.
+func TestPGAccountRemovalEndsTheTrial(t *testing.T) {
+	f := newSpaceDeletionPG(t)
+	person, other := f.leaver("trying"), f.user("staying")
+	org := f.organization(other, "tries-"+suffix())
+	theirs := f.repository(other, org, "theirs")
+	if _, err := f.s.CreateRepository(f.ctx, person, "mine"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	try := func(subject domain.BillingSubject, tier domain.BillingTier) string {
+		t.Helper()
+		end := domain.BillingTrialEnd(tier, now)
+		sub, err := f.st.SaveBillingSubscription(f.ctx, domain.BillingSubscription{Provider: domain.BillingProviderOperator, SubscriptionID: domain.NewID("trial-"), Subject: subject, CreatedBy: person.ID,
+			PlanID: domain.BillingPlanTrial, Tier: tier, Interval: domain.BillingMonthly, Quantity: 1, Status: domain.BillingActive, ActivatedAt: &now, CurrentPeriodEnd: &end})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sub.SubscriptionID
+	}
+	own := try(domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: f.text(`SELECT id FROM namespaces WHERE user_id=$1`, person.ID)}, domain.BillingTierPro)
+	started := try(domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: theirs.ID}, domain.BillingTierBasic)
+	name := "Answered " + suffix()
+	if err := f.st.SaveBillingTrialAnswers(f.ctx, person.ID, domain.BillingTrialAnswers{Name: name, JobLevel: "lead", Role: "other", CompanySize: "s1", Purposes: []string{"other"}, PurposeOther: "for " + name}, now); err != nil {
+		t.Fatal(err)
+	}
+	if plan := f.plan(person); len(plan.Refusals) != 0 {
+		t.Fatalf("the plan: %+v", plan)
+	}
+	billing := &recordedCancels{}
+	if _, err := f.s.RemoveAccount(f.ctx, removalOf(person), billing, "live"); err != nil {
+		t.Fatal(err)
+	}
+	if len(billing.cancelled) != 0 {
+		t.Fatalf("PayPal was asked about a trial: %v", billing.cancelled)
+	}
+	for _, text := range []string{name, person.Email, person.Name} {
+		if found := f.holding(text); len(found) != 0 {
+			t.Errorf("%q is still in %v", text, found)
+		}
+	}
+	for id, runs := range map[string]bool{own: false, started: true} {
+		trial, err := f.st.GetBillingSubscription(f.ctx, domain.BillingProviderOperator, id)
+		if err != nil || trial.Entitles(time.Now()) != runs || trial.CreatedBy != person.ID {
+			t.Errorf("the trial (runs %t): %+v %v", runs, trial, err)
+		}
+	}
+	if tiers, err := f.st.BillingTrialTiers(f.ctx, person.ID); err != nil || len(tiers) != 2 {
+		t.Errorf("the trials of the account: %v %v", tiers, err)
+	}
+	yes := true
+	_, patched := f.st.UpdateUserPreferences(f.ctx, person.ID, domain.UserPreferencesPatch{MarketingConsent: &yes})
+	for what, err := range map[string]error{"a consent": f.st.SaveMarketingConsent(f.ctx, person.ID, true, now), "a consent of the settings": patched,
+		"answers": f.st.SaveBillingTrialAnswers(f.ctx, person.ID, domain.BillingTrialAnswers{Name: name, JobLevel: "lead", Role: "it", CompanySize: "s1", Purposes: []string{"audit"}}, now)} {
+		if !errors.Is(err, domain.ErrUnauthorized) {
+			t.Errorf("%s after the deletion: %v", what, err)
+		}
+	}
+	if left := f.text(`SELECT (SELECT count(*) FROM billing_trial_answers WHERE account_id=$1) || ' ' || (SELECT count(*) FROM marketing_consents WHERE account_id=$1)`, person.ID); left != "0 0" {
+		t.Errorf("answers and consents after the deletion: %s", left)
+	}
+}
+
 // The only owner of an organization or enterprise, and the owner of an
 // organization's repository, hands it over first; a legal hold on what only
 // they could restore stops it too. Nothing is changed.

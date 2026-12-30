@@ -259,8 +259,75 @@ cxt-admin billing-grant --revoke GRANT_ID --actor NAME --apply
 ```
 
 A grant is the subject's one active subscription: a checkout is refused
-while it lasts, and it ends at `--until` or when revoked. A grant's seats
-are fixed when it is given: give it again for more people.
+while it lasts, except for a [trial](#trials), which is stored the same way,
+and it ends at `--until` or when revoked. A grant's seats are fixed when it is
+given: give it again for more people. `--list` marks a trial with
+`"trial": true`.
+
+### Trials
+
+A free trial of a paid plan, started on the web without a card (decision of
+2026-12-29). **Trials open on 2027-01-07 at 00:00 in Seoul**, with the terms that
+name them (decision of 2026-12-30), or when `BILLING_TRIALS_FROM` says ([opening
+free trials](INSTALLATION.md#opening-free-trials)); until then the server answers
+every start with 503, and nothing about trials shows.
+
+- **What and how long:** Basic for a private repository and Pro for a personal
+  space or an organization, 14 days each. A trial gives what the plan gives.
+  Enterprise has no trial.
+- **Who:** whoever may buy the plan. A repository or a space has one trial, and
+  none once it had a plan. An account starts one trial of each plan. Where a
+  plan, or a trial, from above covers something there is nothing to try, nor for
+  a public repository, nor on a plan this server does not sell.
+- **Seats:** everyone with write access is covered. The seats follow the people
+  upwards, and a trial never leaves a space with less storage than it had.
+- **Beside a Basic that is paid for or granted:** the repositories of a space
+  that tries Pro share nothing while one of them has such a Basic, because the
+  others could use up what it gives. Each private repository then has 10 GiB of
+  its own. This follows at once when a Basic begins or ends during the trial; a
+  repository that then holds more than its 10 GiB has the seven days above.
+- **Buying meanwhile:** the plan can be bought at any time, and so can Basic for
+  a repository of a space that tries Pro. Buying the plan that is tried ends the
+  trial at that moment. A trial does not use up the launch promotion, and it
+  never stops, refuses or ends a plan somebody pays for.
+- **The end:** it ends by itself. Nothing is charged, and nothing is deleted
+  because of it. What is then over the limit of its plan has the seven days above.
+- **Reminder:** one e-mail, three days before the end, to the account that
+  started the trial, while it still manages what it is for. None after the plan
+  was bought, or where a plan above covers it after the end.
+- **What is asked:** a name, a job level, a role, the size of the company and
+  what CXTHub is for. A trial starts only when every question is answered: the
+  answers decide which pages of the guide the person is shown first, and what to
+  improve. The server keeps the last ones of each account for twelve months, or
+  until the account is deleted, and writes none of them to its log.
+- **Advertising by e-mail:** whoever starts a trial may also agree to it. That is
+  a question of its own, and no condition: the trial is the same without it. They
+  can give the consent or take it back at any time in the account settings. The
+  server keeps every change, with its time and the version of the words that were
+  asked with, until the account is deleted. It sends no advertising itself.
+- **Deleting:** the trial of a deleted repository or organization waits with it,
+  and a restore brings it back until its original end. When the account that
+  started it is deleted, the trial of its own space ends; one of an organization
+  runs on.
+
+```bash
+cxt-admin billing-trials             # trials with their end, whether the plan was bought, and how often each answer was given
+cxt-admin billing-trials --answers   # each account's answers too: personal data
+cxt-admin billing-trials --mail-list # who agreed to advertising by e-mail: address, name and answers
+cxt-admin billing-grant --revoke TRIAL_ID --actor NAME --apply   # end one early
+```
+
+A trial is a row of `billing_subscriptions` with the provider `operator` and the
+plan `trial`. The rows stay, so that a trial that ended still counts; unique
+indexes decide between two starts at the same moment. The answers are in
+`billing_trial_answers`, the consents in `marketing_consents`.
+
+**Send advertising only to `--mail-list`**, listed anew before each mail: it holds
+the accounts whose last word is yes, each with a verified address, and nobody
+else; where two accounts share an address, the last word of either counts.
+Without that consent the answers serve only what is written above. When the words
+of the question change, change `MarketingWording` in
+`backend/internal/domain/marketing_consent.go` with them.
 
 ### Custom contracts
 

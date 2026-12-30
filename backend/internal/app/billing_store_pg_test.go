@@ -315,7 +315,7 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 	if _, err := st.SaveBillingSubscription(ctx, wrongUnit); err == nil {
 		t.Fatal("a live Basic on a namespace was stored")
 	}
-	if covered, err := st.BillingCoveredBy(ctx, repoSubject(personalRepo.ID), now); err != nil || covered != "" {
+	if covered, err := st.BillingCoveredBy(ctx, repoSubject(personalRepo.ID), now); err != nil || covered.By != "" {
 		t.Fatalf("a personal repository covered by %q %v", covered, err)
 	}
 	if storage, err := st.BillingSubjectStorage(ctx, repoSubject(personalRepo.ID)); err != nil || storage.LimitBytes != 0 && storage.LimitBytes != 10*domain.GiB {
@@ -348,7 +348,7 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 	}
 	// Pro covers its space's repositories: they buy no Basic of their own.
 	for _, repo := range []string{otherRepo.ID, personalRepo.ID} {
-		if covered, err := st.BillingCoveredBy(ctx, repoSubject(repo), now); err != nil || covered != domain.BillingTierPro {
+		if covered, err := st.BillingCoveredBy(ctx, repoSubject(repo), now); err != nil || covered != (domain.BillingCoverage{By: domain.BillingTierPro, Lasting: domain.BillingTierPro}) {
 			t.Fatalf("a repository of a space on Pro covered by %q %v", covered, err)
 		}
 	}
@@ -369,7 +369,7 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 		t.Fatalf("organization of the enterprise %+v", p)
 	}
 	for _, subject := range []domain.BillingSubject{namespaceSubject(org.NamespaceID), repoSubject(orgRepo.ID)} {
-		if covered, err := st.BillingCoveredBy(ctx, subject, now); err != nil || covered != domain.BillingTierEnterprise {
+		if covered, err := st.BillingCoveredBy(ctx, subject, now); err != nil || covered != (domain.BillingCoverage{By: domain.BillingTierEnterprise, Lasting: domain.BillingTierEnterprise}) {
 			t.Fatalf("%v covered by %q %v", subject, covered, err)
 		}
 	}
@@ -471,7 +471,7 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 	if _, err := RevokeBillingGrant(ctx, st, grant.SubscriptionID, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if covered, err := st.BillingCoveredBy(ctx, namespaceSubject(org.NamespaceID), now.Add(2*time.Second)); err != nil || covered != "" {
+	if covered, err := st.BillingCoveredBy(ctx, namespaceSubject(org.NamespaceID), now.Add(2*time.Second)); err != nil || covered.By != "" {
 		t.Fatalf("a revoked grant still covers %q %v", covered, err)
 	}
 	if _, err := RevokeBillingGrant(ctx, st, grant.SubscriptionID, now.Add(2*time.Second)); !errors.Is(err, domain.ErrConflict) {

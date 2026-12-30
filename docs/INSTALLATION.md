@@ -710,6 +710,23 @@ The server keeps, for each e-mail, Resend's ID, the newest event and its time:
 no address and no text of the provider. It forgets them after 90 days, except
 for what is deleted and can still be restored.
 
+## Opening free trials
+
+Where billing is on, the [free trials of the paid plans](PRICING.md#trials) open
+by themselves on 2027-01-07 at 00:00 in Seoul (2027-01-06T15:00:00Z), when the
+terms that name them take effect. `BILLING_TRIALS_FROM` in the API's environment
+changes that:
+
+- an RFC 3339 time, such as `2027-02-01T00:00:00Z`: trials can be started from
+  that moment on;
+- `off`: trials are closed and nothing about them shows. No new ones start, and
+  the ones that run go on to their end;
+- anything else: trials are closed, and the log says so. Billing stays on.
+
+The reminder before a trial ends needs [e-mail](#invitation-email-with-resend).
+Trials must not be open while a server of a release that cannot start them still runs,
+and do not go back to such a release afterwards.
+
 ## Deleting an account on request
 
 There is no button for it. A person asks by e-mail, and the operator does it
@@ -731,6 +748,8 @@ with `cxt-admin account`. The person must be told what became of the request
 | Handle | free again; the account is shown as "Deleted account", `deleted-` and eight characters |
 | Sessions and notes in other people's repositories | stay there, under "Deleted account", without the names of the person's computers |
 | Commits in other people's repositories | stay, with the name and address Git wrote into them |
+| Answers given when starting a [free trial](PRICING.md#trials), and every consent to advertising by e-mail | deleted at once |
+| Free trials | one of the person's own space ends; one started for an organization, or a repository of it, runs on to its end, with the bare account ID |
 | Subscriptions and invoices | stay, with the bare account ID: the law asks for records of payments for five years |
 | Audit logs of organizations and enterprises, "who did it" fields | stay, with the bare account ID; the audit log of an organization or enterprise deleted for good goes one year after that |
 | E-mails at Resend (address, subject and text) | not deleted by the command; gone when Resend's own period for sent e-mails ends |

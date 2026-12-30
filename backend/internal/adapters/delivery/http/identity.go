@@ -36,6 +36,7 @@ type IdentityBackend interface {
 	ResolveUser(ctx context.Context, bearer string) (domain.User, error)
 
 	UpdateAccount(ctx context.Context, u domain.User, username *string, patch domain.UserPreferencesPatch) (domain.User, error)
+	MarketingConsent(ctx context.Context, account string) (*domain.MarketingConsent, error)
 	CreateCLIToken(ctx context.Context, userID, label string) (domain.Session, error)
 	CreateRepository(ctx context.Context, owner domain.User, name string) (domain.Repository, error)
 	CreateRepositoryTakingAddress(ctx context.Context, owner domain.User, name string) (domain.Repository, error)
@@ -411,10 +412,23 @@ func (s *Server) admitLogin(path string) func(context.Context, string) error {
 // OthersEnded is true, and only present, when the sign-in asked for it
 // (?others=end) and the account's other browsers were signed out.
 type sessionResponse struct {
-	User           domain.User `json:"user"`
-	ExpiresAt      time.Time   `json:"expires_at"`
-	AccountCreated bool        `json:"account_created,omitempty"`
-	OthersEnded    bool        `json:"others_ended,omitempty"`
+	User           ownAccount `json:"user"`
+	ExpiresAt      time.Time  `json:"expires_at"`
+	AccountCreated bool       `json:"account_created,omitempty"`
+	OthersEnded    bool       `json:"others_ended,omitempty"`
+}
+
+// ownAccount is what only the signed-in account is told about itself: its
+// settings spelled out, and what it last said about advertising by e-mail,
+// left out when it never said anything.
+type ownAccount struct {
+	domain.User
+	MarketingConsent *domain.MarketingConsent `json:"marketing_consent,omitempty"`
+}
+
+func (s *Server) ownAccount(ctx context.Context, u domain.User) (ownAccount, error) {
+	consent, err := s.id.MarketingConsent(ctx, u.ID)
+	return ownAccount{User: u.WithTokenActivitySetting(), MarketingConsent: consent}, err
 }
 
 // createSession exchanges an IDP token (Authorization: Bearer) for a server session and stores it as an HttpOnly cookie (for login). If relogging (if the request includes a previous session cookie), the previous session is discarded — the cookie is overwritten by the new token, leaving an orphan session on the server without creating a new one. Other device sessions are not affected, unless the request asks to end them with ?others=end, as after a new password.
@@ -440,6 +454,10 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusServiceUnavailable, "unavailable", "request allowance unavailable")
 		return
 	}
+	var account ownAccount
+	if err == nil {
+		account, err = s.ownAccount(r.Context(), u)
+	}
 	if err != nil {
 		code, status := mapError(err)
 		s.writeError(w, status, code, err.Error())
@@ -451,7 +469,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	// A failure to end them is not one of this sign-in: the answer then does not say that they were ended.
 	othersEnded := r.URL.Query().Get("others") == "end" && s.id.EndOtherWebSessions(r.Context(), u.ID, sess.Token) == nil
 	s.setSessionCookie(w, sess.Token, sess.ExpiresAt)
-	s.respond(w, sessionResponse{User: u.WithTokenActivitySetting(), ExpiresAt: sess.ExpiresAt, AccountCreated: created, OthersEnded: othersEnded}, nil)
+	s.respond(w, sessionResponse{User: account, ExpiresAt: sess.ExpiresAt, AccountCreated: created, OthersEnded: othersEnded}, nil)
 }
 
 // logout deletes the current session and expires the cookie.
@@ -464,13 +482,15 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 // me answers the signed-in account, with its settings spelled out.
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	u, _ := userFrom(r.Context())
-	s.respond(w, u.WithTokenActivitySetting(), nil)
+	account, err := s.ownAccount(r.Context(), u)
+	s.respond(w, account, err)
 }
 
 // updateMe updates account settings. nil fields are unchanged (partial PATCH).
 // username is a heavy change that alters the URL (422 format error / 409 conflict), nickname is free.
 // show_token_activity says whether other viewers see the account's token activity,
-// show_computer_name whether other readers are told its computers' names.
+// show_computer_name whether other readers are told its computers' names,
+// marketing_consent whether it may be sent advertising by e-mail.
 // An older web client may still send load_mode, the removed load preference: the decoder ignores it.
 func (s *Server) updateMe(w http.ResponseWriter, r *http.Request) {
 	var body struct {
@@ -480,14 +500,20 @@ func (s *Server) updateMe(w http.ResponseWriter, r *http.Request) {
 		Locale            *string `json:"locale"`
 		ShowTokenActivity *bool   `json:"show_token_activity"`
 		ShowComputerName  *bool   `json:"show_computer_name"`
+		MarketingConsent  *bool   `json:"marketing_consent"`
 	}
 	if !s.decode(w, r, &body) {
 		return
 	}
 	u, _ := userFrom(r.Context())
 	out, err := s.id.UpdateAccount(r.Context(), u, body.Username, domain.UserPreferencesPatch{Nickname: body.Nickname, Avatar: body.Avatar,
-		Locale: body.Locale, ShowTokenActivity: body.ShowTokenActivity, ShowComputerName: body.ShowComputerName})
-	s.respond(w, out.WithTokenActivitySetting(), err)
+		Locale: body.Locale, ShowTokenActivity: body.ShowTokenActivity, ShowComputerName: body.ShowComputerName,
+		MarketingConsent: body.MarketingConsent})
+	var account ownAccount
+	if err == nil {
+		account, err = s.ownAccount(r.Context(), out)
+	}
+	s.respond(w, account, err)
 }
 
 // patchRepository updates repository settings (visibility·policy — owner only, partial PATCH).

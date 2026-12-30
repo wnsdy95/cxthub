@@ -53,6 +53,9 @@ type BillingConfig struct {
 	// live, PAYPAL_ENV), recorded on each subscription. Only billing that
 	// runs in live ends subscriptions recorded as sandbox ones.
 	Environment string
+	// TrialsFrom is when free trials of the plans open
+	// (BILLING_TRIALS_FROM); zero keeps them closed.
+	TrialsFrom time.Time
 }
 
 // DefaultEnterpriseGrace is the grace of enterprises that existed before
@@ -105,8 +108,9 @@ func (b *BillingService) EndSpaceCoveredPlans(ctx context.Context, namespaceID s
 // enterprise's Enterprise plan covers: the organization is on Enterprise
 // from then on, and on Free should it leave the enterprise. What was paid for
 // the rest of the period is refunded by the periodic pass
-// (SettleCoverageRefunds); a grant has nothing to refund. scope limits it to
-// a space or an enterprise's spaces; nil means every space.
+// (SettleCoverageRefunds); a grant has nothing to refund, and a trial of Pro
+// just closes. scope limits it to a space or an enterprise's spaces; nil
+// means every space.
 func (b *BillingService) EndCoveredPlans(ctx context.Context, scope *domain.BillingSubject) error {
 	now := b.now()
 	plans, err := b.store.BillingCoveredPlans(ctx, scope, now)
@@ -116,6 +120,15 @@ func (b *BillingService) EndCoveredPlans(ctx context.Context, scope *domain.Bill
 	var errs []error
 	for _, plan := range plans {
 		sub := plan.Subscription
+		if sub.IsPlanTrial() {
+			ended, err := endTrial(ctx, b.store, sub.Subject, now)
+			if err != nil {
+				errs = append(errs, err)
+			} else if ended {
+				log.Printf("billing: %s is on the Enterprise plan of enterprise %s; its trial of %s ended", sub.Subject.String(), plan.EnterpriseID, sub.Tier)
+			}
+			continue
+		}
 		state := domain.BillingRefundPending
 		if sub.Provider != domain.BillingProviderPayPal {
 			state = domain.BillingRefundNone
@@ -152,6 +165,7 @@ type BillingService struct {
 	// alertedPlans are the subscriptions UnknownPlanAlerts told about.
 	alertedPlans map[string]bool
 	pauseNotices BillingPauseNotices
+	trialNotices BillingTrialNotices
 }
 
 var _ EnterpriseSettingsPolicy = (*BillingService)(nil)
@@ -324,10 +338,14 @@ func (b *BillingService) Catalog() domain.BillingCatalog {
 			s := domain.BillingPlanKey{Tier: tier, Interval: interval, Promo: promo}.Schedule()
 			return &s
 		}
-		out.Plans = append(out.Plans, domain.BillingCatalogPlan{Terms: terms,
+		plan := domain.BillingCatalogPlan{Terms: terms,
 			Monthly: schedule(domain.BillingMonthly, false), Annual: schedule(domain.BillingAnnual, false),
 			MonthlyPromotion: schedule(domain.BillingMonthly, true), AnnualPromotion: schedule(domain.BillingAnnual, true),
-			AnnualPromotionPercent: domain.AnnualPromotionPercent(tier), Available: b.tierAvailable(tier)})
+			AnnualPromotionPercent: domain.AnnualPromotionPercent(tier), Available: b.tierAvailable(tier)}
+		if b.trialOffered(tier) {
+			plan.TrialDays = domain.BillingTrialDays(tier)
+		}
+		out.Plans = append(out.Plans, plan)
 	}
 	return out
 }
@@ -335,7 +353,8 @@ func (b *BillingService) Catalog() domain.BillingCatalog {
 // awaitingApproval reports whether a checkout still waits for the payer at
 // PayPal: it is pending or approved, younger than billingPendingApproval (an
 // older one is no longer refreshed and may never leave the store), and no other
-// subscription of the subject activated after it was created.
+// subscription of the subject activated after it was created. A trial does not
+// count: the checkout may still be approved during it.
 func awaitingApproval(s domain.BillingSubscription, subs []domain.BillingSubscription, now time.Time) bool {
 	if s.Status != domain.BillingApprovalPending && s.Status != domain.BillingApproved {
 		return false
@@ -344,7 +363,7 @@ func awaitingApproval(s domain.BillingSubscription, subs []domain.BillingSubscri
 		return false
 	}
 	for _, o := range subs {
-		if o.SubscriptionID != s.SubscriptionID && o.ActivatedAt != nil && o.ActivatedAt.After(s.CreatedAt) {
+		if o.SubscriptionID != s.SubscriptionID && !o.IsPlanTrial() && o.ActivatedAt != nil && o.ActivatedAt.After(s.CreatedAt) {
 			return false
 		}
 	}
@@ -365,9 +384,10 @@ func (b *BillingService) everActivated(subs []domain.BillingSubscription) bool {
 }
 
 // countsForPromotion says whether a subscription counts as having had the
-// launch promotion: in live, one recorded as made in the sandbox does not.
+// launch promotion: a trial does not, nor, in live, one recorded as made in
+// the sandbox.
 func (b *BillingService) countsForPromotion(s domain.BillingSubscription) bool {
-	return b.config.Environment != "live" || s.Environment != "sandbox"
+	return !s.IsPlanTrial() && (b.config.Environment != "live" || s.Environment != "sandbox")
 }
 
 // promotionFor says whether a checkout by an account for a subject gets the
@@ -410,8 +430,19 @@ func (b *BillingService) Overview(ctx context.Context, account string) (domain.B
 	if err != nil {
 		return domain.BillingOverview{}, err
 	}
+	var tried []domain.BillingTier
+	if b.trialsOpen() {
+		if tried, err = b.store.BillingTrialTiers(ctx, account); err != nil {
+			return domain.BillingOverview{}, err
+		}
+		if answers, err := b.store.BillingTrialAnswers(ctx, account); err == nil {
+			out.TrialAnswers = &answers
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			return domain.BillingOverview{}, err
+		}
+	}
 	for _, info := range subjects {
-		space, err := b.space(ctx, info, promotionUsed)
+		space, err := b.space(ctx, info, promotionUsed, tried)
 		if err != nil {
 			return domain.BillingOverview{}, err
 		}
@@ -421,7 +452,7 @@ func (b *BillingService) Overview(ctx context.Context, account string) (domain.B
 	return out, err
 }
 
-func (b *BillingService) space(ctx context.Context, info outbound.BillingSubjectInfo, promotionUsed bool) (domain.BillingSpace, error) {
+func (b *BillingService) space(ctx context.Context, info outbound.BillingSubjectInfo, promotionUsed bool, tried []domain.BillingTier) (domain.BillingSpace, error) {
 	now := b.now()
 	subs, err := b.store.ListBillingSubscriptions(ctx, info.Subject)
 	if err != nil {
@@ -429,8 +460,13 @@ func (b *BillingService) space(ctx context.Context, info outbound.BillingSubject
 	}
 	out := domain.BillingSpace{Subject: info.Subject, Kind: info.Kind, Slug: info.Slug, Name: info.Name, Parent: info.Parent, Elsewhere: info.Elsewhere, Public: info.Public,
 		Entitlement: domain.BestEntitlement(subs, now)}
-	if out.CoveredBy, err = b.store.BillingCoveredBy(ctx, info.Subject, now); err != nil {
+	coverage, err := b.store.BillingCoveredBy(ctx, info.Subject, now)
+	if err != nil {
 		return domain.BillingSpace{}, err
+	}
+	out.CoveredBy = coverage.By
+	if coverage.Lasting == "" {
+		out.CoveredUntil = coverage.Until
 	}
 	// An organization on its enterprise's Enterprise plan has that plan: its
 	// own ended when the enterprise began to cover it.
@@ -452,11 +488,14 @@ func (b *BillingService) space(ctx context.Context, info outbound.BillingSubject
 		if awaitingApproval(s, subs, now) {
 			out.PendingApproval = true
 		}
-		if !enterprisePlan && out.Subscription == nil && (s.SubscriptionID == out.Entitlement.SubscriptionID || (out.Entitlement.SubscriptionID == "" && s.ActivatedAt != nil)) {
+		// A trial that ended is never the latest plan: one whose payment
+		// failed may be older.
+		if !enterprisePlan && out.Subscription == nil && (s.SubscriptionID == out.Entitlement.SubscriptionID || (out.Entitlement.SubscriptionID == "" && s.ActivatedAt != nil && !s.IsPlanTrial())) {
 			out.Subscription = &s
 		}
 	}
-	if s := out.Subscription; s != nil && s.Entitles(now) {
+	// The end of a trial is no payment: Trial carries it.
+	if s := out.Subscription; s != nil && s.Entitles(now) && !s.IsPlanTrial() {
 		if s.Status == domain.BillingActive {
 			out.NextBillingAt = s.CurrentPeriodEnd
 			s.NextPaymentCents = b.nextPaymentCents(*s, now)
@@ -474,7 +513,8 @@ func (b *BillingService) space(ctx context.Context, info outbound.BillingSubject
 	if out.Storage, err = b.store.BillingSubjectStorage(ctx, info.Subject); err != nil {
 		return domain.BillingSpace{}, err
 	}
-	if tier, ok := domain.BillingKindTier(info.Kind); ok && out.CoveredBy == "" && !info.Public {
+	out.Trial = b.spaceTrial(out, subs, tried)
+	if tier, ok := domain.BillingKindTier(info.Kind); ok && coverage.Lasting == "" && !info.Public {
 		if out.People, err = b.store.BillingPeople(ctx, info.Subject); err != nil {
 			return domain.BillingSpace{}, err
 		}
@@ -524,7 +564,8 @@ func (b *BillingService) returnURLs() (string, string) {
 // already free with no storage limit. The promotion plan is used while the promotion
 // runs, for a subject that never had an active subscription and an account
 // that never had the promotion. A checkout buys at least the seats or bundles
-// the subject's people need.
+// the subject's people need. A trial, of the subject or above it, refuses no
+// checkout; the subject's own ends when the subscription activates (save).
 func (b *BillingService) Checkout(ctx context.Context, account string, checkout domain.BillingCheckout) (domain.BillingRedirect, error) {
 	if err := checkout.Validate(); err != nil {
 		return domain.BillingRedirect{}, err
@@ -547,11 +588,11 @@ func (b *BillingService) Checkout(ctx context.Context, account string, checkout 
 	if err != nil {
 		return domain.BillingRedirect{}, err
 	}
-	if covered != "" {
-		if covered == domain.BillingCoveredByOperator {
+	if covered.Lasting != "" {
+		if covered.Lasting == domain.BillingCoveredByOperator {
 			return domain.BillingRedirect{}, fmt.Errorf("%w: the plan of its space already covers this %s", domain.ErrConflict, info.Kind)
 		}
-		return domain.BillingRedirect{}, fmt.Errorf("%w: %s already covers this %s", domain.ErrConflict, covered, info.Kind)
+		return domain.BillingRedirect{}, fmt.Errorf("%w: %s already covers this %s", domain.ErrConflict, covered.Lasting, info.Kind)
 	}
 	terms, _ := domain.BillingTerms(checkout.Tier)
 	subs, err := b.currentSubscriptions(ctx, checkout.Subject)
@@ -559,7 +600,7 @@ func (b *BillingService) Checkout(ctx context.Context, account string, checkout 
 		return domain.BillingRedirect{}, err
 	}
 	for _, s := range subs {
-		if s.Status == domain.BillingActive || s.Status == domain.BillingApproved || s.Status == domain.BillingSuspended {
+		if !s.IsPlanTrial() && standing(s) {
 			return domain.BillingRedirect{}, domain.ErrSubscriptionExists
 		}
 	}
@@ -685,6 +726,17 @@ func (b *BillingService) sync(ctx context.Context, read outbound.BillingProvider
 	}
 	saved, fresh, err := b.save(ctx, sub, event, false)
 	if errors.Is(err, domain.ErrSubscriptionExists) {
+		// A trial that began at the same moment gives way to what was paid
+		// for: now that it is there, save closes it.
+		trial, lookup := b.heldByTrial(ctx, subject, read.ID)
+		if lookup != nil {
+			return domain.BillingSubscription{}, false, lookup
+		}
+		if trial {
+			saved, fresh, err = b.save(ctx, sub, event, false)
+		}
+	}
+	if errors.Is(err, domain.ErrSubscriptionExists) {
 		// Another subscription of the subject became active first, at the
 		// same moment: the unique index decided.
 		return b.refuseActivation(ctx, read, subject, key, "another subscription of the space is active", event)
@@ -695,6 +747,21 @@ func (b *BillingService) sync(ctx context.Context, read outbound.BillingProvider
 		return b.refuseActivation(ctx, read, subject, key, "the PayPal account that paid already had the launch promotion", event)
 	}
 	return saved, fresh, err
+}
+
+// heldByTrial says whether only a trial kept a subscription from becoming its
+// subject's active one.
+func (b *BillingService) heldByTrial(ctx context.Context, subject domain.BillingSubject, id string) (bool, error) {
+	subs, err := b.store.ListBillingSubscriptions(ctx, subject)
+	trial := false
+	for _, s := range subs {
+		if s.IsPlanTrial() {
+			trial = true
+		} else if s.SubscriptionID != id && s.Status == domain.BillingActive {
+			return false, err
+		}
+	}
+	return trial, err
 }
 
 // paused says whether a deletion paused a subscription, and nothing decided
@@ -761,7 +828,9 @@ func (b *BillingService) buyer(ctx context.Context, id string) string {
 
 // save stores a subscription (and the event that led to it) and puts the
 // subject's plans on its spaces, in one transaction. A refused subscription
-// keeps no paid period.
+// keeps no paid period. A subscription that becomes active ends the subject's
+// trial in the same transaction, never earlier: whoever turns back at PayPal
+// keeps the trial.
 func (b *BillingService) save(ctx context.Context, sub domain.BillingSubscription, event *billingEvent, refused bool) (domain.BillingSubscription, bool, error) {
 	var saved domain.BillingSubscription
 	fresh := true
@@ -773,6 +842,11 @@ func (b *BillingService) save(ctx context.Context, sub domain.BillingSubscriptio
 			}
 		}
 		var err error
+		if sub.Status == domain.BillingActive {
+			if _, err = b.store.EndBillingTrial(ctx, sub.Subject, b.now()); err != nil {
+				return err
+			}
+		}
 		if saved, err = b.store.SaveBillingSubscription(ctx, sub); err != nil {
 			return err
 		}
@@ -856,13 +930,14 @@ func (b *BillingService) activationRefusal(ctx context.Context, read outbound.Bi
 	// A Basic approved after a plan above came to cover its repository (its
 	// space bought Pro, its organization joined an enterprise on Enterprise,
 	// or the operator provisioned its space) would be charged for nothing:
-	// checkout refused it, and so does its activation.
+	// checkout refused it, and so does its activation. A trial above ends, so
+	// it refuses neither.
 	if subject.Kind == domain.BillingSubjectRepository {
 		covered, err := b.store.BillingCoveredBy(ctx, subject, b.now())
 		if err != nil {
 			return "", err
 		}
-		if covered != "" {
+		if covered.Lasting != "" {
 			return "a plan of the space it is in already covers the repository", nil
 		}
 	}
@@ -870,7 +945,7 @@ func (b *BillingService) activationRefusal(ctx context.Context, read outbound.Bi
 	for _, other := range others {
 		switch {
 		case other.SubscriptionID == read.ID:
-		case other.Status == domain.BillingActive:
+		case other.Status == domain.BillingActive && !other.IsPlanTrial():
 			return "another subscription of the space is active", nil
 		case key.Promo && other.ActivatedAt != nil && b.countsForPromotion(other):
 			reason = "the space already had the launch promotion"
@@ -1339,7 +1414,8 @@ func (b *BillingService) checkQuantity(ctx context.Context, s domain.BillingSubs
 // refunded; the covering plan holds the repository from then on (its storage
 // follows the covering plan at once). An organization's own Pro that its
 // enterprise's Enterprise plan covers ends at once instead
-// (EndCoveredPlans), and the rest of its period is refunded.
+// (EndCoveredPlans), and the rest of its period is refunded. A trial above
+// stops nothing: the Basic is still there when it ends.
 func (b *BillingService) StopCoveredRenewals(ctx context.Context) error {
 	subs, err := b.store.RenewingSubscriptions(ctx)
 	if err != nil {
@@ -1350,11 +1426,12 @@ func (b *BillingService) StopCoveredRenewals(ctx context.Context) error {
 		if sub.Subject.Kind != domain.BillingSubjectRepository || sub.EndedAt != nil {
 			continue
 		}
-		covered, err := b.store.BillingCoveredBy(ctx, sub.Subject, b.now())
+		coverage, err := b.store.BillingCoveredBy(ctx, sub.Subject, b.now())
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
+		covered := coverage.Lasting
 		if covered == "" {
 			continue
 		}
@@ -1434,10 +1511,12 @@ func (b *BillingService) EndOtherEnvironments(ctx context.Context) error {
 // Pass is one run of billing's periodic work: check plans not yet checked,
 // note when billing started, put each space's plan on it (a new space, an
 // organization joining an enterprise, a cancelled subscription's period
-// ending), stop the renewal of a repository's Basic that a plan above it
-// covers, read again what a webhook may have missed, compare seats and
-// bundles with people, forget events the provider no longer delivers again,
-// and tell the operator about spaces past the fair-use alert.
+// ending), after closing the trials past their end and raising the others with
+// their people, tell whoever started a trial that it ends soon, stop the
+// renewal of a repository's Basic that a plan above it covers, read again what
+// a webhook may have missed, compare seats and bundles with people, forget
+// events the provider no longer delivers again, and tell the operator about
+// spaces past the fair-use alert.
 func (b *BillingService) Pass(ctx context.Context) error {
 	var errs []error
 	mismatched, err := b.VerifyPlans(ctx)
@@ -1451,9 +1530,11 @@ func (b *BillingService) Pass(ctx context.Context) error {
 	errs = append(errs, b.EndOtherEnvironments(ctx))
 	errs = append(errs, b.EndCoveredPlans(ctx, nil))
 	errs = append(errs, b.ExpireStaleGrants(ctx))
+	errs = append(errs, b.RaiseTrials(ctx))
 	if _, err := b.store.ApplyBillingPolicies(ctx, nil, b.now()); err != nil {
 		errs = append(errs, err)
 	}
+	errs = append(errs, b.RemindTrials(ctx))
 	errs = append(errs, b.StopCoveredRenewals(ctx))
 	errs = append(errs, b.UnknownPlanAlerts(ctx))
 	errs = append(errs, b.SettleCoverageRefunds(ctx))
@@ -1490,11 +1571,34 @@ func (b *BillingService) Pass(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// ExpireStaleGrants marks ended the operator grants, contracts included,
-// still marked active past their end, keeping their end: the subject may
-// then have another subscription or contract, and its plans follow at the
-// pass's policy step. A contract so ended gets an ended event in its history
-// and the enterprise's audit log, by "system".
+// RaiseTrials gives each running trial the seats its people need now, never
+// fewer than it has. Nobody is charged for them: they make the
+// storage of a trial of Pro grow with the team.
+func (b *BillingService) RaiseTrials(ctx context.Context) error {
+	trials, err := b.store.ActiveBillingTrials(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, s := range trials {
+		terms, ok := domain.BillingTerms(s.Tier)
+		if !ok {
+			continue
+		}
+		people, err := b.store.BillingPeople(ctx, s.Subject)
+		if quantity := terms.QuantityFor(people); err == nil && quantity > s.Quantity {
+			err = b.store.RaiseBillingTrial(ctx, s.SubscriptionID, quantity, b.now())
+		}
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// ExpireStaleGrants marks ended the operator grants, trials and contracts
+// included, still marked active past their end, keeping their end: the
+// subject may then have another subscription or contract, and its plans
+// follow at the pass's policy step. A contract so ended gets an ended event
+// in its history and the enterprise's audit log, by "system".
 func (b *BillingService) ExpireStaleGrants(ctx context.Context) error {
 	now := b.now()
 	stale, err := b.store.StaleOperatorGrants(ctx, now)
@@ -1502,7 +1606,7 @@ func (b *BillingService) ExpireStaleGrants(ctx context.Context) error {
 		return err
 	}
 	for _, s := range stale {
-		log.Printf("billing: operator grant %s of %s ended %s; marked ended", s.SubscriptionID, s.Subject, s.CurrentPeriodEnd.UTC().Format(time.RFC3339))
+		log.Printf("billing: %s %s of %s ended %s; marked ended", grantName(s), s.SubscriptionID, s.Subject, s.CurrentPeriodEnd.UTC().Format(time.RFC3339))
 	}
 	_, err = expireStaleGrants(ctx, b.store, stale, now, "")
 	return err

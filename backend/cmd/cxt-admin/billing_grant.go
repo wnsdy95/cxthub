@@ -31,8 +31,10 @@ already covers: a repository of a space on Pro, an organization or its
 repository of an enterprise on Enterprise), lists a subject's subscriptions and grants, or
 ends a grant. A grant holds at least the seats or bundles the subject's
 people need; --seats and --bundles ask for more. A grant is the subject's one
-active subscription: a checkout is refused while it lasts. Without --apply
-nothing is changed and the answer says what would be.
+active subscription: a checkout is refused while it lasts, except for a trial,
+which its subject's manager started. --list marks a trial with "trial": true,
+and --revoke ends one early. Without --apply nothing is changed and the answer
+says what would be.
 Requires CXT_POSTGRES_DSN; directory: --dir, CXT_MIGRATIONS_DIR,
 schemas/db/migrations.`
 
@@ -109,8 +111,23 @@ func parseBillingGrantOptions(args []string, directory string) (billingGrantOpti
 type billingGrantAnswer struct {
 	Applied       bool                         `json:"applied"`
 	Subject       *outbound.BillingSubjectInfo `json:"subject,omitempty"`
-	Grant         *domain.BillingSubscription  `json:"grant,omitempty"`
-	Subscriptions []domain.BillingSubscription `json:"subscriptions,omitempty"`
+	Grant         *billingGrantRow             `json:"grant,omitempty"`
+	Subscriptions []billingGrantRow            `json:"subscriptions,omitempty"`
+}
+
+// billingGrantRow tells a trial from what the operator gave: both have the
+// provider "operator", and a subscription's JSON leaves its plan out.
+type billingGrantRow struct {
+	domain.BillingSubscription
+	Trial bool `json:"trial,omitempty"`
+}
+
+func billingGrantRows(subs ...domain.BillingSubscription) []billingGrantRow {
+	rows := make([]billingGrantRow, len(subs))
+	for i, sub := range subs {
+		rows[i] = billingGrantRow{BillingSubscription: sub, Trial: sub.IsPlanTrial()}
+	}
+	return rows
 }
 
 func runBillingGrant(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -166,7 +183,7 @@ func runBillingGrant(ctx context.Context, args []string, stdout, stderr io.Write
 				return fmt.Errorf("billing-grant: nothing was changed: %w", err)
 			}
 		}
-		if err := encoder.Encode(billingGrantAnswer{Applied: o.apply, Grant: &grant}); err != nil {
+		if err := encoder.Encode(billingGrantAnswer{Applied: o.apply, Grant: &billingGrantRows(grant)[0]}); err != nil {
 			return err
 		}
 		return billingGrantNote(stderr, o.apply, "ended")
@@ -187,7 +204,7 @@ func runBillingGrant(ctx context.Context, args []string, stdout, stderr io.Write
 		return err
 	}
 	if o.list {
-		return encoder.Encode(billingGrantAnswer{Subject: &info, Subscriptions: subs})
+		return encoder.Encode(billingGrantAnswer{Subject: &info, Subscriptions: billingGrantRows(subs...)})
 	}
 	// The dry run refuses what the grant would refuse.
 	tier, ok := domain.BillingKindTier(info.Kind)
@@ -198,13 +215,13 @@ func runBillingGrant(ctx context.Context, args []string, stdout, stderr io.Write
 		return fmt.Errorf("billing-grant: %s is given %s, not %s; nothing was changed", info.Slug, tier, o.tier)
 	}
 	grant := app.BillingGrant{Subject: info.Subject, Tier: tier, Quantity: quantity, Until: until, Actor: o.actor}
-	answer := billingGrantAnswer{Applied: o.apply, Subject: &info, Subscriptions: subs}
+	answer := billingGrantAnswer{Applied: o.apply, Subject: &info, Subscriptions: billingGrantRows(subs...)}
 	if o.apply {
 		saved, err := app.GrantBilling(ctx, storage, grant, now)
 		if err != nil {
 			return fmt.Errorf("billing-grant: nothing was changed: %w", err)
 		}
-		answer.Grant = &saved
+		answer.Grant = &billingGrantRows(saved)[0]
 	}
 	if err := encoder.Encode(answer); err != nil {
 		return err

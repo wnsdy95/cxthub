@@ -28,19 +28,23 @@ func (s *IdentityService) queueNotice(ctx context.Context, id string, message do
 	return store.QueueNoticeEmail(ctx, domain.NoticeEmail{ID: id, Message: message, EmailDelivery: domain.EmailDelivery{State: "queued", NextAttempt: time.Now().UTC()}})
 }
 
-// NoticeEmailWorker sends the queued notices, and forgets old ones and old
-// outcomes.
+// NoticeEmailWorker sends the queued notices, and forgets old ones, old
+// outcomes and old answers.
 type NoticeEmailWorker struct {
 	service  *IdentityService
 	queue    outbound.NoticeEmailStore
 	outcomes outbound.EmailOutcomeStore
+	// answers are the ones given when starting a trial. They are forgotten
+	// here because this worker also runs where billing is off.
+	answers outbound.BillingTrialAnswerStore
 }
 
 // NoticeEmailWorker answers false when the store has no such queue.
 func (s *IdentityService) NoticeEmailWorker() (*NoticeEmailWorker, bool) {
 	queue, queues := s.repositories.(outbound.NoticeEmailStore)
 	outcomes, keeps := s.repositories.(outbound.EmailOutcomeStore)
-	return &NoticeEmailWorker{service: s, queue: queue, outcomes: outcomes}, queues && keeps
+	answers, _ := s.repositories.(outbound.BillingTrialAnswerStore)
+	return &NoticeEmailWorker{service: s, queue: queue, outcomes: outcomes, answers: answers}, queues && keeps
 }
 
 // Run looks at the queue every three seconds and forgets once an hour.
@@ -57,7 +61,7 @@ func (w *NoticeEmailWorker) Run(ctx context.Context) {
 		if now := time.Now(); !now.Before(next) {
 			next = now.Add(time.Hour)
 			if err := w.Prune(ctx, now); err != nil && ctx.Err() == nil {
-				log.Printf("e-mail: old outcomes and notices are still there: %v", err)
+				log.Printf("e-mail: old outcomes, notices or trial answers are still there: %v", err)
 			}
 		}
 		for range 10 {
@@ -73,7 +77,11 @@ func (w *NoticeEmailWorker) Run(ctx context.Context) {
 }
 
 func (w *NoticeEmailWorker) Prune(ctx context.Context, now time.Time) error {
-	return w.outcomes.PruneEmails(ctx, now.Add(-emailOutcomesKept), now.Add(-noticeEmailsKept))
+	err := w.outcomes.PruneEmails(ctx, now.Add(-emailOutcomesKept), now.Add(-noticeEmailsKept))
+	if w.answers != nil {
+		err = errors.Join(err, w.answers.PruneBillingTrialAnswers(ctx, now.AddDate(0, -domain.BillingTrialAnswersKept, 0)))
+	}
+	return err
 }
 
 // Send sends at most one due notice and answers whether there was one.

@@ -128,6 +128,23 @@ func TestAPIRefusesToStartWithoutTheBillingPauseRights(t *testing.T) {
 	}
 }
 
+type billingTrialRights struct{ missing []string }
+
+func (r billingTrialRights) BillingTrialRightsMissing(context.Context) ([]string, error) {
+	return r.missing, nil
+}
+
+// Nor while it lacks a right of 0216's script.
+func TestAPIRefusesToStartWithoutTheBillingTrialRights(t *testing.T) {
+	err := requireBillingTrialRights(context.Background(), billingTrialRights{missing: []string{"DELETE on billing_trial_answers", "INSERT on marketing_consents"}})
+	if err == nil || !strings.Contains(err.Error(), "DELETE on billing_trial_answers, INSERT on marketing_consents") || !strings.Contains(err.Error(), "runtime_rights/0216.sql") {
+		t.Fatalf("missing rights: %v", err)
+	}
+	if err := requireBillingTrialRights(context.Background(), billingTrialRights{}); err != nil {
+		t.Fatalf("every right: %v", err)
+	}
+}
+
 type deletionRights struct {
 	missing []string
 	err     error

@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -231,6 +232,56 @@ func TestPGRuntimeRights0213GiveSourcesOnlyToWriters(t *testing.T) {
 // So does the script of 0216 with the answers of the trials and the consent to mail.
 func TestPGRuntimeRights0216GiveTrialAnswersOnlyToWriters(t *testing.T) {
 	checkPGRuntimeRights(t, runtimeRights0216, false)
+}
+
+// They are all the API's account needs to keep, read and forget both.
+func TestPGRuntimeRights0216AreEnoughForAnswersAndConsents(t *testing.T) {
+	fixture, storage := migrationVerificationStorePG(t)
+	if _, err := storage.ApplyPublicMigrations(fixture.ctx, migrationVerificationBundlePG); err != nil {
+		t.Fatal(err)
+	}
+	const person = "u_consenting"
+	if err := storage.UpsertUser(fixture.ctx, domain.User{ID: person, Email: "alex@example.test", Name: "Alex", Username: "alex"}); err != nil {
+		t.Fatal(err)
+	}
+	writer := pgx.Identifier{runtimeRightsAccount(t, fixture, "cxt_rights_writer_")}.Sanitize()
+	script, err := os.ReadFile(runtimeRights0216)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.observer.Exec(fixture.ctx, "GRANT SELECT, INSERT, UPDATE ON public.repos, public.users TO "+writer+";"+string(script)); err != nil {
+		t.Fatal(err)
+	}
+	config := fixture.config.Copy()
+	config.ConnConfig.RuntimeParams["search_path"] = "public"
+	config.ConnConfig.RuntimeParams["role"] = strings.Trim(writer, `"`)
+	pool, err := pgxpool.NewWithConfig(fixture.ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := &PostgresStore{pool: pool}
+	t.Cleanup(account.Close)
+	now := time.Now().UTC()
+	for _, consented := range []bool{true, false} {
+		if err := account.SaveMarketingConsent(fixture.ctx, person, consented, now); err != nil {
+			t.Fatal(err)
+		}
+		if said, err := account.MarketingConsent(fixture.ctx, person); err != nil || said.Consented != consented {
+			t.Fatalf("the consent: %+v %v", said, err)
+		}
+		if err := account.SaveBillingTrialAnswers(fixture.ctx, person, domain.BillingTrialAnswers{Name: "Alex", JobLevel: "lead", Role: "it", CompanySize: "s1", Purposes: []string{"audit"}}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := account.PruneBillingTrialAnswers(fixture.ctx, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := account.BillingTrialAnswers(fixture.ctx, person); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("forgotten answers: %v", err)
+	}
+	if _, err := account.pool.Exec(fixture.ctx, `DELETE FROM marketing_consents WHERE account_id=$1`, person); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestPGIdentityGroupRightsMissingUntilTheScriptRuns(t *testing.T) {

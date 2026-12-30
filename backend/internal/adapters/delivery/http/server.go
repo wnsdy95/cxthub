@@ -923,6 +923,8 @@ func mapError(err error) (code string, status int) {
 		return "email_event_unverified", http.StatusBadRequest
 	case errors.Is(err, domain.ErrSubscriptionExists):
 		return "subscription_exists", http.StatusConflict
+	case errors.Is(err, domain.ErrTrialUsed):
+		return "trial_used", http.StatusConflict
 	case errors.Is(err, domain.ErrConfirmationMismatch):
 		return "confirmation_mismatch", http.StatusBadRequest
 	case errors.Is(err, domain.ErrDeletionTooEarly):

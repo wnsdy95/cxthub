@@ -11,3 +11,7 @@ Not in that commit yet: in `deletion-final`, "Backups may hold it for 30 more
 days, and erasing it there can take days or weeks more", as the terms say. The
 design system has "for up to 30 more days"; its files replace these two once it
 says the same.
+
+Nor is `trial-ending`, the reminder before a free trial ends: it is
+`payments-stopped` with other words. The design system's own takes its place once
+it has one.

@@ -104,6 +104,9 @@ func (s *PostgresStore) SaveBillingSubscription(ctx context.Context, sub domain.
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "billing_subscriptions_one_active" {
 		return domain.BillingSubscription{}, domain.ErrSubscriptionExists
 	}
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && (pgErr.ConstraintName == "billing_subscriptions_one_trial_per_subject" || pgErr.ConstraintName == "billing_subscriptions_one_trial_per_account") {
+		return domain.BillingSubscription{}, domain.ErrTrialUsed
+	}
 	if err != nil {
 		return domain.BillingSubscription{}, mapPGConstraint(err)
 	}
@@ -264,12 +267,22 @@ func (s *PostgresStore) billingEntitlingSubscriptions(ctx context.Context, now t
 type billingSpaceRow struct {
 	namespace  string
 	enterprise string
+	// revision counts the changes of its storage policy.
+	revision int64
 }
 
 func (s *PostgresStore) ApplyBillingPolicies(ctx context.Context, subject *domain.BillingSubject, now time.Time) (int, error) {
-	// The spaces in scope, each with the enterprise of its organization.
-	query := `SELECT n.id, coalesce(eo.enterprise_id,'') FROM namespaces n
-		LEFT JOIN enterprise_organizations eo ON n.kind='organization' AND eo.organization_id=n.organization_id`
+	return s.applyBillingPolicies(ctx, subject, false, now)
+}
+
+// applyBillingPolicies is ApplyBillingPolicies; arrived says that a
+// repository just came to the spaces with what it holds (putTrialPolicy).
+func (s *PostgresStore) applyBillingPolicies(ctx context.Context, subject *domain.BillingSubject, arrived bool, now time.Time) (int, error) {
+	// The spaces in scope, each with the enterprise of its organization, and
+	// their policies' revisions before the subscriptions are read.
+	query := `SELECT n.id, coalesce(eo.enterprise_id,''), coalesce(sa.policy_revision,0) FROM namespaces n
+		LEFT JOIN enterprise_organizations eo ON n.kind='organization' AND eo.organization_id=n.organization_id
+		LEFT JOIN storage_accounts sa ON sa.namespace_id=n.id`
 	var args []any
 	switch {
 	case subject == nil:
@@ -280,8 +293,9 @@ func (s *PostgresStore) ApplyBillingPolicies(ctx context.Context, subject *domai
 		query += ` WHERE eo.enterprise_id=$1`
 		args = append(args, subject.ID)
 	case subject.Kind == domain.BillingSubjectRepository:
-		// A repository's plan is a policy of the repository, not of its space.
-		return s.applyBillingRepositoryPolicies(ctx, nil, subject.ID, now)
+		// A repository's plan is a policy of the repository, not of its space,
+		// except under a trial.
+		return s.applyRepositoryPolicy(ctx, subject.ID, false, now)
 	default:
 		return 0, domain.ErrValidation
 	}
@@ -292,7 +306,7 @@ func (s *PostgresStore) ApplyBillingPolicies(ctx context.Context, subject *domai
 	var spaces []billingSpaceRow
 	for rows.Next() {
 		var r billingSpaceRow
-		if err := rows.Scan(&r.namespace, &r.enterprise); err != nil {
+		if err := rows.Scan(&r.namespace, &r.enterprise, &r.revision); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -309,9 +323,20 @@ func (s *PostgresStore) ApplyBillingPolicies(ctx context.Context, subject *domai
 	if err != nil {
 		return 0, err
 	}
+	for _, space := range spaces {
+		if err := s.closeEndedTrials(ctx, subs, now, domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: space.namespace}); err != nil {
+			return 0, err
+		}
+	}
 	changed := 0
 	for _, space := range spaces {
-		ok, err := s.putBillingPolicy(ctx, space.namespace, billingPolicyFor(space, subs, now))
+		p, trial := billingPolicyFor(space, subs, now)
+		var ok bool
+		if trial {
+			ok, err = s.putTrialPolicy(ctx, space, p, subs, arrived, now)
+		} else {
+			ok, err = s.putBillingPolicy(ctx, space.namespace, p)
+		}
 		if err != nil {
 			return changed, err
 		}
@@ -332,7 +357,16 @@ func (s *PostgresStore) ApplyRepositoryStoragePolicy(ctx context.Context, reposi
 	if repositoryID == "" {
 		return 0, domain.ErrValidation
 	}
-	return s.applyBillingRepositoryPolicies(ctx, nil, repositoryID, now)
+	return s.applyRepositoryPolicy(ctx, repositoryID, true, now)
+}
+
+func (s *PostgresStore) applyRepositoryPolicy(ctx context.Context, repositoryID string, arrived bool, now time.Time) (int, error) {
+	around, err := s.applyTrialAround(ctx, repositoryID, arrived, now)
+	if err != nil {
+		return 0, err
+	}
+	changed, err := s.applyBillingRepositoryPolicies(ctx, nil, repositoryID, now)
+	return around + changed, err
 }
 
 // billingRepositoryRow is a repository with what its storage limit follows
@@ -348,9 +382,10 @@ type billingRepositoryRow struct {
 // applyBillingRepositoryPolicies puts each repository's storage policy in
 // the scope of subject (nil: every repository), or of one repository: Basic
 // or Free, or none for a public repository or where its space's Pro, its
-// enterprise's Enterprise or the operator's plan on its space covers it. It calls the policy function only for a repository whose
-// policy changes, or whose first policy decides whether it predates the
-// limits.
+// enterprise's Enterprise or the operator's plan on its space covers it (in a
+// trial beside a Basic, domain.RepositoryLikeBasic). It calls the policy
+// function only for a repository whose policy changes, or whose first policy
+// decides whether it predates the limits.
 func (s *PostgresStore) applyBillingRepositoryPolicies(ctx context.Context, subject *domain.BillingSubject, repository string, now time.Time) (int, error) {
 	query := `SELECT w.id, coalesce(w.owner_namespace_id,''), coalesce(eo.enterprise_id,''), coalesce(sa.plan,''),
 		coalesce(ra.plan,''), coalesce(ra.included_bytes,0), coalesce(ra.predates_limits,false), ra.repository_id IS NOT NULL,
@@ -399,11 +434,31 @@ func (s *PostgresStore) applyBillingRepositoryPolicies(ctx context.Context, subj
 	if err != nil {
 		return 0, err
 	}
+	for _, r := range repositories {
+		if err := s.closeEndedTrials(ctx, subs, now, domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: r.namespace},
+			domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: r.repository}); err != nil {
+			return 0, err
+		}
+	}
+	apart, err := s.trialSpacesWithBasic(ctx, subs, now)
+	if err != nil {
+		return 0, err
+	}
 	changed := 0
 	for _, r := range repositories {
-		p := billingRepositoryPolicyFor(r, subs, now)
+		p := billingRepositoryPolicyFor(r, subs, apart[r.namespace], now)
 		if r.account && !r.predates && r.plan == p.Plan && r.included == p.IncludedBytes {
 			continue
+		}
+		// One that leaves a space under a trial has the grace of the trial's end.
+		if r.plan == domain.RepositoryStorageBasic && p.Plan == domain.RepositoryStorageFree {
+			if tried, err := s.likeBasicByTrial(ctx, r.repository); err != nil {
+				return changed, err
+			} else if tried {
+				if err := s.clearRepositoryPolicy(ctx, r.repository); err != nil {
+					return changed, err
+				}
+			}
 		}
 		var ok bool
 		if err := s.db(ctx).QueryRow(ctx, `SELECT cxt_billing_put_repository_policy($1, NULLIF($2,''), $3)`, r.repository, p.Plan, p.IncludedBytes).Scan(&ok); err != nil {
@@ -416,15 +471,18 @@ func (s *PostgresStore) applyBillingRepositoryPolicies(ctx context.Context, subj
 	return changed, nil
 }
 
-// billingRepositoryPolicyFor decides a repository's storage policy.
-func billingRepositoryPolicyFor(r billingRepositoryRow, subs map[domain.BillingSubject][]domain.BillingSubscription, now time.Time) domain.StoragePolicy {
+// billingRepositoryPolicyFor decides a repository's storage policy. apart says
+// that its space tries Pro beside a Basic that is no trial.
+func billingRepositoryPolicyFor(r billingRepositoryRow, subs map[domain.BillingSubject][]domain.BillingSubscription, apart bool, now time.Time) domain.StoragePolicy {
 	cover := domain.RepositoryNotCovered
 	switch {
-	case billingOperatorPlan(r.spacePlan):
+	case domain.OperatorStoragePlan(r.spacePlan):
 		cover = domain.RepositoryCoveredByOperator
 	case r.namespace != "":
 		if r.enterprise != "" && domain.BestEntitlement(subs[domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: r.enterprise}], now).Tier == domain.BillingTierEnterprise {
 			cover = domain.RepositoryCoveredBySpace
+		} else if apart {
+			cover = domain.RepositoryLikeBasic
 		} else if domain.BestEntitlement(subs[domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: r.namespace}], now).Tier == domain.BillingTierPro {
 			cover = domain.RepositoryCoveredBySpace
 		}
@@ -434,14 +492,17 @@ func billingRepositoryPolicyFor(r billingRepositoryRow, subs map[domain.BillingS
 
 // billingPolicyFor decides a space's storage policy: its enterprise's while
 // the enterprise is on Enterprise (measurement only), else its own plan's.
-func billingPolicyFor(space billingSpaceRow, subs map[domain.BillingSubject][]domain.BillingSubscription, now time.Time) domain.StoragePolicy {
+// It says whether a trial decides it: then the policy is what the trial
+// includes, and putTrialPolicy has the last word.
+func billingPolicyFor(space billingSpaceRow, subs map[domain.BillingSubject][]domain.BillingSubscription, now time.Time) (domain.StoragePolicy, bool) {
 	if space.enterprise != "" {
 		e := domain.BestEntitlement(subs[domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: space.enterprise}], now)
 		if e.Tier == domain.BillingTierEnterprise {
-			return e.StoragePolicy()
+			return e.StoragePolicy(), false
 		}
 	}
-	return domain.BestEntitlement(subs[domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: space.namespace}], now).StoragePolicy()
+	own := domain.BestEntitlement(subs[domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: space.namespace}], now)
+	return own.StoragePolicy(), own.Trial
 }
 
 // putBillingPolicy puts a billing plan on one space (in the caller's
@@ -597,7 +658,7 @@ func (s *PostgresStore) BillingDescribeSubject(ctx context.Context, subject doma
 	return info, err
 }
 
-func (s *PostgresStore) BillingCoveredBy(ctx context.Context, subject domain.BillingSubject, now time.Time) (domain.BillingTier, error) {
+func (s *PostgresStore) BillingCoveredBy(ctx context.Context, subject domain.BillingSubject, now time.Time) (domain.BillingCoverage, error) {
 	var ns, enterprise, spacePlan string
 	var err error
 	switch subject.Kind {
@@ -609,43 +670,48 @@ func (s *PostgresStore) BillingCoveredBy(ctx context.Context, subject domain.Bil
 		err = s.db(ctx).QueryRow(ctx, `SELECT n.id, coalesce(eo.enterprise_id,'') FROM namespaces n
 			LEFT JOIN enterprise_organizations eo ON n.kind='organization' AND eo.organization_id=n.organization_id WHERE n.id=$1`, subject.ID).Scan(&ns, &enterprise)
 	default:
-		return "", nil
+		return domain.BillingCoverage{}, nil
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", domain.ErrNotFound
+		return domain.BillingCoverage{}, domain.ErrNotFound
 	}
 	if err != nil {
-		return "", err
+		return domain.BillingCoverage{}, err
 	}
+	var out domain.BillingCoverage
 	if enterprise != "" {
 		subs, err := s.ListBillingSubscriptions(ctx, domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: enterprise})
 		if err != nil {
-			return "", err
+			return out, err
 		}
 		if domain.BestEntitlement(subs, now).Tier == domain.BillingTierEnterprise {
-			return domain.BillingTierEnterprise, nil
+			return domain.BillingCoverage{By: domain.BillingTierEnterprise, Lasting: domain.BillingTierEnterprise}, nil
 		}
 	}
 	if subject.Kind == domain.BillingSubjectRepository {
 		// A plan the operator provisioned on the space limits it, as
 		// billingRepositoryPolicyFor has it.
-		if billingOperatorPlan(spacePlan) {
-			return domain.BillingCoveredByOperator, nil
+		if domain.OperatorStoragePlan(spacePlan) {
+			return domain.BillingCoverage{By: domain.BillingCoveredByOperator, Lasting: domain.BillingCoveredByOperator}, nil
 		}
 		subs, err := s.ListBillingSubscriptions(ctx, domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: ns})
 		if err != nil {
-			return "", err
+			return out, err
 		}
-		if domain.BestEntitlement(subs, now).Tier == domain.BillingTierPro {
-			return domain.BillingTierPro, nil
+		if best := domain.BestEntitlement(subs, now); best.Tier == domain.BillingTierPro {
+			out.By = domain.BillingTierPro
+			for _, sub := range subs {
+				if best.Trial && sub.SubscriptionID == best.SubscriptionID {
+					out.Until = sub.CurrentPeriodEnd
+				}
+			}
+		}
+		if domain.LastingEntitlement(subs, now).Tier == domain.BillingTierPro {
+			out.Lasting = domain.BillingTierPro
 		}
 	}
-	return "", nil
+	return out, nil
 }
-
-// billingOperatorPlan says whether a space's storage plan is one the
-// operator provisioned (team, enterprise), which billing never changes.
-func billingOperatorPlan(plan string) bool { return plan == "team" || plan == "enterprise" }
 
 func billingKindOrder(kind string) int {
 	switch kind {

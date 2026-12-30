@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -374,6 +375,11 @@ type BillingPromotion struct {
 // BILLING_PROMO_UNTIL says otherwise.
 var DefaultBillingPromotionUntil = time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
 
+// DefaultBillingTrialsFrom is when free trials open unless BILLING_TRIALS_FROM
+// says otherwise: the start, in Seoul, of the day from which the terms and the
+// privacy policy name trials (TRIAL_EFFECTIVE_DATE of the web).
+var DefaultBillingTrialsFrom = time.Date(2027, 1, 6, 15, 0, 0, 0, time.UTC)
+
 func (p BillingPromotion) Active(now time.Time) bool { return !now.After(p.Until) }
 
 // BillingPromotionActivationGrace is how long after the promotion ends a
@@ -406,6 +412,9 @@ const (
 	// BillingProviderOperator is a plan the operator granted with cxt-admin
 	// billing grant, without payment.
 	BillingProviderOperator = "operator"
+	// BillingPlanTrial is the plan ID of a free trial, a row of provider
+	// "operator" that ends by itself. IsPlanTrial tells one.
+	BillingPlanTrial = "trial"
 )
 
 // BillingSubscription is one subscription of a subject: what the provider
@@ -450,6 +459,14 @@ type BillingSubscription struct {
 	Environment string    `json:"-"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// IsPlanTrial says whether the row is a free trial of a plan. A trial gives
+// its plan while it runs, but it never ends, stops or refuses what somebody
+// pays for: a plan below it goes on, and one can be bought during it. (The
+// trial of a BillingSchedule is another thing: PayPal's first cycle.)
+func (s BillingSubscription) IsPlanTrial() bool {
+	return s.Provider == BillingProviderOperator && s.PlanID == BillingPlanTrial
 }
 
 // Key answers the plan key the subscription is on.
@@ -508,6 +525,8 @@ type BillingEntitlement struct {
 	Quantity       int         `json:"quantity"`
 	StorageBytes   int64       `json:"storage_bytes"`
 	SubscriptionID string      `json:"subscription_id,omitempty"`
+	// Trial says that it comes from a trial (IsPlanTrial).
+	Trial bool `json:"-"`
 }
 
 // FreeEntitlement is the entitlement of a subject without an entitling
@@ -516,12 +535,16 @@ func FreeEntitlement() BillingEntitlement {
 	return BillingEntitlement{Tier: BillingTierFree, Quantity: 1, StorageBytes: FreeTerms.StorageBytes}
 }
 
-// Better says whether e gives more than o: a higher tier, then more storage.
+// Better says whether e gives more than o: a higher tier, then more storage,
+// then what is not a trial.
 func (e BillingEntitlement) Better(o BillingEntitlement) bool {
 	if e.Tier.rank() != o.Tier.rank() {
 		return e.Tier.rank() > o.Tier.rank()
 	}
-	return e.StorageBytes > o.StorageBytes
+	if e.StorageBytes != o.StorageBytes {
+		return e.StorageBytes > o.StorageBytes
+	}
+	return o.Trial && !e.Trial
 }
 
 // BestEntitlement answers the best entitlement among subscriptions, Free when
@@ -533,12 +556,19 @@ func BestEntitlement(subscriptions []BillingSubscription, now time.Time) Billing
 		if !ok || !s.Entitles(now) || s.Quantity < 1 {
 			continue
 		}
-		e := BillingEntitlement{Tier: s.Tier, Quantity: s.Quantity, StorageBytes: terms.Storage(s.Quantity), SubscriptionID: s.SubscriptionID}
+		e := BillingEntitlement{Tier: s.Tier, Quantity: s.Quantity, StorageBytes: terms.Storage(s.Quantity), SubscriptionID: s.SubscriptionID, Trial: s.IsPlanTrial()}
 		if e.Better(best) {
 			best = e
 		}
 	}
 	return best
+}
+
+// LastingEntitlement is BestEntitlement without the trials: what somebody
+// pays for, was granted or has a contract for. Only that ends, stops or
+// refuses a plan below it; a trial covers what is below only while it runs.
+func LastingEntitlement(subscriptions []BillingSubscription, now time.Time) BillingEntitlement {
+	return BestEntitlement(slices.DeleteFunc(slices.Clone(subscriptions), BillingSubscription.IsPlanTrial), now)
 }
 
 // StoragePolicy is the storage policy the entitlement puts on a space (a
@@ -551,6 +581,16 @@ func (e BillingEntitlement) StoragePolicy() StoragePolicy {
 		return StoragePolicy{Plan: string(BillingTierPro), IncludedBytes: e.StorageBytes}
 	}
 	return StoragePolicy{}
+}
+
+// TrialStorage is what a space may hold during a trial of Pro: what the trial
+// includes, but never less than own, what its private repositories need
+// together without the trial (their limits, or what they hold), rounded up to
+// Pro's next seat.
+func TrialStorage(included, own int64) int64 {
+	pro := billingTerms[BillingTierPro]
+	seats := (own + pro.StorageBytes - 1) / pro.StorageBytes
+	return min(max(included, seats*pro.StorageBytes), pro.Storage(pro.MaxQuantity))
 }
 
 // Storage plans billing puts on a repository: Free's 1 GiB, or Basic's
@@ -585,17 +625,21 @@ const (
 	// RepositoryCoveredByOperator: a plan the operator provisioned on its
 	// space, which billing never changes.
 	RepositoryCoveredByOperator
+	// RepositoryLikeBasic: its space tries Pro beside a repository's Basic
+	// that is no trial. A limit they shared would let the others use up what
+	// that Basic gives, so each repository has Basic's limit of its own.
+	RepositoryLikeBasic
 )
 
 // RepositoryStoragePolicy is the storage policy billing puts on a
 // repository: none when it is public (free, no storage limit) or something
-// covers it, else Basic's 10 GiB with a Basic subscription and Free's 1 GiB
-// without one.
+// covers it, else Basic's 10 GiB with a Basic subscription (or
+// RepositoryLikeBasic) and Free's 1 GiB without one.
 func RepositoryStoragePolicy(cover RepositoryStorageCover, own BillingEntitlement, public bool) StoragePolicy {
-	if public || cover != RepositoryNotCovered {
+	if public || cover == RepositoryCoveredBySpace || cover == RepositoryCoveredByOperator {
 		return StoragePolicy{}
 	}
-	if own.Tier == BillingTierBasic {
+	if cover == RepositoryLikeBasic || own.Tier == BillingTierBasic {
 		terms, _ := BillingTerms(BillingTierBasic)
 		return StoragePolicy{Plan: RepositoryStorageBasic, IncludedBytes: terms.StorageBytes}
 	}
@@ -663,8 +707,17 @@ type BillingSpace struct {
 	// "pro" for a repository of a space on Pro, "enterprise" for an
 	// organization (or its repository) of an enterprise on Enterprise,
 	// "operator" for a repository of a space with a plan the operator
-	// provisioned. Such a subject buys nothing of its own.
-	CoveredBy   BillingTier        `json:"covered_by,omitempty"`
+	// provisioned. Such a subject buys nothing of its own, except a
+	// repository under a trial of Pro: its own plan and people are sent as if
+	// nothing covered it.
+	CoveredBy BillingTier `json:"covered_by,omitempty"`
+	// CoveredUntil is when what covers the subject ends, sent only when that
+	// is a trial and nothing that lasts covers the subject as well.
+	CoveredUntil *time.Time `json:"covered_until,omitempty"`
+	// Trial says what the trial of the subject's plan is to this account;
+	// nil when there is none: trials are closed, or the subject is public,
+	// covered, or has or had a plan.
+	Trial       *BillingSpaceTrial `json:"trial,omitempty"`
 	Entitlement BillingEntitlement `json:"entitlement"`
 	// Subscription is the subscription that entitles, else the latest one
 	// that was ever active; nil when the subject never had one.
@@ -698,9 +751,25 @@ type BillingSpace struct {
 	CoverageRefund *BillingCoverageRefund `json:"coverage_refund,omitempty"`
 }
 
+// OperatorStoragePlan says whether a space's storage plan is one the operator
+// provisioned (team, enterprise), which billing never changes.
+func OperatorStoragePlan(plan string) bool { return plan == "team" || plan == "enterprise" }
+
 // BillingCoveredByOperator is BillingSpace.CoveredBy for a repository of a
 // space with a plan the operator provisioned (team, enterprise).
 const BillingCoveredByOperator BillingTier = "operator"
+
+// BillingCoverage is what covers a subject from above.
+type BillingCoverage struct {
+	// By is the plan above that is in force, a trial included. Storage
+	// follows it. Empty for none.
+	By BillingTier
+	// Until is when By ends, when it is a trial; nil otherwise.
+	Until *time.Time
+	// Lasting is the plan above that is no trial (LastingEntitlement). Only
+	// such a plan ends, stops or refuses the subject's own.
+	Lasting BillingTier
+}
 
 // BillingEnterpriseSettings is whether an enterprise's settings may be
 // created and changed.
@@ -719,6 +788,9 @@ type BillingOverview struct {
 	Spaces         []BillingSpace      `json:"spaces"`
 	Paused         []BillingPausedPlan `json:"paused"`
 	PromotionUntil time.Time           `json:"promotion_until"`
+	// TrialAnswers are the account's last answers, while a trial may be
+	// started: another one starts with them.
+	TrialAnswers *BillingTrialAnswers `json:"trial_answers,omitempty"`
 }
 
 // BillingCatalog is the public price list.
@@ -738,6 +810,9 @@ type BillingCatalogPlan struct {
 	AnnualPromotion        *BillingSchedule `json:"annual_promotion"`
 	AnnualPromotionPercent int64            `json:"annual_promotion_percent"`
 	Available              bool             `json:"available"`
+	// TrialDays is how long the plan may be tried; 0, left out, while it may
+	// not be.
+	TrialDays int `json:"trial_days,omitempty"`
 }
 
 // BillingRedirect answers a request that the subscriber finishes at the

@@ -18,7 +18,7 @@ import (
 // a plan already covers from above is given nothing. It is stored as a
 // subscription of provider "operator" that the server never asks a provider
 // about. It counts as the subject's one active subscription: a checkout is
-// refused while it lasts.
+// refused while it lasts, except for a trial (BillingPlanTrial).
 type BillingGrant struct {
 	Subject domain.BillingSubject
 	// Tier is the unit's tier; empty means that one. Another is refused.
@@ -41,7 +41,21 @@ func GrantBilling(ctx context.Context, store outbound.BillingStore, grant Billin
 	}
 	var saved domain.BillingSubscription
 	err = store.WithinBilling(ctx, func(ctx context.Context) error {
-		var err error
+		subs, err := store.ListBillingSubscriptions(ctx, grant.Subject)
+		if err != nil {
+			return err
+		}
+		for _, s := range subs {
+			if !s.IsPlanTrial() || s.Status != domain.BillingActive {
+				continue
+			}
+			if s.Entitles(now) {
+				return trialRuns(s, "granting a plan")
+			}
+			if _, err := endTrial(ctx, store, s.Subject, now); err != nil {
+				return err
+			}
+		}
 		if saved, err = store.SaveBillingSubscription(ctx, sub); err != nil {
 			return err
 		}
@@ -77,8 +91,8 @@ func planBillingGrant(ctx context.Context, store outbound.BillingStore, grant Bi
 	}
 	if covered, err := store.BillingCoveredBy(ctx, grant.Subject, now); err != nil {
 		return domain.BillingSubscription{}, err
-	} else if covered != "" {
-		return domain.BillingSubscription{}, fmt.Errorf("%w: %s already covers this %s", domain.ErrConflict, covered, info.Kind)
+	} else if covered.Lasting != "" {
+		return domain.BillingSubscription{}, fmt.Errorf("%w: %s already covers this %s", domain.ErrConflict, covered.Lasting, info.Kind)
 	}
 	grant.Tier = tier
 	terms, _ := domain.BillingTerms(grant.Tier)
@@ -109,10 +123,42 @@ func planBillingGrant(ctx context.Context, store outbound.BillingStore, grant Bi
 		CurrentPeriodEnd: grant.Until, ActivatedAt: &now, CreatedAt: now, UpdatedAt: now}, nil
 }
 
-// RevokeBillingGrant ends an operator grant now and puts the subject's plans
-// back on its spaces. A grant whose end has already passed is marked ended
-// at that end. A contract is ended with EndBillingContract, which records
-// who ended it.
+// grantName names an operator's row in a message or a log line.
+func grantName(s domain.BillingSubscription) string {
+	if s.IsPlanTrial() {
+		return "trial"
+	}
+	return "operator grant"
+}
+
+// trialRuns refuses what the operator does while a trial runs: it is the
+// subject's one active plan, and only the operator ends it early.
+func trialRuns(s domain.BillingSubscription, before string) error {
+	return fmt.Errorf("%w: trial %s runs until %s; end it with cxt-admin billing-grant --revoke %s before %s", domain.ErrSubscriptionExists,
+		s.SubscriptionID, s.CurrentPeriodEnd.UTC().Format(time.RFC3339), s.SubscriptionID, before)
+}
+
+// endTrial closes a subject's trial, at its end or now, and puts the
+// resulting storage plans on what it covered, in one transaction. What is
+// past its limit then has the grace of a first limit. It says whether there
+// was a trial to close.
+func endTrial(ctx context.Context, store outbound.BillingStore, subject domain.BillingSubject, now time.Time) (bool, error) {
+	ended := false
+	err := store.WithinBilling(ctx, func(ctx context.Context) error {
+		var err error
+		if ended, err = store.EndBillingTrial(ctx, subject, now); err != nil || !ended {
+			return err
+		}
+		_, err = store.ApplyBillingPolicies(ctx, &subject, now)
+		return err
+	})
+	return ended && err == nil, err
+}
+
+// RevokeBillingGrant ends an operator grant, or a trial, now and puts the
+// subject's plans back on its spaces. A grant whose end has already passed is
+// marked ended at that end. A contract is ended with EndBillingContract,
+// which records who ended it.
 func RevokeBillingGrant(ctx context.Context, store outbound.BillingStore, id string, now time.Time) (domain.BillingSubscription, error) {
 	var saved domain.BillingSubscription
 	err := store.WithinBilling(ctx, func(ctx context.Context) error {
@@ -127,6 +173,15 @@ func RevokeBillingGrant(ctx context.Context, store outbound.BillingStore, id str
 		}
 		if grant.Status != domain.BillingActive {
 			return fmt.Errorf("%w: the grant has already ended", domain.ErrConflict)
+		}
+		if grant.IsPlanTrial() {
+			if ended, err := endTrial(ctx, store, grant.Subject, now); err != nil {
+				return err
+			} else if !ended {
+				return fmt.Errorf("%w: the trial has already ended", domain.ErrConflict)
+			}
+			saved, err = store.GetBillingSubscription(ctx, grant.Provider, id)
+			return err
 		}
 		endGrant(&grant, now)
 		if saved, err = store.SaveBillingSubscription(ctx, grant); err != nil {
@@ -152,12 +207,19 @@ func endGrant(grant *domain.BillingSubscription, now time.Time) {
 // expireStaleGrants marks ended the operator grants among subs that are
 // still active past their end, so that they no longer hold the subject's one
 // active subscription, keeping their end. A contract's ended event names
-// actor, the operator, or "system" when actor is "". It says whether it
-// ended any.
+// actor, the operator, or "system" when actor is "". A trial is closed with
+// the policies it decided (endTrial). It says whether it ended any.
 func expireStaleGrants(ctx context.Context, store outbound.BillingStore, subs []domain.BillingSubscription, now time.Time, actor string) (bool, error) {
 	expired := false
 	for _, s := range subs {
 		if s.Provider != domain.BillingProviderOperator || s.Status != domain.BillingActive || s.Entitles(now) {
+			continue
+		}
+		if s.IsPlanTrial() {
+			if _, err := endTrial(ctx, store, s.Subject, now); err != nil {
+				return false, err
+			}
+			expired = true
 			continue
 		}
 		err := store.WithinBilling(ctx, func(ctx context.Context) error {

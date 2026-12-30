@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -66,18 +67,35 @@ func (service *IdentityService) UpdateAccount(ctx context.Context, user domain.U
 			return service.userPreferences.UpdateUserPreferences(ctx, user.ID, patch)
 		}
 		updated, err := service.mutateUpdateProfile(ctx, user, username, patch)
-		if err != nil || (patch.ShowTokenActivity == nil && patch.ShowComputerName == nil) {
+		if err != nil || (patch.ShowTokenActivity == nil && patch.ShowComputerName == nil && patch.MarketingConsent == nil) {
 			return updated, err
 		}
 		// Storing the user leaves the token activity and computer name
-		// settings as they were; they change only as preferences, here in the
-		// same transaction.
+		// settings and the consent to advertising as they were; they change
+		// only as preferences, here in the same transaction.
 		if service.userPreferences == nil {
 			return domain.User{}, fmt.Errorf("%w: account preferences unavailable", domain.ErrConflict)
 		}
 		return service.userPreferences.UpdateUserPreferences(ctx, user.ID, domain.UserPreferencesPatch{ShowTokenActivity: patch.ShowTokenActivity,
-			ShowComputerName: patch.ShowComputerName})
+			ShowComputerName: patch.ShowComputerName, MarketingConsent: patch.MarketingConsent})
 	})
+}
+
+// MarketingConsent answers what an account last said about advertising by
+// e-mail, nil when it never said anything or this server does not keep it.
+func (service *IdentityService) MarketingConsent(ctx context.Context, account string) (*domain.MarketingConsent, error) {
+	consents, ok := service.repositories.(outbound.MarketingConsentStore)
+	if !ok {
+		return nil, nil
+	}
+	consent, err := consents.MarketingConsent(ctx, account)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &consent, nil
 }
 
 func (s *IdentityService) UpdateRepositorySettings(ctx context.Context, userID, repositoryID string, p RepositoryPatch) (domain.Repository, error) {

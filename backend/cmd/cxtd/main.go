@@ -134,6 +134,9 @@ func serve(ctx context.Context, args []string) error {
 	if err := requireBillingPauseRights(ctx, st); err != nil {
 		return err
 	}
+	if err := requireBillingTrialRights(ctx, st); err != nil {
+		return err
+	}
 	idSvc.WithSCIM(publicURL)
 	vault, err := federation.ConfiguredVault(os.Getenv("CXT_IDENTITY_ENCRYPTION_KEY"), os.Getenv("CXT_IDENTITY_ENCRYPTION_KEYRING"))
 	if err != nil {
@@ -206,6 +209,7 @@ func serve(ctx context.Context, args []string) error {
 		svc.SetRepositoryStoragePolicy(billingService)
 		idSvc.SetSpaceDeletionBilling(billingService)
 		billingService.SetPauseNotices(idSvc)
+		billingService.SetTrialNotices(idSvc)
 	}
 	handler := api.Handler()
 	fmt.Fprintf(os.Stderr, "cxtd: listening on %s (auth=%s)\n", addr, runtime.AuthMode)
@@ -470,6 +474,27 @@ func requireBillingPauseRights(ctx context.Context, st any) error {
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0211.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0211)", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// requireBillingTrialRights refuses to start the API while its database
+// account lacks the rights of the script of migration 0216: every account is
+// told what it said about advertising by e-mail, and answers a year old are
+// deleted, whether billing is on or not.
+func requireBillingTrialRights(ctx context.Context, st any) error {
+	trials, ok := st.(interface {
+		BillingTrialRightsMissing(context.Context) ([]string, error)
+	})
+	if !ok {
+		return nil
+	}
+	missing, err := trials.BillingTrialRightsMissing(ctx)
+	if err != nil {
+		return fmt.Errorf("check the rights on trial answers and consents: %w", err)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0216.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0216)", strings.Join(missing, ", "))
 	}
 	return nil
 }

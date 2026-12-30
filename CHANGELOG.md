@@ -12,8 +12,23 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The database is ready for free trials without a card: migration 0216 adds two empty
   tables, for the answers given when a trial starts and for the consent to advertising
   by e-mail, and allows one trial for each repository, space or enterprise and one of
-  each plan for each account. No trial can be started yet. Both are deleted with the
-  account. Run `schemas/db/runtime_rights/0216.sql` after the migration.
+  each plan for each account. Both are deleted with the account. Run
+  `schemas/db/runtime_rights/0216.sql` after the migration; the API does not start
+  without it.
+- The server has free trials of Basic and Pro, 14 days each and without a card: whoever
+  may buy a plan can start its trial after five short questions (`POST /billing/trial`).
+  A trial ends by itself and charges nothing. It never ends, stops or refuses a plan
+  somebody pays for, the plan can be bought during it, and what is over its limit when a
+  trial ends has seven days. In a space where somebody pays for a repository's Basic, a
+  trial of Pro gives each private repository 10 GiB of its own, so that the others cannot
+  use up what Basic gives. An e-mail says beforehand that the trial ends. The answers are
+  deleted after twelve months or with the account; `cxt-admin billing-trials` shows the
+  operator the trials and the answers. **Trials open on 2027-01-07 at 00:00 in Seoul**;
+  `BILLING_TRIALS_FROM` takes another time, or `off`.
+- An account can agree to advertising by e-mail, when it starts a trial (`marketing`) or
+  at any time (`marketing_consent` in `PATCH /me`), and take that back; `GET /me` says
+  what it said last. It is never a condition. `cxt-admin billing-trials --mail-list`
+  lists who agreed. Nothing sends such e-mail.
 - Six more articles in English under the guide, twenty in all: a test of raw context
   against summaries with 336 sessions, with its data as a file to download, why Claude Code
   forgets a project, how to build shared memory for coding agents, how to search a team's

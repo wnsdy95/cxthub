@@ -102,5 +102,26 @@ func newBilling(st store.Store, publicURL string, plans map[domain.BillingPlanKe
 		origin = publicURL
 	}
 	return app.NewBillingService(client, billingStore, app.BillingConfig{Plans: plans, Promotion: promotion, ReturnURL: origin + "/settings/billing", EnterpriseGrace: grace,
-		Environment: strings.TrimSpace(os.Getenv("PAYPAL_ENV"))})
+		Environment: strings.TrimSpace(os.Getenv("PAYPAL_ENV")), TrialsFrom: trialsFrom()})
+}
+
+// trialsFrom reads when free trials open (BILLING_TRIALS_FROM), which is
+// domain.DefaultBillingTrialsFrom without it. "off" closes them, and so does a
+// value that cannot be read: it never turns billing off.
+func trialsFrom() time.Time {
+	raw := strings.TrimSpace(os.Getenv("BILLING_TRIALS_FROM"))
+	if raw == "off" {
+		log.Print("billing: trials are closed")
+		return time.Time{}
+	}
+	from := domain.DefaultBillingTrialsFrom
+	if raw != "" {
+		var err error
+		if from, err = time.Parse(time.RFC3339, raw); err != nil {
+			log.Print("billing: trials are closed: BILLING_TRIALS_FROM must be an RFC 3339 time or off")
+			return time.Time{}
+		}
+	}
+	log.Printf("billing: trials open from %s", from.UTC().Format(time.RFC3339))
+	return from.UTC()
 }

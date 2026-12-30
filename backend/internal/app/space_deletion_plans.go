@@ -270,13 +270,23 @@ func (s *IdentityService) enterpriseMember(ctx context.Context, enterprise, acco
 
 // restorePlans brings back, in the restore's transaction, the plans whose
 // period is not over: they entitle at once, and the worker lets the payments
-// go on at PayPal. plans was read before the restore.
-func (s *IdentityService) restorePlans(ctx context.Context, plans []pausedPlan, now time.Time) error {
+// go on at PayPal. plans was read before the restore. The deletion's trials
+// that are over close now.
+func (s *IdentityService) restorePlans(ctx context.Context, deletionID string, plans []pausedPlan, now time.Time) error {
 	store, ok := s.repositories.(outbound.BillingStore)
 	if !ok {
 		return nil
 	}
 	return store.WithinBilling(ctx, func(ctx context.Context) error {
+		pauses, err := store.ListBillingPauses(ctx, deletionID)
+		if err != nil {
+			return err
+		}
+		for _, pause := range pauses {
+			if err := closeRestoredTrial(ctx, store, pause, now); err != nil {
+				return err
+			}
+		}
 		for _, plan := range plans {
 			if err := s.restorePlan(ctx, store, plan, now); err != nil {
 				return err
@@ -284,6 +294,29 @@ func (s *IdentityService) restorePlans(ctx context.Context, plans []pausedPlan, 
 		}
 		return nil
 	})
+}
+
+// closeRestoredTrial closes, as every trial closes, one that a deletion stopped
+// and whose end has passed since: stopped alone, it would leave what it limited
+// without the grace. A plan that is active meanwhile limits it instead.
+func closeRestoredTrial(ctx context.Context, store outbound.BillingStore, pause domain.BillingPause, now time.Time) error {
+	if pause.Provider != domain.BillingProviderOperator || !pause.Over(now) {
+		return nil
+	}
+	sub, err := store.GetBillingSubscription(ctx, pause.Provider, pause.SubscriptionID)
+	if err != nil || !sub.IsPlanTrial() {
+		return err
+	}
+	others, err := store.ListBillingSubscriptions(ctx, sub.Subject)
+	if err != nil || slices.ContainsFunc(others, func(other domain.BillingSubscription) bool { return other.Status == domain.BillingActive }) {
+		return err
+	}
+	reopened, err := store.ReopenBillingSubscription(ctx, pause, domain.BillingActive, now)
+	if err != nil || !reopened {
+		return err
+	}
+	_, err = endTrial(ctx, store, sub.Subject, now)
+	return err
 }
 
 func (s *IdentityService) restorePlan(ctx context.Context, store outbound.BillingStore, plan pausedPlan, now time.Time) error {
