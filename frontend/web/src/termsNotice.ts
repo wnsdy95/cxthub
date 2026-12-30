@@ -11,7 +11,7 @@ const MONTH = 31 * 24 * 60 * 60 * 1000;
  * the edition of the text. A text that says more gets a new edition, so that those who closed the one before see it once more.
  */
 const CHANGES = [
-  { id: `${TRIAL_EFFECTIVE_DATE}/1`, day: TRIAL_EFFECTIVE_DATE, title: 'legal.trialNoticeTitle', body: 'legal.trialNoticeBody' },
+  { id: `${TRIAL_EFFECTIVE_DATE}/2`, day: TRIAL_EFFECTIVE_DATE, title: 'legal.trialNoticeTitle', body: 'legal.trialNoticeBody' },
   { id: `${DELETION_EFFECTIVE_DATE}/2`, day: DELETION_EFFECTIVE_DATE, title: 'legal.noticeTitle', body: 'legal.noticeBody' },
 ] as const satisfies readonly { id: string; day: string; title: MsgKey; body: MsgKey }[];
 export const TERMS_NOTICE = CHANGES[0].id;

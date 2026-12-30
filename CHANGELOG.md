@@ -102,8 +102,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   agreed. Article 11 of the terms now limits the use of personal data to the purposes the
   privacy policy states, no longer to providing the service. The privacy policy also says
   that a person can choose, for a repository, to show its members conversations that are
-  not pushed yet, which is off at first; the setting comes later. All of this applies from
-  January 7, 2027. People who are signed in see a notice of it.
+  not pushed yet, which is off at first; the setting comes later. It names two facts more:
+  the title of a session is received, and anyone can see the name of an organization that
+  has a public repository. All of this applies from January 7, 2027. People who are signed
+  in see a notice of it.
   The first version of the privacy policy stays readable at `/legal/privacy/2027-01-01`,
   and the policy links to it.
 
