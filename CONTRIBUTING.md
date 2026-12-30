@@ -71,8 +71,10 @@ dismiss stale approvals.
 - A session is cut and linked to commits by stated rules, and every link names
   its rule. No relation is inferred, and a record that could not be read is
   listed, never skipped.
-- What a reader other than the uploader may read is decided by the server from
-  its own read of the hosting provider, never from what a client says.
+- What a push opens to other readers is decided by the server from its own read
+  of the hosting provider, never from what a client says. What a person [shows
+  teammates before the push](docs/ARCHITECTURE.md#showing-teammates-what-is-not-pushed)
+  is the one exception, and never opens to anybody else.
 - A conversation document's identity is content-addressed.
 - CLI and backend Go modules remain independently buildable.
 - Shared wire and persistence contracts live under `schemas/`.

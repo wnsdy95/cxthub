@@ -189,8 +189,8 @@ local test commands.
 
 `cxtd` reads what the Git hosting provider holds for every repository that has
 an origin: the default branch, branch heads, the commits that lead to them and
-pull requests with their commit lists. Sessions open to other readers from
-this read, never from what a CLI says. One pass makes at most 40 provider
+pull requests with their commit lists. A push opens sessions to other readers by
+this read, never by what a CLI says. One pass makes at most 40 provider
 requests, so a first read of a large repository takes several passes, and
 provider rate limits can delay completion.
 

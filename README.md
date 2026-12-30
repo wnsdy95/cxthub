@@ -64,8 +64,9 @@ branch. A hook that did not run is made up for by the next one that does.
   sessions that made them. What those sessions were asked and planned is left
   out.
 - **Team reading** — among the server's users, a part of a session is read by
-  you alone until what it explains is pushed. After that it is read by whoever
-  may view the repository on the server. The limits are under
+  you alone until what it explains is pushed, or also by your teammates when you
+  show it to them. After the push it is read by whoever may view the repository
+  on the server. The limits are under
   [What is uploaded and who can read it](#what-is-uploaded-and-who-can-read-it).
 - **Fork from a commit** — `cxt fork` makes a Git branch at a commit, or
   continues a session's conversation up to that commit as a new session, in
@@ -155,8 +156,8 @@ connected to its GitHub repository through the CXTHub GitHub App, installed on
 the GitHub account or organization that holds the code. The person who
 connects them must be a maintainer of the repository on CXTHub and must own
 that GitHub account or administer that GitHub organization. Only GitHub.com is
-supported. Until the repository is connected, teammates do not see your
-sessions.
+supported. Until the repository is connected, no push opens your sessions to
+teammates.
 
 Then run these commands in the top folder of your clone of the code:
 
