@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider, translate as translateApp, translateLegal, type LegalKey, type Locale, type MsgKey, type Vars } from '../src/i18n/index.tsx';
-import { DELETION_EFFECTIVE_DATE, LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, OPERATOR, PRIVACY_EFFECTIVE_DATE, legalBlocks, legalDateVars, legalDayStart, legalVars, ownTermsPage, type LegalDocument } from '../src/legal.ts';
+import { DELETION_EFFECTIVE_DATE, LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, OPERATOR, PRIVACY_EFFECTIVE_DATE, TRIAL_EFFECTIVE_DATE, legalBlocks, legalDateVars, legalDayStart, legalVars, ownTermsPage, type LegalDocument } from '../src/legal.ts';
 import { pageMeta, SITE_ORIGIN } from '../src/pageMeta.ts';
+import { PRIVACY_EDITIONS, privacyEditionPath } from '../src/privacyEditions.ts';
 import { parseRoute } from '../src/route.ts';
 import { LegalPage } from '../src/components/Legal.tsx';
 import { MarketingFooter } from '../src/components/MarketingChrome.tsx';
 import { SignUpTerms } from '../src/components/SignUpTerms.tsx';
 import { TermsNotice } from '../src/components/TermsNotice.tsx';
-import { TERMS_NOTICE, termsNoticeShown } from '../src/termsNotice.ts';
+import { TERMS_NOTICE, termsChanges } from '../src/termsNotice.ts';
 
 const DOCUMENTS: LegalDocument[] = ['terms', 'refund', 'privacy'];
 const LOCALES: Locale[] = ['ko', 'en'];
@@ -20,6 +22,11 @@ const DOCUMENT_KEY = /^legal\.(terms|refund|privacy)\./;
 const translate = (locale: Locale, key: MsgKey | LegalKey, vars?: Vars) => DOCUMENT_KEY.test(key) ? translateLegal(locale, key as LegalKey, vars) : translateApp(locale, key as MsgKey, vars);
 /** A text of the documents as the page fills it in. */
 const filled = (locale: Locale, key: MsgKey | LegalKey) => translate(locale, key, legalVars((k, vars) => translate(locale, k, vars), locale));
+
+/** Whether a text says this, in both languages. The Korean terms govern, so no assertion is made of the English text alone. */
+function says(key: MsgKey | LegalKey, en: string, ko: string): void {
+  for (const [locale, words] of [['en', en], ['ko', ko]] as const) assert.ok(translate(locale, key).includes(words), `${locale} ${key} says: ${words}`);
+}
 
 /** Text as React writes it into HTML. */
 function html(text: string): string {
@@ -43,7 +50,7 @@ test('each document has its own address, and nothing else under /legal is a page
   for (const value of ['', 'KO', 'ja', 'ko-KR', '<b>']) assert.deepEqual(parseRoute('/legal/terms', `?lang=${encodeURIComponent(value)}`), { kind: 'legal', doc: 'terms' });
   assert.deepEqual(parseRoute('/pricing', '?lang=ko'), { kind: 'pricing' });
   assert.equal(pageMeta(parseRoute('/legal/terms', '?lang=ko')).canonical, `${SITE_ORIGIN}/legal/terms`);
-  for (const path of ['/legal', '/legal/cookies', '/legal/terms/extra', '/legal/%2e%2e']) {
+  for (const path of ['/legal', '/legal/cookies', '/legal/terms/extra', '/legal/%2e%2e', '/legal/privacy/2026-12-31', '/legal/privacy/2027-01-07', '/legal/privacy/2027-01-01/more', '/legal/terms/2027-01-01']) {
     assert.deepEqual(parseRoute(path, ''), { kind: 'notFound' }, path);
   }
   // legal is reserved: no space can take the address.
@@ -141,6 +148,90 @@ test('the clauses on deleted content have a day of their own, which each place n
   }
 });
 
+test('the clauses on free trials have a day of their own, which each place names', () => {
+  assert.ok(legalDayStart(TRIAL_EFFECTIVE_DATE) >= legalDayStart(LEGAL_EFFECTIVE_DATE));
+  for (const locale of LOCALES) {
+    const day = translate(locale, 'legal.effectiveDate', legalDateVars(TRIAL_EFFECTIVE_DATE, locale));
+    for (const key of ['legal.terms.s2Body', 'legal.terms.s6Body', 'legal.refund.intro', 'legal.privacy.s1Body', 'legal.privacy.s12Body', 'legal.trialNoticeTitle', 'legal.trialEffective'] as const) assert.ok(filled(locale, key).includes(day), `${locale} ${key} names the day`);
+    // Article 11 changes on that day too and does not name it: the head of the terms does, and the notice tells of it.
+    const head = (doc: LegalDocument) => render(createElement(LegalPage, { doc, lang: locale })).split('class="doc-lead"')[0]!;
+    assert.ok(head('terms').includes(html(filled(locale, 'legal.trialEffective'))), `${locale}: the terms say it at their head`);
+    for (const doc of ['refund', 'privacy'] as const) assert.ok(!head(doc).includes(html(filled(locale, 'legal.trialEffective'))), `${locale} ${doc} has no article 11 of the terms`);
+  }
+  says('legal.trialEffective', 'the first sentence of article 11', '\uc81c11\uc870\uc758 \uccab \ubb38\uc7a5');
+  says('legal.trialNoticeBody', '(terms of service, art. 11)', '(\uc774\uc6a9\uc57d\uad00 \uc81c11\uc870)');
+});
+
+test('the documents say what a free trial is, what it asks, and what becomes of the answers', () => {
+  says('legal.terms.s6Body', 'No payment method is needed. Each unit gets one trial, each account one of each plan', '\uacb0\uc81c \uc218\ub2e8\uc740 \ud544\uc694\ud558\uc9c0 \uc54a\uc2b5\ub2c8\ub2e4. \ubb34\ub8cc \uccb4\ud5d8\uc740 \ub2e8\uc704\ub9c8\ub2e4 \ud55c \ubc88, \uacc4\uc815\ub9c8\ub2e4 \uc694\uae08\uc81c\ubcc4\ub85c \ud55c \ubc88\uc774\uba70');
+  says('legal.terms.s6Body', 'A trial ends by itself, never becomes a subscription, and nothing is charged for it.', '\ubb34\ub8cc \uccb4\ud5d8\uc740 \uc800\uc808\ub85c \ub05d\ub098\uace0 \uad6c\ub3c5\uc73c\ub85c \ubc14\ub00c\uc9c0 \uc54a\uc73c\uba70, \uc544\ubb34\uac83\ub3c4 \uccad\uad6c\ub418\uc9c0 \uc54a\uc2b5\ub2c8\ub2e4.');
+  says('legal.terms.s6Body', 'a trial starts only when every question is answered', '\ubaa8\ub4e0 \uc9c8\ubb38\uc5d0 \ub2f5\ud574\uc57c \ubb34\ub8cc \uccb4\ud5d8\uc744 \uc2dc\uc791\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4');
+  says('legal.terms.s6Body', 'There is no trial of Enterprise.', 'Enterprise\uc5d0\ub294 \ubb34\ub8cc \uccb4\ud5d8\uc774 \uc5c6\uc2b5\ub2c8\ub2e4.');
+  says('legal.refund.s2Body', 'A trial of a plan above does not end or stop a plan that is paid for.', '\uc0c1\uc704 \uc694\uae08\uc81c\uc758 \ubb34\ub8cc \uccb4\ud5d8\uc740 \uacb0\uc81c \uc911\uc778 \uc694\uae08\uc81c\ub97c \ub05d\ub0b4\uac70\ub098 \uba48\ucd94\uc9c0 \uc54a\uc2b5\ub2c8\ub2e4.');
+  says('legal.privacy.s1Body', 'your name, job level, role, the size of your company or team, what you want to use CXTHub for, and what you write under "Other"', '\uc774\ub984, \uc9c1\uae09, \ud3ec\uc9c0\uc158, \ud68c\uc0ac\ub098 \ud300\uc758 \uc778\uc6d0, \uc4f0\ub824\ub294 \uc6a9\ub3c4, "\uae30\ud0c0"\uc5d0 \uc801\uc740 \ub0b4\uc6a9');
+  says('legal.privacy.s2Body', '- The answers given when starting a trial: 12 months after the last trial was started, or until you ask us to delete them or your account.', '- \ubb34\ub8cc \uccb4\ud5d8\uc744 \uc2dc\uc791\ud560 \ub54c\uc758 \ub2f5\ubcc0: \ub9c8\uc9c0\ub9c9 \ubb34\ub8cc \uccb4\ud5d8\uc744 \uc2dc\uc791\ud55c \ub0a0\ubd80\ud130 12\uac1c\uc6d4, \ub610\ub294 \ub2f5\ubcc0\uc774\ub098 \uacc4\uc815\uc744 \uc9c0\uc6cc \ub2ec\ub77c\uace0 \uc694\uccad\ud560 \ub54c\uae4c\uc9c0.');
+  says('legal.privacy.s7Body', '- The record that a trial was used, which section 2 describes.', '- \uc81c2\uc870\uc5d0 \uc801\uc740, \ubb34\ub8cc \uccb4\ud5d8\uc744 \uc37c\ub2e4\ub294 \uae30\ub85d.');
+  // The purposes are in the policy: the terms refer to it and promise nothing narrower.
+  says('legal.terms.s11Body', 'The Operator processes personal data only as far as needed for the purposes stated in the privacy policy,', '\uc6b4\uc601\uc790\ub294 \uac1c\uc778\uc815\ubcf4 \ucc98\ub9ac\ubc29\uce68\uc5d0 \uc801\uc740 \ubaa9\uc801\uc5d0 \ud544\uc694\ud55c \ub9cc\ud07c\ub9cc \uac1c\uc778\uc815\ubcf4\ub97c \ucc98\ub9ac\ud558\uba70,');
+  // Every question is required, so no document may offer to leave one out.
+  for (const locale of LOCALES) for (const doc of DOCUMENTS) for (const [, body] of LEGAL_DOCUMENTS[doc].sections) {
+    assert.doesNotMatch(translate(locale, body), /can be declined|can decline each answer|\ub2f5\ud558\uc9c0 \uc54a\uc744 \uc218 \uc788/, `${locale} ${body}`);
+  }
+});
+
+test('advertising by e-mail needs a consent of its own, and no document says otherwise', () => {
+  says('legal.terms.s6Body', 'Agreeing to receive advertising is optional, and the trial starts all the same without it.', '\uad11\uace0\uc131 \uc815\ubcf4\ub97c \ubc1b\ub294 \ub370 \ub3d9\uc758\ud558\ub294 \uac83\uc740 \uc120\ud0dd\uc774\uba70, \ub3d9\uc758\ud558\uc9c0 \uc54a\uc544\ub3c4 \ubb34\ub8cc \uccb4\ud5d8\uc740 \ub611\uac19\uc774 \uc2dc\uc791\ub429\ub2c8\ub2e4.');
+  says('legal.privacy.s1Body', 'Agreeing is optional, and trials and the Service work the same without it.', '\ub3d9\uc758\ub294 \uc120\ud0dd\uc774\uba70, \ub3d9\uc758\ud558\uc9c0 \uc54a\uc544\ub3c4 \ubb34\ub8cc \uccb4\ud5d8\uacfc \uc11c\ube44\uc2a4\ub97c \ub611\uac19\uc774 \uc4f8 \uc218 \uc788\uc2b5\ub2c8\ub2e4.');
+  says('legal.privacy.s2Body', '- The use of your e-mail address, name and answers to send you advertising: until you withdraw your consent or your account is deleted.', '- \uc774\uba54\uc77c \uc8fc\uc18c\uc640 \uc774\ub984, \ub2f5\ubcc0\uc744 \uad11\uace0\uc131 \uc815\ubcf4\ub97c \ubcf4\ub0b4\ub294 \ub370 \uc4f0\ub294 \uae30\uac04: \ub3d9\uc758\ub97c \ucca0\ud68c\ud558\uac70\ub098 \uacc4\uc815\uc744 \uc0ad\uc81c\ud560 \ub54c\uae4c\uc9c0.');
+  says('legal.privacy.s3Body', 'It does not use content for advertising. It uses personal data for advertising only to send it by e-mail to people who separately agreed, as section 1 describes.', '\ucf58\ud150\uce20\ub294 \uad11\uace0\uc5d0 \uc4f0\uc9c0 \uc54a\uc2b5\ub2c8\ub2e4. \uac1c\uc778\uc815\ubcf4\ub97c \uad11\uace0\uc5d0 \uc4f0\ub294 \uac83\uc740, \uc81c1\uc870\uc5d0 \uc801\uc740 \ub300\ub85c \ub530\ub85c \ub3d9\uc758\ud55c \uc0ac\ub78c\uc5d0\uac8c \uad11\uace0\uc131 \uc815\ubcf4\ub97c \uc774\uba54\uc77c\ub85c \ubcf4\ub0bc \ub54c\ubfd0\uc785\ub2c8\ub2e4.');
+  // It said once that personal data is never used for advertising.
+  for (const locale of LOCALES) assert.doesNotMatch(translate(locale, 'legal.privacy.s3Body'), /does not use it for advertising|\uad11\uace0\uc5d0 \uc4f0\uac70\ub098/, locale);
+  says('legal.privacy.s7Body', 'You withdraw your consent to advertising in your account settings', '\uad11\uace0\uc131 \uc815\ubcf4\ub97c \ubc1b\uaca0\ub2e4\ub294 \ub3d9\uc758\ub294 \uacc4\uc815 \uc124\uc815\uc774\ub098');
+  says('legal.privacy.s13Body', 'sends advertising e-mail of its own only to people who separately agreed', '\uc6b4\uc601\uc790 \uc790\uc2e0\uc758 \uad11\uace0\uc131 \uc774\uba54\uc77c\uc740 \ub530\ub85c \ub3d9\uc758\ud55c \uc0ac\ub78c\uc5d0\uac8c\ub9cc \ubcf4\ub0c5\ub2c8\ub2e4');
+});
+
+test('the policy says that only the choice of the person shows teammates what is not pushed yet', () => {
+  says('legal.privacy.s3Body', 'At first only the person who uploaded a session can see it.', '\uc5c5\ub85c\ub4dc\ud55c \uc138\uc158\uc740 \ucc98\uc74c\uc5d0\ub294 \uc62c\ub9b0 \uc0ac\ub78c\ub9cc \ubcfc \uc218 \uc788\uc2b5\ub2c8\ub2e4.');
+  says('legal.privacy.s3Body', '- You can choose, for a repository, to show your conversations before they are pushed. The members who have access to that repository can then also see what is said in your sessions from that moment on. This is off at first, and you can turn it off at any time.', '- \uc774\uc6a9\uc790\uac00 \ub808\ud3ec\uc9c0\ud1a0\ub9ac\uc5d0\uc11c \ud478\uc2dc\ud558\uae30 \uc804\uc758 \ub300\ud654\ub3c4 \ubcf4\uc5ec \uc8fc\ub3c4\ub85d \uc124\uc815\uc744 \ucf1c\uba74, \uadf8\ub54c\ubd80\ud130 \ub098\ub208 \ub300\ud654\ub294 \ud478\uc2dc\ud558\uae30 \uc804\uc5d0\ub3c4 \uadf8 \ub808\ud3ec\uc9c0\ud1a0\ub9ac\uc5d0 \uc811\uadfc \uad8c\ud55c\uc774 \uc788\ub294 \uba64\ubc84\uac00 \ubcfc \uc218 \uc788\uc2b5\ub2c8\ub2e4. \uc774 \uc124\uc815\uc740 \ucc98\uc74c\uc5d0\ub294 \uaebc\uc838 \uc788\uace0, \uc5b8\uc81c\ub4e0 \ub04c \uc218 \uc788\uc2b5\ub2c8\ub2e4.');
+  // Added after the first version, so section 12 gives it the day of the trials, and the notice tells of it.
+  says('legal.privacy.s12Body', 'What it says of trials, of advertising and of showing conversations before they are pushed was added after its first version', '\ubb34\ub8cc \uccb4\ud5d8, \uad11\uace0\uc131 \uc815\ubcf4, \ud478\uc2dc\ud558\uae30 \uc804\uc758 \ub300\ud654\ub97c \ubcf4\uc5ec \uc8fc\ub294 \uac83\uc5d0 \uad00\ud55c \ub0b4\uc6a9\uc740 \uccab \ubc88\uc9f8 \ud310 \ub4a4\uc5d0 \ub354\ud55c \uac83\uc774\uba70');
+  says('legal.trialNoticeBody', 'before they are pushed (section 3)', '\ud478\uc2dc\ud558\uae30 \uc804\uc758 \ub300\ud654\ub97c \ub808\ud3ec\uc9c0\ud1a0\ub9ac\uc758 \uba64\ubc84\uc5d0\uac8c \ubcf4\uc5ec \uc904 \uc218 \uc788\ub2e4\ub294 \ub0b4\uc6a9(\uc81c3\uc870)');
+});
+
+/** What the page of the first version showed when it was published: every text with the names and the day in it. */
+const FIRST_VERSION = {
+  ko: '6044696a6fc819d5622e061431fc4be6ca1af6e007a8ae4e00dfd28ebb78aeb1',
+  en: '94ffaaff99bbeddf498cadbbe03272c6aac4baf3c2eaa9d9e3557924bb8d04b0',
+};
+
+test('an earlier version of the privacy policy stays as it was published, at an address of its own', () => {
+  const [edition] = PRIVACY_EDITIONS;
+  const path = privacyEditionPath(edition);
+  assert.equal(path, '/legal/privacy/2027-01-01');
+  assert.deepEqual(parseRoute(path, '?lang=ko'), { kind: 'legal', doc: 'privacy', edition, lang: 'ko' });
+  const { canonical, noindex } = pageMeta(parseRoute(path, ''))!;
+  assert.deepEqual([canonical, noindex], [null, true]);
+  const { title, intro, sections } = LEGAL_DOCUMENTS.privacy;
+  for (const locale of LOCALES) {
+    const text = (key: MsgKey | LegalKey) => translateLegal(locale, key as LegalKey, undefined, edition);
+    const written = [intro, ...sections.flat()].map((key) => `${key.split('.').at(-1)}: ${text(key)}`).join('\n');
+    assert.equal(createHash('sha256').update(written).digest('hex'), FIRST_VERSION[locale], `${locale}: a published version never changes`);
+    const page = render(createElement(LegalPage, { doc: 'privacy', edition, lang: locale }));
+    for (const key of sections.flat()) for (const line of legalBlocks(text(key)).flatMap((block) => block.list ? block.lines : [block.lines.join(' ')])) assert.ok(page.includes(html(line)), `${locale} ${key}`);
+    assert.ok(page.includes(html(translate(locale, title))));
+    assert.ok(page.includes(html(translate(locale, 'legal.effective', { date: translate(locale, 'legal.effectiveDate', legalDateVars(edition, locale)) }))));
+    // Before its text it says that it is not the present one, and leads there; the other language is of the same version.
+    const top = page.slice(page.indexOf('id="legal-title"'), page.indexOf('class="doc-lead"'));
+    assert.ok(top.includes(html(translate(locale, 'legal.earlierVersionNote'))) && top.includes(`href="${LEGAL_PATHS.privacy}"`), locale);
+    assert.ok(page.includes(`href="${path}?lang=${locale === 'ko' ? 'en' : 'ko'}"`));
+    assert.doesNotMatch(page, new RegExp(`href="${path}"`), 'it does not lead to itself');
+    // The present policy leads to it from the section on changes, and has the note of an earlier one nowhere.
+    const present = render(createElement(LegalPage, { doc: 'privacy', lang: locale }));
+    assert.ok(present.split('id="s12"')[1]!.split('</section>')[0]!.includes(`href="${path}"`), `${locale}: section 12 leads to the earlier version`);
+    assert.ok(!present.includes(html(translate(locale, 'legal.earlierVersionNote'))));
+  }
+});
+
 test('a restore within the paid period brings the plan back, and the announcement says so too', () => {
   const policy = translate('en', 'legal.refund.s2Body');
   assert.match(policy, /stops its plan and its payments at once\. The rest of a period already paid for is not refunded/);
@@ -149,17 +240,21 @@ test('a restore within the paid period brings the plan back, and the announcemen
   assert.match(translate('en', 'legal.noticeBody'), /restored within the period already paid for, the plan and its automatic renewal go on/);
 });
 
-test('the change is announced to people who are signed in, where the terms are this operator\'s own', () => {
+test('the changes are announced to people who are signed in, where the terms are this operator\'s own', () => {
   const [own, origin] = ['https://cxthub.io/legal/terms', 'https://cxthub.io'];
-  const before = Date.parse('2026-12-23T00:00:00Z');
-  assert.ok(termsNoticeShown(own, null, before, origin));
-  assert.ok(termsNoticeShown(own, '2026-12-28', before, origin), 'closing an earlier notice does not close this one');
-  assert.ok(termsNoticeShown(own, DELETION_EFFECTIVE_DATE, before, origin), 'a text that says more is shown once more to those who closed the one before');
-  assert.equal(termsNoticeShown(own, TERMS_NOTICE, before, origin), false, 'closed');
-  assert.equal(termsNoticeShown('', null, before, origin), false, 'no terms published');
-  assert.equal(termsNoticeShown('https://example.com/terms', null, before, origin), false, 'another operator\'s terms');
-  assert.ok(termsNoticeShown(own, null, Date.parse('2027-01-20T00:00:00Z'), origin), 'for those who come later');
-  assert.equal(termsNoticeShown(own, null, Date.parse('2027-02-01T00:00:00Z'), origin), false, 'not forever');
+  const days = (closed: string | null, now: string, terms = own) => termsChanges(terms, closed, Date.parse(now), origin).map(({ day }) => day);
+  const before = '2026-12-31T00:00:00Z';
+  const both = [TRIAL_EFFECTIVE_DATE, DELETION_EFFECTIVE_DATE];
+  assert.deepEqual(days(null, before), both, 'both changes, the newer one first');
+  assert.deepEqual(days('2026-12-28', before), both, 'closing an earlier notice does not close this one');
+  assert.deepEqual(days(DELETION_EFFECTIVE_DATE, before), both, 'a text that says more is shown once more to those who closed the one before');
+  assert.deepEqual(days(`${DELETION_EFFECTIVE_DATE}/2`, before), [TRIAL_EFFECTIVE_DATE], 'those who closed the notice of the older change see the newer one alone');
+  assert.deepEqual(days(TERMS_NOTICE, before), [], 'closed');
+  assert.deepEqual(days(null, before, ''), [], 'no terms published');
+  assert.deepEqual(days(null, before, 'https://example.com/terms'), [], 'another operator\'s terms');
+  assert.deepEqual(days(null, '2027-01-20T00:00:00Z'), both, 'for those who come later');
+  assert.deepEqual(days(null, '2027-02-01T00:00:00Z'), [TRIAL_EFFECTIVE_DATE], 'each until a month after its day');
+  assert.deepEqual(days(null, '2027-02-08T00:00:00Z'), [], 'not forever');
   // A build without terms of its own renders nothing.
   assert.equal(render(createElement(TermsNotice, {})), '');
 });

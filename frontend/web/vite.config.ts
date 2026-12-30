@@ -6,7 +6,7 @@ import { firstLoad } from './scripts/first-load.mjs';
 import { pageFiles } from './scripts/page-files.mjs';
 import { staticPages } from './scripts/static-pages.mjs';
 import './src/guideHeads.ts';
-import { FIXED_PAGES, pageMeta } from './src/pageMeta.ts';
+import { FIXED_PAGES, pageMeta, UNLISTED_PAGES } from './src/pageMeta.ts';
 import { parseRoute } from './src/route.ts';
 
 // cxt web UI build.
@@ -28,7 +28,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       firstLoad(),
-      pageFiles(Object.fromEntries(['/', ...FIXED_PAGES].map((address) => [address, pageMeta(parseRoute(address, ''))])), async () => {
+      pageFiles(Object.fromEntries(['/', ...FIXED_PAGES, ...UNLISTED_PAGES].map((address) => [address, pageMeta(parseRoute(address, ''))])), async () => {
         const htmlOf = await staticPages(env);
         return async (address, logo) => {
           const route = parseRoute(address, '');

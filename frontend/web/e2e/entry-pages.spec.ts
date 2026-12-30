@@ -504,6 +504,40 @@ test('the analytics choice leads to the section of the privacy policy, from anot
   await expect(section).toBeInViewport();
 });
 
+test('somebody signed in is told of the changes of the terms, the newer first, until the notice is closed', { tag: '@source' }, async ({ page }) => {
+  await withBuildVariables(page, { VITE_BILLING_TERMS_URL: '/legal/terms', VITE_BILLING_REFUND_URL: '/legal/refund' });
+  const unexpected = await installApiFixture(page, answer());
+  await page.clock.setFixedTime('2026-12-31T00:00:00Z');
+  const newer = en.legal.trialNoticeTitle.replace('{trialDate}', 'January 7, 2027');
+  const older = en.legal.noticeTitle.replace('{deletionDate}', 'January 1, 2027');
+  const notice = page.getByRole('region', { name: newer });
+  await page.goto('/settings/account');
+  await expect(notice.locator('b')).toHaveText([newer, older]);
+  for (const text of [en.legal.trialNoticeBody, en.legal.noticeBody]) await expect(notice).toContainText(text);
+  for (const [name, path] of [[en.pricing.legalTerms, '/legal/terms'], [en.pricing.legalRefund, '/legal/refund'], [en.pricing.legalPrivacy, '/legal/privacy']] as const) await expect(notice.getByRole('link', { name, exact: true })).toHaveAttribute('href', path);
+  for (const width of [1440, 375]) for (const colorScheme of ['light', 'dark'] as const) {
+    await page.setViewportSize({ width, height: 812 });
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `${width}`).toBeLessThanOrEqual(width);
+    await expectNoAxeViolations(page, `the notice at ${width}, ${colorScheme}`);
+  }
+  await notice.getByRole('button', { name: en.legal.noticeClose, exact: true }).click();
+  await expect(page.locator('.terms-notice')).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.locator('.terms-notice')).toHaveCount(0);
+
+  // Those who closed the notice of the older change are told of the newer one alone, and nobody of either for long.
+  await page.evaluate(() => localStorage.setItem('cxt.termsNotice', '2027-01-01/2'));
+  await page.reload();
+  await expect(notice.locator('b')).toHaveText([newer]);
+  await page.clock.setFixedTime('2027-02-08T00:00:00Z');
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.locator('.terms-notice')).toHaveCount(0);
+  expect(unexpected).toEqual([]);
+});
+
 test('the analytics choice takes at most half the window, only its text scrolls, and in a very low window it is the end of the page', { tag: '@source' }, async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await withBuildVariables(page, { ...POSTHOG, VITE_BILLING_TERMS_URL: '/legal/terms', VITE_BILLING_REFUND_URL: '/legal/refund' });

@@ -11,6 +11,7 @@
 import { ARTICLES, articlePath, type ArticleSlug } from './articles';
 import type { ArticleHead, PageHead } from './guideHeads';
 import { GUIDE_PAGES, guidePath, type GuideSlug } from './guidePages';
+import { PRIVACY_EDITIONS, privacyEditionPath } from './privacyEditions';
 import type { Route } from './route';
 
 /** The public origin that canonical addresses name. */
@@ -28,6 +29,8 @@ export const SITE_PICTURE = {
 
 /** The public pages with a fixed address besides the landing page. Each gets a file of its own in the build, and stands in public/sitemap.xml. */
 export const FIXED_PAGES = ['/pricing', '/guide', ...GUIDE_PAGES.map(({ slug }) => guidePath(slug)), ...ARTICLES.map(({ slug }) => articlePath(slug)), '/legal/terms', '/legal/refund', '/legal/privacy'];
+/** Those with a fixed address that are not indexed. Each gets a file too, which says so, and stands in no sitemap. */
+export const UNLISTED_PAGES = PRIVACY_EDITIONS.map(privacyEditionPath);
 
 export interface PageMeta {
   title: string;
@@ -137,6 +140,7 @@ export function pageMeta(route: Route, shown: Shown = 'page'): PageMeta | undefi
       return { ...page, data: articleData(article, page.canonical!, picture.address), type: 'article', picture };
     }
     case 'legal':
+      if (route.edition) return hidden(`Privacy Policy (earlier version) · ${SITE_NAME}`);
       if (route.doc === 'privacy') return indexed('/legal/privacy', `Privacy Policy · ${SITE_NAME}`, 'The privacy policy of CXTHub, the hosted service at cxthub.io.');
       return route.doc === 'terms'
         ? indexed('/legal/terms', `Terms of Service · ${SITE_NAME}`, 'The terms of service of CXTHub, the hosted service at cxthub.io.')

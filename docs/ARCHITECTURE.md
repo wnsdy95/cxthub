@@ -481,7 +481,10 @@ language it shows once it starts. The account's `locale` stays in the API
 (`GET` and `PATCH /me`), but the web app neither sends nor reads it. Only the
 legal pages also take a language in their address (`?lang=ko`, `?lang=en`),
 since the Korean version governs and everyone must be able to open it; the
-canonical address stays the plain one.
+canonical address stays the plain one. An earlier version of the privacy policy
+has an address of its own (`/legal/privacy/2027-01-01`,
+`src/privacyEditions.ts`). Its text is never changed, only its own page reads
+it, and it is `noindex`.
 
 `index.html` in the source carries the site's title, description, Open Graph
 and Twitter card text and the picture a link shows (`public/link-preview.png`,

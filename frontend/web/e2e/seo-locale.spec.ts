@@ -5,7 +5,7 @@ import { en } from '../src/i18n/locales/en';
 import { ko } from '../src/i18n/locales/ko';
 import '../src/guideHeads';
 import { ARTICLES, articlePath } from '../src/articles';
-import { FIXED_PAGES, pageMeta, SITE_PICTURE } from '../src/pageMeta';
+import { FIXED_PAGES, pageMeta, SITE_PICTURE, UNLISTED_PAGES } from '../src/pageMeta';
 import { parseRoute } from '../src/route';
 
 const anonymous: ApiResponse = { status: 401, body: { error: { message: 'anonymous fixture' } } };
@@ -63,8 +63,17 @@ test('the file of each public page has its own title and address, and a picture 
   }
 });
 
+test('the file of a page that is not indexed says so without the app, and has its own title', async ({ request }) => {
+  for (const address of UNLISTED_PAGES) {
+    const html = await (await request.get(address)).text();
+    expect(html, address).toContain(`<title>${pageMeta(parseRoute(address, ''))!.title}</title>`);
+    expect(html, address).toContain('<meta name="robots" content="noindex" />');
+    for (const own of ['rel="canonical"', 'property="og:url"']) expect(html, `${address}: ${own}`).not.toContain(own);
+  }
+});
+
 test('any other address gets a file that names no page and holds none of its text', async ({ request }) => {
-  for (const address of ['/alex', '/alex/notes?tab=sessions', '/no-such-page', '/settings/account', '/invite/abc', '/guide/no-such-article', '/legal/terms/none']) {
+  for (const address of ['/alex', '/alex/notes?tab=sessions', '/no-such-page', '/settings/account', '/invite/abc', '/guide/no-such-article', '/legal/terms/none', '/legal/privacy/2026-12-31']) {
     const answer = await request.get(address);
     const html = await answer.text();
     expect(answer.status(), address).toBe(200);

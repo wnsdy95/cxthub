@@ -25,7 +25,7 @@ const WAITING = '<noscript><style>.static-fallback{display:flex;flex-direction:c
  * index.html with the head of another page. A line of the head that is not there, or is there twice, fails the build. `body` is
  * the page itself, in place of the short text for readers without JavaScript. An article or a page of the guide is shown until
  * the app has drawn it again; one that is `waiting`, which the app draws in the reader's language and for who is signed in, is
- * only for those who run no scripts.
+ * only for those who run no scripts. A page without a canonical address is not indexed, and its file says so.
  */
 export function pageFile(html, { title, description, canonical, data, type, picture }, { body, waiting = false } = {}) {
   const put = (page, pattern, text) => {
@@ -37,7 +37,7 @@ export function pageFile(html, { title, description, canonical, data, type, pict
   if (waiting && !needsScripts) throw new Error(`index.html does not say what is missing without scripts: ${NEEDS_SCRIPTS}`);
   const lines = [
     [/<title>[^<]*<\/title>/, `<title>${escaped(title)}</title>`],
-    [/<!-- No canonical link or og:url here:[^>]*-->/, `<link rel="canonical" href="${escaped(canonical)}" />\n    <meta property="og:url" content="${escaped(canonical)}" />`],
+    [/<!-- No canonical link or og:url here:[^>]*-->/, canonical === null ? '<meta name="robots" content="noindex" />' : `<link rel="canonical" href="${escaped(canonical)}" />\n    <meta property="og:url" content="${escaped(canonical)}" />`],
     ...[
       ['name', 'description', description], ['property', 'og:title', title], ['property', 'og:description', description], ['name', 'twitter:title', title], ['name', 'twitter:description', description],
       ...(type ? [['property', 'og:type', type]] : []),
@@ -52,7 +52,7 @@ export function pageFile(html, { title, description, canonical, data, type, pict
   ];
   const page = lines.reduce((written, [pattern, text]) => put(written, pattern, text), html);
   for (const own of ['rel="canonical"', 'property="og:url"']) {
-    if (page.split(own).length !== 2) throw new Error(`index.html must not have ${own}: it is served for every other address`);
+    if (page.split(own).length !== (canonical === null ? 1 : 2)) throw new Error(`index.html must not have ${own}: it is served for every other address`);
   }
   return page;
 }

@@ -5,6 +5,7 @@ import { guidePageOf, type GuideSlug } from './guidePages';
 import type { Repo, Repository } from './types';
 import type { Locale } from './i18n';
 import type { LegalDocument } from './legal';
+import { privacyEditionOf, type PrivacyEdition } from './privacyEditions';
 
 type RepositoryAddress = Pick<Repository, 'id' | 'owner_username' | 'slug'>;
 const RESERVED = new Set(['invite', 'w', 'login', 'settings', 'pricing', 'legal', 'api', 'assets', 'public', 'admin', 'static', 'cxt', 'connect', 'oauth', 'mcp', 'enterprises', 'install', 'landing', 'guide']);
@@ -59,7 +60,7 @@ export type Route =
  | { kind: 'mcpConsent'; request: string }
  | { kind: 'pricing' } | { kind: 'guide'; /** One of its pages; without it, the list of them. */ page?: GuideSlug } | { kind: 'article'; slug: ArticleSlug }
  /** `lang` shows the document in that language, whatever the browser's is; no other page reads it. */
- | { kind: 'legal'; doc: LegalDocument; lang?: Locale }
+ | { kind: 'legal'; doc: LegalDocument; /** An earlier version of the privacy policy. */ edition?: PrivacyEdition; lang?: Locale }
  | { kind: 'notFound' }
  | null;
 
@@ -176,9 +177,10 @@ export function parseRoute(pathname: string = location.pathname, search: string 
   if (page) return { kind: 'guide', page: page.slug };
   if (article) return { kind: 'article', slug: article.slug };
  }
- if (segments[0] === 'legal' && segments.length === 2 && (segments[1] === 'terms' || segments[1] === 'refund' || segments[1] === 'privacy')) {
+ if (segments[0] === 'legal' && (segments[1] === 'terms' || segments[1] === 'refund' || segments[1] === 'privacy')) {
+  const edition = segments.length === 3 && segments[1] === 'privacy' ? privacyEditionOf(segments[2]) : undefined;
   const lang = query.get('lang');
-  return { kind: 'legal', doc: segments[1], ...(lang === 'ko' || lang === 'en' ? { lang } : {}) };
+  if (segments.length === 2 || edition) return { kind: 'legal', doc: segments[1], ...(edition ? { edition } : {}), ...(lang === 'ko' || lang === 'en' ? { lang } : {}) };
  }
  if (segments[0] === 'enterprises' && segments.length === 2) return { kind: 'enterprise', slug: segments[1] };
  if (segments[0] === 'enterprises' && segments.length === 3 && segments[2] === 'join') return { kind: 'enterpriseJoin', slug: segments[1] };

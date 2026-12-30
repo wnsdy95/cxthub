@@ -4,6 +4,7 @@
 // of queries. A template keeps what the router matched on and names the rest: "/:owner/:repo".
 import { articlePath } from '../articles';
 import { guidePath } from '../guidePages';
+import { privacyEditionPath } from '../privacyEditions';
 import { parseRoute, type Route } from '../route';
 
 /** What an address no route matches is called. It says nothing about the address. */
@@ -40,10 +41,10 @@ function templateOfRoute(route: Route): string {
     case 'accountEmail': return '/login/email';
     case 'mcpConsent': return '/connect/mcp';
     case 'pricing': return '/pricing';
-    // One of the names in guidePages.ts or articles.ts, never what a visitor typed.
+    // One of the names in guidePages.ts, articles.ts or privacyEditions.ts, never what a visitor typed.
     case 'guide': return guidePath(route.page);
     case 'article': return articlePath(route.slug);
-    case 'legal': return `/legal/${route.doc}`;
+    case 'legal': return route.edition ? privacyEditionPath(route.edition) : `/legal/${route.doc}`;
     case 'notFound': return UNMATCHED_ROUTE;
   }
 }
