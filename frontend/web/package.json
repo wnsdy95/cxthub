@@ -27,9 +27,9 @@
     "@fontsource/arimo": "^5.3.1",
     "@fontsource/roboto-mono": "^5.3.1",
     "@sentry/react": "^11.29.0",
-    "@tanstack/react-query": "^5.108.9",
+    "@tanstack/react-query": "^5.108.10",
     "firebase": "^11.1.0",
-    "posthog-js": "^1.467.12",
+    "posthog-js": "^1.467.13",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "zustand": "^5.1.1"
@@ -51,7 +51,7 @@
   },
   "overrides": {
     "@firebase/firestore": {
-      "@grpc/grpc-js": "1.13.6"
+      "@grpc/grpc-js": "1.13.7"
     }
   }
 }
