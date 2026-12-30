@@ -137,7 +137,7 @@ func serve(ctx context.Context, args []string) error {
 	if err := requireBillingTrialRights(ctx, st); err != nil {
 		return err
 	}
-	if err := requireRestShareRights(ctx, svc); err != nil {
+	if err := requireRestShareRights(ctx, st); err != nil {
 		return err
 	}
 	idSvc.WithSCIM(publicURL)
@@ -505,10 +505,8 @@ func requireBillingTrialRights(ctx context.Context, st any) error {
 // requireRestShareRights refuses to start the API while its database account
 // lacks the rights of the script of migration 0217: every read of another
 // person's session asks whether its author shows what is not pushed yet.
-func requireRestShareRights(ctx context.Context, svc interface {
-	RestShareRightsMissing(ctx context.Context, write bool) ([]string, error)
-}) error {
-	missing, err := svc.RestShareRightsMissing(ctx, true)
+func requireRestShareRights(ctx context.Context, st any) error {
+	missing, err := app.RestShareRightsMissing(ctx, st, true)
 	if err != nil {
 		return fmt.Errorf("check the rights on who shows what is not pushed: %w", err)
 	}

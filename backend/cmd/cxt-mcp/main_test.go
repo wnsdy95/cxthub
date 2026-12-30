@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/store"
+	"github.com/wnsdy95/cxthub/backend/internal/serverruntime"
 )
 
 func TestMCPNeverFallsBackToFilesystem(t *testing.T) {
@@ -36,5 +39,29 @@ func TestInvalidMCPPublicOriginFailsBeforeDatabaseConnection(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "CXT_MCP_PUBLIC_URL") {
 			t.Fatalf("invalid resource origin did not fail first: %v", err)
 		}
+	}
+}
+
+type restShareRights struct {
+	store.Store
+	missing []string
+}
+
+func (r restShareRights) RestShareRightsMissing(_ context.Context, write bool) ([]string, error) {
+	if write {
+		return nil, nil
+	}
+	return r.missing, nil
+}
+
+// The MCP server has no service that writes: it asks its store. It refuses to
+// start while its account may not read who shows what is not pushed.
+func TestMCPRefusesToStartWithoutTheRestShareRights(t *testing.T) {
+	err := requireRestShareRights(t.Context(), &serverruntime.Runtime{Store: restShareRights{missing: []string{"SELECT on rest_shares"}}})
+	if err == nil || !strings.Contains(err.Error(), "SELECT on rest_shares") || !strings.Contains(err.Error(), "runtime_rights/0217.sql") {
+		t.Fatalf("missing rights: %v", err)
+	}
+	if err := requireRestShareRights(t.Context(), &serverruntime.Runtime{Store: restShareRights{}}); err != nil {
+		t.Fatalf("every right: %v", err)
 	}
 }

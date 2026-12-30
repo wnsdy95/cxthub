@@ -125,6 +125,7 @@ export const AUDIT_ACTIONS = [
   'github.unbind', 'github.map-team', 'github.unmap-team', 'anchored_session.reported', 'anchored_session.archived',
   'anchored_session.restored', 'anchored_session.removed', 'anchored_session.allowed', 'anchored_session.converted',
   'anchored_session.publications_reopened', 'anchored_session.usage_reported', 'anchored_session.usage_refreshed',
+  'anchored_session.rest_shown', 'anchored_session.rest_hidden',
   'anchored_summary.stored', 'anchored_note.created', 'anchored_note.updated', 'anchored_note.deleted', 'branch_ledger.registered',
   'worktrees.reported', 'collector.reported', 'collector.renamed', 'collector.waiting_stopped', 'collector.wait_days.updated',
   'context.updated', 'context.chunks.stored', 'context.objects.stored', 'remote_git.refresh_requested',

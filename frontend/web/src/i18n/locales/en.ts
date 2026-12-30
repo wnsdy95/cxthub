@@ -331,6 +331,8 @@ export const en: Messages = {
   anchored_session_publications_reopened: 'Checked again which sessions the pushed commits open',
   anchored_session_usage_reported: 'Sent a session’s token usage',
   anchored_session_usage_refreshed: 'Counted token usage again',
+  anchored_session_rest_shown: 'Began to show teammates what is not pushed yet',
+  anchored_session_rest_hidden: 'Stopped showing teammates what is not pushed yet',
   anchored_summary_stored: 'Sent a session’s summary',
   anchored_note_created: 'Added a note',
   anchored_note_updated: 'Changed a note',
