@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 215-file SQL bundle, from
-`0001_init.sql` through `0216_billing_trials.sql` (0186 is not used).
+This source release requires the complete 216-file SQL bundle, from
+`0001_init.sql` through `0217_rest_shares.sql` (0186 is not used).
 Its catalog digest is
-`6f44583badf5d7eda084d3e14d9995c545c35385b28c49608ddf6d5cc9a91671`, matching
+`365a91c62573280621456eae3b3757b784159a0e130d011d6042ec44e5344a50`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -313,6 +313,13 @@ empty tables, `billing_trial_answers` and `marketing_consents`, and three
 indexes for free trials. The API of this release does not start without
 `schemas/db/runtime_rights/0216.sql`. Follow [Upgrading to
 0216](#upgrading-to-0216).
+
+**`0217_rest_shares.sql` only adds; it destroys nothing.** It creates one empty
+table, `rest_shares`, an index and five triggers: who shows teammates what is not
+pushed yet, and what ends it. `anchored_sessions` gets the column
+`clock_ahead_ns`, 0 in every row. The API and MCP of this release do not start without
+`schemas/db/runtime_rights/0217.sql`. Follow [Upgrading to
+0217](#upgrading-to-0217).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -862,6 +869,16 @@ these rights, whether trials are open or not.
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0216.sql
 ```
 
+Migration 0217 creates one table: who shows teammates, in which repository, what
+is said in their sessions before it is pushed. Its script gives a principal that
+writes `repos` read, insert, update and delete rights on it, and a principal
+that only reads `repos` the read right: the MCP server decides with it what a
+teammate reads. Neither the API nor MCP starts without these rights.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0217.sql
+```
+
 One script comes without a migration: `schemas/db/runtime_rights/0062.sql` lets
 a principal that writes `repos` delete from `github_identities`. Run it before
 the release in which a person can unlink their GitHub account; without it only
@@ -1080,6 +1097,39 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0217
+
+It is for people who [show teammates what is not pushed
+yet](ARCHITECTURE.md#showing-teammates-what-is-not-pushed). It creates one empty
+table, `rest_shares`, one index, and five triggers with their functions. They end
+a person's choice when the repository becomes public, is archived, deleted or
+moved, and when the person leaves it, its organization or a team. It also adds
+`clock_ahead_ns` to `anchored_sessions`: by how much the clock behind a session's
+times was seen to run ahead, which the server fills in from then on. No row is
+read or changed. `repositories`, `memberships`, `organization_memberships`,
+`team_memberships` and `team_repository_grants` are locked against writes, and
+`anchored_sessions` against reads too, for the moment it takes. `lock_timeout` is 5 s, after which it stops and
+changes nothing.
+
+After `--apply`, run `schemas/db/runtime_rights/0217.sql` as the migration
+principal, check without `--apply`, and start this release's API, MCP and
+workers. **Without the rights step neither the API nor MCP starts**; each names
+the rights it lacks. A server of a release before 0217 refuses to start once it is
+applied (`schema mismatch`); prefer to fix forward. Nobody has it on until they
+turn it on, so the first start of this release shows nobody anything new.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0217_rest_shares.sql';
+SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'end_rest_shares_of_%';  -- 5
+SELECT count(*) FROM rest_shares;  -- 0 right after it
+SELECT r.rolname, has_table_privilege(r.oid, 'public.rest_shares', 'SELECT') AS reads,  -- true for the API's account and for MCP's
+       has_table_privilege(r.oid, 'public.rest_shares', 'DELETE') AS writes            -- true for the API's account, false for MCP's
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
 
 ### Upgrading to 0216
 

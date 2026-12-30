@@ -54,6 +54,7 @@ var accountDeletedRows = slices.Concat(accountSignInRows, []accountRows{
 	{"roles in deleted spaces", "deletion_records", `record->>'user_id'=$1`},
 	{"answers given when starting a trial", "billing_trial_answers", `account_id=$1`},
 	{"consent to advertising by e-mail", "marketing_consents", `account_id=$1`},
+	{"the choice to show teammates what is not pushed", "rest_shares", `account=$1`},
 	{"computers", "collector_names", `account=$1`},
 	{"computers", "reported_collectors", `account=$1`},
 	{"computers", "reported_worktrees", `account=$1`},

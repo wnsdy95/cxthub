@@ -73,6 +73,7 @@ erDiagram
         TEXT archived_by
         TIMESTAMPTZ created_at
         TIMESTAMPTZ updated_at
+        BIGINT clock_ahead_ns
     }
     anchored_session_commits {
         TEXT repo_id PK

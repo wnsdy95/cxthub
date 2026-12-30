@@ -349,6 +349,23 @@ func TestPGAccountRemovalForgetsTrialAnswersAndConsent(t *testing.T) {
 	}
 }
 
+// So does the choice to show teammates what is not pushed yet.
+func TestPGAccountRemovalForgetsWhoShowsWhatIsNotPushed(t *testing.T) {
+	f := newSpaceDeletionPG(t)
+	person, other := f.leaver("showing"), f.user("staying")
+	repo := string(domain.HashContent([]byte("shown")))
+	f.exec(`INSERT INTO repos(id,remote_url,default_branch,team,created_at) VALUES($1,'https://git.example.test/team/shown.git','main','{}',now())`, repo)
+	for _, account := range []string{person.ID, other.ID} {
+		f.exec(`INSERT INTO rest_shares (repo_id, account, since) VALUES ($1, $2, now())`, repo, account)
+	}
+	if _, err := f.s.RemoveAccount(f.ctx, removalOf(person), &recordedCancels{}, "live"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.text(`SELECT string_agg(account, ' ') FROM rest_shares WHERE repo_id=$1`, repo); got != other.ID {
+		t.Errorf("who still shows it: %s, want %s", got, other.ID)
+	}
+}
+
 // The answers given when starting a trial go with the account, and the trial
 // of its own space ends. One it started for others runs on, and that the
 // account had its trials stays known by its bare ID. A request that was on its

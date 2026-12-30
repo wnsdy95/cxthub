@@ -105,7 +105,18 @@ func (s *FSStore) anchoredSessionPath(repo domain.ContentHash, provider domain.P
 	return filepath.Join(s.anchoredSessionDir(repo, provider), hexOf(domain.HashContent([]byte(sessionID)))+".json")
 }
 
+// fsAnchoredSession is a stored report with what is never answered of it.
+type fsAnchoredSession struct {
+	domain.AnchoredSession
+	ClockAhead time.Duration `json:"clock_ahead_ns,omitempty"`
+}
+
+func encodeAnchoredSession(session domain.AnchoredSession) ([]byte, error) {
+	return json.Marshal(fsAnchoredSession{AnchoredSession: session, ClockAhead: session.ClockAhead})
+}
+
 func (s *FSStore) readAnchoredSessionFile(repo domain.ContentHash, path string) (domain.AnchoredSession, error) {
+	var stored fsAnchoredSession
 	var session domain.AnchoredSession
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -121,7 +132,10 @@ func (s *FSStore) readAnchoredSessionFile(repo domain.ContentHash, path string) 
 	if err != nil {
 		return session, err
 	}
-	if err = json.Unmarshal(raw, &session); err != nil {
+	err = json.Unmarshal(raw, &stored)
+	session = stored.AnchoredSession
+	session.ClockAhead = stored.ClockAhead
+	if err != nil {
 		return session, &storedAnchoredSessionFault{err: fmt.Errorf("%w: invalid anchored session JSON: %v", domain.ErrIntegrity, err), check: "it does not decode"}
 	}
 	if err = validateAnchoredSession(session); err != nil {
@@ -267,7 +281,7 @@ func (s *FSStore) PutAnchoredSession(ctx context.Context, session domain.Anchore
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		return err
 	}
-	raw, err := json.Marshal(session)
+	raw, err := encodeAnchoredSession(session)
 	if err != nil {
 		return err
 	}
@@ -295,7 +309,7 @@ func (s *FSStore) SetAnchoredSessionArchive(ctx context.Context, repo domain.Con
 		utc := at.UTC()
 		session.ArchivedAt = &utc
 	}
-	raw, err := json.Marshal(session)
+	raw, err := encodeAnchoredSession(session)
 	if err != nil {
 		return err
 	}

@@ -145,6 +145,26 @@ func TestAPIRefusesToStartWithoutTheBillingTrialRights(t *testing.T) {
 	}
 }
 
+type restShareRights struct{ missing []string }
+
+func (r restShareRights) RestShareRightsMissing(_ context.Context, write bool) ([]string, error) {
+	if !write {
+		return nil, nil
+	}
+	return r.missing, nil
+}
+
+// Nor while it lacks a right of 0217's script: the API writes the table.
+func TestAPIRefusesToStartWithoutTheRestShareRights(t *testing.T) {
+	err := requireRestShareRights(context.Background(), restShareRights{missing: []string{"DELETE on rest_shares"}})
+	if err == nil || !strings.Contains(err.Error(), "DELETE on rest_shares") || !strings.Contains(err.Error(), "runtime_rights/0217.sql") {
+		t.Fatalf("missing rights: %v", err)
+	}
+	if err := requireRestShareRights(context.Background(), restShareRights{}); err != nil {
+		t.Fatalf("every right: %v", err)
+	}
+}
+
 type deletionRights struct {
 	missing []string
 	err     error

@@ -352,6 +352,13 @@ func (s *FSStore) CreateRepository(ctx context.Context, repositoryRecord domain.
 	} else if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return err
 	}
+	if old, err := s.GetRepository(ctx, repositoryRecord.ID); err == nil && (repositoryRecord.IsPublic() && !old.IsPublic() || repositoryRecord.Archived && !old.Archived || repositoryRecord.OwnerNamespaceID != old.OwnerNamespaceID || repositoryRecord.OwnerNamespaceID == "" && repositoryRecord.OwnerID != old.OwnerID) {
+		if err := s.endRestShares(ctx, repositoryRecord.ID, ""); err != nil {
+			return err
+		}
+	} else if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
 	data, _ := json.Marshal(repositoryRecord)
 	return writeAtomic(filepath.Join(s.repositoriesDir(), repositoryRecord.ID+".json"), data)
 }
@@ -494,12 +501,17 @@ func (s *FSStore) AddMember(_ context.Context, m domain.Membership) error {
 	return nil
 }
 
-func (s *FSStore) RemoveMember(_ context.Context, repositoryID, userID string) error {
+func (s *FSStore) RemoveMember(ctx context.Context, repositoryID, userID string) error {
 	if err := domain.ValidateRepositoryID(repositoryID); err != nil {
 		return err
 	}
 	if err := domain.ValidateExternalID(userID); err != nil {
 		return err
+	}
+	if s.membershipExists(repositoryID, userID) {
+		if err := s.endRestShares(ctx, repositoryID, userID); err != nil {
+			return err
+		}
 	}
 	for _, name := range []string{opaqueName(userID), safeName(userID)} {
 		p := filepath.Join(s.membersDir(), repositoryID, name+".json")
