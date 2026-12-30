@@ -29,6 +29,14 @@ export const LEGAL_EFFECTIVE_DATE = '2027-01-01';
 export const DELETION_EFFECTIVE_DATE = '2027-01-01';
 
 /**
+ * The day the clauses on free trials, and on advertising by e-mail to people who agreed to it, take effect in the three
+ * documents. They were announced after the rest, so they have a day of their own, as those on deleted content do, and trials
+ * open on it. The first sentence of article 11 of the terms changed with them: the line under the title of the terms gives it this
+ * day (legal.trialEffective). The days of the documents themselves do not move for it: telemetry/collectionStart.ts counts from the later of them.
+ */
+export const TRIAL_EFFECTIVE_DATE = '2027-01-07';
+
+/**
  * The day the privacy policy takes effect. Set it to the day it is published,
  * or later, before the page is merged.
  */
@@ -70,6 +78,7 @@ export function legalVars(t: (key: MsgKey, vars?: Vars) => string, locale: strin
     operator: OPERATOR.name, contact: OPERATOR.contact, privacy: OPERATOR.privacy,
     deletionDate: t('legal.effectiveDate', legalDateVars(DELETION_EFFECTIVE_DATE, locale)),
     privacyDate: t('legal.effectiveDate', legalDateVars(PRIVACY_EFFECTIVE_DATE, locale)),
+    trialDate: t('legal.effectiveDate', legalDateVars(TRIAL_EFFECTIVE_DATE, locale)),
   };
 }
 

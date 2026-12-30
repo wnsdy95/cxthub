@@ -5,7 +5,7 @@ import { ARTICLES, articlePath } from '../src/articles';
 import { ARTICLE_HEADS } from '../src/guideHeads';
 import { GUIDE_PAGES, guidePath } from '../src/guidePages';
 import { parseRoute } from '../src/route';
-import { DEFAULT_DESCRIPTION, DEFAULT_TITLE, FIXED_PAGES, pageMeta, SITE_ORIGIN, SITE_PICTURE, type Shown } from '../src/pageMeta';
+import { DEFAULT_DESCRIPTION, DEFAULT_TITLE, FIXED_PAGES, pageMeta, SITE_ORIGIN, SITE_PICTURE, UNLISTED_PAGES, type Shown } from '../src/pageMeta';
 
 const meta = (path: string, search = '', shown?: Shown) => pageMeta(parseRoute(path, search), shown)!;
 
@@ -49,7 +49,7 @@ for (const [path, search] of [
   ['/connect/mcp', '?request=x'], ['/w/0123456789abcdef', ''], ['/enterprises/acme/join', ''], ['/settings', ''],
   ['/alex/notes', '?tab=settings'], ['/alex/notes', '?tab=members'], ['/alex/notes', '?tab=connections'],
   // No name holds a dot, and no page stands at these.
-  ['/wp-login.php', ''], ['/guide/no-such-article', ''], ['/legal/no-such', ''], ['/a/b/c/d', ''],
+  ['/wp-login.php', ''], ['/guide/no-such-article', ''], ['/legal/no-such', ''], ['/legal/privacy/2026-12-31', ''], ['/a/b/c/d', ''],
 ] as const) {
   const m = meta(path, search);
   assert.equal(m.noindex, true, `${path}${search} must be noindex`);
@@ -85,6 +85,12 @@ for (const path of ['/', ...FIXED_PAGES]) {
   // Everything else is the page every address gets.
   const rest = (page: string) => page.split('\n').filter((line) => !/<title>|canonical|"og:(url|type|image|image:alt)"|"(og:|twitter:)?(title|description)"|application\/ld\+json/.test(line));
   assert.deepEqual(rest(html), rest(index), path);
+}
+// Those that are not indexed have a file too, which says so, and the sitemap does not name them.
+for (const path of UNLISTED_PAGES) {
+  const html = pageFile(index, meta(path));
+  assert.ok(html.includes(`<title>${meta(path).title}</title>`) && !sitemap.includes(path), path);
+  assert.deepEqual([content(html, 'robots'), content(html, 'og:url'), html.includes('rel="canonical"')], [['noindex'], [], false], path);
 }
 assert.ok(pageFile(index, { title: 'A "<b>" & c', description: '$& $1', canonical: 'https://cxthub.io/x' }).includes('<title>A &quot;&lt;b&gt;&quot; &amp; c</title>'));
 assert.deepEqual(content(pageFile(index, { title: 'a', description: '$& $1', canonical: 'https://cxthub.io/x' }), 'description'), ['$&amp; $1']);

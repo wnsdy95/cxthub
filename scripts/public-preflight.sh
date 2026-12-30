@@ -178,6 +178,7 @@ while IFS= read -r -d '' file; do
   fi
   if [ -f "$file" ] && [ "$file" != "frontend/web/src/i18n/locales/ko.ts" ] &&
     [ "$file" != "frontend/web/src/i18n/locales/ko.legal.ts" ] &&
+    [ "$file" != "frontend/web/src/i18n/locales/ko.privacy-2027-01-01.ts" ] &&
     [ "$file" != "frontend/web/src/i18n/locales/guide.ko.ts" ] &&
     [ "$file" != "frontend/web/src/i18n/locales/guideList.ko.ts" ]; then
     printf '%s\0' "$file" >&3

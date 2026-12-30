@@ -2,6 +2,7 @@
 // app (start.ts); the legal pages ask for the other one, and for the documents, which are files of their own. Without React, so that it is there before the app is.
 import type { Messages } from './locales/ko';
 import type { LegalTexts } from './locales/ko.legal';
+import type { PrivacyEdition } from '../privacyEditions';
 
 export type Locale = 'ko' | 'en';
 const FALLBACK: Locale = 'en';
@@ -21,20 +22,26 @@ export async function loadLocale(locale: Locale): Promise<void> {
   messages[locale] ??= await FILES[locale]();
 }
 
-const documents: Partial<Record<Locale, LegalTexts>> = {};
-const DOCUMENT_FILES: Record<Locale, () => Promise<LegalTexts>> = {
-  ko: async () => (await import('./locales/ko.legal')).koLegal,
-  en: async () => (await import('./locales/en.legal')).enLegal,
+/** The documents in force, or an earlier version of the privacy policy alone. */
+export type DocumentTexts = LegalTexts | Pick<LegalTexts, 'privacy'>;
+/** `now` is what is in force. */
+type Edition = PrivacyEdition | 'now';
+const documents: Partial<Record<`${Locale} ${Edition}`, DocumentTexts>> = {};
+const DOCUMENT_FILES: Record<`${Locale} ${Edition}`, () => Promise<DocumentTexts>> = {
+  'ko now': async () => (await import('./locales/ko.legal')).koLegal,
+  'en now': async () => (await import('./locales/en.legal')).enLegal,
+  'ko 2027-01-01': async () => (await import('./locales/ko.privacy-2027-01-01')).koPrivacy,
+  'en 2027-01-01': async () => (await import('./locales/en.privacy-2027-01-01')).enPrivacy,
 };
 
-/** The legal documents in a language, if they are read. */
-export const legalTextsOf = (locale: Locale): LegalTexts | undefined => documents[locale];
-export function addLegalTexts(locale: Locale, texts: LegalTexts): void { documents[locale] = texts; }
+/** The legal documents in a language, or the `edition` of the privacy policy, if they are read. */
+export const legalTextsOf = (locale: Locale, edition: Edition = 'now'): DocumentTexts | undefined => documents[`${locale} ${edition}`];
+export function addLegalTexts(locale: Locale, texts: DocumentTexts, edition: Edition = 'now'): void { documents[`${locale} ${edition}`] = texts; }
 
-/** Reads what a legal page shows in a language: the documents, and the texts around them. */
-export async function loadLegal(locale: Locale): Promise<void> {
-  const [texts] = await Promise.all([documents[locale] ?? DOCUMENT_FILES[locale](), loadLocale(locale)]);
-  documents[locale] = texts;
+/** Reads what a legal page shows in a language: the documents, or the `edition` of the privacy policy, and the texts around them. */
+export async function loadLegal(locale: Locale, edition: Edition = 'now'): Promise<void> {
+  const [texts] = await Promise.all([legalTextsOf(locale, edition) ?? DOCUMENT_FILES[`${locale} ${edition}`](), loadLocale(locale)]);
+  addLegalTexts(locale, texts, edition);
 }
 
 /** The language of the browser: its first preference decides, whatever comes after it. */

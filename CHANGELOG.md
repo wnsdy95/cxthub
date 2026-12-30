@@ -96,6 +96,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   organization without a public repository is still not found, like an address that does
   not exist. Before, the page of every organization was found by its members only, so the
   link to it from a public repository led nowhere for anyone else.
+- The terms of service, the refund policy and the privacy policy of cxthub.io now say what
+  a free trial of Basic or Pro is, what the answers given at its start are used for and
+  how long they are kept, and that advertising is e-mailed only to people who separately
+  agreed. Article 11 of the terms now limits the use of personal data to the purposes the
+  privacy policy states, no longer to providing the service. The privacy policy also says
+  that a person can choose, for a repository, to show its members conversations that are
+  not pushed yet, which is off at first; the setting comes later. All of this applies from
+  January 7, 2027. People who are signed in see a notice of it.
+  The first version of the privacy policy stays readable at `/legal/privacy/2027-01-01`,
+  and the policy links to it.
 
 ### Fixed
 

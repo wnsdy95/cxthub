@@ -102,7 +102,7 @@ const local = { ...site, forwarded: site.forwarded.map((rule) => ({ ...rule, ori
 
 // A project like the one Cloudflare builds, with a small build in it.
 const project = mkdtempSync(join(tmpdir(), 'cxt-web-cloudflare-'));
-for (const folder of ['dist/assets', 'dist/data', 'dist/guide', 'dist/legal']) mkdirSync(join(project, folder), { recursive: true });
+for (const folder of ['dist/assets', 'dist/data', 'dist/guide', 'dist/legal/privacy']) mkdirSync(join(project, folder), { recursive: true });
 cpSync(join(root, 'cloudflare'), join(project, 'cloudflare'), { recursive: true });
 symlinkSync(join(root, 'src'), join(project, 'src'), 'junction');
 cpSync(join(root, 'wrangler.jsonc'), join(project, 'wrangler.jsonc'));
@@ -117,7 +117,9 @@ for (const [path, text] of Object.entries({
   [`dist/${OTHER_PAGES}`]: '<!doctype html><title>the page</title>',
   'dist/pricing.html': '<!doctype html><title>the prices</title>',
   'dist/legal/terms.html': '<!doctype html><title>the terms</title>',
-  // A page beside a folder of its name.
+  // Pages beside a folder of their name.
+  'dist/legal/privacy.html': '<!doctype html><title>the policy</title>',
+  'dist/legal/privacy/2027-01-01.html': '<!doctype html><title>its first version</title>',
   'dist/guide.html': '<!doctype html><title>the guide</title>',
   'dist/guide/an-article.html': '<!doctype html><title>an article</title>',
   'dist/robots.txt': 'User-agent: *\n',
@@ -155,7 +157,7 @@ try {
     [200, ['/acme/repository', '/acme/repository?tab=commits', '/Pricing', '/apis', '/xwell-known/a', '/index', '/index/', '/index/index?tab=members', '/acme/index', '/acme/a.b', '/acme/', '//acme',
       '/settings/account', '/invite/ci_0123', '/login/device?code=A', '/w/0123', '/no-such-name']],
     // What no page of the app has for an address, and no name of an account.
-    [404, ['/legal', '/legal/', '/legal/no-such', '/guide/no-such-article', '/pricing/more', '/mcp/more', '/a/b/c/d', '/wp-login.php', '/.env', '/settings/none', '/%E0%A4%A']],
+    [404, ['/legal', '/legal/', '/legal/no-such', '/legal/privacy/2026-12-31', '/guide/no-such-article', '/pricing/more', '/mcp/more', '/a/b/c/d', '/wp-login.php', '/.env', '/settings/none', '/%E0%A4%A']],
   ]) {
     for (const path of paths) {
       for (const init of [{}, opened]) {
@@ -170,13 +172,13 @@ try {
   const known = (await ask('/a/b/c/d')).headers.get('ETag');
   assert.ok(known);
   assert.equal((await ask('/a/b/c/d', { headers: { 'If-None-Match': known } })).status, 304);
-  for (const [path, title] of [['/', 'the landing'], ['/?utm_source=x', 'the landing'], ['/pricing', 'the prices'], ['/pricing?plan=pro', 'the prices'], ['/legal/terms', 'the terms'], ['/guide', 'the guide'], ['/guide/an-article', 'an article'], ['/guide/an-article?utm_source=x', 'an article'], ['/_app', 'the page']]) {
+  for (const [path, title] of [['/', 'the landing'], ['/?utm_source=x', 'the landing'], ['/pricing', 'the prices'], ['/pricing?plan=pro', 'the prices'], ['/legal/terms', 'the terms'], ['/legal/privacy', 'the policy'], ['/legal/privacy/2027-01-01', 'its first version'], ['/legal/privacy/2027-01-01?lang=ko', 'its first version'], ['/guide', 'the guide'], ['/guide/an-article', 'an article'], ['/guide/an-article?utm_source=x', 'an article'], ['/_app', 'the page']]) {
     const page = await ask(path, opened);
     assert.deepEqual([page.status, page.body.includes(title), page.reached], [200, true, []], path);
     securityHeaders(page, path);
     assert.equal(page.headers.get('Cache-Control'), 'public, max-age=0, must-revalidate', path);
   }
-  for (const [path, page] of [['/index.html', '/'], ['/_app.html', '/_app'], ['/pricing/', '/pricing'], ['/pricing.html', '/pricing'], ['/guide/', '/guide'], ['/guide.html', '/guide'], ['/guide/an-article/', '/guide/an-article']]) {
+  for (const [path, page] of [['/index.html', '/'], ['/_app.html', '/_app'], ['/pricing/', '/pricing'], ['/pricing.html', '/pricing'], ['/guide/', '/guide'], ['/guide.html', '/guide'], ['/guide/an-article/', '/guide/an-article'], ['/legal/privacy/', '/legal/privacy'], ['/legal/privacy/2027-01-01/', '/legal/privacy/2027-01-01']]) {
     const other = await ask(path, opened);
     assert.deepEqual([other.status, other.headers.get('Location')], [307, page], `${path}: one address for a page`);
   }

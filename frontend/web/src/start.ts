@@ -20,7 +20,7 @@ page.dataset.start = 'begun';
  */
 async function asked(language: Locale): Promise<void> {
   const route = parseRoute(location.pathname, location.search);
-  if (route?.kind === 'legal') await loadLegal(route.lang ?? language).catch(() => undefined);
+  if (route?.kind === 'legal') await loadLegal(route.lang ?? language, route.edition).catch(() => undefined);
   if (route?.kind !== 'guide' && route?.kind !== 'article') return;
   try {
     await (route.kind === 'guide' ? guide[language] : articles.find(({ slug }) => slug === route.slug)?.file)?.load();

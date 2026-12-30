@@ -270,7 +270,7 @@ function Root() {
       if (!forceLogin && r?.kind === 'guide') return <Guide page={r.page} onSignIn={openSignIn} />;
       if (!forceLogin && r?.kind === 'article') return <Article slug={r.slug} onSignIn={openSignIn} />;
       if (!forceLogin && r?.kind === 'legal') {
-        return <LegalPage key={r.doc} doc={r.doc} lang={r.lang} onSignIn={openSignIn} />;
+        return <LegalPage key={r.edition ?? r.doc} doc={r.doc} edition={r.edition} lang={r.lang} onSignIn={openSignIn} />;
       }
       if (!forceLogin && r === null) {
         // Home (/) — non-logged in: landing (CLI installation + Sign in/up + feature description). Click Login.
@@ -297,7 +297,7 @@ function Root() {
     if (r?.kind === 'pricing') return <Pricing />;
     if (r?.kind === 'guide') return <Guide page={r.page} />;
     if (r?.kind === 'article') return <Article slug={r.slug} />;
-    if (r?.kind === 'legal') return <LegalPage key={r.doc} doc={r.doc} lang={r.lang} />;
+    if (r?.kind === 'legal') return <LegalPage key={r.edition ?? r.doc} doc={r.doc} edition={r.edition} lang={r.lang} />;
     if (r?.kind === 'enterprise') return <EnterpriseFrame><EnterpriseProfile slug={r.slug} /></EnterpriseFrame>;
     if (r?.kind === 'verificationRefused') return <VerificationRefusedPage reason={r.reason} enterprise={r.enterprise} />;
     if (r?.kind === 'enterpriseJoin') return <EnterpriseJoinPage key={r.slug} slug={r.slug} />;

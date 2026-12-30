@@ -5,7 +5,8 @@
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Messages } from './locales/ko';
 import type { LegalTexts } from './locales/ko.legal';
-import { browserLocale, legalTextsOf, loadLegal, loadLocale, messagesOf, readerLocale, setReaderLocale, type Locale } from './messages';
+import type { PrivacyEdition } from '../privacyEditions';
+import { browserLocale, legalTextsOf, loadLegal, loadLocale, messagesOf, readerLocale, setReaderLocale, type DocumentTexts, type Locale } from './messages';
 import { stayWithout } from '../reload';
 
 export { browserLocale, type Locale } from './messages';
@@ -33,7 +34,7 @@ export function startLanguage(language: Locale = browserLocale()): void {
   }
 }
 
-function lookup(texts: Messages | LegalTexts | undefined, key: string): string | undefined {
+function lookup(texts: Messages | DocumentTexts | undefined, key: string): string | undefined {
   let cur: unknown = texts;
   for (const part of key.split('.')) {
     if (cur && typeof cur === 'object' && part in (cur as Record<string, unknown>)) {
@@ -60,9 +61,9 @@ export function translate(locale: Locale, key: MsgKey, vars?: Vars): string {
   return format(lookup(messagesOf(locale), key) ?? key, vars);
 }
 
-/** A text of the legal documents, which loadLegal has read. */
-export function translateLegal(locale: Locale, key: LegalKey, vars?: Vars): string {
-  return format(lookup(legalTextsOf(locale), key.slice('legal.'.length)) ?? key, vars);
+/** A text of the legal documents, or of the `edition` of the privacy policy, which loadLegal has read. */
+export function translateLegal(locale: Locale, key: LegalKey, vars?: Vars, edition?: PrivacyEdition): string {
+  return format(lookup(legalTextsOf(locale, edition), key.slice('legal.'.length)) ?? key, vars);
 }
 
 interface Ctx {
@@ -100,25 +101,25 @@ export function LocaleScope({ locale, children }: { locale: Locale; children: Re
   return <I18nContext.Provider value={{ locale, t }}>{children}</I18nContext.Provider>;
 }
 
-const legalRead = (locale: Locale) => Boolean(messagesOf(locale) && legalTextsOf(locale));
+const legalRead = (locale: Locale, edition?: PrivacyEdition) => Boolean(messagesOf(locale) && legalTextsOf(locale, edition));
 
 /**
- * The language to show the legal documents in when `wanted` is asked for: until, or unless, it is read, the reader's own,
+ * The language to show the legal documents, or the `edition` of the privacy policy, in when `wanted` is asked for: until, or unless, it is read, the reader's own,
  * or else the other one, or else none: `documents` is false while there is nothing to show yet.
  */
-export function useLegalLanguage(wanted: Locale): { shown: Locale; documents: boolean; state: 'read' | 'reading' | 'failed' } {
+export function useLegalLanguage(wanted: Locale, edition?: PrivacyEdition): { shown: Locale; documents: boolean; state: 'read' | 'reading' | 'failed' } {
   const locale = useLocale();
   const [failed, setFailed] = useState<Locale>();
   const [, setRead] = useState<Locale>();
-  const read = legalRead(wanted);
+  const read = legalRead(wanted, edition);
   useEffect(() => {
     if (read) return;
     let here = true;
-    loadLegal(wanted).then(() => { if (here) setRead(wanted); }, async () => { if (await stayWithout(() => here)) setFailed(wanted); });
+    loadLegal(wanted, edition).then(() => { if (here) setRead(wanted); }, async () => { if (await stayWithout(() => here)) setFailed(wanted); });
     return () => { here = false; };
-  }, [wanted, read]);
+  }, [wanted, edition, read]);
   if (read) return { shown: wanted, documents: true, state: 'read' };
-  const shown = [locale, 'ko' as const, 'en' as const].find(legalRead);
+  const shown = [locale, 'ko' as const, 'en' as const].find((each) => legalRead(each, edition));
   return { shown: shown ?? locale, documents: Boolean(shown), state: failed === wanted ? 'failed' : 'reading' };
 }
 
