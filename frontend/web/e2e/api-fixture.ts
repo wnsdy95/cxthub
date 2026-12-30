@@ -98,6 +98,8 @@ function emptyAnswers(request: ApiRequest): ApiResponse | undefined {
   if (resource === 'push-origins') return { body: { collectors: [], pushes: [] } };
   // The connection with GitHub: a server without a GitHub App unless a test says otherwise.
   if (resource === 'github-connection') return { body: { state: 'not_configured' } };
+  // Showing teammates what is not pushed: a server that does not know it, unless a test says otherwise.
+  if (resource === 'rest-share') return { status: 404, body: { error: { message: 'not found' } } };
   // What a segment used: nothing, unless a test says otherwise.
   if (resource && /^anchored-sessions\/[^/]+\/[^/]+\/tools$/.test(resource)) return { body: { mcp: [], skills: [], next: -1 } };
   if (resource && ['anchored-sessions', 'anchored-notes', 'branch-lifetimes', 'worktrees'].includes(resource)) return { body: [] };

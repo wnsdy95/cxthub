@@ -5,6 +5,7 @@ import type { AnchoredSelection } from '../route';
 import type { AnchoredIndex } from '../anchoredSessions';
 import { laneColor } from '../anchoredGraphStyle';
 import { computerText } from '../computerName';
+import { anyShown } from '../restShare';
 import { copiedSetup } from '../telemetry/events';
 import { useUiStore, type MenuGroup } from '../store';
 import { useT } from '../i18n';
@@ -91,7 +92,7 @@ export function AnchoredMenu({ index, shown, href, member, waiting, countSession
           {member && (
             <li>
               {/* Only what the caller can open counts, a commit by a push and a part by a commit and a push: what is still being worked on, set aside or not yet stored as open by the server does not. */}
-              {item({ kind: 'held' }, shown?.kind === 'held', <><span className="app-side-name">{t('anchored.held')} <span className="ds-meta">{t('anchored.heldOnlyYou')}</span></span>
+              {item({ kind: 'held' }, shown?.kind === 'held', <><span className="app-side-name">{t('anchored.held')}{!anyShown(index.sessions.values()) && <> <span className="ds-meta">{t('anchored.heldOnlyYou')}</span></>}</span>
                 {count(index.held.counted)}</>)}
             </li>
           )}

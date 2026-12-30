@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData, queryOptions, infiniteQueryOptions, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { api, ServerDownError, type UserPatch } from './api';
 import { documentReadRetry } from './readRetry';
-import type { AnchoredSearchResult, AnchoredSession, AnchoredSessionSummary, User } from './types';
+import type { AnchoredSearchResult, AnchoredSession, AnchoredSessionSummary, RestShareState, User } from './types';
 import { AuthFailure, firebaseEnabled, devIdpToken, firebaseEmailIdToken, firebaseEmailSignUp, firebasePasswordReset, firebaseSocialIdToken, firebaseVerification, firebaseSignOut } from './auth';
 import { AuthStepError } from './auth-flow';
 import { useT } from './i18n';
@@ -16,7 +16,7 @@ import { useDocumentEventReader } from './documentEventReader';
 import { documentBodyKey } from './documentPageCache';
 import { anchoredNextStart } from './anchoredSessions';
 import { closedAnswer, closedHit, holdsShown, shownNow, type ShownSince } from './shownAnswers';
-import { followRevision, revisionWait, SESSIONS_FALLBACK_MS, VIEW_REVISION_MS, type SeenRevision } from './viewRevision';
+import { followRevision, revisionWait, SESSIONS_FALLBACK_MS, SESSIONS_TAB_QUERIES, VIEW_REVISION_MS, type SeenRevision } from './viewRevision';
 
 // ── Authentication/Query ─────────────────────────────────────────
 // me: Called once on boot to check cookie session validity. A 401 is normal (not logged in), so no retry.
@@ -521,6 +521,22 @@ export function useRestShare(repoId: string | null, enabled: boolean) {
     queryFn: ({ signal }) => api.restShare(repoId as string, signal),
     enabled: enabled && Boolean(repoId),
     retry: false,
+  });
+}
+/** Turns that on or off. Everything the tab shows is read again, as after any other change of what can be read. */
+export function useSetRestShare(repoId: string) {
+  const qc = useQueryClient();
+  const stands = ['rest-share', repoId];
+  return useMutation({
+    mutationFn: (on: boolean) => api.setRestShare(repoId, on),
+    // An answer from before the change does not come in after it.
+    onMutate: () => qc.cancelQueries({ queryKey: stands }),
+    onSuccess: (state: RestShareState) => {
+      qc.setQueryData(stands, state);
+      for (const key of SESSIONS_TAB_QUERIES) if (key !== 'rest-share') void qc.invalidateQueries({ queryKey: [key, repoId] });
+    },
+    // It can have been saved although no answer came.
+    onError: () => void qc.invalidateQueries({ queryKey: stands }),
   });
 }
 /** While a commit is read again its last answer stays, except one that holds what a teammate shows: that can be over. */

@@ -265,6 +265,8 @@ export const api = {
   /** Whether the caller shows teammates what is not pushed. A server that cannot show it answers 404. */
   restShare: (repoId: string, signal?: AbortSignal) =>
     call<import('./types').RestShareState>('GET', `/repos/${encodeURIComponent(repoId)}/rest-share`, undefined, undefined, signal),
+  setRestShare: (repoId: string, on: boolean) =>
+    call<import('./types').RestShareState>('PUT', `/repos/${encodeURIComponent(repoId)}/rest-share`, { on }),
   /** The summaries written at a commit that the caller may read. */
   setAnchoredSessionArchived: (repoId: string, provider: string, sessionId: string, archived: boolean) =>
     call<import('./types').AnchoredSessionArchive>('PUT', `/repos/${encodeURIComponent(repoId)}/anchored-sessions/${encodeURIComponent(provider)}/${encodeURIComponent(sessionId)}/archive`, { archived }),

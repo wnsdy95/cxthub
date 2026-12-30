@@ -203,6 +203,10 @@ a.anchor-commit:hover .anchor-commit-subject { text-decoration: underline; text-
 .anchor-hit-time { color: var(--color-ink-soft); font-size: var(--font-size-12); }
 .anchor-held-fold > summary, .anchor-held-subs > summary, .anchor-card details > summary { min-height: var(--layout-target-min); line-height: var(--layout-target-min); font-size: var(--font-size-13); cursor: pointer; }
 .anchor-page .ds-note { width: 100%; }
+/* The switch that shows teammates what is not pushed, and what it does. */
+.anchor-share { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); width: 100%; }
+.anchor-share > .ds-switch-row { padding-top: 0; }
+.anchor-share > .ds-switch-row:last-child { padding-bottom: 0; border-bottom: 0; }
 .ds-note > div:only-child { grid-column: 1 / -1; }
 .ds-note :is(pre, .failure code) { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--font-size-12); line-height: var(--line-height-12-read); }
 .failure summary { min-height: var(--layout-target-min); font-size: var(--font-size-13); line-height: var(--layout-target-min); cursor: pointer; }

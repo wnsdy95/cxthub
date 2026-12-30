@@ -9,9 +9,9 @@
 // segment begins.
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AnchoredSelection } from '../route';
-import type { AnchoredNote, AnchoredSearchHit, AnchoredSessionSummary, PushCollector, Repo } from '../types';
+import type { AnchoredNote, AnchoredSearchHit, AnchoredSessionSummary, PushCollector, Repo, RestShareState } from '../types';
 import {
-  useAnchoredNotes, useAnchoredSearch, useAnchoredSessions, useBranchLifetimes, useFollowViewRevision, useForgetClosed, useGitHubConnection, usePushOrigins, useRemoteGit, useReportedWorktrees,
+  useAnchoredNotes, useAnchoredSearch, useAnchoredSessions, useBranchLifetimes, useFollowViewRevision, useForgetClosed, useGitHubConnection, usePushOrigins, useRemoteGit, useReportedWorktrees, useRestShare,
 } from '../hooks';
 import {
   ANCHORED_PROVIDERS, anchoredBranchCommits, anchoredCompare, anchoredHeldClock, anchoredKey, anchoredNotesFor, anchoredShortId, anchoredShortSha, anchoredSnippet, buildAnchoredIndex,
@@ -21,7 +21,7 @@ import { layoutGitGraph } from '../anchoredGraph';
 import type { BranchFold } from '../branchFolds';
 import { computerText, hiddenComputerText } from '../computerName';
 import { collectorLabel, commitOrigin, ownFailingCollectors, pushOriginsByHead, waitingPushes, type CommitOrigin } from '../pushOrigins';
-import { anyShown, withoutTeammates } from '../restShare';
+import { anyShown, commitMark, listedMark, sessionMark, withoutTeammates, type RestShareOffer } from '../restShare';
 import { closedHit, shownNow } from '../shownAnswers';
 import { showsPage } from '../onDemand';
 import { gitWebUrl } from '../urls';
@@ -40,7 +40,7 @@ import { AppLink } from './AppLink';
 import { CollectorNaming, WaitingSection, type CollectorContext } from './CollectorWaiting';
 import { Failure } from './Failure';
 import { KeepPlace } from './KeepPlace';
-import { ShareBadge } from './RestShare';
+import { RestShare, ShareBadge } from './RestShare';
 import { SetupSteps } from './SetupSteps';
 import { WithSideMenu } from './SideMenu';
 import { CommitShape, CommitsShape, PageShape, Part, ReadNoteShape, RefsShape, SessionsShape } from './RepositoryShapes';
@@ -49,7 +49,7 @@ import { SplitPanes } from './SplitPanes';
 
 /** How many commits the list draws at first, and how many more each time they are asked for. */
 const COMMIT_STEP = 100;
-export function AnchoredView({ repo, title, member = true, manage = false, archived = false, onlyReader = false, selection, href, setupAddress, strip, details }: {
+export function AnchoredView({ repo, title, member = true, manage = false, archived = false, onlyReader = false, offer, selection, href, setupAddress, strip, details }: {
   /** The repository's name, for the page's heading. */
   title: string;
   /** Notices that stand above everything on the page. */
@@ -69,6 +69,8 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   archived?: boolean;
   /** True once nobody else is known to have access: then nobody is told what others cannot read. */
   onlyReader?: boolean;
+  /** Set where the reader may show teammates what is not pushed, once it is known whether there are any. */
+  offer?: RestShareOffer;
 }) {
   const t = useT();
   const repoId = repo?.id ?? null;
@@ -172,6 +174,7 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   const reading = useMemo<AnchoredReading>(() => ({ sessions: sessionsQ.isPending, authors: sessionsQ.isPending && sessionsQ.errorUpdateCount === 0, remote: remoteQ.isPending, lifetimes: lifetimesQ.isPending, worktrees: worktreesQ.isPending, origins: originsQ.isPending }),
     [sessionsQ.isPending, sessionsQ.errorUpdateCount, remoteQ.isPending, lifetimesQ.isPending, worktreesQ.isPending, originsQ.isPending]);
   useReading(Object.values(reading).some(Boolean), t('anchored.loading'));
+  const share = useRestShare(repoId, asked?.kind === 'held' && offer !== undefined).data;
   const nothing = known && index.sessions.size === 0 && index.archived.size === 0;
   const shown: AnchoredSelection | undefined = asked ?? (nothing ? undefined : !settled ? undefined : newest ? narrow ? undefined : { kind: 'commit', sha: newest } : { kind: 'all' });
   // Coming back from a commit to the list on a narrow screen, the row that was open is in view again.
@@ -242,10 +245,11 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
     : !repo && !ofSessions ? shown.kind === 'session' ? <Part shape={<PageShape selection={shown} />} /> : inPanes ? undefined : <Part shape={<RefsShape rows={8} />} />
     : shown.kind === 'session' ? repo && (
       <AnchoredSessionView key={anchoredKey(shown.provider, shown.id)} repo={repo} provider={shown.provider} sessionId={shown.id}
-        segment={shown.segment} rest={shown.rest} event={shown.event} view={shown.view} index={index} href={href} manage={manage} writes={member && !archived} onlyReader={onlyReader} />
+        segment={shown.segment} rest={shown.rest} event={shown.event} view={shown.view} index={index} href={href} manage={manage} writes={member && !archived} onlyReader={onlyReader} offer={offer} />
     ) : ofSessions && !known ? sessionsQ.error ? <></> : <Part shape={<PageShape selection={shown} />} />
     : shown.kind === 'all' ? nothing ? setup : <AllSessions index={index} href={href} member={member} />
-    : shown.kind === 'held' ? <HeldDetail index={index} href={href} />
+    : shown.kind === 'held' ? <HeldDetail index={index} href={href} share={share}
+      control={repo && offer && <RestShare repoId={repo.id} offer={offer} state={share} onlyReader={onlyReader} collectors={originsQ.data?.collectors} />} />
     : shown.kind === 'waiting' ? (
       <div className="ds-stack anchor-waiting-tab">
         {waitingCount === 0 && <h2 className="ds-h1">{t('anchored.waitingTitle')}</h2>}
@@ -463,21 +467,24 @@ const HELD_COMMITS_SHOWN = 5;
 const HELD_PARTS_SHOWN = 10;
 
 /**
- * The caller's own work the team cannot read yet, one card per root session: the commits the remote lacks, which a push
+ * The caller's own work that is not open to everybody yet, one card per root session: the commits the remote lacks, which a push
  * opens, and the parts not committed yet, which open once committed and pushed, with the sub-sessions that open with
  * each. What the server opens without having stored it is said apart, as the server's problem, and what was set aside
- * for two weeks is folded away; neither is counted.
+ * for two weeks is folded away; neither is counted. What teammates read already, because the caller shows it to them,
+ * is marked.
  */
-function HeldDetail({ index, href }: { index: AnchoredIndex; href: AnchoredHref }) {
+function HeldDetail({ index, href, share, control }: { index: AnchoredIndex; href: AnchoredHref; share?: RestShareState; /** The switch that shows it to teammates. */ control?: ReactNode }) {
   const t = useT();
   const { groups, stale, stuck } = index.held;
   const { remote } = useContext(Reading);
+  const shows = share?.on || anyShown(index.sessions.values());
   const items = (list: AnchoredHeldGroup[]) => list.reduce((sum, group) => sum + group.entries.length, 0);
   return (
     <section className="ds-stack" aria-label={t('anchored.held')}>
       <h2 className="ds-h1">{t('anchored.held')}</h2>
       {/* A server from before the marks lists everything that is not pushed, open or not; the lead says only that. */}
-      <p className="anchor-card-meta">{t(index.held.marked ? 'anchored.heldLead' : 'anchored.heldLeadUnmarked')}</p>
+      <p className="anchor-card-meta">{t(shows ? 'anchored.heldLeadShown' : index.held.marked ? 'anchored.heldLead' : 'anchored.heldLeadUnmarked')}</p>
+      {control}
       {!index.remoteRead && !remote && <p className="anchor-card-meta">{t('anchored.remoteNotRead')}</p>}
       {stuck.length > 0 && (
         <div className="ds-note ds-note-warn anchor-held-stuck" role="status" data-held="stuck">
@@ -570,6 +577,7 @@ function HeldGroupCard({ group, index, href, stuck }: { group: AnchoredHeldGroup
 function HeldCommit({ entry, index, href }: { entry: AnchoredHeldEntry; index: AnchoredIndex; href: AnchoredHref }) {
   const t = useT();
   const sha = entry.sha!;
+  const mark = commitMark(entry.links.map(link => { const summary = index.sessions.get(link.key); return summary && listedMark(summary, link.segment); }));
   return (
     <li data-held-commit={sha} data-held-class={entry.class}>
       <AppLink href={href({ kind: 'commit', sha })}><code>{anchoredShortSha(sha)}</code></AppLink>{' '}
@@ -583,7 +591,8 @@ function HeldCommit({ entry, index, href }: { entry: AnchoredHeldEntry; index: A
           </AppLink>
         );
       })}
-      {entry.partial && <p className="anchor-card-meta" data-held-partial="">{t('anchored.heldPartialSome')}</p>}
+      <ShareBadge mark={mark} />
+      {entry.partial && !mark && <p className="anchor-card-meta" data-held-partial="">{t('anchored.heldPartialSome')}</p>}
       <HeldSubs keys={entry.subs} index={index} href={href} />
     </li>
   );
@@ -595,7 +604,9 @@ function HeldPart({ entry, index, href, root }: { entry: AnchoredHeldEntry; inde
   const summary = index.sessions.get(entry.key);
   const part = summary?.uncommitted;
   if (!summary || !part) return null;
-  const partial = entry.partial;
+  const mark = listedMark(summary);
+  // How far everybody reads it, and what opens the rest: not said of a part whose end teammates read already.
+  const partial = mark ? undefined : entry.partial;
   const rest = href({ kind: 'session', provider: summary.provider, id: summary.session_id, rest: true });
   const working = entry.class === 'in-progress' && <span className="ds-b ds-b-info">{t('anchored.heldStillWorking')}</span>;
   const extent = (
@@ -608,7 +619,7 @@ function HeldPart({ entry, index, href, root }: { entry: AnchoredHeldEntry; inde
   return (
     <li data-held-part={entry.key} data-held-class={entry.class}>
       {root ? (
-        <><AppLink href={rest}>{t('anchored.afterLastCommit')}</AppLink> · {extent} {working}</>
+        <><AppLink href={rest}>{t('anchored.afterLastCommit')}</AppLink> · {extent} {working} <ShareBadge mark={mark} /></>
       ) : (
         <>
           <div className="anchor-card-head">
@@ -616,6 +627,7 @@ function HeldPart({ entry, index, href, root }: { entry: AnchoredHeldEntry; inde
             <SessionName index={index} summary={summary} href={rest} />
             {summary.sub && <span className="ds-b">{t('anchored.subSession')}</span>}
             {working}
+            <ShareBadge mark={mark} />
           </div>
           <p className="anchor-card-meta">{t('anchored.afterLastCommit')} · {extent}</p>
         </>
@@ -648,7 +660,7 @@ function HeldSubs({ keys, index, href }: { keys: string[]; index: AnchoredIndex;
   return (
     <details className="anchor-held-subs" data-held-subs={sessions.length}>
       <summary>{t('anchored.heldWithParent', { count: sessions.length })}</summary>
-      <SessionLinks sessions={sessions} index={index} href={href} />
+      <SessionLinks sessions={sessions} index={index} href={href} markOf={sessionMark} />
     </details>
   );
 }

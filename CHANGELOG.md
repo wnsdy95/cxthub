@@ -20,6 +20,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   opens it to you. Open pages of teammates lose it within seconds. It needs a cxt that says
   where new talk begins; what an earlier cxt sent stays closed. A summary of the earlier
   conversation in it is left out, and so is what CXTHub's own MCP tools answered.
+- The web has the switch for it at the top of On Hold, with who reads what beside it. The
+  author sees in each session from where on teammates read it, and which part is still
+  closed. A teammate sees what is not committed or not pushed yet, where something said
+  before is not shown, and at a pushed commit where its session goes on. Turned off, what is
+  not pushed also leaves the tabs teammates have open, when they next ask the server. A
+  viewer, a visitor and an archived repository have no switch.
 - To an agent of a teammate, `session_summaries` lists in `rests` what was said last and is
   not pushed, with the agent's last answer there (`answer`), `session_commit` says where a
   session goes on after its last commit, `session_read` begins at an event (`from_event`),
