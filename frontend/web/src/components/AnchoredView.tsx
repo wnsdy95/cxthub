@@ -11,7 +11,7 @@ import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from
 import type { AnchoredSelection } from '../route';
 import type { AnchoredNote, AnchoredSearchHit, AnchoredSessionSummary, PushCollector, Repo } from '../types';
 import {
-  useAnchoredNotes, useAnchoredSearch, useAnchoredSessions, useBranchLifetimes, useFollowViewRevision, useGitHubConnection, usePushOrigins, useRemoteGit, useReportedWorktrees,
+  useAnchoredNotes, useAnchoredSearch, useAnchoredSessions, useBranchLifetimes, useFollowViewRevision, useForgetClosed, useGitHubConnection, usePushOrigins, useRemoteGit, useReportedWorktrees,
 } from '../hooks';
 import {
   ANCHORED_PROVIDERS, anchoredBranchCommits, anchoredCompare, anchoredHeldClock, anchoredKey, anchoredNotesFor, anchoredShortId, anchoredShortSha, anchoredSnippet, buildAnchoredIndex,
@@ -21,6 +21,8 @@ import { layoutGitGraph } from '../anchoredGraph';
 import type { BranchFold } from '../branchFolds';
 import { computerText, hiddenComputerText } from '../computerName';
 import { collectorLabel, commitOrigin, ownFailingCollectors, pushOriginsByHead, waitingPushes, type CommitOrigin } from '../pushOrigins';
+import { anyShown, withoutTeammates } from '../restShare';
+import { closedHit, shownNow } from '../shownAnswers';
 import { showsPage } from '../onDemand';
 import { gitWebUrl } from '../urls';
 import { when } from '../timeFormat';
@@ -38,6 +40,7 @@ import { AppLink } from './AppLink';
 import { CollectorNaming, WaitingSection, type CollectorContext } from './CollectorWaiting';
 import { Failure } from './Failure';
 import { KeepPlace } from './KeepPlace';
+import { ShareBadge } from './RestShare';
 import { SetupSteps } from './SetupSteps';
 import { WithSideMenu } from './SideMenu';
 import { CommitShape, CommitsShape, PageShape, Part, ReadNoteShape, RefsShape, SessionsShape } from './RepositoryShapes';
@@ -71,6 +74,8 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   const repoId = repo?.id ?? null;
   useFollowViewRevision(repoId);
   const sessionsQ = useAnchoredSessions(repoId);
+  useForgetClosed(repoId, sessionsQ.data);
+  const sessions = useMemo(() => { const read = sessionsQ.data ?? []; return onlyReader ? withoutTeammates(read) : read; }, [sessionsQ.data, onlyReader]);
   const lifetimesQ = useBranchLifetimes(repoId);
   const worktreesQ = useReportedWorktrees(repoId);
   const notesQ = useAnchoredNotes(repoId);
@@ -93,8 +98,8 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   const [heldNow, setHeldNow] = useState(() => Date.now());
   // What was known when the server had read everything: a push it is still reading takes none of it back.
   const settledIndex = useRef<AnchoredBefore>();
-  const index = useMemo(() => buildAnchoredIndex(sessionsQ.data ?? [], lifetimesQ.data ?? [], { worktrees: worktreesQ.data, remote, now: heldNow, before: settledIndex.current }),
-    [sessionsQ.data, lifetimesQ.data, worktreesQ.data, remote, heldNow]);
+  const index = useMemo(() => buildAnchoredIndex(sessions, lifetimesQ.data ?? [], { worktrees: worktreesQ.data, remote, now: heldNow, before: settledIndex.current }),
+    [sessions, lifetimesQ.data, worktreesQ.data, remote, heldNow]);
   useEffect(() => { if (remote?.complete) settledIndex.current = index.before; }, [remote, index]);
   // A collector in a cloud session is named by its session's title, as the list of sessions shows it.
   const naming = useMemo<CollectorContext>(() => ({
@@ -366,7 +371,11 @@ function hitSelection(hit: AnchoredSearchHit): AnchoredSelection | undefined {
 function SearchResults({ repo, query, href, index }: { repo: Repo; query: string; href: AnchoredHref; index: AnchoredIndex }) {
   const t = useT();
   const searchQ = useAnchoredSearch(repo.id, query);
-  const hits = searchQ.data?.hits ?? [];
+  const known = useContext(SessionsKnown);
+  const { sessions, archived } = index;
+  const now = useMemo(() => shownNow([...sessions.values(), ...archived.values()]), [sessions, archived]);
+  // What its author stopped showing since the search was made is not drawn.
+  const hits = (searchQ.data?.hits ?? []).filter(hit => !known || !closedHit(hit, now));
   return (
     <section className="ds-stack" aria-label={t('anchored.searchResults', { query })}>
       <h2 className="ds-h1">{t('anchored.searchResults', { query })}</h2>
@@ -405,6 +414,7 @@ function SearchResults({ repo, query, href, index }: { repo: Repo; query: string
             <li key={`${hit.kind}:${at}`} data-hit={hit.kind}>
               <span className={`ds-b hit-${hit.kind}`}>{t(`anchored.hit_${hit.kind}`)}</span>{' '}
               {selection ? <AppLink href={href(selection)} title={hit.session_id}>{label}{words}</AppLink> : <>{label}{words}</>}
+              {hit.shown && <>{' '}<ShareBadge mark={hit.kind === 'segment' && !hit.segment_no ? 'notCommitted' : 'notPushed'} /></>}
               {hit.at && <span className="anchor-hit-time"> · <time dateTime={hit.at}>{when(hit.at, true)}</time></span>}
               {hit.snippet && (
                 <p className="anchor-card-meta">
@@ -656,7 +666,7 @@ function UncommittedCards({ keys, index, href }: { keys: string[]; index: Anchor
             <SessionCard summary={summary} index={index} href={href} selection={{ kind: 'session', provider: summary.provider, id: summary.session_id, rest: true }}>
               {part && (
                 <p className="anchor-card-meta">
-                  {t('anchored.afterLastCommit')} · {t('anchored.commandCount', { count: part.commands })}
+                  {t('anchored.afterLastCommit')}{/* Of a part whose beginning is not shown the commands are not counted. */ !(part.members_only && part.commands === 0) && <> · {t('anchored.commandCount', { count: part.commands })}</>}
                   {part.started_at && <> · <time dateTime={part.started_at}>{when(part.started_at, true)}</time></>}
                   {part.ended_at && <> – <time dateTime={part.ended_at}>{when(part.ended_at, true)}</time></>}
                 </p>
@@ -812,10 +822,11 @@ function PullDetail({ repo, index, number, href, origins }: { repo: Repo; index:
 
 function AllSessions({ index, href, member }: { index: AnchoredIndex; href: AnchoredHref; member: boolean }) {
   const t = useT();
+  const shown = anyShown(index.sessions.values(), true);
   return (
     <section className="ds-stack" aria-label={t('anchored.allSessions')}>
       <h2 className="ds-h1">{t('anchored.allSessions')}</h2>
-      <p className="ds-small ds-read">{t('anchored.lead')} {t(member ? 'anchored.ownOnly' : 'anchored.openOnly')} {t('anchored.allLead')}</p>
+      <p className="ds-small ds-read">{t('anchored.lead')} {t(member ? shown ? 'anchored.ownOnlyShown' : 'anchored.ownOnly' : shown ? 'anchored.openOnlyShown' : 'anchored.openOnly')} {t('anchored.allLead')}</p>
       <ul className="anchor-cards">
         {index.roots.map(root => {
           const key = anchoredKey(root.provider, root.session_id);

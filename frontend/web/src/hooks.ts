@@ -4,16 +4,18 @@
 // Tokens are stored in HttpOnly cookies, which JS cannot read, so cookie validity is determined by the single judge, the `me` query on the server.
 import { errorCategory, track, trackedOutcome, type ErrorCategory, type EventProperties } from './telemetry/events';
 import { useEffect, useRef, useState } from 'react';
-import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData, queryOptions, infiniteQueryOptions, type QueryKey } from '@tanstack/react-query';
+import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData, queryOptions, infiniteQueryOptions, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { api, ServerDownError, type UserPatch } from './api';
 import { documentReadRetry } from './readRetry';
-import type { User } from './types';
+import type { AnchoredSearchResult, AnchoredSession, AnchoredSessionSummary, User } from './types';
 import { AuthFailure, firebaseEnabled, devIdpToken, firebaseEmailIdToken, firebaseEmailSignUp, firebasePasswordReset, firebaseSocialIdToken, firebaseVerification, firebaseSignOut } from './auth';
 import { AuthStepError } from './auth-flow';
 import { useT } from './i18n';
 import { useDocumentReadScope } from './documentReadScope';
 import { useDocumentEventReader } from './documentEventReader';
 import { documentBodyKey } from './documentPageCache';
+import { anchoredNextStart } from './anchoredSessions';
+import { closedAnswer, closedHit, holdsShown, shownNow, type ShownSince } from './shownAnswers';
 import { followRevision, revisionWait, SESSIONS_FALLBACK_MS, VIEW_REVISION_MS, type SeenRevision } from './viewRevision';
 
 // ── Authentication/Query ─────────────────────────────────────────
@@ -445,39 +447,85 @@ export function useBranchLifetimes(repoId: string | null) {
     refetchInterval: SESSIONS_FALLBACK_MS,
   });
 }
-/** One report in full. `revision` is the report's revision in the list, so a report that was replaced is read again. */
-export function useAnchoredSession(repoId: string | null, provider: string | null, sessionId: string | null, revision = 0) {
+/**
+ * One report in full. `listed` is the session as the list has it: a report that was replaced is read again, and so is
+ * one whose author shows another part of it to teammates, or none any more. Such a part is not kept on the screen in
+ * the meantime.
+ */
+export function useAnchoredSession(repoId: string | null, provider: string | null, sessionId: string | null, listed?: Pick<AnchoredSessionSummary, 'revision' | 'shown' | 'shared'>) {
   const qc = useQueryClient();
+  const revision = listed?.revision ?? 0, since = listed?.shown?.since;
   // Opened before the list was read, a report was read without its revision: it is not read twice when that is the one listed.
   const unlisted = ['anchored-session', repoId, provider, sessionId, 0];
-  return useQuery({
-    queryKey: ['anchored-session', repoId, provider, sessionId, revision],
+  const query = useQuery({
+    queryKey: ['anchored-session', repoId, provider, sessionId, revision, ...(since ? [since] : [])],
     queryFn: ({ signal }) => api.anchoredSession(repoId as string, provider as string, sessionId as string, signal),
     enabled: Boolean(repoId && provider && sessionId),
     retry: false,
-    placeholderData: keepPreviousData,
+    placeholderData: (before: AnchoredSession | undefined) => (listed && !listed.shared || !before?.body.shown || before.body.shown.since === since ? before : undefined),
     initialData: () => {
-      const read = qc.getQueryData<import('./types').AnchoredSession>(unlisted);
-      return revision > 0 && read?.revision === revision ? read : undefined;
+      const read = qc.getQueryData<AnchoredSession>(unlisted);
+      return revision > 0 && read?.revision === revision && read.body.shown?.since === since ? read : undefined;
     },
     initialDataUpdatedAt: () => qc.getQueryState(unlisted)?.dataUpdatedAt,
   });
+  const read = query.isPlaceholderData ? undefined : query.data;
+  useEffect(() => {
+    if (!read || !repoId) return;
+    forgetClosed(qc, repoId, (tool, id) => (tool === read.provider && id === read.session_id ? read.body.shown?.since ?? '' : undefined));
+  }, [qc, repoId, read]);
+  return query;
+}
+/** Takes out of memory what the reader was shown of a session before it was pushed and is not shown any more. */
+function forgetClosed(qc: QueryClient, repoId: string, now: ShownSince) {
+  for (const query of qc.getQueryCache().findAll({ predicate: ({ queryKey, state }) => closedAnswer(repoId, now, queryKey, state.data) })) {
+    if (query.isActive()) void qc.resetQueries({ queryKey: query.queryKey, exact: true });
+    else qc.removeQueries({ queryKey: query.queryKey, exact: true });
+  }
+}
+/** The same for every session, each time the list of them was read: the tab forgets what an author stopped showing. */
+export function useForgetClosed(repoId: string | null, listed: AnchoredSessionSummary[] | undefined) {
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!repoId || !listed) return;
+    const now = shownNow(listed);
+    forgetClosed(qc, repoId, now.since);
+    qc.setQueriesData<AnchoredSearchResult>({ queryKey: ['anchored-search', repoId] },
+      found => (found?.hits?.some(hit => closedHit(hit, now)) ? { ...found, hits: found.hits.filter(hit => !closedHit(hit, now)) } : undefined));
+  }, [qc, repoId, listed]);
 }
 /**
  * A session's conversation from `start`, read by the session. What another
  * member reads can have gaps where parts are not open: a page ends at a gap,
- * and reading goes on at the next open part, among `starts`.
+ * and reading goes on at the next open part, among `starts`. `open` stands for
+ * what can be read (openMark): it changes without a new revision.
  */
-export function useAnchoredEvents(repoId: string, provider: string, sessionId: string, revision: number, start: number, starts: number[], enabled: boolean) {
+export function useAnchoredEvents(repoId: string, provider: string, sessionId: string, revision: number, open: string, start: number, starts: number[], enabled: boolean) {
   return useInfiniteQuery({
-    queryKey: ['anchored-events', repoId, provider, sessionId, revision, start],
+    queryKey: ['anchored-events', repoId, provider, sessionId, revision, start, ...(open ? [open] : [])],
     queryFn: ({ pageParam, signal }) => api.anchoredEvents(repoId, provider, sessionId, pageParam, signal),
     initialPageParam: start,
-    getNextPageParam: page => (page.next !== -1 ? page.next : starts.find(next => next >= page.offset + Math.max(page.events.length, 1))),
+    getNextPageParam: page => anchoredNextStart(page, starts),
     enabled,
     ...documentReadRetry,
     staleTime: Infinity,
   });
+}
+/**
+ * Whether the reader shows teammates what is not pushed. Asked only where it is needed. A server that cannot show it
+ * does not know the route, and then nothing says anything of it.
+ */
+export function useRestShare(repoId: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ['rest-share', repoId],
+    queryFn: ({ signal }) => api.restShare(repoId as string, signal),
+    enabled: enabled && Boolean(repoId),
+    retry: false,
+  });
+}
+/** While a commit is read again its last answer stays, except one that holds what a teammate shows: that can be over. */
+function keepUnlessShown<Answer>(before: Answer | undefined, query: { queryKey: QueryKey } | undefined): Answer | undefined {
+  return holdsShown(query?.queryKey ?? []) ? undefined : before;
 }
 /** The segments that end at a commit. `revisions` names the reports linked to it as the list shows them, so a replaced report is read again. */
 export function useAnchoredCommit(repoId: string | null, sha: string | null, revisions = '') {
@@ -486,7 +534,7 @@ export function useAnchoredCommit(repoId: string | null, sha: string | null, rev
     queryFn: ({ signal }) => api.anchoredCommit(repoId as string, sha as string, signal),
     enabled: Boolean(repoId && sha),
     retry: false,
-    placeholderData: keepPreviousData,
+    placeholderData: keepUnlessShown,
   });
 }
 /** The summaries written at a commit. They change when a report of a session linked to the commit does. */
@@ -496,7 +544,7 @@ export function useAnchoredCommitSummaries(repoId: string | null, sha: string | 
     queryFn: ({ signal }) => api.anchoredCommitSummaries(repoId as string, sha as string, signal),
     enabled: Boolean(repoId && sha),
     retry: false,
-    placeholderData: keepPreviousData,
+    placeholderData: keepUnlessShown,
   });
 }
 /** What a search of the sessions tab found. A query shorter than two characters asks for nothing. */

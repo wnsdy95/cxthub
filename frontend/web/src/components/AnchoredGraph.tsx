@@ -7,6 +7,7 @@ import type { GitRow, layoutGitGraph } from '../anchoredGraph';
 import { laneColor, lanesWidth } from '../anchoredGraphStyle';
 import { foldLanes, isOldVersion, leftByPush, oldLanes, type BranchFold } from '../branchFolds';
 import { commitOrigin, originNoteState, type CommitOrigin } from '../pushOrigins';
+import { onlyOwnCommits, shownCommit } from '../restShare';
 import { when } from '../timeFormat';
 import { useLocale, useT } from '../i18n';
 import { AppLink } from './AppLink';
@@ -120,7 +121,7 @@ function CommitRow({ commit, rail, width, lane, pending, of }: {
             {commit.merged !== undefined && <Comma />}
             {/* A branch that is not merged says why: its pull request is open, or was closed. */}
             {commit.pullHead && <span className="ds-cg-rel" data-pull={commit.pullHead.state}><Glyph of={commit.pullHead.state} />{t(`anchored.pullHead_${commit.pullHead.state}`, { number: commit.pullHead.number })}<Comma /></span>}
-            {missing && <span className="ds-b ds-b-warn ds-b-dash anchor-none">{t('anchored.notPushed')}<Comma /></span>}
+            {missing && <span className="ds-b ds-b-warn ds-b-dash anchor-none">{t(shownCommit(commit) ? 'anchored.notPushedBadge' : 'anchored.notPushed')}<Comma /></span>}
             {commit.sha === base && <span className="ds-b ds-b-mark">{t('anchored.compareBase')}</span>}{commit.sha === base && <Comma />}
             {highlighted && <span className="ds-b">{t('anchored.sameSegment')}<Comma /></span>}
           </span>
@@ -291,7 +292,7 @@ export function AnchoredCommits({ index, layout, openFolds = NO_FOLDS, onFold, o
         {onRefresh && <button type="button" className="ds-btn ds-btn-s" onClick={onRefresh} disabled={refreshing}>{t(refreshing ? 'anchored.refreshing' : 'anchored.refresh')}</button>}
       </header>
       {index.commits.length === 0 && (shape ?? <p className="anchor-empty">{t(read ? 'anchored.noCommits' : 'anchored.commitsNotRead')}</p>)}
-      {pendingCount > 0 && <p className="anchor-unpushed">{t('anchored.unpushedBand')} <span className="ds-b">{t('anchored.heldOnlyYou')}</span></p>}
+      {pendingCount > 0 && <p className="anchor-unpushed">{t('anchored.unpushedBand')}{onlyOwnCommits(rows.slice(0, pendingCount).map(({ node }) => node), index.sessions) && <> <span className="ds-b">{t('anchored.heldOnlyYou')}</span></>}</p>}
       <ol className="anchor-commit-list" ref={list}>
         {rows.map((row, at) => {
           const { sha } = row.node, fold = index.folds.get(sha), folds: RowFolds = { place: placed.rows[at], old: old[at] };

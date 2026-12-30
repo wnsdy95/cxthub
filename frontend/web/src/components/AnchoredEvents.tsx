@@ -2,10 +2,11 @@
 // each part begins, or that one part alone.
 import { Fragment, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { AnchoredSelection } from '../route';
-import type { AnchoredProvider, AnchoredSessionSummary } from '../types';
+import type { AnchoredProvider, AnchoredSessionSummary, AnchoredShown } from '../types';
 import { api } from '../api';
 import { useAnchoredEvents } from '../hooks';
-import { anchoredKey, anchoredOpenStarts, anchoredShortSha, anchoredStart, anchoredStream, promptLead, type AnchoredIndex, type AnchoredPart } from '../anchoredSessions';
+import { anchoredKey, anchoredNextStart, anchoredOpenStarts, anchoredShortSha, anchoredStart, anchoredStream, promptLead, type AnchoredIndex, type AnchoredPart } from '../anchoredSessions';
+import { conversationHash, openMark } from '../shownAnswers';
 import { DocumentReadScope } from '../documentReadScope';
 import { DocumentEventReaderContext, type DocumentEventReader } from '../documentEventReader';
 import { useT } from '../i18n';
@@ -20,14 +21,14 @@ import { delegateResultCandidates, messageText, notificationName, taskNotificati
 type Href = (selection?: AnchoredSelection) => string;
 
 // Where a part begins in the conversation: a heading, so that a screen reader says it and moves from one to the next.
-function PartDivider({ part, restLabel, onlyYou }: { part: AnchoredPart; restLabel: string; onlyYou: boolean }) {
+function PartDivider({ part, restLabel, says }: { part: AnchoredPart; restLabel: string; says?: string }) {
   const t = useT();
   return (
     <h4 className={part.hidden ? 'session-divider anchor-divider hidden' : 'session-divider anchor-divider'} data-part={part.kind === 'segment' ? part.no : 'rest'}>
       {part.kind === 'segment' ? t('anchored.segmentNo', { no: part.no }) : restLabel}
       {part.commits.map(commit => <code key={commit.sha}>{anchoredShortSha(commit.sha)}</code>)}
       {part.hidden && <span> · {t('anchored.notOpenYet')}</span>}
-      {onlyYou && <span> · {t('anchored.heldOnlyYou')}</span>}
+      {says && <span> · {says}</span>}
     </h4>
   );
 }
@@ -37,7 +38,7 @@ export interface AnchoredExchanges {
   sub: boolean; parent?: string; parentHref?: string; children: AnchoredSessionSummary[]; index: AnchoredIndex; href: Href;
 }
 
-export function AnchoredEvents({ repoId, provider, sessionId, revision, total, parts, first, alone = false, after, mode, target, onLead, restLabel, restOnlyYou = false, exchanges }: {
+export function AnchoredEvents({ repoId, provider, sessionId, revision, total, parts, first, alone = false, shown, own = false, says, after, mode, target, onLead, restLabel, exchanges }: {
   repoId: string; provider: AnchoredProvider; sessionId: string; revision: number; total: number; parts: AnchoredPart[]; first: number; mode: ConversationMode;
   target?: number; onLead?: (lead: string | undefined) => void;
   /** Shows the first part alone, without its divider, and reads no further than its end. */
@@ -45,14 +46,18 @@ export function AnchoredEvents({ repoId, provider, sessionId, revision, total, p
   /** What stands below the last event, once all of them are read. */
   after?: ReactNode;
   restLabel: string;
-  /** Nobody but the reader reads the part after the last commit. */
-  restOnlyYou?: boolean;
+  /** What teammates of the session's author read of it before it is pushed, and whether the author is the reader. */
+  shown?: AnchoredShown; own?: boolean;
+  /** Who reads a part, where that is said. */
+  says?: (part: AnchoredPart) => string | undefined;
   exchanges: AnchoredExchanges;
 }) {
   const t = useT();
   const start = anchoredStart(parts, first) ?? total;
   const starts = useMemo(() => anchoredOpenStarts(parts), [parts]);
-  const query = useAnchoredEvents(repoId, provider, sessionId, revision, start, starts, start < total);
+  // What another member reads can change without a new report.
+  const open = useMemo(() => openMark(parts, shown), [parts, shown]);
+  const query = useAnchoredEvents(repoId, provider, sessionId, revision, open, start, starts, start < total);
   // One part alone ends where its last event is, also when a page it is read with goes on past it.
   const end = alone && parts[first] ? parts[first].firstEvent + parts[first].events : Infinity;
   const pages = query.data?.pages;
@@ -101,7 +106,7 @@ export function AnchoredEvents({ repoId, provider, sessionId, revision, total, p
     };
   }, [events, context, provider, parentHref, children, index, href]);
   // The conversation is read by the session, never by its document's hash; this key stands for it in the cache.
-  const hash = `anchored:${provider}/${sessionId}@${revision}`;
+  const hash = conversationHash(provider, sessionId, revision, open);
   const reader = useMemo<DocumentEventReader>(() => ({
     key: hash,
     event: (position, signal) => api.anchoredEvent(repoId, provider, sessionId, position, signal),
@@ -110,7 +115,7 @@ export function AnchoredEvents({ repoId, provider, sessionId, revision, total, p
   const more = useRef<HTMLButtonElement>(null);
   const { isFetching, fetchNextPage } = query;
   const last = pages?.at(-1);
-  const hasNextPage = query.hasNextPage && (last === undefined || (last.next !== -1 ? last.next : last.offset + last.events.length) < end);
+  const hasNextPage = query.hasNextPage && (last === undefined || (anchoredNextStart(last, starts) ?? Infinity) < end);
   // The session's first prompt names it, when the conversation is read from its beginning.
   const lead = useMemo(() => {
     if (start !== 0 || !events.length) return undefined;
@@ -161,13 +166,20 @@ export function AnchoredEvents({ repoId, provider, sessionId, revision, total, p
     <DocumentEventReaderContext.Provider value={reader}>
     <DocumentReadScope.Provider value={['anchored-events', repoId, hash, start]}>
     <AgentExchangeContext.Provider value={links}>
-      {anchoredStream(runs, alone ? parts.slice(0, first + 1) : parts, first).map(item => item.kind === 'divider'
-        ? <Fragment key={`divider:${item.part.kind}:${item.part.no}`}>
-          {!alone && <PartDivider part={item.part} restLabel={restLabel} onlyYou={restOnlyYou && item.part.kind === 'uncommitted'} />}
-          <ToolsUsed repoId={repoId} provider={provider} sessionId={sessionId} revision={revision} part={item.part} ready={pages !== undefined} />
-        </Fragment>
-        : <EventStream key={`events:${item.part.kind}:${item.part.no}`} events={item.events} repoId={repoId} hash={hash} mode={mode}
-          continues={item.part.firstEvent > 0} target={target} />)}
+      {anchoredStream(runs, alone ? parts.slice(0, first + 1) : parts, first, own ? shown?.first_event : undefined).map(item => {
+        const key = `${item.kind}:${item.part.kind}:${item.part.no}`;
+        if (item.kind === 'divider') return (
+          <Fragment key={key}>
+            {!alone && <PartDivider part={item.part} restLabel={restLabel} says={says?.(item.part)} />}
+            {item.part.beforeHidden && <p className="session-left-out" data-left-out="before">{t('anchored.beforeHidden')}</p>}
+            <ToolsUsed repoId={repoId} provider={provider} sessionId={sessionId} revision={revision} open={open} part={item.part} ready={pages !== undefined} />
+          </Fragment>
+        );
+        if (item.kind === 'shown') return <p key={key} className="session-divider" data-shown-from={shown?.first_event}>{t('anchored.teamReadsFrom')}</p>;
+        if (item.kind === 'gap') return <p key={`${key}:${item.at}`} className="session-left-out" data-left-out="between">{t('anchored.notShownHere')}</p>;
+        const from = item.events[0].event_index!;
+        return <EventStream key={`${key}:${from}`} events={item.events} repoId={repoId} hash={hash} mode={mode} continues={from > 0} target={target} />;
+      })}
       {isFetching && (pages ? <LoadingNote text={t('context.loadingEvents')} /> : <Part shape={<ConversationShape />} />)}
       {query.error && (
         <p role="alert" className="ds-err" title={query.error.message}>

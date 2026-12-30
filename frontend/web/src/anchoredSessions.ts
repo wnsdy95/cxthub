@@ -4,7 +4,7 @@
 import { literalStars } from './literalStars';
 import type {
   AnchoredAgentCall, AnchoredCommit, AnchoredLinkRule, AnchoredNote, AnchoredNoteTarget, AnchoredOrigin, AnchoredPlace, AnchoredProvider, AnchoredRange,
-  AnchoredSessionBody, AnchoredSessionSummary, BranchLifetime, PushOrigin, RemoteBranch, RemoteCommit, RemotePull, ReportedWorktree,
+  AnchoredSessionBody, AnchoredSessionSummary, AnchoredShown, BranchLifetime, PushOrigin, RemoteBranch, RemoteCommit, RemotePull, ReportedWorktree,
 } from './types';
 import { commitsNotOn, type GitNode } from './anchoredGraph';
 import { foldOldVersions, isOldVersion, withoutFolded, type FoldedCommits } from './branchFolds';
@@ -127,8 +127,8 @@ export function anchoredSnippet(snippet: string, query: string, words?: string[]
 }
 
 /** A segment that ends at a commit. `copyOf` is the commit the session made, when this row is a copy of it on the remote. */
-/** `origin`: where the segment was worked; `madeBy`: the cloud session the commit's Claude-Session trailer names. */
-interface AnchoredCommitLink { provider: AnchoredProvider; session_id: string; segment_no: number; rule: AnchoredLinkRule; copyOf?: string; origin?: AnchoredOrigin; madeBy?: string }
+/** `origin`: where the segment was worked; `madeBy`: the cloud session the commit's Claude-Session trailer names. `membersOnly`: it is not pushed, and its author shows it to teammates. */
+interface AnchoredCommitLink { provider: AnchoredProvider; session_id: string; segment_no: number; rule: AnchoredLinkRule; copyOf?: string; origin?: AnchoredOrigin; madeBy?: string; membersOnly?: boolean }
 export interface AnchoredCommitRow extends GitNode {
   subject: string;
   links: AnchoredCommitLink[];
@@ -854,7 +854,7 @@ export function buildAnchoredIndex(
   for (const summary of summaries) {
     for (const commit of summary.commits) {
       const link = { provider: summary.provider, session_id: summary.session_id, segment_no: commit.segment_no, rule: commit.rule,
-        ...(commit.origin ? { origin: commit.origin } : {}), ...(commit.session ? { madeBy: commit.session } : {}) };
+        ...(commit.origin ? { origin: commit.origin } : {}), ...(commit.session ? { madeBy: commit.session } : {}), ...(commit.members_only ? { membersOnly: true } : {}) };
       // A commit that was rebased or cherry-picked is shown at its copies on the remote.
       const copies = commit.on_remote ? [] : (commit.copies ?? []).filter(copy => commitBySha.get(copy)?.remote);
       for (const copy of copies) commitBySha.get(copy)!.links.push({ ...link, copyOf: commit.sha });
@@ -1016,6 +1016,12 @@ export interface AnchoredPart {
   hidden: boolean;
   /** Another member's session: the part is open up to here and goes on. */
   partial: boolean;
+  /** Another member's session: the part, or its end, is not pushed, and its author shows it to teammates. */
+  membersOnly: boolean;
+  /** Another member's session: the beginning of the part is not shown. */
+  beforeHidden: boolean;
+  /** The events of the part that can be read, each range as its first event and the one after its last. */
+  spans: [number, number][];
   /** Where the part was worked, when the report says. */
   origin?: AnchoredOrigin;
 }
@@ -1023,14 +1029,40 @@ export function anchoredParts(body: AnchoredSessionBody): AnchoredPart[] {
   const parts: AnchoredPart[] = body.segments.map((segment, index) => ({
     kind: 'segment', no: index + 1, range: segment, firstEvent: segment.first_event ?? 0, events: segment.events ?? 0,
     commits: segment.commits, places: [], unplaced: false, hidden: Boolean(segment.hidden), partial: false,
+    membersOnly: Boolean(segment.members_only), beforeHidden: Boolean(segment.before_hidden), spans: [],
     ...(segment.origin ? { origin: segment.origin } : {}),
   }));
   if (body.uncommitted) {
     const part = body.uncommitted;
-    parts.push({ kind: 'uncommitted', no: 0, range: part, firstEvent: part.first_event ?? 0, events: part.events ?? 0,
-      commits: [], places: part.places, unplaced: part.unplaced, hidden: false, partial: Boolean(part.partial), ...(part.origin ? { origin: part.origin } : {}) });
+    const first = part.first_event ?? 0;
+    const shownOn = part.partial && part.members_only && body.shown;
+    parts.push({ kind: 'uncommitted', no: 0, range: part, firstEvent: first,
+      // What everybody reads is its beginning only; what its author shows goes on to the end of the conversation.
+      events: shownOn ? Math.max((body.content?.events ?? 0) - first, part.events ?? 0) : part.events ?? 0,
+      commits: [], places: part.places, unplaced: part.unplaced, hidden: false, partial: Boolean(part.partial),
+      membersOnly: Boolean(part.members_only), beforeHidden: Boolean(part.before_hidden), spans: [], ...(part.origin ? { origin: part.origin } : {}) });
   }
-  return parts;
+  return parts.map(part => ({ ...part, spans: readableSpans(part, body.shown) }));
+}
+
+/**
+ * The events of a part that can be read. A part its author shows before it is pushed can have gaps: what repeats the
+ * earlier conversation is left out, and everybody reads what stands before the first event that is shown, except where
+ * its beginning is not shown or ends earlier.
+ */
+function readableSpans(part: AnchoredPart, shown: AnchoredShown | undefined): [number, number][] {
+  const from = part.firstEvent, to = from + part.events;
+  if (part.hidden || to === from) return [];
+  if (!part.membersOnly || !shown) return [[from, to]];
+  const everybody = part.partial ? from + (part.range.events ?? 0) : part.beforeHidden ? from : Math.min(shown.first_event, to);
+  const spans: [number, number][] = [];
+  for (const [first, end] of [[from, everybody], ...(shown.open ?? [])]) {
+    const start = Math.max(first, from), stop = Math.min(end, to), last = spans.at(-1);
+    if (stop <= start) continue;
+    if (last && start <= last[1]) last[1] = Math.max(last[1], stop);
+    else spans.push([start, stop]);
+  }
+  return spans;
 }
 /** Index of the part a link names: a segment by its number, or the part after the last commit. It is the first part when the session has no such part. */
 export function anchoredPartIndex(parts: AnchoredPart[], segment?: number, rest?: boolean): number {
@@ -1038,13 +1070,23 @@ export function anchoredPartIndex(parts: AnchoredPart[], segment?: number, rest?
     : rest ? parts.findIndex(part => part.kind === 'uncommitted') : -1;
   return found < 0 ? 0 : found;
 }
-/** Where reading the conversation starts for the parts from `first` on: the first open part's first event, or undefined when none is open. */
+/**
+ * Where reading the conversation starts for the parts from `first` on: the first event that can be read. A session with
+ * no event there starts at its first open part. Undefined when none can be read.
+ */
 export function anchoredStart(parts: AnchoredPart[], first: number): number | undefined {
-  return parts.slice(first).find(part => !part.hidden)?.firstEvent;
+  const open = parts.slice(first).filter(part => !part.hidden);
+  const readable = open.find(part => part.spans.length > 0);
+  return readable ? readable.spans[0][0] : open.every(part => part.events === 0) ? open[0]?.firstEvent : undefined;
 }
-/** The first events of the open parts that hold events: where reading goes on after a part that is not open. */
+/** Where reading goes on after what cannot be read: the first event of each stretch that can. */
 export function anchoredOpenStarts(parts: AnchoredPart[]): number[] {
-  return parts.filter(part => !part.hidden && part.events > 0).map(part => part.firstEvent).sort((a, b) => a - b);
+  return parts.flatMap(part => part.spans.map(([from]) => from)).sort((a, b) => a - b);
+}
+
+/** Where reading goes on after a page: a page that ends where something is left out names no next one. Undefined at the end. */
+export function anchoredNextStart(page: { offset: number; next: number; events: unknown[] }, starts: number[]): number | undefined {
+  return page.next !== -1 ? page.next : starts.find(start => start >= page.offset + Math.max(page.events.length, 1));
 }
 
 const samePlace = (a: AnchoredOrigin, b: AnchoredOrigin) => a.kind === b.kind && a.session === b.session && a.computer === b.computer;
@@ -1059,25 +1101,27 @@ export function anchoredMainPlace(parts: AnchoredPart[]): { origin?: AnchoredOri
   return { ...(main ? { origin: main } : {}), elsewhere: part => Boolean(main) && !part.hidden && !(part.origin && samePlace(main!, part.origin)) };
 }
 
-type AnchoredStreamItem<Event> = { kind: 'divider'; part: AnchoredPart } | { kind: 'events'; part: AnchoredPart; events: Event[] };
+type AnchoredStreamItem<Event> = { kind: 'divider'; part: AnchoredPart } | { kind: 'shown'; part: AnchoredPart } | { kind: 'gap'; part: AnchoredPart; at: number } | { kind: 'events'; part: AnchoredPart; events: Event[] };
 /** Events read in one request, from `offset` on, in order. */
 interface AnchoredEventRun<Event> { offset: number; events: Event[] }
 /**
  * Lays out the events read so far with a divider where each part begins.
  * `runs` hold the conversation's events from the first shown part onward, in
- * order: each run starts where the one before ended, or at a later open part
- * when the parts between are not open. A part is announced once reading has
- * reached it, so a part with no event of its own still gets its divider, and
- * so does a part that is not open, which holds none.
+ * order: each run starts where the one before ended, or at a later stretch that
+ * can be read when what lies between cannot. A part is announced once reading
+ * has reached it, so a part with no event of its own still gets its divider,
+ * and so does a part that is not open, which holds none. What a part leaves out
+ * between its events is one gap, however much it is. `shownFrom` is the event
+ * the reader's own session is shown to teammates from.
  */
-export function anchoredStream<Event>(runs: AnchoredEventRun<Event>[], parts: AnchoredPart[], first: number): AnchoredStreamItem<Event>[] {
+export function anchoredStream<Event>(runs: AnchoredEventRun<Event>[], parts: AnchoredPart[], first: number, shownFrom?: number): AnchoredStreamItem<Event>[] {
   const start = anchoredStart(parts, first) ?? Infinity;
   const read = new Map<number, Event>();
   for (const run of runs) run.events.forEach((event, position) => read.set(run.offset + position, event));
   const last = runs.at(-1);
-  const reached = last ? last.offset + last.events.length : start;
+  let reached = last ? last.offset + last.events.length : start;
   const items: AnchoredStreamItem<Event>[] = [];
-  let cursor = start;
+  let cursor = 0;
   for (const part of parts.slice(first)) {
     if (part.hidden) {
       if (cursor > reached) break;
@@ -1086,10 +1130,32 @@ export function anchoredStream<Event>(runs: AnchoredEventRun<Event>[], parts: An
     }
     if (part.firstEvent > reached) break;
     items.push({ kind: 'divider', part });
-    const own: Event[] = [];
-    for (let index = part.firstEvent; index < part.firstEvent + part.events && read.has(index); index++) own.push(read.get(index) as Event);
-    if (own.length) items.push({ kind: 'events', part, events: own });
-    cursor = part.firstEvent + part.events;
+    const end = part.firstEvent + part.events;
+    const starts = new Set(part.spans.map(([from]) => from));
+    let own: Event[] = [];
+    const close = () => {
+      if (own.length) items.push({ kind: 'events', part, events: own });
+      own = [];
+    };
+    for (let index = part.firstEvent; index < end;) {
+      if (read.has(index)) {
+        if (index === shownFrom) {
+          close();
+          items.push({ kind: 'shown', part });
+        }
+        own.push(read.get(index) as Event);
+        index++;
+        continue;
+      }
+      // Not read yet, or not there to read: only then it is a gap, up to the next event that is.
+      if (index > reached || (index === reached && part.spans.some(([from, to]) => from <= index && index < to))) break;
+      close();
+      items.push({ kind: 'gap', part, at: index });
+      while (index < end && !read.has(index) && !(index >= reached && starts.has(index))) index++;
+      reached = Math.max(reached, index);
+    }
+    close();
+    cursor = end;
   }
   return items;
 }

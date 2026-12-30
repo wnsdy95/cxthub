@@ -9,11 +9,13 @@ import type { AnchoredNote, AnchoredNoteTarget, AnchoredSessionSummary, PushColl
 import { useDeleteAnchoredNote, useMe, useSaveAnchoredNote } from '../hooks';
 import { ANCHORED_PROVIDERS, anchoredByTool, anchoredCommitMakers, anchoredKey, anchoredNotesFor, anchoredParent, anchoredSessionName, anchoredShortId, anchoredShortSha, anchoredSpawnedWithin, promptLead, type AnchoredCommitRow, type AnchoredHeldEntry, type AnchoredIndex } from '../anchoredSessions';
 import { computerText } from '../computerName';
+import { listedMark, type ShareMark } from '../restShare';
 import { mayRename, namedCollectors, originNoteState, type CommitOrigin } from '../pushOrigins';
 import { when } from '../timeFormat';
 import { useT } from '../i18n';
 import { AppLink } from './AppLink';
 import { ProviderMark } from './ProviderMark';
+import { ShareBadge } from './RestShare';
 import { CollectorName, CollectorNaming, useCollectorText } from './CollectorWaiting';
 import { Failure } from './Failure';
 import { Word } from './Skeleton';
@@ -110,8 +112,9 @@ export function SessionName({ index, summary, href }: { index: AnchoredIndex; su
 }
 
 /** One session in a list: who it is, how large, and where to open it. */
-export function SessionCard({ summary, selection, index, href, children }: {
+export function SessionCard({ summary, selection, index, href, mark, children }: {
   summary: AnchoredSessionSummary; selection: AnchoredSelection; index: AnchoredIndex; href: AnchoredHref; children?: ReactNode;
+  /** Whether teammates read the reader's own session before it is pushed, in a list that says so. */ mark?: ShareMark;
 }) {
   const t = useT();
   const spawned = index.children.get(anchoredKey(summary.provider, summary.session_id))?.length ?? 0;
@@ -122,6 +125,10 @@ export function SessionCard({ summary, selection, index, href, children }: {
         <SessionName index={index} summary={summary} href={href(selection)} />
         {summary.shared && <span className="ds-b">{summary.uploader_name || t('anchored.aMember')}</span>}
         {summary.sub && <span className="ds-b">{t('anchored.subSession')}</span>}
+        <ShareBadge mark={mark} />
+        {/* A teammate's session says what of it is not pushed. */}
+        {summary.shared && summary.commits.some(commit => commit.members_only) && <ShareBadge mark="notPushed" />}
+        {summary.shared && <ShareBadge mark={listedMark(summary)} />}
         {summary.uncommitted?.unplaced && <span className="ds-b ds-b-info">{t('anchored.unplaced')}</span>}
         {!summary.content && <span className="ds-b ds-b-dash">{t('anchored.noContentBadge')}</span>}
         {summary.machine && <em>{computerText(summary.machine, summary.uploader_display_name || summary.uploader_name, t('anchored.aMember'), t)}</em>}
@@ -141,7 +148,7 @@ export function SessionCard({ summary, selection, index, href, children }: {
 /** How many sub-sessions a list shows before the rest are asked for. */
 const SUB_SESSIONS_SHOWN = 10;
 
-export function SessionLinks({ sessions, index, href }: { sessions: AnchoredSessionSummary[]; index: AnchoredIndex; href: AnchoredHref }) {
+export function SessionLinks({ sessions, index, href, markOf }: { sessions: AnchoredSessionSummary[]; index: AnchoredIndex; href: AnchoredHref; markOf?: (summary: AnchoredSessionSummary) => ShareMark | undefined }) {
   const t = useT();
   const [all, setAll] = useState(false);
   // A long list shows first the sub-sessions that made commits, then the largest.
@@ -158,7 +165,7 @@ export function SessionLinks({ sessions, index, href }: { sessions: AnchoredSess
       )}
       {shown.map(child => (
         <li key={anchoredKey(child.provider, child.session_id)}>
-          <SessionCard summary={child} index={index} href={href} selection={{ kind: 'session', provider: child.provider, id: child.session_id }} />
+          <SessionCard summary={child} index={index} href={href} mark={markOf?.(child)} selection={{ kind: 'session', provider: child.provider, id: child.session_id }} />
         </li>
       ))}
     </ul>
@@ -265,6 +272,7 @@ export function CommitRefs({ shas, index, href }: { shas: string[]; index: Ancho
                 </AppLink>
               ))
               : known && <span className="anchor-none">{t('anchored.noContext')}</span>}
+            {commit?.links.some(link => link.membersOnly) && <>{' '}<ShareBadge mark="notPushed" /></>}
           </li>
         );
       })}

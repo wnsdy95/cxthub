@@ -15,12 +15,13 @@ const KINDS = ['mcp', 'skills', 'plugins'] as const;
  * count yet; its line stays empty then, so that the conversation below does not move. A segment is counted once its head
  * is on screen and the conversation is `ready`: a long one is read as far as the reader goes, not counted as a whole.
  */
-export function ToolsUsed({ repoId, provider, sessionId, revision, part, ready }: {
+export function ToolsUsed({ repoId, provider, sessionId, revision, open, part, ready }: {
   repoId: string; provider: AnchoredProvider; sessionId: string; revision: number; part: AnchoredPart; ready: boolean;
+  /** What can be read of the session (openMark). */ open: string;
 }) {
   const t = useT();
-  const { firstEvent, events } = part;
-  const counts = !part.hidden && events > 0;
+  const { firstEvent, events, spans } = part;
+  const counts = spans.length > 0;
   const head = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState(typeof IntersectionObserver === 'undefined');
   useEffect(() => {
@@ -30,8 +31,8 @@ export function ToolsUsed({ repoId, provider, sessionId, revision, part, ready }
     return () => observer.disconnect();
   }, [seen, counts]);
   const { data } = useQuery({
-    queryKey: ['anchored-tools', repoId, provider, sessionId, revision, firstEvent, events],
-    queryFn: ({ signal }) => readToolsUsed(offset => api.anchoredTools(repoId, provider, sessionId, offset, firstEvent + events, signal), firstEvent),
+    queryKey: ['anchored-tools', repoId, provider, sessionId, revision, firstEvent, events, ...(open ? [open] : [])],
+    queryFn: ({ signal }) => readToolsUsed((offset, end) => api.anchoredTools(repoId, provider, sessionId, offset, end, signal), spans),
     enabled: counts && ready && seen,
     ...documentReadRetry,
     staleTime: Infinity,

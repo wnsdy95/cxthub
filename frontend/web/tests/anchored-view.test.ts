@@ -296,7 +296,8 @@ function renderShared(selection?: AnchoredSelection, reader: { member?: boolean;
   client.setQueryData(['remote-git', repo.id], { pageParams: [''], pages: [remotePage] });
   client.setQueryData(['reported-worktrees', repo.id], []);
   client.setQueryData(['anchored-session', repo.id, 'claude', 'their-session', 1], theirSession);
-  client.setQueryData(['anchored-events', repo.id, 'claude', 'their-session', 1, 0], { pageParams: [0, 3], pages: [
+  // What can be read of another member's session is part of the key: a push opens more of it without a new report.
+  client.setQueryData(['anchored-events', repo.id, 'claude', 'their-session', 1, 0, ';0-2,3-4'], { pageParams: [0, 3], pages: [
     { offset: 0, next: -1, events: [message(0, 'user', 'Write the parser.'), message(1, 'assistant', 'Committed the parser.')] },
     { offset: 3, next: -1, events: [message(3, 'user', 'What is left?')] },
   ] });

@@ -2,14 +2,16 @@
 // Everything about a segment that is not needed to read it is folded away, so that the conversation starts high up.
 import { useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { navigate, replacePath, type AnchoredSegmentRef } from '../route';
-import type { AnchoredNote, AnchoredSessionSummary, AnchoredSummary, Repo } from '../types';
+import type { AnchoredCommitSegment, AnchoredNote, AnchoredSessionSummary, AnchoredSummary, Repo } from '../types';
 import { useAnchoredCommit, useAnchoredCommitSummaries, useAnchoredSession } from '../hooks';
 import { anchoredCompare, anchoredEarlier, anchoredKey, anchoredPartIndex, anchoredParts, anchoredSegmentCommits, anchoredShortId, anchoredShortSha, type AnchoredCommitRow, type AnchoredIndex, type AnchoredPart } from '../anchoredSessions';
 import { laneColor } from '../anchoredGraphStyle';
 import { computerText } from '../computerName';
+import { listedMark, readableFrom, shownCommit } from '../restShare';
 import { DEFAULT_CONVERSATION_MODE, viewOf, type ConversationMode } from '../conversationView';
 import { ConversationModes } from './ConversationModes';
 import type { CommitOrigin } from '../pushOrigins';
+import { commitReports } from '../shownAnswers';
 import { when } from '../timeFormat';
 import { track } from '../telemetry/events';
 import { useMediaQuery } from '../mediaQuery';
@@ -21,6 +23,7 @@ import { CopyRelations } from './AnchoredGraph';
 import { leftByPush } from '../branchFolds';
 import { Glyph } from './CommitLanes';
 import { ProviderMark } from './ProviderMark';
+import { ShareBadge } from './RestShare';
 import { AnchoredEvents } from './AnchoredEvents';
 import { CommitAuthor, commitMaker, CommitRefs, OriginNote, PullLink, Reading, SessionsKnown, sessionTitle, SessionLinks, useNotes, type AnchoredHref } from './AnchoredParts';
 import { Failure } from './Failure';
@@ -91,11 +94,13 @@ export function AnchoredCommitPane({ repo, index, notes, sha, lane, base, segmen
               <Glyph of="merged" />{t(commit.mergeKind === 'rebase' ? 'anchored.mergedRebase' : 'anchored.mergedSquash', { number: commit.merged, count: commit.mergedCommits ?? 0 })}
             </span>
           )}
-          {commit && index.remoteRead && !commit.remote && <span className="ds-b ds-b-warn ds-b-dash">{t('anchored.notPushed')}</span>}
+          {/* A teammate's commit that its author shows is on no remote the reader could look at. */}
+          {shownCommit(commit) ? <ShareBadge mark="notPushed" /> : commit && index.remoteRead && !commit.remote && <span className="ds-b ds-b-warn ds-b-dash">{t('anchored.notPushed')}</span>}
           {commit && <CopyRelations commit={commit} href={href} pushed={leftByPush(index, [sha])} leftByPush={old => leftByPush(index, [old])} />}
         </p>
         <div className="anchor-actions">
-          <ForkBox sha={sha} sessions={links.map(link => ({ provider: link.provider, id: link.session_id, at: link.copyOf ?? sha }))}>
+          {/* What is only shown is in nobody else's clone and is no start of new work: cxt gives out what is pushed. */}
+          <ForkBox sha={sha} none={shownCommit(commit)} sessions={links.filter(link => !link.membersOnly).map(link => ({ provider: link.provider, id: link.session_id, at: link.copyOf ?? sha }))}>
             {base
               ? <AppLink className="ds-btn" href={href({ kind: 'commit', sha })}>{t('anchored.compareClear')}</AppLink>
               : <AppLink className="ds-btn" href={href({ kind: 'commit', sha, base: sha })}>{t('anchored.compareSet')}</AppLink>}
@@ -144,11 +149,12 @@ function CommitSegments({ repo, index, sha, links, chosen, href, onSelect, onHig
   const t = useT();
   // The reports name the commit a session made; a copy on the remote leads back to it.
   const made = [...new Set(links.map(link => link.copyOf ?? sha))];
-  const revisions = links.map(link => `${anchoredKey(link.provider, link.session_id)}@${index.sessions.get(anchoredKey(link.provider, link.session_id))?.revision ?? 0}`).join(',');
+  const revisions = commitReports(links.map(link => index.sessions.get(anchoredKey(link.provider, link.session_id))!));
   const segmentsQ = useAnchoredCommit(repo.id, made[0] ?? null, revisions);
   const summariesQ = useAnchoredCommitSummaries(repo.id, made[0] ?? null, revisions);
-  const rangeOf = (link: CommitLink) => link.copyOf && link.copyOf !== made[0] ? undefined
-    : segmentsQ.data?.find(entry => entry.provider === link.provider && entry.session_id === link.session_id && entry.segment_no === link.segment_no)?.segment;
+  const entryOf = (link: CommitLink) => link.copyOf && link.copyOf !== made[0] ? undefined
+    : segmentsQ.data?.find(entry => entry.provider === link.provider && entry.session_id === link.session_id && entry.segment_no === link.segment_no);
+  const rangeOf = (link: CommitLink) => entryOf(link)?.segment;
   const key = anchoredKey(chosen.provider, chosen.session_id);
   const summary = index.sessions.get(key)!;
   const shared = anchoredSegmentCommits(summary, chosen.segment_no).filter(other => other !== (chosen.copyOf ?? sha));
@@ -196,25 +202,30 @@ function CommitSegments({ repo, index, sha, links, chosen, href, onSelect, onHig
             </div>
           </details>
         </div>
-        <SegmentConversation key={segmentKey(chosen)} repo={repo} index={index} link={chosen} summary={summary} sha={sha} href={href} mode={mode} setMode={setMode} />
+        <SegmentConversation key={segmentKey(chosen)} repo={repo} index={index} link={chosen} summary={summary} sha={sha} href={href} mode={mode} setMode={setMode}
+          goesOn={summary.shown && entryOf(chosen)?.after_last_commit} />
       </div>
     </>
   );
 }
 
+type SegmentRange = Pick<AnchoredCommitSegment['segment'], 'commands' | 'started_at' | 'ended_at' | 'before_hidden'>;
 /** What names one segment: the tool, what its session is about, whose it is, and which part of the session, when. */
 function SegmentRow({ index, summary, link, range, reading = false, solo = false, onHighlight }: {
-  index: AnchoredIndex; summary: AnchoredSessionSummary; link: CommitLink; range?: { commands: number; started_at?: string; ended_at?: string }; /** What it took is still read. */ reading?: boolean; solo?: boolean; onHighlight?: (shas: string[]) => void;
+  index: AnchoredIndex; summary: AnchoredSessionSummary; link: CommitLink; range?: SegmentRange; /** What it took is still read. */ reading?: boolean; solo?: boolean; onHighlight?: (shas: string[]) => void;
 }) {
   const t = useT();
   const Name = solo ? 'h3' : 'span';
+  const mark = listedMark(summary, link.segment_no);
+  const by = summary.uploader_name || t('anchored.aMember');
   const computer = summary.machine ? computerText(summary.machine, summary.uploader_display_name || summary.uploader_name, t('anchored.aMember'), t) : '';
   const parts: ReactNode[] = [
     <span key="no" className="ds-segsw-no" title={t(`anchored.rule_${link.rule}`)}>{t('anchored.segmentOf', { no: link.segment_no, total: summary.segments })}</span>,
     !range && reading && <Word key="reading">{t('anchored.commandCount', { count: 41 })}</Word>,
-    range && <span key="commands">{t('anchored.commandCount', { count: range.commands })}</span>,
+    range && !range.before_hidden && <span key="commands">{t('anchored.commandCount', { count: range.commands })}</span>,
     range?.started_at && <span key="time"><time dateTime={range.started_at}>{when(range.started_at, true)}</time>{range.ended_at && <> – <time dateTime={range.ended_at}>{when(range.ended_at, true)}</time></>}</span>,
-    summary.shared && <span key="by" className="ds-b" title={t('anchored.sharedBy', { name: summary.uploader_name || t('anchored.aMember') })}>{summary.uploader_name || t('anchored.aMember')}</span>,
+    summary.shared && <span key="by" className="ds-b" title={summary.shown ? t('anchored.sharedByShown', { name: by, time: when(summary.shown.since) }) : t('anchored.sharedBy', { name: by })}>{by}</span>,
+    mark && <ShareBadge key="mark" mark={mark} />,
     summary.sub && <span key="sub" className="ds-b">{t('anchored.subSession')}</span>,
     !summary.content && <span key="none" className="ds-b ds-b-dash">{t('anchored.noContentBadge')}</span>,
   ].filter(Boolean);
@@ -239,7 +250,7 @@ function SegmentRow({ index, summary, link, range, reading = false, solo = false
  * stand in one row that scrolls sideways.
  */
 function SegmentSwitcher({ index, links, chosen, rangeOf, onSelect, onHighlight, panel }: {
-  index: AnchoredIndex; links: CommitLink[]; chosen: CommitLink; rangeOf: (link: CommitLink) => { commands: number; started_at?: string; ended_at?: string } | undefined;
+  index: AnchoredIndex; links: CommitLink[]; chosen: CommitLink; rangeOf: (link: CommitLink) => SegmentRange | undefined;
   onSelect: (link: CommitLink) => void; onHighlight: (shas: string[]) => void; panel: string;
 }) {
   const t = useT();
@@ -293,13 +304,15 @@ function SegmentSwitcher({ index, links, chosen, rangeOf, onSelect, onHighlight,
 }
 
 /** The conversation of one segment, from its first event to the commit, with the way to what comes before and after it. */
-function SegmentConversation({ repo, index, link, summary, sha, href, mode, setMode }: {
+function SegmentConversation({ repo, index, link, summary, sha, href, mode, setMode, goesOn }: {
   repo: Repo; index: AnchoredIndex; link: CommitLink; summary: AnchoredSessionSummary; sha: string; href: AnchoredHref; mode: ConversationMode; setMode: (mode: ConversationMode) => void;
+  /** Where the session of a teammate goes on after the commit in what is not pushed. */
+  goesOn?: AnchoredCommitSegment['after_last_commit'];
 }) {
   const t = useT();
   const title = useId();
   const { provider, session_id: id, segment_no: no } = link;
-  const sessionQ = useAnchoredSession(repo.id, provider, id, summary.revision);
+  const sessionQ = useAnchoredSession(repo.id, provider, id, summary);
   const body = sessionQ.data?.body;
   const parts = useMemo(() => (body ? anchoredParts(body) : []), [body]);
   const first = anchoredPartIndex(parts, no);
@@ -308,6 +321,7 @@ function SegmentConversation({ repo, index, link, summary, sha, href, mode, setM
   const readable = Boolean(body?.content && part && part.no === no && !part.hidden && part.events > 0);
   const commit = index.commitBySha.get(sha);
   const nextCommit = next?.commits[0]?.sha;
+  const on = goesOn && readableFrom(parts, goesOn.from), onPart = on && parts[on.part];
   const nextRef = next?.kind === 'segment' ? { provider, id, no: next.no } : undefined;
   return (
     <section className="anchor-conversation" aria-labelledby={title}>
@@ -320,12 +334,13 @@ function SegmentConversation({ repo, index, link, summary, sha, href, mode, setM
           : sessionQ.error ? <Failure message={t('anchored.sessionReadFailed')} error={sessionQ.error} retry={() => void sessionQ.refetch()} />
           : !readable || !body?.content ? <p className="anchor-empty">{t(part?.hidden ? 'anchored.segmentNotOpen' : 'anchored.noContent')}</p> : (
             <>
-              {first > 0 && (
+              {(first > 0 || onPart) && (
                 <p className="anchor-edge">
-                  <span><b>{t('anchored.segmentNo', { no })}</b> · <AppLink href={href({ kind: 'session', provider, id, ...viewOf(mode) })}>{t('anchored.fromStart')}</AppLink></span>
+                  {first > 0 && <span><b>{t('anchored.segmentNo', { no })}</b> · <AppLink href={href({ kind: 'session', provider, id, ...viewOf(mode) })}>{t('anchored.fromStart')}</AppLink></span>}
+                  {onPart && <AppLink href={href({ kind: 'session', provider, id, ...(onPart.kind === 'segment' ? { segment: onPart.no } : { rest: true as const }), event: on.event, ...viewOf(mode) })}>{t('anchored.goesOn')}</AppLink>}
                 </p>
               )}
-              <AnchoredEvents repoId={repo.id} provider={provider} sessionId={id} revision={summary.revision} total={body.content.events} parts={parts} first={first} alone mode={mode}
+              <AnchoredEvents repoId={repo.id} provider={provider} sessionId={id} revision={summary.revision} total={body.content.events} parts={parts} first={first} alone mode={mode} shown={summary.shared || summary.shown ? body.shown : undefined} own={!summary.shared}
                 restLabel={t('anchored.afterLastCommit')} exchanges={{ sub: body.sub, parent: body.parent, index, href,
                   parentHref: body.parent && index.sessions.has(anchoredKey(provider, body.parent)) ? href({ kind: 'session', provider, id: body.parent }) : undefined,
                   children: index.children.get(anchoredKey(provider, id)) ?? [] }}
@@ -385,7 +400,7 @@ function ForkCommand({ text, kind }: { text: string; kind: 'branch' | 'conversat
  * its own report names, which for a copy on the remote is the commit it was copied from. The other actions of the commit
  * stand beside the button, and the box opens under all of them, so that none moves.
  */
-function ForkBox({ sha, sessions, children }: { sha: string; sessions: { provider: string; id: string; at: string }[]; children: ReactNode }) {
+function ForkBox({ sha, sessions, none, children }: { sha: string; sessions: { provider: string; id: string; at: string }[]; /** Nothing can be started here. */ none: boolean; children: ReactNode }) {
   const t = useT();
   const box = useId();
   const [open, setOpen] = useState(false);
@@ -396,6 +411,7 @@ function ForkBox({ sha, sessions, children }: { sha: string; sessions: { provide
     seen.add(key);
     return true;
   });
+  if (none) return <>{children}</>;
   return (
     <>
       <button type="button" className="ds-btn ds-btn-1" aria-expanded={open} aria-controls={box}
