@@ -28,6 +28,7 @@ type toolArgs struct {
 	Session    string `json:"session"`
 	Segment    string `json:"segment"`
 	Commit     string `json:"commit"`
+	FromEvent  *int   `json:"from_event"`
 }
 
 func (s *Server) runTool(ctx context.Context, user domain.User, name string, raw json.RawMessage) (string, error) {

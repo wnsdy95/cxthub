@@ -198,7 +198,7 @@ func (p *anchoredPieces) reads(ctx context.Context, session domain.AnchoredSessi
 const (
 	// pieceSummaryDocs and pieceSummaryEvents bound what is remembered of the
 	// conversations whose summaries were looked for.
-	pieceSummaryDocs   = 2000
+	pieceSummaryDocs   = 20000
 	pieceSummaryEvents = 1 << 17
 )
 

@@ -78,6 +78,10 @@ func TestOpenAPISchemaFieldDrift(t *testing.T) {
 		{"AnchoredSegment", domain.AnchoredSegment{}},
 		{"AnchoredUncommitted", domain.AnchoredUncommitted{}},
 		{"AnchoredShown", domain.AnchoredShown{}},
+		{"AnchoredAfterCommit", domain.AnchoredAfterCommit{}},
+		{"AnchoredRest", domain.AnchoredRest{}},
+		{"AnchoredMemory", domain.AnchoredMemory{}},
+		{"AnchoredSearchHit", domain.AnchoredSearchHit{}},
 		{"RestShareState", domain.RestShareState{}},
 		{"AnchoredSessionReceipt", domain.AnchoredSessionReceipt{}},
 		// The public profile reads, which the profile page reads in one request

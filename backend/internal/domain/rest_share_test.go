@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/rand"
 	"reflect"
 	"testing"
@@ -61,26 +62,26 @@ func TestThePieceBeginsAtTheFirstMarkThatIsLateEnough(t *testing.T) {
 		parentShown func(string, int) bool
 		want        *AnchoredPiece
 	}{
-		"a turn that began before the switch":          {since: 21, want: &AnchoredPiece{Since: restTestTime(30), FirstOrdinal: 30, FirstEvent: 30, LastTurnEvent: 50}},
-		"a turn that began with the switch":            {since: 30, want: &AnchoredPiece{Since: restTestTime(30), FirstOrdinal: 30, FirstEvent: 30, LastTurnEvent: 50}},
+		"a turn that began before the switch":          {since: 21, want: &AnchoredPiece{Since: restTestTime(30), FirstOrdinal: 30, FirstEvent: 30, LastTurnEvent: 50, LastAt: restTestTime(60)}},
+		"a turn that began with the switch":            {since: 30, want: &AnchoredPiece{Since: restTestTime(30), FirstOrdinal: 30, FirstEvent: 30, LastTurnEvent: 50, LastAt: restTestTime(60)}},
 		"nothing since the switch":                     {since: 51},
 		"no marks, as of an older cxt":                 {since: 0, change: func(s *AnchoredSession) { s.Body.Said = nil }},
-		"an unknown turn after the new ones":           {since: 0, change: func(s *AnchoredSession) { s.Body.Said = s.Body.Said[5:] }, want: &AnchoredPiece{Since: restTestTime(50), FirstOrdinal: 50, FirstEvent: 50, LastTurnEvent: 50}},
+		"an unknown turn after the new ones":           {since: 0, change: func(s *AnchoredSession) { s.Body.Said = s.Body.Said[5:] }, want: &AnchoredPiece{Since: restTestTime(50), FirstOrdinal: 50, FirstEvent: 50, LastTurnEvent: 50, LastAt: restTestTime(60)}},
 		"no end, so no clock to compare":               {since: 0, change: func(s *AnchoredSession) { s.Body.EndedAt = nil }},
-		"a clock 25 minutes ahead":                     {since: 10, change: func(s *AnchoredSession) { s.UpdatedAt = restTestTime(35) }, want: &AnchoredPiece{Since: restTestTime(40), FirstOrdinal: 40, FirstEvent: 40, LastTurnEvent: 50}},
-		"a report sent long after its end":             {since: 10, change: func(s *AnchoredSession) { s.UpdatedAt = restTestTime(600) }, want: &AnchoredPiece{Since: restTestTime(10), FirstOrdinal: 10, FirstEvent: 10, LastTurnEvent: 50}},
-		"sent again when its clock no longer shows it": {since: 10, change: func(s *AnchoredSession) { s.UpdatedAt, s.ClockAhead = restTestTime(600), 25*time.Minute }, want: &AnchoredPiece{Since: restTestTime(40), FirstOrdinal: 40, FirstEvent: 40, LastTurnEvent: 50}},
-		"a clock further ahead than before":            {since: 10, change: func(s *AnchoredSession) { s.UpdatedAt, s.ClockAhead = restTestTime(35), 5*time.Minute }, want: &AnchoredPiece{Since: restTestTime(40), FirstOrdinal: 40, FirstEvent: 40, LastTurnEvent: 50}},
-		"its beginning pushed":                         {since: 0, open: []AnchoredPublishedRange{restTestPushed(0, 19)}, want: &AnchoredPiece{Since: restTestTime(20), FirstOrdinal: 20, FirstEvent: 20, LastTurnEvent: 50}},
-		"pushed up to the middle of a turn":            {since: 0, open: []AnchoredPublishedRange{restTestPushed(0, 24)}, want: &AnchoredPiece{Since: restTestTime(20), FirstOrdinal: 25, FirstEvent: 25, LastTurnEvent: 50}},
-		"all but its beginning pushed":                 {since: 10, open: []AnchoredPublishedRange{restTestPushed(20, 59)}, want: &AnchoredPiece{Since: restTestTime(10), FirstOrdinal: 10, FirstEvent: 10, LastTurnEvent: 10}},
+		"a clock 25 minutes ahead":                     {since: 10, change: func(s *AnchoredSession) { s.UpdatedAt = restTestTime(35) }, want: &AnchoredPiece{Since: restTestTime(40), FirstOrdinal: 40, FirstEvent: 40, LastTurnEvent: 50, LastAt: restTestTime(35)}},
+		"a report sent long after its end":             {since: 10, change: func(s *AnchoredSession) { s.UpdatedAt = restTestTime(600) }, want: &AnchoredPiece{Since: restTestTime(10), FirstOrdinal: 10, FirstEvent: 10, LastTurnEvent: 50, LastAt: restTestTime(60)}},
+		"sent again when its clock no longer shows it": {since: 10, change: func(s *AnchoredSession) { s.UpdatedAt, s.ClockAhead = restTestTime(600), 25*time.Minute }, want: &AnchoredPiece{Since: restTestTime(40), FirstOrdinal: 40, FirstEvent: 40, LastTurnEvent: 50, LastAt: restTestTime(60)}},
+		"a clock further ahead than before":            {since: 10, change: func(s *AnchoredSession) { s.UpdatedAt, s.ClockAhead = restTestTime(35), 5*time.Minute }, want: &AnchoredPiece{Since: restTestTime(40), FirstOrdinal: 40, FirstEvent: 40, LastTurnEvent: 50, LastAt: restTestTime(35)}},
+		"its beginning pushed":                         {since: 0, open: []AnchoredPublishedRange{restTestPushed(0, 19)}, want: &AnchoredPiece{Since: restTestTime(20), FirstOrdinal: 20, FirstEvent: 20, LastTurnEvent: 50, LastAt: restTestTime(60)}},
+		"pushed up to the middle of a turn":            {since: 0, open: []AnchoredPublishedRange{restTestPushed(0, 24)}, want: &AnchoredPiece{Since: restTestTime(20), FirstOrdinal: 25, FirstEvent: 25, LastTurnEvent: 50, LastAt: restTestTime(60)}},
+		"all but its beginning pushed":                 {since: 10, open: []AnchoredPublishedRange{restTestPushed(20, 59)}, want: &AnchoredPiece{Since: restTestTime(10), FirstOrdinal: 10, FirstEvent: 10, LastTurnEvent: 10, LastAt: restTestTime(60)}},
 		"all of it pushed":                             {since: 10, open: []AnchoredPublishedRange{restTestPushed(0, 59)}},
-		"spawned where the reader reads":               {since: 30, change: spawned, parentShown: func(p string, at int) bool { return p == "parent" && at == 7 }, want: &AnchoredPiece{Since: restTestTime(30), FirstOrdinal: 30, FirstEvent: 30, LastTurnEvent: 50}},
+		"spawned where the reader reads":               {since: 30, change: spawned, parentShown: func(p string, at int) bool { return p == "parent" && at == 7 }, want: &AnchoredPiece{Since: restTestTime(30), FirstOrdinal: 30, FirstEvent: 30, LastTurnEvent: 50, LastAt: restTestTime(60)}},
 		"spawned where the reader does not":            {since: 30, change: spawned, parentShown: func(string, int) bool { return false }},
 		"spawned, and nobody can say":                  {since: 30, change: spawned},
 		"spawned at an unknown place":                  {since: 30, change: func(s *AnchoredSession) { spawned(s); s.Body.Spawn = nil }, parentShown: func(string, int) bool { return true }},
 		"spawned by an unknown session":                {since: 30, change: func(s *AnchoredSession) { s.Body.Sub = true }, parentShown: func(string, int) bool { return true }},
-		"a newest turn that has no event":              {since: 30, change: func(s *AnchoredSession) { s.Body.Said[5].FirstEvent, s.Body.Uncommitted.Turns[1].FirstEvent = 60, 60 }, want: &AnchoredPiece{Since: restTestTime(30), FirstOrdinal: 30, FirstEvent: 30, LastTurnEvent: 40}},
+		"a newest turn that has no event":              {since: 30, change: func(s *AnchoredSession) { s.Body.Said[5].FirstEvent, s.Body.Uncommitted.Turns[1].FirstEvent = 60, 60 }, want: &AnchoredPiece{Since: restTestTime(30), FirstOrdinal: 30, FirstEvent: 30, LastTurnEvent: 40, LastAt: restTestTime(60)}},
 	} {
 		session := restTestSession()
 		if c.change != nil {
@@ -328,6 +329,8 @@ func TestAnEventThatRetellsWhatWasSaidBeforeIsKnown(t *testing.T) {
 		"a flagged summary":    {`{"seq":0,"kind":"message","role":"user","compact_summary":true,"blocks":[{"kind":"text","text":"The old plan."}]}`, true},
 		"one without its flag": {`{"seq":0,"kind":"message","role":"user","blocks":[{"kind":"text","text":" "},{"kind":"text","text":"\n` + providerContinuationPrefix + `. The old plan."}]}`, true},
 		"one quoted later on":  {`{"seq":0,"kind":"message","role":"assistant","blocks":[{"kind":"text","text":"It begins with: ` + providerContinuationPrefix + `"}]}`, false},
+		"one in escapes":       {`{"seq":0,"kind":"message","role":"user","blocks":[{"kind":"text","text":"\u0` + fmt.Sprintf("%03x", providerContinuationPrefix[0]) + providerContinuationPrefix[1:] + `. The old plan."}]}`, true},
+		"one cxt put there":    {`{"seq":0,"kind":"message","role":"user","blocks":[{"kind":"text","text":"` + branchSeedSummaryPrefix + ` the old plan."}]}`, true},
 		"a tool call":          {`{"seq":0,"kind":"tool_call","tool_name":"Bash"}`, false},
 	} {
 		raw := []byte(test.event)
@@ -337,6 +340,14 @@ func TestAnEventThatRetellsWhatWasSaidBeforeIsKnown(t *testing.T) {
 		}
 		if retells, err := RetellsConversation(raw, entry); err != nil || retells != test.retells {
 			t.Errorf("%s: %v %v", name, retells, err)
+		}
+		if test.retells && !MayRetellConversation(raw) {
+			t.Errorf("%s: it is passed over", name)
+		}
+	}
+	for _, raw := range []string{`{"seq":0,"kind":"message","role":"user","blocks":[{"kind":"text","text":"Compaction: a \u003c b \u0026 c\u0007"}]}`, `{"seq":0,"kind":"tool_call","tool_name":"Bash"}`} {
+		if MayRetellConversation([]byte(raw)) {
+			t.Errorf("%s is decoded for nothing", raw)
 		}
 	}
 	if _, err := RetellsConversation([]byte(`{`), DocRangeEntry{Kind: EventMessage}); err == nil {

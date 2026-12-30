@@ -65,6 +65,11 @@ type AnchoredSearchHit struct {
 
 	At *time.Time `json:"at,omitempty"`
 
+	// Shown is set when this reader is given the hit only because the
+	// session's uploader shows teammates what is not pushed yet: since when,
+	// and from which event on.
+	Shown *AnchoredShown `json:"shown,omitempty"`
+
 	// Words are those of the answer's words that are in the message or title
 	// itself, when the hit need not have all of them.
 	Words []string `json:"words,omitempty"`
@@ -178,6 +183,21 @@ func (b AnchoredSessionBody) OpenEvents() EventRuns {
 func (r EventRuns) Hold(first, end int) bool {
 	at := sort.Search(len(r), func(run int) bool { return r[run][1] > first })
 	return at < len(r) && r[at][0] < end
+}
+
+// With returns the runs together with more of them: those that touch are one.
+func (r EventRuns) With(more [][2]int) EventRuns {
+	all := append(append(EventRuns{}, r...), more...)
+	sort.Slice(all, func(left, right int) bool { return all[left][0] < all[right][0] })
+	runs := EventRuns{}
+	for _, run := range all {
+		if last := len(runs) - 1; last >= 0 && run[0] <= runs[last][1] {
+			runs[last][1] = max(runs[last][1], run[1])
+			continue
+		}
+		runs = append(runs, run)
+	}
+	return runs
 }
 
 // PartEndedAt is when the part of the body that EventPart names ended: a

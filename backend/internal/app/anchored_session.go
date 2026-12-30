@@ -535,12 +535,16 @@ func (r anchoredReader) countingOf(repo domain.ContentHash) *anchoredCounting {
 // is pushed, when this reader is one: nil for none. For the author's own
 // session it is what teammates are shown now.
 func (r anchoredReader) piece(ctx context.Context, repo domain.ContentHash, session domain.AnchoredSession) (*domain.AnchoredPiece, error) {
+	return r.piecesOf(repo).of(ctx, session)
+}
+
+func (r anchoredReader) piecesOf(repo domain.ContentHash) *anchoredPieces {
 	pieces, ok := r.pieces[repo]
 	if !ok {
 		pieces = r.service.anchoredPieces(repo, r.actor, r.countingOf(repo))
 		r.pieces[repo] = pieces
 	}
-	return pieces.of(ctx, session)
+	return pieces
 }
 
 // listed returns the session as view does, and answers false for an archived
@@ -830,6 +834,8 @@ func (s *Service) anchoredPublicNames(ctx context.Context, accounts map[string]s
 
 // AnchoredCommitSegments returns the segments that end at a commit: of the
 // caller's own sessions, and of other members' sessions those that are open.
+// A teammate is also given those the session's uploader shows before they are
+// pushed, and at every commit where such a session goes on.
 func (s *Service) AnchoredCommitSegments(ctx context.Context, repo domain.ContentHash, commitSHA string) ([]domain.AnchoredCommitSegment, error) {
 	if err := validateHashes(repo); err != nil {
 		return nil, err
@@ -862,8 +868,19 @@ func (s *Service) AnchoredCommitSegments(ctx context.Context, repo domain.Conten
 			if !ok || view.Body.Segments[link.SegmentNo-1].Hidden {
 				continue
 			}
-			segments = append(segments, domain.AnchoredCommitSegment{Provider: link.Provider, SessionID: link.SessionID, Title: view.Body.Title,
-				SegmentNo: link.SegmentNo, Rule: link.Rule, Segment: view.Body.Segments[link.SegmentNo-1]})
+			segment := domain.AnchoredCommitSegment{Provider: link.Provider, SessionID: link.SessionID, Title: view.Body.Title,
+				SegmentNo: link.SegmentNo, Rule: link.Rule, Segment: view.Body.Segments[link.SegmentNo-1]}
+			if !anchoredOwn(reader.actor, session.Uploader) {
+				piece, err := reader.piece(bound, repo, session)
+				if err != nil {
+					return nil, err
+				}
+				if piece != nil {
+					segment.Shown = piece.Shown()
+					segment.AfterLastCommit = piece.After(session.Body.Segments[link.SegmentNo-1].AnchoredRange, session.Body)
+				}
+			}
+			segments = append(segments, segment)
 		}
 		return segments, nil
 	})

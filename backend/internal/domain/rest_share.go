@@ -1,8 +1,10 @@
 package domain
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -59,7 +61,8 @@ func (s *RestShare) State() RestShareState {
 // AnchoredPiece is the end of a session that teammates read only because its
 // author shows it: from the record at FirstOrdinal, whose event is FirstEvent,
 // to the end. Since is the time from which on all of it was said, as the
-// author's cxt marked it. LastTurnEvent is where its newest turn begins.
+// author's cxt marked it. LastTurnEvent is where its newest turn begins, and
+// LastAt when the last of it was said.
 //
 // The piece is worked out at every read and never stored. What is open to
 // everybody who may view the repository (CountedRanges) does not come from it
@@ -69,6 +72,7 @@ type AnchoredPiece struct {
 	FirstOrdinal  int
 	FirstEvent    int
 	LastTurnEvent int
+	LastAt        time.Time
 }
 
 // AnchoredShown says of a session which part of it teammates read before it
@@ -97,6 +101,10 @@ func (s AnchoredSession) PieceSince(since time.Time, open []AnchoredPublishedRan
 	if since.IsZero() || body.EndedAt == nil {
 		return nil
 	}
+	last := *body.EndedAt
+	if last.After(s.UpdatedAt) {
+		last = s.UpdatedAt
+	}
 	since = since.Add(s.SeenAhead())
 	at := sort.Search(len(body.Said), func(index int) bool { return !body.Said[index].From.Before(since) })
 	if at == len(body.Said) {
@@ -107,7 +115,7 @@ func (s AnchoredSession) PieceSince(since time.Time, open []AnchoredPublishedRan
 			return nil
 		}
 	}
-	piece := AnchoredPiece{Since: body.Said[at].From, FirstOrdinal: body.Said[at].FirstOrdinal, FirstEvent: body.Said[at].FirstEvent}
+	piece := AnchoredPiece{Since: body.Said[at].From, FirstOrdinal: body.Said[at].FirstOrdinal, FirstEvent: body.Said[at].FirstEvent, LastAt: last}
 	// What everybody reads already is no part of it: it begins after that.
 	ordinals, events := anchoredCovered(open), anchoredCoverage(PublishedEvents(open))
 	if piece.FirstOrdinal = ordinals.after(piece.FirstOrdinal); piece.FirstOrdinal >= body.Records {
@@ -295,6 +303,37 @@ func (s AnchoredSession) TeammateView(open []AnchoredPublishedRange, piece *Anch
 	}
 	view.Body.Shown = piece.Shown()
 	return view, true
+}
+
+// retellingMarks are in the JSON of every event RetellsConversation knows: the
+// kind or the flag by its name, or the words such a summary opens with.
+var retellingMarks = func() [][]byte {
+	marks := [][]byte{[]byte(`"` + string(EventCompaction) + `"`), []byte(`"compact_summary"`)}
+	for _, opener := range slices.Concat(summaryOpenerPrefixes, seedSummaryPrefixes) {
+		marks = append(marks, []byte(opener))
+	}
+	return marks
+}()
+
+// MayRetellConversation reports whether an event of a conversation can be one
+// RetellsConversation knows. It only looks for their words in the event's
+// JSON, so that the many that hold none need not be decoded. An event that
+// spells a letter as an escape can be one.
+func MayRetellConversation(raw []byte) bool {
+	for _, mark := range retellingMarks {
+		if bytes.Contains(raw, mark) {
+			return true
+		}
+	}
+	escape := []byte(`\u00`)
+	for at := bytes.Index(raw, escape); at >= 0; at = bytes.Index(raw, escape) {
+		raw = raw[at+len(escape):]
+		// What is below a space is no letter, and < > & are often written so.
+		if len(raw) >= 2 && raw[0] >= '2' && raw[0] <= '7' && !slices.Contains([]string{"26", "3c", "3e"}, string(raw[:2])) {
+			return true
+		}
+	}
+	return false
 }
 
 // RetellsConversation reports whether an event of a conversation retells what
