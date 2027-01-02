@@ -802,6 +802,7 @@ jobs:
           npm run check:first-load
 
   web-browser-e2e:
+    name: web-browser-e2e (${{ matrix.part }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.web != 'false' }}
     services:
@@ -817,11 +818,18 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Two parts took up to 8.6 of these ten minutes, and a slow download of Chromium the rest.
+    # Every part sets up for about a minute and a half. A whole pull request waits for the longest of
+    # them: of three parts of all tests together one took twice as long as another. The parts must
+    # hold every project of playwright.config.ts (tests/browser-test-parts.test.ts).
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        include:
+          - { part: 1, tests: "--project=chromium --shard=1/4" }
+          - { part: 2, tests: "--project=chromium --shard=2/4" }
+          - { part: 3, tests: "--project=chromium --shard=3/4" }
+          - { part: 4, tests: "--project=chromium --shard=4/4" }
+          - { part: 5, tests: "--project=server --project=source" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -859,7 +867,7 @@ jobs:
           ls -l "$packages"
       - name: Browser UI E2E
         working-directory: frontend/web
-        run: npm run test:e2e -- --shard=${{ matrix.shard }}/3
+        run: npm run test:e2e -- ${{ matrix.tests }}
         env:
           CXT_E2E_FULLSTACK: "1"
           CXT_E2E_DSN: postgres://cxt:cxt@localhost:5432/cxthub_browser_test?sslmode=disable
@@ -867,7 +875,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: playwright-report-${{ matrix.shard }}
+          name: playwright-report-${{ matrix.part }}
           path: frontend/web/playwright-report/
           retention-days: 14
 
