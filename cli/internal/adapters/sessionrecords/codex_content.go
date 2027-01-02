@@ -81,6 +81,7 @@ func (c *CodexContent) ReadSessionParts(ctx context.Context, repoRoot string, re
 		}
 		return out, fmt.Errorf("session %s: %s", records.ID, codexReadFailure(ctx, c.home, c.rows, err))
 	}
+	c.giveCompactionSummaries(records.ID, items, ids)
 	sizes := make([]int, len(ids))
 	for index, id := range ids {
 		item, ok := items[id]
@@ -196,6 +197,7 @@ type codexContentRow struct {
 	ItemID      string `json:"item_id"`
 	CreatedAtMs int64  `json:"created_at_ms"`
 	ItemJSON    string `json:"item_json"`
+	Ordinal     int64  `json:"rollout_ordinal"`
 }
 
 // threadItems returns the items of one thread by record identifier.
@@ -208,7 +210,7 @@ func (c *CodexContent) threadItems(ctx context.Context, threadID string) (map[st
 		return nil, errCodexHistoryMissing
 	}
 	items := map[string]codec.CodexItem{}
-	query := "SELECT turn_id, item_id, created_at_ms, item_json FROM thread_items WHERE thread_id='" + threadID + "' ORDER BY rollout_ordinal"
+	query := "SELECT turn_id, item_id, created_at_ms, item_json, rollout_ordinal FROM thread_items WHERE thread_id='" + threadID + "' ORDER BY rollout_ordinal"
 	err := c.rows(ctx, history, query, func(raw json.RawMessage) error {
 		var row codexContentRow
 		if err := json.Unmarshal(raw, &row); err != nil {
@@ -216,7 +218,7 @@ func (c *CodexContent) threadItems(ctx context.Context, threadID string) (map[st
 		}
 		record := row.TurnID + "/" + row.ItemID
 		if _, dup := items[record]; !dup {
-			items[record] = codec.CodexItem{TurnID: row.TurnID, CreatedAtMs: row.CreatedAtMs, JSON: json.RawMessage(row.ItemJSON)}
+			items[record] = codec.CodexItem{TurnID: row.TurnID, CreatedAtMs: row.CreatedAtMs, Ordinal: row.Ordinal, JSON: json.RawMessage(row.ItemJSON)}
 		}
 		return nil
 	})

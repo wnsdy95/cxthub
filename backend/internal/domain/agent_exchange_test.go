@@ -28,6 +28,7 @@ type harnessTextFixture struct {
 		OpenerPrefixes         []string `json:"opener_prefixes"`
 		ClosingPrefixes        []string `json:"closing_prefixes"`
 		DroppedSectionPrefixes []string `json:"dropped_section_prefixes"`
+		CodexDroppedHeadings   []string `json:"codex_dropped_headings"`
 	} `json:"summary_projection"`
 	WorkflowPrefixes struct {
 		UserRequest string `json:"user_request"`
@@ -98,6 +99,7 @@ func TestAgentExchangeRulesFollowTheSharedFixture(t *testing.T) {
 		{"summary_projection.opener_prefixes", summaryOpenerPrefixes, fixture.SummaryProjection.OpenerPrefixes},
 		{"summary_projection.closing_prefixes", summaryClosingPrefixes, fixture.SummaryProjection.ClosingPrefixes},
 		{"summary_projection.dropped_section_prefixes", summaryDroppedSectionPrefixes, fixture.SummaryProjection.DroppedSectionPrefixes},
+		{"summary_projection.codex_dropped_headings", codexDroppedHeadings, fixture.SummaryProjection.CodexDroppedHeadings},
 	} {
 		if !reflect.DeepEqual(list.got, list.wants) {
 			t.Errorf("%s:\n got %q\nwant %q", list.name, list.got, list.wants)

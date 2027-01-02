@@ -166,6 +166,43 @@ func WorkflowUserRequest(text string) bool {
 // summary, which is false for any session but the one it compacted.
 var SummaryOpenerPrefixes = []string{
 	"This session is being continued from a previous conversation",
+	CodexSummaryPrefix,
+}
+
+// CodexSummaryPrefix starts the line Codex writes above the summary it makes
+// of a conversation when it compacts it itself.
+const CodexSummaryPrefix = "Another language model started to solve this problem and produced a summary of its thinking process"
+
+// codexDroppedHeadings start the headings of such a summary that stand over what
+// the person asked for and what was still to do, in lower case. Codex asks for
+// it without naming a heading, so these are the words of what it asks for and
+// those close to them.
+var codexDroppedHeadings = []string{
+	"user request",
+	"user's request",
+	"original request",
+	"primary request",
+	"all user messages",
+	"current request",
+	"latest request",
+	"current task",
+	"current work",
+	"what remains",
+	"what is left",
+	"what's left",
+	"what's next",
+	"remaining",
+	"next step",
+	"next action",
+	"clear next step",
+	"immediate next step",
+	"optional next step",
+	"pending",
+	"open task",
+	"outstanding",
+	"to do",
+	"to-do",
+	"todo",
 }
 
 // SummaryClosingPrefixes start the paragraphs a provider writes below its

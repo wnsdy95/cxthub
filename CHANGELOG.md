@@ -106,7 +106,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   session's page above the conversation, in `session_read` with `segment: "memory"`, and
   beside the commits' summaries in `session_summaries`. Its uploader always reads it, and
   a teammate once everything it tells of is pushed. It is found in the conversations
-  already uploaded, too. Codex keeps its own encrypted, so there is none of its sessions.
+  already uploaded, too. Of Codex it is given where Codex compacts with a model provider
+  other than OpenAI: cxt now uploads what Codex wrote then, at its place in the conversation.
+  What OpenAI's service compacts for Codex is encrypted, so there is none of such a session.
 
 ### Changed
 

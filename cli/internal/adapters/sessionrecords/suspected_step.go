@@ -145,6 +145,7 @@ func (c *CodexContent) suspectedEvents(ctx context.Context, repoRoot string, pla
 	if err != nil {
 		return nil
 	}
+	c.giveCompactionSummaries(place.SessionID, items, []string{place.Record})
 	item, ok := items[place.Record]
 	if !ok {
 		return nil

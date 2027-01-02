@@ -30,9 +30,16 @@ import (
 type CodexItem struct {
 	TurnID      string
 	CreatedAtMs int64
+	// Ordinal is the item's place in the thread's session file, 0 when it is
+	// not known.
+	Ordinal int64
 	// JSON is the item as Codex gives it: an object with "type" and "id".
 	JSON json.RawMessage
 }
+
+// CodexCompactionSummary is the field a compaction is given the summary in
+// that Codex wrote at it. Codex itself keeps the text apart from the item.
+const CodexCompactionSummary = "summary"
 
 // codexItemKnown lists the item types the conversion reads by their fields.
 var codexItemKnown = map[string]struct{}{
@@ -111,6 +118,9 @@ func codexItemEvents(kind, id string, fields map[string]json.RawMessage) []domai
 	case "enteredReviewMode", "exitedReviewMode":
 		return text("system", kind+": "+codexString(fields["review"]))
 	case "contextCompaction":
+		if summary := strings.TrimSpace(codexString(fields[CodexCompactionSummary])); summary != "" {
+			return []domain.Event{{Kind: domain.EventMessage, Role: "user", CompactSummary: true, Blocks: []domain.ContentBlock{{Type: "text", Text: summary}}}}
+		}
 		return text("system", "Codex compacted the conversation here.")
 	case "reasoning":
 		summary := strings.TrimSpace(strings.Join(append(codexStrings(fields["summary"]), codexStrings(fields["content"])...), "\n"))

@@ -41,7 +41,7 @@ test('the lists are the shared fixture\'s', () => {
   assert.equal(HARNESS_AUTHOR_PREFIX, fixture.harness_author_prefix);
   assert.deepEqual([...AGENT_EXCHANGE_TOOLS], fixture.agent_exchange_tools);
   assert.deepEqual({ ...WORKFLOW_PREFIXES }, fixture.workflow_prefixes);
-  assert.deepEqual(Object.keys(fixture.summary_projection).sort(), ['closing_prefixes', 'dropped_section_prefixes', 'opener_prefixes'],
+  assert.deepEqual(Object.keys(fixture.summary_projection).sort(), ['closing_prefixes', 'codex_dropped_headings', 'dropped_section_prefixes', 'opener_prefixes'],
     'the summary projection is the CLI\'s and the server\'s; the web reads none of it');
 });
 
