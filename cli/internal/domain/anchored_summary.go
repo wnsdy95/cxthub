@@ -223,6 +223,19 @@ type AnchoredMemory struct {
 	// Notes are what people wrote by hand about the commits along the branch,
 	// at most three. A server from before that gives none.
 	Notes []AnchoredMemoryNote `json:"notes,omitempty"`
+	// OwnRests are the person's own sessions that went on after their last
+	// commit, which no summary holds. A server from before that names none.
+	OwnRests []AnchoredOwnRest `json:"own_rests,omitempty"`
+}
+
+// AnchoredOwnRest is such a session: its title when it has one, the commit it
+// went on after when that is along the branch, and when it last went on.
+type AnchoredOwnRest struct {
+	Provider    ProviderKind `json:"provider"`
+	SessionID   string       `json:"session"`
+	Title       string       `json:"title,omitempty"`
+	AfterCommit string       `json:"after_commit,omitempty"`
+	LastAt      time.Time    `json:"last_at"`
 }
 
 // AnchoredMemoryNote is such a note: the commit it was written about, the one
@@ -289,6 +302,26 @@ func AnchoredNotesToGive(notes []AnchoredMemoryNote) []AnchoredMemoryNote {
 			continue
 		}
 		if given = append(given, note); len(given) == anchoredNotesGiven {
+			break
+		}
+	}
+	return given
+}
+
+// AnchoredOwnRestsToGive are the sessions of the same person one of them can
+// be told of: not itself, and none that does not name a session of a known
+// tool.
+func AnchoredOwnRestsToGive(rests []AnchoredOwnRest, provider ProviderKind, sessionID string) []AnchoredOwnRest {
+	var given []AnchoredOwnRest
+	for _, rest := range rests {
+		if (rest.Provider != ProviderClaude && rest.Provider != ProviderCodex) || !ValidAnchoredSessionID(rest.SessionID) || rest.LastAt.IsZero() ||
+			(rest.Provider == provider && rest.SessionID == sessionID) {
+			continue
+		}
+		if len(rest.AfterCommit) > 64 || !errorTextHex.MatchString(rest.AfterCommit) {
+			rest.AfterCommit = ""
+		}
+		if given = append(given, rest); len(given) == anchoredRestsGiven {
 			break
 		}
 	}

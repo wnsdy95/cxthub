@@ -1,9 +1,11 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -160,7 +162,8 @@ func (s *Service) ListAnchoredSummaries(ctx context.Context, repo domain.Content
 //
 // Beside the summaries it gives the newest notes people wrote by hand about
 // the commits looked at, as far as the caller may read them
-// (ListAnchoredNotes).
+// (ListAnchoredNotes), and names the caller's own sessions that went on after
+// their last commit there.
 func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHash, branch string, local []string, limit int) (domain.AnchoredMemory, error) {
 	if err := validateHashes(repo); err != nil {
 		return domain.AnchoredMemory{}, err
@@ -220,13 +223,13 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 		for _, commit := range ancestors {
 			place(commit.SHA)
 		}
+		sessions, err := reader.store.ListRepositoryAnchoredSessions(bound, repo)
+		if err != nil {
+			return memory, err
+		}
 		if read {
 			// A commit a session made may be on the remote as a copy only: its
 			// summary stands where the copy does.
-			sessions, err := reader.store.ListRepositoryAnchoredSessions(bound, repo)
-			if err != nil {
-				return memory, err
-			}
 			facts, err := readAnchoredRemoteFacts(bound, s.meta, repo, sessions)
 			if err != nil {
 				return memory, err
@@ -253,6 +256,7 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 				}
 			}
 		}
+		memory.OwnRests = ownRests(reader.actor, sessions, cmp.Or(branch, memory.Branch), standsAt)
 		if len(asked) == 0 {
 			return memory, nil
 		}
@@ -299,6 +303,24 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 		memory.Notes[index].AuthorName = names[memory.Notes[index].Author]
 	}
 	return memory, nil
+}
+
+// ownRests lists the actor's own sessions whose part after the last commit
+// belongs to the walk, the newest first. standsAt names the commits looked at,
+// each by the one it stands at.
+func ownRests(actor string, sessions []domain.AnchoredSession, branch string, standsAt map[string]string) []domain.AnchoredOwnRest {
+	var rests []domain.AnchoredOwnRest
+	now := time.Now()
+	for _, session := range sessions {
+		if !anchoredOwn(actor, session.Uploader) {
+			continue
+		}
+		if rest, ok := domain.AnchoredOwnRestOf(session, branch, now, func(sha string) (string, bool) { at, there := standsAt[sha]; return at, there }); ok {
+			rests = append(rests, rest)
+		}
+	}
+	slices.SortStableFunc(rests, func(left, right domain.AnchoredOwnRest) int { return right.LastAt.Compare(left.LastAt) })
+	return rests[:min(len(rests), domain.AnchoredOwnRestLimit)]
 }
 
 // walkAnchoredMemory reads the commits along a branch on the remote, newest

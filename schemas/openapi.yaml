@@ -1271,6 +1271,26 @@ components:
             What people wrote by hand about the commits looked at, the note of the newest commit first. Absent
             when the caller may read none (see the anchored-notes reads).
           items: { $ref: '#/components/schemas/AnchoredMemoryNote' }
+        own_rests:
+          type: array
+          maxItems: 4
+          description: >-
+            The caller's own sessions of the last 14 days that went on after the commit they made last, when that
+            commit is among those looked at, or on the branch asked for. No summary holds what was said there.
+            The newest comes first. A single turn that ran no command is not counted, an archived session and one
+            another session spawned are not named, and nobody is told of another member's.
+          items: { $ref: '#/components/schemas/AnchoredOwnRest' }
+    AnchoredOwnRest:
+      type: object
+      required: [provider, session, last_at]
+      properties:
+        provider: { type: string, enum: [claude, codex] }
+        session: { type: string }
+        title: { type: string, description: 'The title the session has in its tool, when its report has one.' }
+        after_commit:
+          type: string
+          description: The commit the session made last, by the number it has on the walk. Absent when it is not among them.
+        last_at: { type: string, format: date-time, description: When it last went on. }
     AnchoredMemoryNote:
       type: object
       required: [commit, written_at, text]
@@ -3986,7 +4006,8 @@ paths:
         commit of the walk it stands at, and in pull through which pull request. A summary is listed only when
         the caller may read the segment it belongs to. A commit that is on no branch of the remote is not on the
         walk. Each summary is given as another session is given it (see AnchoredMemory). Beside them stand the
-        newest notes people wrote by hand about the commits looked at, as far as the caller may read them.
+        newest notes people wrote by hand about the commits looked at, as far as the caller may read them, and
+        the caller's own sessions that went on there without another commit.
       tags: [anchored-sessions]
       parameters:
         - name: branch

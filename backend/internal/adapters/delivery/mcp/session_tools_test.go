@@ -466,7 +466,8 @@ func TestSessionCommitSummariesAndSearchTools(t *testing.T) {
 			Body: domain.AnchoredSummaryBody{Summary: strings.Repeat("A long account of the work. ", 2000) + "\n\n7. Pending Tasks:\n   - Document it.", OpenTasks: []string{"Document it."}, TasksAuthoritative: true}},
 		{Provider: domain.ProviderClaude, SessionID: "session-2", Commit: pulled, SegmentNo: 1, UpdatedAt: started, At: squashed, Pull: 584,
 			Body: domain.AnchoredSummaryBody{Summary: "Pull request work."}},
-	}, Notes: []domain.AnchoredMemoryNote{{Commit: pulled, At: squashed, Author: "account-1", AuthorName: "alice", WrittenAt: started, Text: "The limit stays at 30."}}}
+	}, Notes: []domain.AnchoredMemoryNote{{Commit: pulled, At: squashed, Author: "account-1", AuthorName: "alice", WrittenAt: started, Text: "The limit stays at 30."}},
+		OwnRests: []domain.AnchoredOwnRest{{Provider: domain.ProviderClaude, SessionID: "session-3", Title: "Parser", AfterCommit: sha, LastAt: started}}}
 	queries.asked = nil
 	answer, pages := sessionToolAnswer(t, server, user, "session_summaries", map[string]any{"repository": string(repo.ID), "branch": "topic"})
 	summary := answer["summaries"].([]any)[0].(map[string]any)
@@ -482,6 +483,9 @@ func TestSessionCommitSummariesAndSearchTools(t *testing.T) {
 	}
 	if notes, _ := answer["notes"].([]any); len(notes) != 1 || !reflect.DeepEqual(notes[0], map[string]any{"commit": pulled, "at": squashed, "author": "alice", "written_at": started.Format(time.RFC3339Nano), "text": "The limit stays at 30."}) {
 		t.Fatalf("the notes along the branch: %v", answer["notes"])
+	}
+	if own, _ := answer["own_rests"].([]any); len(own) != 1 || !reflect.DeepEqual(own[0], map[string]any{"provider": "claude", "session": "session-3", "title": "Parser", "after_commit": sha, "last_at": started.Format(time.RFC3339Nano)}) {
+		t.Fatalf("the caller's sessions that went on: %v", answer["own_rests"])
 	}
 	if queries.asked[0] != "session-reader memory topic:0:5" {
 		t.Fatalf("asked: %v", queries.asked)

@@ -201,6 +201,14 @@ those of others about a commit the remote holds. `session_summaries` gives the
 notes about the commits it walks as well, the newest commit's first and at most
 three (`notes`, with `commit`, and `at` where that commit stands at another).
 
+`session_summaries` also names the caller's own sessions that went on after
+their last commit there, or on the branch, without another commit
+(`own_rests`, at most four, of the last 14 days: `provider`, `session`,
+`title`, `after_commit`, `last_at`). No summary holds that part;
+`session_read` gives it with `segment: "rest"`. The calling session may be
+among them. A single turn that ran no command, such as a closing question, is
+not counted, and another member's session is never named here.
+
 A summary's `key_facts` are what its person chose when the agent asked with
 Claude Code's question form, each as `question -> answer`. Its `open_tasks`
 are what that session's own list still held at the commit. A summary written

@@ -125,6 +125,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   notes, each with its commit, its author and its beginning, quoted. Before, an agent found
   a note only when it asked for that very commit. `session_summaries` gives them as well,
   and the API in `notes` of `GET /repos/{repoID}/anchored-memory`, to whoever may read them.
+- A new session is told which of your other sessions went on after their last commit on that
+  branch, with the call that reads that part: no commit and no summary holds it, so a
+  decision made there was easily missed. Only you are told. `session_summaries` and the API
+  name them in `own_rests`.
 - The note a session starts with names the repository as the MCP tools take it, so the
   agent need not list the repositories first.
 - A commit's summary keeps the answers that closed a turn, not the notes an agent writes
