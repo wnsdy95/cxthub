@@ -26,8 +26,10 @@ type UploadPaths struct {
 	// short are the roots no other root begins: a text with none of them
 	// holds no root.
 	short []string
-	// homes are the spellings of the writer's home folder.
+	// homes are the spellings of the writer's home folder, and forms the other
+	// ways tools write it.
 	homes []string
+	forms []homeForm
 }
 
 // NewUploadPaths returns what hides the given roots and home. Roots and home
@@ -69,7 +71,7 @@ func NewUploadPaths(roots []string, home string) *UploadPaths {
 			short = append(short, spellings[index])
 		}
 	}
-	return &UploadPaths{roots: spellings, short: short, homes: homes}
+	return &UploadPaths{roots: spellings, short: short, homes: homes, forms: homeForms(homes)}
 }
 
 // privateRoot says whether a root tells where something private is kept: it
@@ -149,15 +151,16 @@ func (p *UploadPaths) HideHomes(text string) string {
 	if p == nil || text == "" {
 		return text
 	}
-	if mayHoldHome(text, p.homes) {
-		text = WithoutLocalPaths(text, p.homes...)
+	if mayHoldHome(text, p.homes) || slices.ContainsFunc(p.forms, func(form homeForm) bool { return strings.Contains(text, form.find) }) {
+		text = withoutLocalPaths(text, p.homes, p.forms)
 	}
 	return text
 }
 
-// mayHoldHome is a quick check that text could hold a path WithoutLocalPaths
+// mayHoldHome is a quick check that text could hold a path withoutLocalPaths
 // writes otherwise, so that most text is not searched with its expressions:
-// every such path holds one of these words with a separator after it.
+// every such path holds one of these words with a separator after it. The
+// forms of the writer's own home are looked for on their own.
 func mayHoldHome(text string, homes []string) bool {
 	for _, home := range homes {
 		if strings.Contains(text, home) {

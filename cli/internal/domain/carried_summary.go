@@ -359,8 +359,13 @@ var wellKnownHomes = []string{"/root"}
 // exact home folders the writer knows (HomeSpellings), and /root,
 // /Users/<name>, /home/<name> and C:\Users\<name> (also as Git Bash and WSL
 // write it) are masked for anyone. A path is masked only where it starts, not
-// where it continues another path.
+// where it continues another path. The writer's own home is hidden in the other
+// ways tools write it, too (homeForm).
 func WithoutLocalPaths(text string, homes ...string) string {
+	return withoutLocalPaths(text, homes, homeForms(homes))
+}
+
+func withoutLocalPaths(text string, homes []string, forms []homeForm) string {
 	for _, home := range append(append([]string(nil), homes...), wellKnownHomes...) {
 		text = withoutHome(text, home)
 	}
@@ -369,6 +374,10 @@ func WithoutLocalPaths(text string, homes ...string) string {
 	// (?i) also takes a long s for s, so a text with one is searched whole.
 	if strings.Contains(text, "-Users-") || strings.Contains(text, "-home-") {
 		text = encodedFolderName.ReplaceAllString(text, "${1}<project>")
+	}
+	// Before the expressions below, which take a home that follows <project>.
+	for _, form := range forms {
+		text = form.hide(text)
 	}
 	if strings.Contains(text, "\u017f") {
 		text = withoutAnyHome(driveHome, text)

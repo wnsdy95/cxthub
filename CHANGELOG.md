@@ -203,6 +203,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and offers to try again. It said that nobody has the address, or asked to sign in.
 - A change in the account settings while the browser is offline says at once that it was
   not saved. Before, it waited for the connection, and a switch looked changed meanwhile.
+- cxt hides your home folder in an uploaded conversation also where a tool writes it
+  without its whole path: in the folder names `ls ~/.claude/projects` prints, in an
+  archive's list, inside an address, and as Claude Code's search command on a Mac names
+  its `Library`.
 
 ## [0.7.0] - 2026-12-30
 
