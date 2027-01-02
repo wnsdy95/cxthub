@@ -545,7 +545,7 @@ test('an enterprise page asks before it takes something away, and before typed n
   for (const [title, issuer] of [[en.enterpriseIdentity.title, 'https://id.acme.example/oauth2/default'], [en.enterpriseSAML.title, 'https://id.acme.example/saml']]) {
     await page.getByRole('region', { name: title, exact: true }).getByRole('button', { name: 'Disable identity connection', exact: true }).click();
     const question = page.getByRole('dialog', { name: 'Disable this identity connection?', exact: true });
-    await expect(question.locator('h2 + p')).toHaveText(`${title} \u00b7 ${issuer}`);
+    await expect(question.locator('.ds-sheet-head + p')).toHaveText(`${title} \u00b7 ${issuer}`);
     await question.getByRole('button', { name: 'Keep the connection', exact: true }).click();
   }
   await settled(page, enterprise('settings'));

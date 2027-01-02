@@ -37,6 +37,9 @@ html:has(dialog:modal) { overflow: hidden; }
 .ds-sheet:focus { outline: none; }
 .ds-sheet::backdrop { background: var(--color-scrim); }
 .ds-sheet-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); min-width: 0; padding: var(--sheet-padding); }
+.ds-sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
+.ds-sheet-head > h2 { min-width: 0; }
+.ds-sheet-head > button { flex: none; }
 .ds-sheet-body > :is(.ds-form, .ds-stack) { min-width: 0; }
 @keyframes ds-sheet-in { from { opacity: 0; transform: translateY(var(--space-2)); } }
 @media (max-width: 800px) {

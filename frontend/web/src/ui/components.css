@@ -284,8 +284,8 @@ body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-
 [data-fade="bottom"] { mask-image: linear-gradient(to bottom, currentColor calc(100% - var(--space-7)), transparent); }
 [data-fade="top"] { mask-image: linear-gradient(to bottom, transparent, currentColor var(--space-7)); }
 [data-fade="ends"] { mask-image: linear-gradient(to bottom, transparent, currentColor var(--space-7), currentColor calc(100% - var(--space-7)), transparent); }
-/* The ring would fade with the edge. */
-[data-fade]:focus-visible { mask-image: none; }
+/* The ring would fade with the edge: of the box itself, and of an item in it. */
+[data-fade]:is(:focus-visible, :has(:focus-visible)) { mask-image: none; }
 .ds-wide-tbl { width: 100%; min-width: 0; }
 .ds-wide-more { margin-bottom: var(--space-1); font-size: var(--font-size-12); line-height: var(--line-height-12); text-align: right; color: var(--color-ink-soft); }
 .ds-wide-more:has(+ [data-fade="left"]) { visibility: hidden; }
