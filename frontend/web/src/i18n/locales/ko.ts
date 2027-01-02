@@ -334,6 +334,8 @@ export const ko = {
   anchored_session_publications_reopened: '푸시된 커밋이 여는 세션을 다시 확인했습니다',
   anchored_session_usage_reported: '세션의 토큰 사용량을 보냈습니다',
   anchored_session_usage_refreshed: '토큰 사용량을 다시 셌습니다',
+  anchored_session_rest_shown: '아직 푸시하지 않은 대화를 팀원에게 보여 주기를 켰습니다',
+  anchored_session_rest_hidden: '아직 푸시하지 않은 대화를 팀원에게 보여 주기를 껐습니다',
   anchored_summary_stored: '세션 요약을 보냈습니다',
   anchored_note_created: '메모를 추가했습니다',
   anchored_note_updated: '메모를 바꿨습니다',

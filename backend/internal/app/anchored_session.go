@@ -87,7 +87,7 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 		return domain.AnchoredSessionReceipt{}, err
 	}
 	ctx = auditOperation(ctx, "anchored_session.reported")
-	return repositoryWrite(ctx, s, repo, func(bound context.Context) (domain.AnchoredSessionReceipt, error) {
+	return repositoryWrite(ctx, s, repo, func(bound context.Context) (receipt domain.AnchoredSessionReceipt, failed error) {
 		store, err := s.anchoredSessionStore()
 		if err != nil {
 			return domain.AnchoredSessionReceipt{}, err
@@ -101,6 +101,13 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 		if err := s.requireDocs(bound, repo, body.Content.Docs()); err != nil {
 			return domain.AnchoredSessionReceipt{}, err
 		}
+		// The answer to a report that is taken, a changed one or not, says
+		// whether teammates read it before it is pushed.
+		defer func() {
+			if failed == nil {
+				receipt.RestShown, failed = s.restShown(bound, repo, actor)
+			}
+		}()
 		// A session that was removed from the server is not taken again
 		// until it is allowed again, whoever sends it.
 		if err := s.refuseRemovedSession(bound, repo, provider, sessionID); err != nil {
@@ -137,7 +144,7 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 			// records, so the report it replaces is kept (below).
 			return domain.AnchoredSessionReceipt{}, fmt.Errorf("%w: %w; the stored report stays until one with the conversation is sent", domain.ErrConflict, domain.ErrConversationKept)
 		default:
-			next.Revision, next.CreatedAt, replaces = existing.Revision+1, existing.CreatedAt, true
+			next.Revision, next.CreatedAt, next.ClockAhead, replaces = existing.Revision+1, existing.CreatedAt, existing.SeenAhead(), true
 		}
 		// A report names its conversation in the format the server reads. The
 		// earlier manifest-root format is no longer taken: the documents the
@@ -478,10 +485,12 @@ type anchoredKey struct {
 // request (anchoredCounting), so that the parents of many sessions are read
 // once.
 type anchoredReader struct {
+	service  *Service
 	actor    string
 	store    outbound.AnchoredSessionStore
 	open     outbound.AnchoredPublicationStore
 	counting map[domain.ContentHash]*anchoredCounting
+	pieces   map[domain.ContentHash]*anchoredPieces
 	// computers says what the reader is told of the computers of the
 	// sessions it reads that are not its own.
 	computers *anchoredComputers
@@ -501,7 +510,8 @@ func (s *Service) anchoredReader(ctx context.Context) (anchoredReader, error) {
 		return anchoredReader{}, err
 	}
 	computers := &anchoredComputers{service: s, names: domain.ComputerNames{Reader: actor, Settings: map[string]domain.ComputerNameSetting{}}, asked: map[string]struct{}{}}
-	return anchoredReader{actor: actor, store: store, open: open, counting: map[domain.ContentHash]*anchoredCounting{}, computers: computers}, nil
+	return anchoredReader{service: s, actor: actor, store: store, open: open, counting: map[domain.ContentHash]*anchoredCounting{},
+		pieces: map[domain.ContentHash]*anchoredPieces{}, computers: computers}, nil
 }
 
 // counted answers what counts of what is stored of a session: what another
@@ -521,6 +531,22 @@ func (r anchoredReader) countingOf(repo domain.ContentHash) *anchoredCounting {
 	return counting
 }
 
+// piece answers which end of a session its author shows teammates before it
+// is pushed, when this reader is one: nil for none. For the author's own
+// session it is what teammates are shown now.
+func (r anchoredReader) piece(ctx context.Context, repo domain.ContentHash, session domain.AnchoredSession) (*domain.AnchoredPiece, error) {
+	return r.piecesOf(repo).of(ctx, session)
+}
+
+func (r anchoredReader) piecesOf(repo domain.ContentHash) *anchoredPieces {
+	pieces, ok := r.pieces[repo]
+	if !ok {
+		pieces = r.service.anchoredPieces(repo, r.actor, r.countingOf(repo))
+		r.pieces[repo] = pieces
+	}
+	return pieces
+}
+
 // listed returns the session as view does, and answers false for an archived
 // session too: it is what every list, search and read along a branch uses.
 // An archived session is opened by its key alone.
@@ -532,17 +558,35 @@ func (r anchoredReader) listed(ctx context.Context, repo domain.ContentHash, ses
 }
 
 // view returns the session as this reader may read it: all of it for its
-// uploader, what is open for anyone else. It answers false when the reader
-// may read nothing of it.
+// uploader, what is open for anyone else, and for a teammate what the
+// uploader shows before it is pushed. It answers false when the reader may
+// read nothing of it.
 func (r anchoredReader) view(ctx context.Context, repo domain.ContentHash, session domain.AnchoredSession) (domain.AnchoredSession, bool, error) {
 	if anchoredOwn(r.actor, session.Uploader) {
 		return session, true, nil
 	}
+	piece, err := r.piece(ctx, repo, session)
+	if err != nil {
+		return domain.AnchoredSession{}, false, err
+	}
+	return r.viewWith(ctx, repo, session, piece)
+}
+
+// opened returns the session as view does, without what its uploader shows
+// teammates: what everybody who may view the repository reads.
+func (r anchoredReader) opened(ctx context.Context, repo domain.ContentHash, session domain.AnchoredSession) (domain.AnchoredSession, bool, error) {
+	if anchoredOwn(r.actor, session.Uploader) {
+		return session, true, nil
+	}
+	return r.viewWith(ctx, repo, session, nil)
+}
+
+func (r anchoredReader) viewWith(ctx context.Context, repo domain.ContentHash, session domain.AnchoredSession, piece *domain.AnchoredPiece) (domain.AnchoredSession, bool, error) {
 	ranges, err := r.counted(ctx, repo, session)
 	if err != nil {
 		return domain.AnchoredSession{}, false, err
 	}
-	view, ok := session.OpenView(ranges)
+	view, ok := session.TeammateView(ranges, piece)
 	if !ok {
 		return view, false, nil
 	}
@@ -557,12 +601,16 @@ func (r anchoredReader) view(ctx context.Context, repo domain.ContentHash, sessi
 
 // GetAnchoredSession returns a report in full to the account that uploaded
 // it, and what is open of it to another member. A session nothing is open of
-// does not exist to them.
+// does not exist to them. What its uploader shows teammates before it is
+// pushed says so (AnchoredSessionBody.Shown), to the uploader as well.
 func (s *Service) GetAnchoredSession(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) (domain.AnchoredSession, error) {
 	if err := anchoredSessionKey(repo, provider, sessionID); err != nil {
 		return domain.AnchoredSession{}, err
 	}
-	return repositoryRead(ctx, s, func(bound context.Context) (domain.AnchoredSession, error) {
+	var stored domain.AnchoredSessionBody
+	var open []domain.AnchoredPublishedRange
+	var piece *domain.AnchoredPiece
+	view, err := repositoryRead(ctx, s, func(bound context.Context) (domain.AnchoredSession, error) {
 		reader, err := s.anchoredReader(bound)
 		if err != nil {
 			return domain.AnchoredSession{}, err
@@ -571,6 +619,16 @@ func (s *Service) GetAnchoredSession(ctx context.Context, repo domain.ContentHas
 		if err != nil {
 			return domain.AnchoredSession{}, err
 		}
+		if piece, err = reader.piece(bound, repo, session); err != nil {
+			return domain.AnchoredSession{}, err
+		}
+		if anchoredOwn(reader.actor, session.Uploader) {
+			if piece != nil {
+				session.Body.Shown = piece.ShownToTeam()
+			}
+			piece = nil
+			return session, nil
+		}
 		view, ok, err := reader.view(bound, repo, session)
 		if err != nil {
 			return domain.AnchoredSession{}, err
@@ -578,8 +636,18 @@ func (s *Service) GetAnchoredSession(ctx context.Context, repo domain.ContentHas
 		if !ok {
 			return domain.AnchoredSession{}, domain.ErrNotFound
 		}
-		return view, nil
+		if stored = session.Body; piece != nil {
+			open, err = reader.counted(bound, repo, session)
+		}
+		return view, err
 	})
+	if err != nil || piece == nil {
+		return view, err
+	}
+	if view.Body.Shown.Open, err = s.pieceSpans(ctx, repo, stored, open, *piece); err != nil {
+		return domain.AnchoredSession{}, err
+	}
+	return view, nil
 }
 
 // ListAnchoredSessions lists the caller's own reports, and of other members'
@@ -636,6 +704,8 @@ func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 			}
 		}
 		ruled := anchoredRuledOpen(bound, sessions, owned, stored, facts)
+		// What each author shows teammates before it is pushed.
+		pieces := s.anchoredPieces(repo, reader.actor, counting)
 		// What the caller is told of other uploaders' computers, read once.
 		uploaders := map[string]struct{}{}
 		for _, session := range sessions {
@@ -649,10 +719,17 @@ func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 			own := anchoredOwn(reader.actor, session.Uploader)
 			key := anchoredKey{session.Provider, session.SessionID}
 			var summary domain.AnchoredSessionSummary
+			piece, err := pieces.of(bound, session)
+			if err != nil {
+				return nil, err
+			}
 			if own {
 				summary = session.OwnSummary(open[key], ruled[key])
+				if piece != nil {
+					summary.Shown = piece.ShownToTeam()
+				}
 			} else {
-				shared, ok := session.OpenSummary(open[key])
+				shared, ok := session.TeammateSummary(open[key], piece)
 				if !ok {
 					continue
 				}
@@ -684,7 +761,14 @@ func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 			// now, when the caller may read the parent at that point.
 			if spawn := session.Body.Spawn; spawn != nil {
 				parentKey := anchoredKey{session.Provider, session.Body.Parent}
-				if parent, ok := byKey[parentKey]; ok && (anchoredOwn(reader.actor, parent.Uploader) || domain.OrdinalOpen(open[parentKey], spawn.AtOrdinal)) {
+				parent, ok := byKey[parentKey]
+				readable := ok && anchoredOwn(reader.actor, parent.Uploader)
+				if ok && !readable {
+					if readable, err = pieces.reads(bound, parent, spawn.AtOrdinal); err != nil {
+						return nil, err
+					}
+				}
+				if readable {
 					if place, found := parent.Body.SpawnedIn(*spawn); found {
 						// Its uploader is told whether that point is open, in
 						// a parent the same account reported.
@@ -750,6 +834,8 @@ func (s *Service) anchoredPublicNames(ctx context.Context, accounts map[string]s
 
 // AnchoredCommitSegments returns the segments that end at a commit: of the
 // caller's own sessions, and of other members' sessions those that are open.
+// A teammate is also given those the session's uploader shows before they are
+// pushed, and at every commit where such a session goes on.
 func (s *Service) AnchoredCommitSegments(ctx context.Context, repo domain.ContentHash, commitSHA string) ([]domain.AnchoredCommitSegment, error) {
 	if err := validateHashes(repo); err != nil {
 		return nil, err
@@ -782,8 +868,19 @@ func (s *Service) AnchoredCommitSegments(ctx context.Context, repo domain.Conten
 			if !ok || view.Body.Segments[link.SegmentNo-1].Hidden {
 				continue
 			}
-			segments = append(segments, domain.AnchoredCommitSegment{Provider: link.Provider, SessionID: link.SessionID, Title: view.Body.Title,
-				SegmentNo: link.SegmentNo, Rule: link.Rule, Segment: view.Body.Segments[link.SegmentNo-1]})
+			segment := domain.AnchoredCommitSegment{Provider: link.Provider, SessionID: link.SessionID, Title: view.Body.Title,
+				SegmentNo: link.SegmentNo, Rule: link.Rule, Segment: view.Body.Segments[link.SegmentNo-1]}
+			if !anchoredOwn(reader.actor, session.Uploader) {
+				piece, err := reader.piece(bound, repo, session)
+				if err != nil {
+					return nil, err
+				}
+				if piece != nil {
+					segment.Shown = piece.Shown()
+					segment.AfterLastCommit = piece.After(session.Body.Segments[link.SegmentNo-1].AnchoredRange, session.Body)
+				}
+			}
+			segments = append(segments, segment)
 		}
 		return segments, nil
 	})
@@ -1066,11 +1163,27 @@ func (s *Service) ListAnchoredSessionRemovals(ctx context.Context, repo domain.C
 // conversation: all of it for the uploader, the open events for another
 // member, by what counts of what is stored of the session. The document's
 // hash is for the server's own read; it is never answered to a caller.
+//
+// It never holds what an author shows teammates before it is pushed: a
+// reader that is to give that asks for it (AnchoredSessionShownAccess).
 func (s *Service) AnchoredSessionContentAccess(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) (domain.AnchoredContentAccess, error) {
+	return s.contentAccess(ctx, repo, provider, sessionID, false)
+}
+
+// AnchoredSessionShownAccess is AnchoredSessionContentAccess with the events
+// the author shows teammates before they are pushed, when the caller is one.
+func (s *Service) AnchoredSessionShownAccess(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) (domain.AnchoredContentAccess, error) {
+	return s.contentAccess(ctx, repo, provider, sessionID, true)
+}
+
+func (s *Service) contentAccess(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string, shown bool) (domain.AnchoredContentAccess, error) {
 	if err := anchoredSessionKey(repo, provider, sessionID); err != nil {
 		return domain.AnchoredContentAccess{}, err
 	}
-	return repositoryRead(ctx, s, func(bound context.Context) (domain.AnchoredContentAccess, error) {
+	var body domain.AnchoredSessionBody
+	var ranges []domain.AnchoredPublishedRange
+	var piece *domain.AnchoredPiece
+	access, err := repositoryRead(ctx, s, func(bound context.Context) (domain.AnchoredContentAccess, error) {
 		reader, err := s.anchoredReader(bound)
 		if err != nil {
 			return domain.AnchoredContentAccess{}, err
@@ -1091,11 +1204,15 @@ func (s *Service) AnchoredSessionContentAccess(ctx context.Context, repo domain.
 			access.Open = [][2]int{{0, content.Events}}
 			return access, nil
 		}
-		ranges, err := reader.counted(bound, repo, session)
-		if err != nil {
+		if body = session.Body; shown {
+			if piece, err = reader.piece(bound, repo, session); err != nil {
+				return domain.AnchoredContentAccess{}, err
+			}
+		}
+		if ranges, err = reader.counted(bound, repo, session); err != nil {
 			return domain.AnchoredContentAccess{}, err
 		}
-		if content == nil || len(ranges) == 0 {
+		if content == nil {
 			return domain.AnchoredContentAccess{}, domain.ErrNotFound
 		}
 		for _, span := range domain.PublishedEvents(ranges) {
@@ -1106,11 +1223,22 @@ func (s *Service) AnchoredSessionContentAccess(ctx context.Context, repo domain.
 				access.Open = append(access.Open, span)
 			}
 		}
-		if len(access.Open) == 0 {
-			return domain.AnchoredContentAccess{}, domain.ErrNotFound
-		}
 		return access, nil
 	})
+	if err != nil {
+		return domain.AnchoredContentAccess{}, err
+	}
+	if piece != nil {
+		spans, err := s.pieceSpans(ctx, repo, body, ranges, *piece)
+		if err != nil {
+			return domain.AnchoredContentAccess{}, err
+		}
+		access = access.WithPiece(*piece, spans)
+	}
+	if len(access.Open) == 0 {
+		return domain.AnchoredContentAccess{}, domain.ErrNotFound
+	}
+	return access, nil
 }
 
 var _ inbound.AnchoredSessions = (*Service)(nil)

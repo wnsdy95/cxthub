@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/wnsdy95/cxthub/backend/internal/app"
 	"github.com/wnsdy95/cxthub/backend/internal/mcpserver"
 	"github.com/wnsdy95/cxthub/backend/internal/serverruntime"
 	"github.com/wnsdy95/cxthub/backend/internal/telemetry"
@@ -82,10 +83,27 @@ func serve(ctx context.Context, args []string) error {
 	if len(missing) > 0 {
 		return fmt.Errorf("the MCP server's database account lacks %s: run schemas/db/runtime_rights/0199.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0199)", strings.Join(missing, ", "))
 	}
+	if err := requireRestShareRights(ctx, runtime); err != nil {
+		return err
+	}
 	handler, err := mcpserver.Handler(runtime, resourceOrigin)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "cxt-mcp: listening on %s (store=postgres, auth=%s)\n", addr, runtime.AuthMode)
 	return serverruntime.Serve(ctx, addr, handler)
+}
+
+// requireRestShareRights refuses to start the MCP server while its database
+// account may not read the table of migration 0217: every read of another
+// person's session asks whether its author shows what is not pushed yet.
+func requireRestShareRights(ctx context.Context, runtime *serverruntime.Runtime) error {
+	missing, err := app.RestShareRightsMissing(ctx, runtime.Store, false)
+	if err != nil {
+		return fmt.Errorf("check the rights on who shows what is not pushed: %w", err)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the MCP server's database account lacks %s: run schemas/db/runtime_rights/0217.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0217)", strings.Join(missing, ", "))
+	}
+	return nil
 }

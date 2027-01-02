@@ -139,6 +139,12 @@ type AnchoredSegment struct {
 	// place, so segment numbers mean the same to everyone, and says nothing
 	// else. A report never carries it.
 	Hidden bool `json:"hidden,omitempty"`
+	// MembersOnly and BeforeHidden are set only in what a teammate of the
+	// uploader reads (TeammateView): the segment is read, or its end is, only
+	// because its author shows what is not pushed yet, and its beginning is
+	// not shown. A report never carries them.
+	MembersOnly  bool `json:"members_only,omitempty"`
+	BeforeHidden bool `json:"before_hidden,omitempty"`
 }
 
 // AnchoredPlace is a worktree and branch an uncommitted part passed through.
@@ -165,6 +171,11 @@ type AnchoredUncommitted struct {
 	// Partial is set only in what another account reads: the part is open up
 	// to here and goes on. A report never carries it.
 	Partial bool `json:"partial,omitempty"`
+	// MembersOnly and BeforeHidden are as for a segment. With Partial,
+	// MembersOnly says that a later end of the part is shown as well, where
+	// Shown says.
+	MembersOnly  bool `json:"members_only,omitempty"`
+	BeforeHidden bool `json:"before_hidden,omitempty"`
 }
 
 // Where a segment was worked: a cloud session (Claude Code on the web), Claude
@@ -296,6 +307,9 @@ type AnchoredSessionBody struct {
 	Said       []AnchoredSaidMark  `json:"said,omitempty"`
 	AgentCalls []AnchoredAgentCall `json:"agent_calls,omitempty"`
 	Content    *AnchoredContent    `json:"content,omitempty"`
+	// Shown is set only in what the server answers: the end of the session
+	// that teammates read before it is pushed. A report never carries it.
+	Shown *AnchoredShown `json:"shown,omitempty"`
 }
 
 // AnchoredSession is a stored report with what the server attached to it.
@@ -309,6 +323,9 @@ type AnchoredSession struct {
 	CreatedAt time.Time           `json:"created_at"`
 	UpdatedAt time.Time           `json:"updated_at"`
 	Body      AnchoredSessionBody `json:"body"`
+	// ClockAhead is the most the earlier reports of the session seemed to end
+	// after they arrived (SeenAhead). Only the server keeps it.
+	ClockAhead time.Duration `json:"-"`
 	// ArchivedAt is set while the session is archived. An archived session
 	// is left out of every list, search and read along a branch, and is
 	// opened only from the list of archived sessions. ArchivedBy is the
@@ -362,6 +379,9 @@ type AnchoredSessionSummary struct {
 	// sessions too, so that the list of archived sessions can be shown;
 	// every other view leaves them out.
 	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+	// Shown is the end of the session that teammates read before it is
+	// pushed, to a teammate and to the uploader, without its spans.
+	Shown *AnchoredShown `json:"shown,omitempty"`
 }
 
 // AnchoredSummarySpawn places a spawned session in its parent as the parent is
@@ -410,6 +430,9 @@ type AnchoredSummaryCommit struct {
 	Open          *bool `json:"open,omitempty"`
 	OpenPart      bool  `json:"open_part,omitempty"`
 	OpensUnstored bool  `json:"opens_unstored,omitempty"`
+	// MembersOnly is set only for a teammate of the uploader: the segment is
+	// read only because its author shows what is not pushed yet.
+	MembersOnly bool `json:"members_only,omitempty"`
 }
 
 // How far the part after the last commit is open, in its uploader's own
@@ -450,6 +473,8 @@ type AnchoredSummaryUncommitted struct {
 	HeldTurns     int                        `json:"held_turns,omitempty"`
 	HeldFrom      *time.Time                 `json:"held_from,omitempty"`
 	OpensUnstored string                     `json:"opens_unstored,omitempty"`
+	// MembersOnly is set only for a teammate of the uploader, as for a commit.
+	MembersOnly bool `json:"members_only,omitempty"`
 }
 
 // AnchoredCommitSegment is one session's segment that ends at a commit.
@@ -461,6 +486,32 @@ type AnchoredCommitSegment struct {
 	SegmentNo int                   `json:"segment_no"`
 	Rule      string                `json:"rule"`
 	Segment   AnchoredSegment       `json:"segment"`
+	// Shown says what of the session its uploader shows teammates before it is
+	// pushed, and AfterLastCommit where that goes on after this commit. Only a
+	// teammate is given them, and nobody when there is none.
+	Shown           *AnchoredShown       `json:"shown,omitempty"`
+	AfterLastCommit *AnchoredAfterCommit `json:"after_last_commit,omitempty"`
+}
+
+// AnchoredAfterCommit is what of a session a teammate reads after one of its
+// commits before it is pushed: the events from From up to Until, which is not
+// one of them, where the newest turn in it begins, and when the last of it was
+// said.
+type AnchoredAfterCommit struct {
+	From          int       `json:"from"`
+	Until         int       `json:"until"`
+	LastTurnEvent int       `json:"last_turn_event"`
+	LastAt        time.Time `json:"last_at"`
+}
+
+// After returns what of the piece comes after a part of the session, nil for
+// nothing.
+func (p AnchoredPiece) After(part AnchoredRange, body AnchoredSessionBody) *AnchoredAfterCommit {
+	from, until := max(p.FirstEvent, part.FirstEvent+part.Events), body.events()
+	if from >= until {
+		return nil
+	}
+	return &AnchoredAfterCommit{From: from, Until: until, LastTurnEvent: max(from, p.LastTurnEvent), LastAt: p.LastAt}
 }
 
 // AnchoredCommitLink is the stored index entry behind AnchoredCommitSegment.
@@ -482,6 +533,9 @@ type AnchoredSessionReceipt struct {
 	BodyHash  ContentHash `json:"body_hash"`
 	Changed   bool        `json:"changed"`
 	SendAgain []string    `json:"send_again,omitempty"`
+	// RestShown is true when the uploader shows teammates what is not pushed
+	// yet in this repository.
+	RestShown bool `json:"rest_shown,omitempty"`
 }
 
 // ValidAnchoredSessionKey reports whether a tool and session identifier can
@@ -643,6 +697,9 @@ func (b AnchoredSessionBody) Validate() error {
 		if segment.Hidden {
 			return anchoredInvalid("segment %d is marked hidden; a report holds every segment", index+1)
 		}
+		if segment.MembersOnly || segment.BeforeHidden {
+			return anchoredInvalid("segment %d says who reads it; a report does not", index+1)
+		}
 		if err := segment.validate(fmt.Sprintf("segment %d", index+1), next, nextEvent); err != nil {
 			return err
 		}
@@ -684,6 +741,9 @@ func (b AnchoredSessionBody) Validate() error {
 		if part.Partial {
 			return anchoredInvalid("the uncommitted part is marked partial; a report holds all of it")
 		}
+		if part.MembersOnly || part.BeforeHidden {
+			return anchoredInvalid("the uncommitted part says who reads it; a report does not")
+		}
 		if err := part.Origin.validate("the uncommitted part"); err != nil {
 			return err
 		}
@@ -722,6 +782,9 @@ func (b AnchoredSessionBody) Validate() error {
 		}
 	} else if nextEvent != 0 {
 		return anchoredInvalid("a range names events, the report names no content")
+	}
+	if b.Shown != nil {
+		return anchoredInvalid("the report says what teammates read; that is the server's to say")
 	}
 	if err := b.validateSaid(); err != nil {
 		return err
@@ -955,14 +1018,7 @@ func (s AnchoredSession) OpenView(open []AnchoredPublishedRange) (AnchoredSessio
 			} else {
 				cut.First, cut.Last, cut.Commands, cut.EndedAt, cut.Events = part.First, part.Last, part.Commands, part.EndedAt, part.Events
 			}
-			seen := map[string]struct{}{}
-			for _, place := range part.Places {
-				if _, dup := seen[place.Branch]; dup || place.Branch == "" {
-					continue
-				}
-				seen[place.Branch] = struct{}{}
-				cut.Places = append(cut.Places, AnchoredPlace{Branch: place.Branch, Rule: place.Rule})
-			}
+			cut.Places = openPlaces(part.Places)
 			view.Uncommitted = &cut
 			view.Records += end - part.FirstOrdinal
 			shown = true
@@ -979,14 +1035,34 @@ func (s AnchoredSession) OpenView(open []AnchoredPublishedRange) (AnchoredSessio
 	return out, true
 }
 
+// openPlaces names the branches the part after the last commit passed through,
+// each once, without its worktrees.
+func openPlaces(places []AnchoredPlace) []AnchoredPlace {
+	out, seen := []AnchoredPlace{}, map[string]struct{}{}
+	for _, place := range places {
+		if _, dup := seen[place.Branch]; dup || place.Branch == "" {
+			continue
+		}
+		seen[place.Branch] = struct{}{}
+		out = append(out, AnchoredPlace{Branch: place.Branch, Rule: place.Rule})
+	}
+	return out
+}
+
 // OpenSummary lists a session as another account sees it in a list.
 func (s AnchoredSession) OpenSummary(open []AnchoredPublishedRange) (AnchoredSessionSummary, bool) {
-	view, ok := s.OpenView(open)
+	return s.TeammateSummary(open, nil)
+}
+
+// TeammateSummary lists a session as a teammate of its uploader sees it in a
+// list, with the piece the uploader shows (TeammateView), nil for none.
+func (s AnchoredSession) TeammateSummary(open []AnchoredPublishedRange, piece *AnchoredPiece) (AnchoredSessionSummary, bool) {
+	view, ok := s.TeammateView(open, piece)
 	if !ok {
 		return AnchoredSessionSummary{}, false
 	}
 	summary := view.Summary()
-	summary.Shared, summary.Segments, summary.Commits = true, 0, []AnchoredSummaryCommit{}
+	summary.Shared, summary.Shown, summary.Segments, summary.Commits = true, view.Body.Shown, 0, []AnchoredSummaryCommit{}
 	for index, segment := range view.Body.Segments {
 		if segment.Hidden {
 			continue
@@ -994,8 +1070,11 @@ func (s AnchoredSession) OpenSummary(open []AnchoredPublishedRange) (AnchoredSes
 		summary.Segments++
 		for _, commit := range segment.Commits {
 			summary.Commits = append(summary.Commits, AnchoredSummaryCommit{SHA: commit.SHA, SegmentNo: index + 1, Rule: commit.Rule,
-				Subject: commit.Subject, CreatedAt: commit.CreatedAt, AuthoredAt: commit.AuthoredAt, Session: commit.Session, Origin: segment.Origin.clone()})
+				Subject: commit.Subject, CreatedAt: commit.CreatedAt, AuthoredAt: commit.AuthoredAt, Session: commit.Session, Origin: segment.Origin.clone(), MembersOnly: segment.MembersOnly})
 		}
+	}
+	if summary.Uncommitted != nil {
+		summary.Uncommitted.MembersOnly = view.Body.Uncommitted.MembersOnly
 	}
 	return summary, true
 }

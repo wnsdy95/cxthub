@@ -57,6 +57,10 @@ func (backend *anchoredSessionHTTPBackend) AnchoredSessionContentAccess(context.
 	return domain.AnchoredContentAccess{}, backend.err
 }
 
+func (backend *anchoredSessionHTTPBackend) AnchoredSessionShownAccess(context.Context, domain.ContentHash, domain.ProviderKind, string) (domain.AnchoredContentAccess, error) {
+	return domain.AnchoredContentAccess{}, backend.err
+}
+
 func (backend *anchoredSessionHTTPBackend) PutAnchoredSummary(ctx context.Context, _ domain.ContentHash, provider domain.ProviderKind, session, commit string, body domain.AnchoredSummaryBody) (domain.AnchoredSummaryReceipt, error) {
 	backend.seen(ctx)
 	backend.provider, backend.session, backend.sha, backend.summary = provider, session, commit, body

@@ -66,6 +66,9 @@ func TestPGRightsMissingNamesEachRightInOrder(t *testing.T) {
 		{"e-mails", []string{"email_outcomes", "notice_emails"}, (*PostgresStore).EmailRightsMissing},
 		{"deletions", []string{"deletion_emails"}, (*PostgresStore).DeletionRightsMissing},
 		{"trials", []string{"billing_trial_answers", "marketing_consents"}, (*PostgresStore).BillingTrialRightsMissing},
+		{"rest shares", []string{"rest_shares"}, func(st *PostgresStore, ctx context.Context) ([]string, error) {
+			return st.RestShareRightsMissing(ctx, true)
+		}},
 	}
 	checkWhole := func(when string, st *PostgresStore, missing func(table string) bool) {
 		t.Helper()

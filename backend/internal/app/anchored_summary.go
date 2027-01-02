@@ -164,6 +164,9 @@ func (s *Service) ListAnchoredSummaries(ctx context.Context, repo domain.Content
 // the commits looked at, as far as the caller may read them
 // (ListAnchoredNotes), and names the caller's own sessions that went on after
 // their last commit there.
+//
+// It also says where teammates show the caller what is not pushed yet in the
+// repository (Rests), whatever the branch, with the agent's last answer there.
 func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHash, branch string, local []string, limit int) (domain.AnchoredMemory, error) {
 	if err := validateHashes(repo); err != nil {
 		return domain.AnchoredMemory{}, err
@@ -176,8 +179,10 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 		return domain.AnchoredMemory{}, fmt.Errorf("%w: summaries along a branch are read for a branch name, 1 to %d at a time, with at most %d full commit numbers of the caller's folder",
 			domain.ErrValidation, domain.AnchoredMemoryLimit, domain.AnchoredMemoryLocalCommits)
 	}
+	var shownRests []shownRest
 	memory, err := repositoryRead(ctx, s, func(bound context.Context) (domain.AnchoredMemory, error) {
 		memory := domain.AnchoredMemory{Summaries: []domain.AnchoredSummary{}}
+		shownRests = nil
 		reader, err := s.anchoredReader(bound)
 		if err != nil {
 			return memory, err
@@ -227,6 +232,10 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 		if err != nil {
 			return memory, err
 		}
+		shown, err := reader.showsRests(bound, repo)
+		if err != nil {
+			return memory, err
+		}
 		if read {
 			// A commit a session made may be on the remote as a copy only: its
 			// summary stands where the copy does.
@@ -257,6 +266,11 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 			}
 		}
 		memory.OwnRests = ownRests(reader.actor, sessions, cmp.Or(branch, memory.Branch), standsAt)
+		if shown {
+			if shownRests, err = reader.rests(bound, repo, sessions, standsAt); err != nil {
+				return memory, err
+			}
+		}
 		if len(asked) == 0 {
 			return memory, nil
 		}
@@ -293,14 +307,21 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 	if err != nil {
 		return domain.AnchoredMemory{}, err
 	}
+	memory.Rests = s.answered(ctx, repo, shownRests)
 	s.nameAnchoredSummaries(ctx, memory.Summaries)
 	accounts := map[string]struct{}{}
 	for _, note := range memory.Notes {
 		accounts[note.Author] = struct{}{}
 	}
+	for _, rest := range memory.Rests {
+		accounts[rest.Uploader] = struct{}{}
+	}
 	names := s.anchoredAccountNames(ctx, accounts)
 	for index := range memory.Notes {
 		memory.Notes[index].AuthorName = names[memory.Notes[index].Author]
+	}
+	for index := range memory.Rests {
+		memory.Rests[index].Name = names[memory.Rests[index].Uploader]
 	}
 	return memory, nil
 }
@@ -321,6 +342,51 @@ func ownRests(actor string, sessions []domain.AnchoredSession, branch string, st
 	}
 	slices.SortStableFunc(rests, func(left, right domain.AnchoredOwnRest) int { return right.LastAt.Compare(left.LastAt) })
 	return rests[:min(len(rests), domain.AnchoredOwnRestLimit)]
+}
+
+// showsRests reports whether anybody shows this reader what is not pushed yet
+// in the repository.
+func (r anchoredReader) showsRests(ctx context.Context, repo domain.ContentHash) (bool, error) {
+	pieces := r.piecesOf(repo)
+	err := pieces.load(ctx)
+	return len(pieces.shares) > 0, err
+}
+
+// rests lists where other people show the reader what is not pushed yet, the
+// newest first. standsAt names the commits looked at, each by the one it
+// stands at. An archived session is left out, as in every list.
+func (r anchoredReader) rests(ctx context.Context, repo domain.ContentHash, sessions []domain.AnchoredSession, standsAt map[string]string) ([]shownRest, error) {
+	var rests []shownRest
+	now := time.Now()
+	for _, session := range sessions {
+		// The rule needs no more of an old session than when it ended.
+		if ended := session.Body.EndedAt; anchoredOwn(r.actor, session.Uploader) || ended == nil || now.Sub(*ended) >= domain.AnchoredRestAge {
+			continue
+		}
+		piece, err := r.piece(ctx, repo, session)
+		if err != nil {
+			return nil, err
+		}
+		if piece == nil {
+			continue
+		}
+		view, ok, err := r.listed(ctx, repo, session)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		if rest, ok := domain.AnchoredRestOf(view, *piece, now, func(sha string) (string, bool) { at, there := standsAt[sha]; return at, there }); ok {
+			open, err := r.counted(ctx, repo, session)
+			if err != nil {
+				return nil, err
+			}
+			rests = append(rests, shownRest{rest: rest, body: session.Body, open: open, piece: *piece})
+		}
+	}
+	sort.SliceStable(rests, func(left, right int) bool { return rests[left].rest.LastAt.After(rests[right].rest.LastAt) })
+	return rests[:min(len(rests), domain.AnchoredRestLimit)], nil
 }
 
 // walkAnchoredMemory reads the commits along a branch on the remote, newest
@@ -431,7 +497,9 @@ func walkAnchoredMemory(ctx context.Context, repo domain.ContentHash, remote out
 
 // summaries keeps of the stored summaries those the reader may read and whose
 // session is not archived, and
-// says for each which segment it belongs to and whose session it is.
+// says for each which segment it belongs to and whose session it is. A
+// summary retells the session from its beginning, so what the uploader shows
+// teammates before it is pushed opens none.
 func (r anchoredReader) summaries(ctx context.Context, repo domain.ContentHash, stored []domain.AnchoredSummary) ([]domain.AnchoredSummary, error) {
 	readable := []domain.AnchoredSummary{}
 	views := map[anchoredKey]*domain.AnchoredSession{}
@@ -443,8 +511,8 @@ func (r anchoredReader) summaries(ctx context.Context, repo domain.ContentHash, 
 			if err != nil && !errors.Is(err, domain.ErrNotFound) {
 				return nil, err
 			}
-			if err == nil {
-				given, ok, err := r.listed(ctx, repo, session)
+			if err == nil && !session.Archived() {
+				given, ok, err := r.opened(ctx, repo, session)
 				if err != nil {
 					return nil, err
 				}

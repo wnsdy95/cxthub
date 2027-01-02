@@ -46,6 +46,11 @@ is open to them (`AnchoredSessionTitle.shared`), as a title is made from what wa
 said until then. One the session had before its first own record can be the name
 of the session it was begun from, so it is shown to the uploader only.
 
+An uploader can also show teammates what is said in new talk before any of this
+opens it: see [Showing teammates what is not
+pushed](#showing-teammates-what-is-not-pushed). Everything above holds for
+everybody else, and nothing of it changes when that is on.
+
 The part after a session's last commit does not open by itself: it opens with
 the session when the session was spawned at an open point, and otherwise once
 its work is committed and that commit is pushed, as a segment. A push of a
@@ -124,6 +129,88 @@ those fields; the organization's record is not given to it, so a field added to
 the record later does not reach them. One query decides whether the page exists
 to the viewer, so an organization without a public repository is refused as an
 address nobody has.
+
+### Showing teammates what is not pushed
+
+A person can turn on, for one repository, that teammates read what is said in the
+person's sessions from that moment on, before it is pushed. It is off at first. A
+teammate is a signed-in account with a role in the repository. Turning it off
+closes at once all of it that is not pushed; what is pushed is open by the rule
+above and stays so. `GET` and `PUT /repos/{repoID}/rest-share` read and set it,
+for the person alone and only signed in on the web: `cxt login`, an upload token
+and the MCP server's sign-in cannot. In a repository of an organization, each
+change a person makes is an entry of the organization's audit log.
+
+**What is shown** is the end of a session: from the first turn that began at or
+after the moment it was turned on. That is not a question of what was uploaded
+when, so the CLI says it. A report lists where turns begin of which its cxt knows
+that all from there on is new (`said`), and `AnchoredSession.PieceSince` picks the
+first that is late enough. A report without such marks shows nothing, and neither
+does a turn that was already going on. The times are the author's clock. No record
+is newer than the report's arrival, so by as much as a report seems to end after
+it, that clock runs ahead and the moment is moved. The most any report of the
+session showed counts and is kept with it (`clock_ahead_ns`): what the server had
+before it was turned on stays closed, however late the session is sent again. A
+session another one spawned shows its own end by the same rule, and only when the
+place in its parent that spawned it is one the reader reads.
+
+**What is left out of it** are the events that hold what was said before: a
+summary the coding tool made of the earlier conversation, and what CXTHub's own
+MCP tools answered (`session_read`, `session_search`, `session_summaries`,
+`session_commit` and `session_list`, whatever their server is called; the call
+stays). An answer whose call is not in what is shown, or does not name its tool,
+is left out too, because nothing says which tool gave it. The server looks for
+these in the stored conversation itself, whatever the report says
+(`domain.RetoldEvents`).
+
+**When it is asked.** Every read works it out again; nothing of it is stored with
+the open ranges. `anchoredPieces` in `internal/app/rest_share.go` is the one place
+that decides it. All of this has to hold at that moment:
+
+1. the reader is signed in, and has the role viewer or more by
+   `repositoryRoleFor`: emergency access and the role a public repository gives
+   everybody do not count;
+2. the repository is not public, not archived and not deleted; and
+3. the author has the role member or more, and has it on.
+
+What of this cannot be read is an error of the read, never an answer. The same
+holds when what is left out cannot be looked for: a session, its conversation and
+its events are then refused (503). A search takes at most a second for all it has
+to look through, searches a session it could not look through as it does for
+everybody, and says that it left something out.
+
+**Who is given it.** The session, the lists, the conversation of a session, its
+events and tools, the segments of a commit, the search, short commit numbers, the
+rests beside the summaries along a branch, and the MCP tools. Each says that it is
+for members only (`members_only`, `shown`, in MCP `not_pushed`). The document
+`cxt fork` continues from, the summaries at commits, a session's title and its
+token counts stay under the rule above.
+What only the end of a part shows does not come with what is read from all of it:
+no number of commands and no place of work. The author is told from which event on
+the session is shown.
+
+**What ends it.** Triggers of the database end the choice in the transaction of
+the change: when the repository becomes public, is archived, is deleted or moves
+to another space, and when the person leaves the repository, its organization or
+one of its teams. It does not come back by itself; turned on again, it begins
+anew, and what was said in between stays closed. Deleting an account deletes its
+choices. A role that goes in another way, such as a lower base role or a team
+GitHub no longer lists, closes it while it is gone, by the third condition; when
+that role returns, the old beginning counts again.
+
+**What it cannot know:**
+
+- When a computer's clock runs ahead, a turn from shortly before it was turned on
+  that the server did not have yet can count as new, if it began before by less
+  than the clock was ahead. What was seen of the clock is gone when the session is
+  removed.
+- An agent can tell in its own words, in a new turn, what was said before, or read
+  it with another tool, as from a file it was saved to.
+- What is said about another repository from a folder of this one is this
+  repository's. So is a turn that works in a folder outside every Git checkout,
+  unless the session stood in another repository's checkout.
+- What a teammate's session quotes of it is that session's, and opens when that
+  is pushed; in a repository that becomes public, to everybody.
 
 ## Server deployment boundary
 
@@ -421,6 +508,11 @@ size:
   that changes a session, or takes something of it back, moves the revision in
   its own transaction, so the next search reads the sessions that changed
   before it answers. The list of the Sessions tab fills this for the first
+  search. What an uploader shows before it is pushed is not in it: one small
+  query asks at each search who does, and only when somebody shows the reader
+  something are the ends of those sessions added to that reader's own copy. What
+  the reports say of where turns are new, and which events of the conversations
+  looked through can hold what was said before, is kept in memory for the next
   search.
 - The messages the last searches found, up to 8 MB, because a question is often
   asked again in other words. Whether the repository still holds the document of

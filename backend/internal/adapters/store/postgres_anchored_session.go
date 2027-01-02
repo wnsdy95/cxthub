@@ -17,15 +17,17 @@ import (
 
 var _ outbound.AnchoredSessionStore = (*PostgresStore)(nil)
 
-const anchoredSessionColumns = `repo_id,provider,session_id,uploader,body,body_hash,revision,created_at,updated_at,archived_at,archived_by`
+const anchoredSessionColumns = `repo_id,provider,session_id,uploader,body,body_hash,revision,created_at,updated_at,clock_ahead_ns,archived_at,archived_by`
 
 func scanAnchoredSession(row pgx.Row) (domain.AnchoredSession, error) {
 	var session domain.AnchoredSession
 	var body []byte
+	var ahead int64
 	if err := row.Scan(&session.RepoID, &session.Provider, &session.SessionID, &session.Uploader, &body, &session.BodyHash,
-		&session.Revision, &session.CreatedAt, &session.UpdatedAt, &session.ArchivedAt, &session.ArchivedBy); err != nil {
+		&session.Revision, &session.CreatedAt, &session.UpdatedAt, &ahead, &session.ArchivedAt, &session.ArchivedBy); err != nil {
 		return domain.AnchoredSession{}, err
 	}
+	session.ClockAhead = time.Duration(ahead)
 	session.CreatedAt, session.UpdatedAt = session.CreatedAt.UTC(), session.UpdatedAt.UTC()
 	if session.ArchivedAt != nil {
 		at := session.ArchivedAt.UTC()
@@ -159,13 +161,13 @@ func (s *PostgresStore) PutAnchoredSession(ctx context.Context, session domain.A
 		return err
 	}
 	db := s.db(ctx)
-	if _, err := db.Exec(ctx, `INSERT INTO anchored_sessions(repo_id,provider,session_id,uploader,parent_session_id,body,body_hash,revision,created_at,updated_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+	if _, err := db.Exec(ctx, `INSERT INTO anchored_sessions(repo_id,provider,session_id,uploader,parent_session_id,body,body_hash,revision,created_at,updated_at,clock_ahead_ns)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
  ON CONFLICT (repo_id,provider,session_id) DO UPDATE SET
   uploader=EXCLUDED.uploader, parent_session_id=EXCLUDED.parent_session_id, body=EXCLUDED.body,
-  body_hash=EXCLUDED.body_hash, revision=EXCLUDED.revision, updated_at=EXCLUDED.updated_at`,
+  body_hash=EXCLUDED.body_hash, revision=EXCLUDED.revision, updated_at=EXCLUDED.updated_at, clock_ahead_ns=EXCLUDED.clock_ahead_ns`,
 		session.RepoID, session.Provider, session.SessionID, session.Uploader, session.Body.Parent, body, session.BodyHash,
-		session.Revision, session.CreatedAt, session.UpdatedAt); err != nil {
+		session.Revision, session.CreatedAt, session.UpdatedAt, int64(session.ClockAhead)); err != nil {
 		return err
 	}
 	if _, err := db.Exec(ctx, `DELETE FROM anchored_session_commits WHERE repo_id=$1 AND provider=$2 AND session_id=$3`,

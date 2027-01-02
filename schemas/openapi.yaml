@@ -547,6 +547,31 @@ components:
         commits: { type: array, items: { $ref: '#/components/schemas/AnchoredCommit' }, description: At least one in a report. Empty for a hidden segment. }
         origin: { $ref: '#/components/schemas/AnchoredOrigin' }
         hidden: { type: boolean, description: Only in what another account reads. The segment is not open; it keeps its place so that segment numbers mean the same to everyone, and says nothing else. A report never carries it. }
+        members_only: { type: boolean, description: "Only in what a teammate of the uploader reads. The segment, or its end, is not pushed; the teammate reads it because the uploader shows it (`shown` of the body). A report never carries it." }
+        before_hidden: { type: boolean, description: "Only with `members_only`. The beginning of the segment is not shown: its range, its start and its events are those of the end that is, `commands` is 0 and nothing says where it was worked. A report never carries it." }
+    AnchoredShown:
+      type: object
+      required: [since, first_event]
+      description: >-
+        The end of a session that teammates read before it is pushed, because its author turned that on for the
+        repository. It is worked out at every read, for a reader who has a role in the repository, and is absent for
+        anyone else. What everybody who may view the repository reads is not in it.
+      properties:
+        since: { type: string, format: date-time, description: "When the first of it was said. It is not the moment the author turned it on, and never earlier." }
+        first_event: { type: integer, minimum: 0, description: Where it begins in the session's content document. }
+        last_turn_event: { type: integer, minimum: 0, description: Where its newest turn begins. Not given to the author. }
+        open:
+          type: array
+          description: >-
+            Its events, each range as its first event and the one after its last. A gap is what everybody reads, or
+            what holds the earlier conversation, which is not shown: a summary of it, what one of CXTHub's own MCP
+            tools answered, or an answer whose call is not in it. Given to a teammate with the session itself, not
+            in a list; absent when none of it can be read.
+          items:
+            type: array
+            minItems: 2
+            maxItems: 2
+            items: { type: integer, minimum: 0 }
     AnchoredPlace:
       type: object
       required: [worktree, rule]
@@ -577,7 +602,9 @@ components:
         places: { type: array, items: { $ref: '#/components/schemas/AnchoredPlace' } }
         unplaced: { type: boolean }
         origin: { $ref: '#/components/schemas/AnchoredOrigin' }
-        partial: { type: boolean, description: Only in what another account reads. The part is open up to here and goes on. A report never carries it. }
+        partial: { type: boolean, description: "Only in what another account reads. The part is open from its beginning up to here and goes on. A report never carries it." }
+        members_only: { type: boolean, description: "Only in what a teammate of the uploader reads. The part, or its end, is read because the uploader shows it (`shown` of the body). With `partial`, the range is the beginning everybody reads, and `shown` says where what is shown after it begins. A report never carries it." }
+        before_hidden: { type: boolean, description: "Only with `members_only`. The beginning of the part is not shown: its range, its start and its events are those of the end that is, `commands` is 0 and `places` is empty. A report never carries it." }
     AnchoredTurnMark:
       type: object
       required: [first_ordinal]
@@ -660,6 +687,12 @@ components:
           maxItems: 1000
           description: From which places on the session is known to be new. Only the uploader reads it.
           items: { $ref: '#/components/schemas/AnchoredSaidMark' }
+        shown:
+          description: >-
+            Only in an answer: what teammates read of the session before it is pushed. To a teammate it says what
+            they read; to the uploader, what teammates read now, by `since` and `first_event` alone. Absent when there
+            is none. A report that carries it is refused.
+          $ref: '#/components/schemas/AnchoredShown'
         agent_calls: { type: array, items: { $ref: '#/components/schemas/AnchoredAgentCall' } }
         content: { $ref: '#/components/schemas/AnchoredContent' }
     BranchRegistration:
@@ -908,6 +941,9 @@ components:
           description: Every commit a segment of the session ends at, in segment order.
           items: { $ref: '#/components/schemas/AnchoredSummaryCommit' }
         uncommitted: { $ref: '#/components/schemas/AnchoredSummaryUncommitted' }
+        shown:
+          description: What teammates read of the session before it is pushed, as in the session itself, without `open`.
+          $ref: '#/components/schemas/AnchoredShown'
         spawned_in: { $ref: '#/components/schemas/AnchoredSummarySpawn' }
         uploader: { type: string, description: The account the session belongs to. }
         shared: { type: boolean, description: True when the session belongs to another account. The summary then holds only what is open. }
@@ -980,6 +1016,7 @@ components:
           description: >-
             Given only in the uploader's own summaries: the publication rule opens this segment with what the server
             knows now, but no stored publication does yet. It is stored on the server's next opening run.
+        members_only: { type: boolean, description: "Given only to a teammate of the uploader: the commit's segment, or its end, is read because the uploader shows it before it is pushed." }
     AnchoredSummaryUncommitted:
       type: object
       description: Where the part of a session after its last commit was worked on.
@@ -1020,6 +1057,7 @@ components:
             Given only in the uploader's own summaries, when the publication rule opens more of the part with what
             the server knows now than the stored publication holds: whole when it opens all of the part, partial
             when it opens only more of its beginning, so that the rest still waits to be committed and pushed.
+        members_only: { type: boolean, description: "Given only to a teammate of the uploader: the part, or its end, is read because the uploader shows it before it is pushed." }
     AnchoredPublicationReason:
       type: object
       description: >-
@@ -1132,6 +1170,12 @@ components:
         segment_no: { type: integer, description: The segment the matching event is in. }
         rest: { type: boolean, description: True when the matching event is in the part after the last commit. }
         event: { type: integer, description: The index of the matching event in the session's conversation. }
+        shown:
+          allOf: [{ $ref: '#/components/schemas/AnchoredShown' }]
+          description: >-
+            Given when only teammates of the session's uploader are answered this hit, because it is not pushed and
+            the uploader shows it: which part of the session it is in. For a conversation or a commit; without
+            last_turn_event and open.
         note_id: { type: string }
         target: { $ref: '#/components/schemas/AnchoredNoteTarget' }
         at: { type: string, format: date-time }
@@ -1280,6 +1324,13 @@ components:
             The newest comes first. A single turn that ran no command is not counted, an archived session and one
             another session spawned are not named, and nobody is told of another member's.
           items: { $ref: '#/components/schemas/AnchoredOwnRest' }
+        rests:
+          type: array
+          maxItems: 3
+          items: { $ref: '#/components/schemas/AnchoredRest' }
+          description: >-
+            Where teammates show the caller what they said in the last 14 days and have not pushed, the newest
+            first. Given whatever the branch, and also when the remote was not read. Absent when there is none.
     AnchoredOwnRest:
       type: object
       required: [provider, session, last_at]
@@ -1305,6 +1356,30 @@ components:
         written_at: { type: string, format: date-time }
         text: { type: string, description: 'The note, at most its first 2000 characters.' }
         cut: { type: boolean, description: True when the note goes on. }
+    AnchoredRest:
+      type: object
+      description: >-
+        The end of another person's session that is not pushed and that the caller reads because its uploader shows
+        it. It says where that is and gives the agent's last answer there; what the person said is not given. A
+        session another one spawned is not named: it is found in its parent.
+      required: [provider, session, uploader, where, commits_not_pushed, from_event, last_turn_event, since, last_at]
+      properties:
+        provider: { type: string, enum: [claude, codex] }
+        session: { type: string }
+        uploader: { type: string }
+        name: { type: string, description: The uploader's handle. }
+        after_commit: { type: string, description: "The newest of the session's commits among those looked at, by the number it has there: a commit that was merged, squashed or copied stands at what it became. Absent when there is none." }
+        where:
+          type: string
+          enum: [after the commit in after_commit, after a later commit that is not pushed, elsewhere in this repository]
+          description: Where the session goes on, seen from the commits that were looked at.
+        commits_not_pushed: { type: integer, minimum: 0, description: How many commits the session made after that one that are not pushed. }
+        from_event: { type: integer, minimum: 0, description: The event of the session's conversation it begins at. }
+        last_turn_event: { type: integer, minimum: 0, description: Where its newest turn begins. }
+        since: { type: string, format: date-time, description: When the first of it was said. }
+        last_at: { type: string, format: date-time, description: When the last of it was said. }
+        answer: { type: string, description: "The agent's last answer in it, at most its first 2000 characters: what it wrote last before its person spoke again or the session ended. What it wrote before it went on with a tool is none. Absent when there is none, or when it could not be read in time." }
+        answer_cut: { type: boolean, description: True when the answer goes on. }
     AnchoredSummaryReceipt:
       type: object
       required: [body_hash, changed]
@@ -1318,6 +1393,7 @@ components:
         revision: { type: integer, minimum: 1 }
         body_hash: { $ref: '#/components/schemas/ContentHash' }
         changed: { type: boolean, description: False when the stored report already had the same content. }
+        rest_shown: { type: boolean, description: "True while teammates read what the uploader says in this repository before it is pushed, because the uploader turned it on (`/repos/{repoID}/rest-share`). Absent otherwise." }
         send_again:
           type: array
           description: >-
@@ -1325,6 +1401,13 @@ components:
             the server does not know, as when it cannot tell where the record is now. Nothing is open by it until their
             reports are sent once more, unchanged or not. They are named each time until then.
           items: { type: string }
+    RestShareState:
+      type: object
+      required: ['on']
+      properties:
+        'on': { type: boolean }
+        since: { type: string, format: date-time, description: "Given while it is on. What was said before stays closed, but for the exception `setRestShare` names." }
+        ended_at: { type: string, format: date-time, description: "Given while it is off when a change ended it, not the caller: of the repository, or of the caller's membership." }
     AnchoredUsageSlot:
       type: object
       additionalProperties: false
@@ -1400,6 +1483,21 @@ components:
         segment_no: { type: integer, minimum: 1 }
         rule: { type: string, enum: [printed-number, same-folder-and-time, holds-written-files] }
         segment: { $ref: '#/components/schemas/AnchoredSegment' }
+        shown:
+          allOf: [{ $ref: '#/components/schemas/AnchoredShown' }]
+          description: Given to a teammate when the session's uploader shows what is not pushed of it, at every commit of the session, without open.
+        after_last_commit: { $ref: '#/components/schemas/AnchoredAfterCommit' }
+    AnchoredAfterCommit:
+      type: object
+      required: [from, until, last_turn_event, last_at]
+      description: >-
+        What of the session a teammate reads after this commit before it is pushed. Given with shown; absent when
+        nothing of it comes after the commit.
+      properties:
+        from: { type: integer, minimum: 0, description: The event of the session's conversation it begins at. }
+        until: { type: integer, minimum: 1, description: The event after its last one. }
+        last_turn_event: { type: integer, minimum: 0, description: Where its newest turn begins. }
+        last_at: { type: string, format: date-time, description: When the last of it was said. }
     ContentHash:
       type: string
       description: "Content address hash. Format: sha256:<hex64>. Same content → same value."
@@ -3304,7 +3402,9 @@ paths:
         nobody but the uploader, nor does a spawned session whose spawn point only that opened. What was opened
         stays open for the records it was opened for, wherever a later report puts them; a part whose records a
         later report does not place closes, and opens again at once if that report names a commit for it that is
-        on the remote.
+        on the remote. A teammate, who has a role in the repository, is also given what an uploader shows before it
+        is pushed (`/repos/{repoID}/rest-share`): `shown` says where it begins, and `members_only` which commits and
+        whether the uncommitted part are read only because of it.
       tags: [anchored-sessions]
       responses:
         '200':
@@ -3342,7 +3442,9 @@ paths:
         agent calls, turn marks, commit author emails and the content document's hash are left out. The machine
         label, and the computer where each part was worked, are told only while the uploader shows its computers'
         names (`show_computer_name`); otherwise `machine` is a hidden computer and no part names a computer. A
-        session nothing is open of is reported as not found.
+        session nothing is open of is reported as not found. A teammate, who has a role in the repository, also
+        reads what the uploader shows before it is pushed (`/repos/{repoID}/rest-share`): `shown` says where it is,
+        `members_only` which parts are read only because of it, and `before_hidden` which of them begin before it.
       tags: [anchored-sessions]
       responses:
         '200':
@@ -3456,7 +3558,8 @@ paths:
         where they fit the byte budget and a part of one event where it alone is larger, so that a CLI can
         continue the conversation in a new session. Where the event asked for is not open, reading goes on at
         the next open part; a page never crosses into a part that is not open, and the document's hash is never
-        answered. The page a browser shows is read with the events route.
+        answered. The page a browser shows is read with the events route. What an uploader shows teammates before
+        it is pushed is never in it: the new session would keep it.
       tags: [anchored-sessions]
       parameters:
         - name: index
@@ -3525,7 +3628,7 @@ paths:
     get:
       operationId: listAnchoredCommitSegments
       summary: List the segments that end at a commit
-      description: Readable by whoever may view the repository, which is a viewer and, in a public repository, a visitor who is not signed in. Returns the segments of the caller's own sessions, and of other accounts' sessions those that are open.
+      description: Readable by whoever may view the repository, which is a viewer and, in a public repository, a visitor who is not signed in. Returns the segments of the caller's own sessions, of other accounts' sessions those that are open, and for a teammate those their uploader shows before they are pushed (`members_only`). When the uploader of a session shows what is not pushed, a teammate is also told at each of its commits where the session goes on (`after_last_commit`).
       tags: [anchored-sessions]
       responses:
         '200':
@@ -3840,7 +3943,7 @@ paths:
     get:
       operationId: readAnchoredSessionEvents
       summary: Read a session's conversation, as far as the caller may
-      description: Readable by whoever may view the repository, which is a viewer and, in a public repository, a visitor who is not signed in. The conversation is read by the session, never by the hash of the document that holds it. The uploader reads all of it; anyone else reads only the events that are open to the team. A page never crosses into what the caller may not read, and an offset there is not found.
+      description: Readable by whoever may view the repository, which is a viewer and, in a public repository, a visitor who is not signed in. The conversation is read by the session, never by the hash of the document that holds it. The uploader reads all of it; anyone else reads only the events that are open to the team, and a teammate those the uploader shows before they are pushed. A page never crosses into what the caller may not read, and an offset there is not found.
       tags: [anchored-sessions]
       responses:
         '200':
@@ -3946,7 +4049,8 @@ paths:
         One query is looked for in pull request titles and branch names, in commit subjects and the beginning of
         commit numbers, in the conversations of sessions and in manual notes. Each hit says which of these it is.
         The caller is answered only from what that caller may read: a part of another account's session that is
-        not open is never a hit. A kind lists at most 20 hits and a session at most 3; `truncated` says that
+        not open is never a hit. A teammate is also answered from what an uploader shows before it is pushed, and
+        such a hit has `shown`. A kind lists at most 20 hits and a session at most 3; `truncated` says that
         more was found, or that not every conversation could be read. When nothing has the query as one phrase, it
         is looked for by its words, and `match` says so.
       tags: [anchored-sessions]
@@ -4007,7 +4111,8 @@ paths:
         the caller may read the segment it belongs to. A commit that is on no branch of the remote is not on the
         walk. Each summary is given as another session is given it (see AnchoredMemory). Beside them stand the
         newest notes people wrote by hand about the commits looked at, as far as the caller may read them, and
-        the caller's own sessions that went on there without another commit.
+        the caller's own sessions that went on there without another commit. `rests` says where teammates show
+        the caller what is not pushed yet, whatever the branch.
       tags: [anchored-sessions]
       parameters:
         - name: branch
@@ -4367,6 +4472,67 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: Storage is unavailable }
         '503': { description: Collector reports unavailable }
+
+  /repos/{repoID}/rest-share:
+    parameters:
+      - $ref: '#/components/parameters/repoID'
+      - $ref: '#/components/parameters/DocIdentities'
+    get:
+      operationId: getRestShare
+      summary: Read whether teammates are shown what the caller says before it is pushed
+      description: >-
+        The caller's own choice for this repository, never anybody else's. For a member of the repository who is
+        signed in on the web: an MCP connection and a CLI sign-in are refused, so that no agent reads or changes it.
+      tags: [anchored-sessions]
+      responses:
+        '200':
+          description: The caller's choice
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RestShareState' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Storage is unavailable }
+        '503': { description: Anchored session service unavailable }
+    put:
+      operationId: setRestShare
+      summary: Show teammates what the caller says before it is pushed, or stop
+      description: >-
+        For the caller, who is signed in on the web and a member of the repository. While it is on, whoever has a
+        role in the repository reads what is said in the caller's sessions from then on, before it is pushed; it
+        stays shown when it is committed, and a push opens it to everyone who may view the repository. What was said
+        before stays closed, except that a turn from shortly before, which the server did not have yet, can count as
+        new when the computer's clock runs ahead. Turning it off closes at once what is not pushed. Turned on while
+        it is on, it keeps its beginning. It turns off by itself when the repository becomes public, is archived,
+        deleted or moved to another owner, and when the caller is removed from it, and it does not come back on by
+        itself.
+        Written to the organization's audit as `anchored_session.rest_shown` and `anchored_session.rest_hidden`;
+        asking for what is so already writes nothing. Moves the mark of `/repos/{repoID}/revision`.
+      tags: [anchored-sessions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: ['on']
+              properties:
+                'on': { type: boolean }
+      responses:
+        '200':
+          description: The caller's choice as it is now
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RestShareState' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: The repository is public or archived and it was to be turned on, or storage is unavailable }
+        '415': { description: Content-Type must be application/json }
+        '503': { description: Anchored session service unavailable }
 
   /repos/{repoID}/push-origins/wait:
     parameters:

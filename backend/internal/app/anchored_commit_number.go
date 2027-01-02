@@ -86,9 +86,13 @@ func (s *Service) anchoredCommitsBeginning(ctx context.Context, repo domain.Cont
 	if err != nil {
 		return nil, err
 	}
+	views, err := s.anchoredSearchViews(ctx, repo, actor, directory)
+	if err != nil {
+		return nil, err
+	}
 	reported := reportedCommits{listed: listed}
 	for _, report := range directory.reports {
-		if view, ok := report.view(actor); ok && strings.Contains(report.commits, digits) {
+		if view, ok := views.of(report); ok && strings.Contains(report.commits, digits) {
 			reported.add(view, func(commit domain.AnchoredCommit) bool { return strings.HasPrefix(commit.SHA, digits) })
 		}
 	}

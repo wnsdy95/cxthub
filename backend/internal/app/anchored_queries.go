@@ -19,15 +19,29 @@ const anchoredFragmentEvents = 50
 // also ends where the document that holds its events ends; the next page goes
 // on in the next document. The documents are read with the server's own
 // access once that is decided, as the search does; no hash is ever answered.
+//
+// It never gives what an author shows teammates before it is pushed: a CLI
+// continues a conversation from this, and its copy would keep that part.
 func (s *Service) ReadAnchoredSessionFragments(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string, index, offset, limit, budget int) (domain.AnchoredFragmentPage, error) {
+	return s.readFragments(ctx, repo, provider, sessionID, false, index, offset, limit, budget)
+}
+
+// ReadShownSessionFragments is ReadAnchoredSessionFragments with what the
+// author shows teammates before it is pushed. Every page of a session that
+// has such a part says where it is (AnchoredFragmentPage.Shown).
+func (s *Service) ReadShownSessionFragments(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string, index, offset, limit, budget int) (domain.AnchoredFragmentPage, error) {
+	return s.readFragments(ctx, repo, provider, sessionID, true, index, offset, limit, budget)
+}
+
+func (s *Service) readFragments(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string, shown bool, index, offset, limit, budget int) (domain.AnchoredFragmentPage, error) {
 	if index < 0 || offset < 0 || limit < 1 || limit > anchoredFragmentEvents || budget < 1 {
 		return domain.AnchoredFragmentPage{}, fmt.Errorf("%w: invalid event range", domain.ErrValidation)
 	}
-	access, err := s.AnchoredSessionContentAccess(ctx, repo, provider, sessionID)
+	access, err := s.contentAccess(ctx, repo, provider, sessionID, shown)
 	if err != nil {
 		return domain.AnchoredFragmentPage{}, err
 	}
-	page := domain.AnchoredFragmentPage{Fragments: []domain.DocEventFragment{}, Total: access.Events, Open: access.Open, NextIndex: -1}
+	page := domain.AnchoredFragmentPage{Fragments: []domain.DocEventFragment{}, Total: access.Events, Open: access.Open, Shown: access.Shown, NextIndex: -1}
 	start, span, open := access.From(index)
 	if !open {
 		return page, nil
@@ -84,7 +98,8 @@ func (s *Service) ReadAnchoredSessionFragments(ctx context.Context, repo domain.
 // server AI tools call, is given this: it lists, opens and searches sessions
 // and reads their conversations and summaries, and nothing it holds writes.
 // Each read is answered under the rule every reader is answered under: all of
-// a session to its uploader, the open parts to anyone else. Whether the
+// a session to its uploader, the open parts to anyone else, and to a teammate
+// what the uploader shows before it is pushed. Whether the
 // caller may read the repository at all is decided before it is asked.
 type AnchoredReadService struct{ service *Service }
 
@@ -160,6 +175,6 @@ func (q *AnchoredReadService) SearchAnchored(ctx context.Context, repo domain.Co
 	return q.service.SearchAnchored(ctx, repo, query)
 }
 
-func (q *AnchoredReadService) ReadAnchoredSessionFragments(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string, index, offset, limit, budget int) (domain.AnchoredFragmentPage, error) {
-	return q.service.ReadAnchoredSessionFragments(ctx, repo, provider, sessionID, index, offset, limit, budget)
+func (q *AnchoredReadService) ReadShownSessionFragments(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string, index, offset, limit, budget int) (domain.AnchoredFragmentPage, error) {
+	return q.service.ReadShownSessionFragments(ctx, repo, provider, sessionID, index, offset, limit, budget)
 }

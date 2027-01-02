@@ -39,4 +39,5 @@ type ProductionStore interface {
 	AnchoredSummaryStore
 	AnchoredRemovalStore
 	CollectorStore
+	RestShareStore
 }

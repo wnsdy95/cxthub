@@ -65,7 +65,7 @@ func conversationIsReadInPieces(t *testing.T, sizes []int) {
 			if step > 200 {
 				t.Fatal("the read does not end")
 			}
-			page, err := reads.ReadAnchoredSessionFragments(reader, repo, domain.ProviderClaude, "session-1", index, offset, limit, budget)
+			page, err := reads.ReadShownSessionFragments(reader, repo, domain.ProviderClaude, "session-1", index, offset, limit, budget)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -134,15 +134,15 @@ func conversationIsReadInPieces(t *testing.T, sizes []int) {
 	if stop < 2 {
 		next = stop
 	}
-	if page, err := reads.ReadAnchoredSessionFragments(bob, repo, domain.ProviderClaude, "session-1", 0, 0, 50, 12<<10); err != nil || page.NextIndex != next || page.NextOffset != 0 || len(page.Fragments) != stop {
+	if page, err := reads.ReadShownSessionFragments(bob, repo, domain.ProviderClaude, "session-1", 0, 0, 50, 12<<10); err != nil || page.NextIndex != next || page.NextOffset != 0 || len(page.Fragments) != stop {
 		t.Fatalf("a page stops where the open part or its document ends: %+v %v", page, err)
 	}
-	if page, err := reads.ReadAnchoredSessionFragments(bob, repo, domain.ProviderClaude, "session-1", 1, 0, 50, 12<<10); err != nil || page.NextIndex != 4 || page.NextOffset != 0 || len(page.Fragments) != 1 || page.Fragments[0].Index != 1 {
+	if page, err := reads.ReadShownSessionFragments(bob, repo, domain.ProviderClaude, "session-1", 1, 0, 50, 12<<10); err != nil || page.NextIndex != 4 || page.NextOffset != 0 || len(page.Fragments) != 1 || page.Fragments[0].Index != 1 {
 		t.Fatalf("the last event of an open part: %+v %v", page, err)
 	}
 	for _, fragment := range []string{"hidden"} {
 		for _, reader := range []context.Context{bob, visitor} {
-			page, err := reads.ReadAnchoredSessionFragments(reader, repo, domain.ProviderClaude, "session-1", 2, 0, 50, 12<<10)
+			page, err := reads.ReadShownSessionFragments(reader, repo, domain.ProviderClaude, "session-1", 2, 0, 50, 12<<10)
 			raw, _ := json.Marshal(page)
 			if err != nil || strings.Contains(string(raw), fragment) {
 				t.Fatalf("what is not open was answered: %s %v", raw, err)
@@ -158,19 +158,19 @@ func conversationIsReadInPieces(t *testing.T, sizes []int) {
 	// What cannot be a request, and what the caller may not read at all.
 	for name, call := range map[string]func() error{
 		"a negative event": func() error {
-			_, err := reads.ReadAnchoredSessionFragments(alice, repo, domain.ProviderClaude, "session-1", -1, 0, 5, 100)
+			_, err := reads.ReadShownSessionFragments(alice, repo, domain.ProviderClaude, "session-1", -1, 0, 5, 100)
 			return err
 		},
 		"no event asked for": func() error {
-			_, err := reads.ReadAnchoredSessionFragments(alice, repo, domain.ProviderClaude, "session-1", 0, 0, 0, 100)
+			_, err := reads.ReadShownSessionFragments(alice, repo, domain.ProviderClaude, "session-1", 0, 0, 0, 100)
 			return err
 		},
 		"too many events": func() error {
-			_, err := reads.ReadAnchoredSessionFragments(alice, repo, domain.ProviderClaude, "session-1", 0, 0, 51, 100)
+			_, err := reads.ReadShownSessionFragments(alice, repo, domain.ProviderClaude, "session-1", 0, 0, 51, 100)
 			return err
 		},
 		"no budget": func() error {
-			_, err := reads.ReadAnchoredSessionFragments(alice, repo, domain.ProviderClaude, "session-1", 0, 0, 5, 0)
+			_, err := reads.ReadShownSessionFragments(alice, repo, domain.ProviderClaude, "session-1", 0, 0, 5, 0)
 			return err
 		},
 	} {
@@ -178,7 +178,7 @@ func conversationIsReadInPieces(t *testing.T, sizes []int) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	if _, err := reads.ReadAnchoredSessionFragments(bob, repo, domain.ProviderClaude, "missing", 0, 0, 5, 100); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := reads.ReadShownSessionFragments(bob, repo, domain.ProviderClaude, "missing", 0, 0, 5, 100); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("a session that is not stored: %v", err)
 	}
 
@@ -299,7 +299,7 @@ func TestConversationDocumentHoldsNoMoreThanItsReportSays(t *testing.T) {
 			if step > 20 {
 				t.Fatal("the read does not end")
 			}
-			page, err := reads.ReadAnchoredSessionFragments(alice, repo, domain.ProviderClaude, "session-1", index, 0, limit, 12<<10)
+			page, err := reads.ReadShownSessionFragments(alice, repo, domain.ProviderClaude, "session-1", index, 0, limit, 12<<10)
 			if err != nil {
 				t.Fatal(err)
 			}
