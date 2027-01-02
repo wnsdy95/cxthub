@@ -62,6 +62,20 @@ export function partMark(part: Pick<AnchoredPart, 'kind' | 'no' | 'firstEvent' |
   return part.firstEvent >= shown.first_event ? 'read' : 'readEnd';
 }
 
+/**
+ * Whether only the author reads a segment of the reader's own session, while teammates read what came after it: it was
+ * said before the switch was turned on and is not pushed. Not said of one that opened in part, or opens on the next read.
+ */
+export function stillClosed(part: Pick<AnchoredPart, 'kind' | 'no' | 'firstEvent' | 'events'>, shown: AnchoredShown | undefined, listed: Listed | undefined): boolean {
+  if (!shown || !listed || part.kind !== 'segment' || part.firstEvent + part.events > shown.first_event) return false;
+  return !listed.commits.some(commit => commit.segment_no === part.no && (commit.open || commit.open_part || commit.opens_unstored));
+}
+
+/** Whether the commands of a session are all counted. Those of a part whose beginning a teammate does not show are not. */
+export function commandsCounted({ shared, shown }: Pick<AnchoredSessionSummary, 'shared' | 'shown'>): boolean {
+  return !shared || !shown;
+}
+
 type Listed = Pick<AnchoredSessionSummary, 'shared' | 'shown' | 'commits' | 'uncommitted' | 'started_at'>;
 /** Whether everybody who may view the repository reads the segment with this number, or the part after the last commit. */
 function openToAll(summary: Listed | undefined, segment?: number): boolean {

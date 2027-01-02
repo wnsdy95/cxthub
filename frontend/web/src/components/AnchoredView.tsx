@@ -174,7 +174,7 @@ export function AnchoredView({ repo, title, member = true, manage = false, archi
   const reading = useMemo<AnchoredReading>(() => ({ sessions: sessionsQ.isPending, authors: sessionsQ.isPending && sessionsQ.errorUpdateCount === 0, remote: remoteQ.isPending, lifetimes: lifetimesQ.isPending, worktrees: worktreesQ.isPending, origins: originsQ.isPending }),
     [sessionsQ.isPending, sessionsQ.errorUpdateCount, remoteQ.isPending, lifetimesQ.isPending, worktreesQ.isPending, originsQ.isPending]);
   useReading(Object.values(reading).some(Boolean), t('anchored.loading'));
-  const share = useRestShare(repoId, asked?.kind === 'held' && offer !== undefined).data;
+  const share = useRestShare(repoId, asked?.kind === 'held' && offer !== undefined);
   const nothing = known && index.sessions.size === 0 && index.archived.size === 0;
   const shown: AnchoredSelection | undefined = asked ?? (nothing ? undefined : !settled ? undefined : newest ? narrow ? undefined : { kind: 'commit', sha: newest } : { kind: 'all' });
   // Coming back from a commit to the list on a narrow screen, the row that was open is in view again.
@@ -590,7 +590,7 @@ function HeldCommit({ entry, index, href }: { entry: AnchoredHeldEntry; index: A
             {ANCHORED_PROVIDERS[summary.provider]?.name ?? summary.provider} {anchoredShortId(summary.session_id)} · {t('anchored.segmentNo', { no: link.segment })}
           </AppLink>
         );
-      })}
+      })}{' '}
       <ShareBadge mark={mark} />
       {entry.partial && !mark && <p className="anchor-card-meta" data-held-partial="">{t('anchored.heldPartialSome')}</p>}
       <HeldSubs keys={entry.subs} index={index} href={href} />

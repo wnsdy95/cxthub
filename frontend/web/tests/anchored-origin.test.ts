@@ -63,6 +63,7 @@ test('the place of a session is said once, and again only for a part worked else
   const place = anchoredMainPlace(parts);
   assert.deepEqual(place.origin, cloud, 'the place most parts name');
   assert.deepEqual(parts.filter(place.elsewhere).map(({ no }) => no), [1, 4], 'one elsewhere, one that does not say; a part that is not open says nothing');
+  assert.equal(place.elsewhere({ ...part(6), beforeHidden: true }), false, 'the server leaves out the place with the beginning of a part');
   assert.deepEqual(anchoredMainPlace([part(1, local), part(2, cloud)]).origin, local, 'the first of two');
   const none = anchoredMainPlace([part(1), part(2)]);
   assert.deepEqual([none.origin, none.elsewhere(part(1))], [undefined, false], 'a report from before origins');

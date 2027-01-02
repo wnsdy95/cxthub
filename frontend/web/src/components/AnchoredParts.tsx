@@ -5,11 +5,11 @@ import { useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
 import type { AnchoredSelection } from '../route';
-import type { AnchoredNote, AnchoredNoteTarget, AnchoredSessionSummary, PushCollector, RemotePull, Repo } from '../types';
+import type { AnchoredNote, AnchoredNoteTarget, AnchoredSessionSummary, AnchoredShown, PushCollector, RemotePull, Repo } from '../types';
 import { useDeleteAnchoredNote, useMe, useSaveAnchoredNote } from '../hooks';
 import { ANCHORED_PROVIDERS, anchoredByTool, anchoredCommitMakers, anchoredKey, anchoredNotesFor, anchoredParent, anchoredSessionName, anchoredShortId, anchoredShortSha, anchoredSpawnedWithin, promptLead, type AnchoredCommitRow, type AnchoredHeldEntry, type AnchoredIndex } from '../anchoredSessions';
 import { computerText } from '../computerName';
-import { listedMark, type ShareMark } from '../restShare';
+import { commandsCounted, listedMark, type ShareMark } from '../restShare';
 import { mayRename, namedCollectors, originNoteState, type CommitOrigin } from '../pushOrigins';
 import { when } from '../timeFormat';
 import { useT } from '../i18n';
@@ -42,6 +42,13 @@ export function sessionTitle(index: AnchoredIndex, summary: AnchoredSessionSumma
   return anchoredSessionName(index, summary, {
     within: (no, subject) => t('anchored.withinSegment', { no, subject }), notCommitted: place => t('anchored.notCommittedYet', { place }),
   });
+}
+
+/** Whose session of another member it is, and how far it can be read. The name can be missing, as of a session no list names yet. */
+export function sharedText(name: string | undefined, shown: AnchoredShown | undefined, t: ReturnType<typeof useT>): string {
+  if (!shown) return t('anchored.sharedBy', { name: name || t('anchored.aMember') });
+  const time = when(shown.since);
+  return name ? t('anchored.sharedByShown', { name, time }) : t('anchored.sharedByShownUnnamed', { time });
 }
 
 /** What a session with a title would be called without it, on a line of its own: its newest commit's subject, or where it worked. */
@@ -137,7 +144,7 @@ export function SessionCard({ summary, selection, index, href, mark, children }:
       <SessionAbout index={index} summary={summary} />
       {/* What a record and a command are is said on hover, as on the session's own page. */}
       <p className="anchor-card-meta" title={t('anchored.sessionCountsHint', { records: summary.records })}>
-        {[t('anchored.recordCount', { count: summary.records }), t('anchored.commandCount', { count: summary.commands }), t('anchored.segmentCount', { count: summary.segments })].join(' · ')}
+        {[t('anchored.recordCount', { count: summary.records }), commandsCounted(summary) && t('anchored.commandCount', { count: summary.commands }), t('anchored.segmentCount', { count: summary.segments })].filter(Boolean).join(' · ')}
         {spawned > 0 && <> · {t('anchored.spawnedCount', { count: spawned })}</>}
       </p>
       {children}

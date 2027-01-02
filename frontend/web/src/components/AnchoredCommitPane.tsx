@@ -7,7 +7,7 @@ import { useAnchoredCommit, useAnchoredCommitSummaries, useAnchoredSession } fro
 import { anchoredCompare, anchoredEarlier, anchoredKey, anchoredPartIndex, anchoredParts, anchoredSegmentCommits, anchoredShortId, anchoredShortSha, type AnchoredCommitRow, type AnchoredIndex, type AnchoredPart } from '../anchoredSessions';
 import { laneColor } from '../anchoredGraphStyle';
 import { computerText } from '../computerName';
-import { listedMark, readableFrom, shownCommit } from '../restShare';
+import { commandsCounted, listedMark, readableFrom, shownCommit } from '../restShare';
 import { DEFAULT_CONVERSATION_MODE, viewOf, type ConversationMode } from '../conversationView';
 import { ConversationModes } from './ConversationModes';
 import type { CommitOrigin } from '../pushOrigins';
@@ -25,7 +25,7 @@ import { Glyph } from './CommitLanes';
 import { ProviderMark } from './ProviderMark';
 import { ShareBadge } from './RestShare';
 import { AnchoredEvents } from './AnchoredEvents';
-import { CommitAuthor, commitMaker, CommitRefs, OriginNote, PullLink, Reading, SessionsKnown, sessionTitle, SessionLinks, useNotes, type AnchoredHref } from './AnchoredParts';
+import { CommitAuthor, commitMaker, CommitRefs, OriginNote, PullLink, Reading, SessionsKnown, sessionTitle, SessionLinks, sharedText, useNotes, type AnchoredHref } from './AnchoredParts';
 import { Failure } from './Failure';
 import { Markdown } from './Markdown';
 import { ConversationShape, Part, RefsShape, SegmentShape } from './RepositoryShapes';
@@ -179,7 +179,7 @@ function CommitSegments({ repo, index, sha, links, chosen, href, onSelect, onHig
                 <dd>
                   <AppLink href={href({ kind: 'session', provider: chosen.provider, id: chosen.session_id, segment: chosen.segment_no, ...viewOf(mode) })}>{t('anchored.openWholeSession')} <code>{anchoredShortId(chosen.session_id)}</code></AppLink>
                   {summary.started_at && <> · <time dateTime={summary.started_at}>{when(summary.started_at, true)}</time></>}
-                  {' · '}<span title={t('anchored.sessionCountsHint', { records: summary.records })}>{[t('anchored.commandCount', { count: summary.commands }), t('anchored.segmentCount', { count: summary.segments })].join(' · ')}</span>
+                  {' · '}<span title={t('anchored.sessionCountsHint', { records: summary.records })}>{[commandsCounted(summary) && t('anchored.commandCount', { count: summary.commands }), t('anchored.segmentCount', { count: summary.segments })].filter(Boolean).join(' · ')}</span>
                 </dd>
                 <dt>{t('anchored.whyItEnds')}</dt>
                 <dd>{t(`anchored.rule_${chosen.rule}`)}{chosen.copyOf && <> · {t('anchored.copyOf')} <code>{anchoredShortSha(chosen.copyOf)}</code></>}</dd>
@@ -220,11 +220,11 @@ function SegmentRow({ index, summary, link, range, reading = false, solo = false
   const by = summary.uploader_name || t('anchored.aMember');
   const computer = summary.machine ? computerText(summary.machine, summary.uploader_display_name || summary.uploader_name, t('anchored.aMember'), t) : '';
   const parts: ReactNode[] = [
-    <span key="no" className="ds-segsw-no" title={t(`anchored.rule_${link.rule}`)}>{t('anchored.segmentOf', { no: link.segment_no, total: summary.segments })}</span>,
+    <span key="no" className="ds-segsw-no" title={t(`anchored.rule_${link.rule}`)}>{/* Of a teammate's session the list counts only the segments that can be read. */ summary.shared ? t('anchored.segmentNo', { no: link.segment_no }) : t('anchored.segmentOf', { no: link.segment_no, total: summary.segments })}</span>,
     !range && reading && <Word key="reading">{t('anchored.commandCount', { count: 41 })}</Word>,
     range && !range.before_hidden && <span key="commands">{t('anchored.commandCount', { count: range.commands })}</span>,
     range?.started_at && <span key="time"><time dateTime={range.started_at}>{when(range.started_at, true)}</time>{range.ended_at && <> – <time dateTime={range.ended_at}>{when(range.ended_at, true)}</time></>}</span>,
-    summary.shared && <span key="by" className="ds-b" title={summary.shown ? t('anchored.sharedByShown', { name: by, time: when(summary.shown.since) }) : t('anchored.sharedBy', { name: by })}>{by}</span>,
+    summary.shared && <span key="by" className="ds-b" title={sharedText(summary.uploader_name, summary.shown, t)}>{by}</span>,
     mark && <ShareBadge key="mark" mark={mark} />,
     summary.sub && <span key="sub" className="ds-b">{t('anchored.subSession')}</span>,
     !summary.content && <span key="none" className="ds-b ds-b-dash">{t('anchored.noContentBadge')}</span>,
@@ -340,7 +340,8 @@ function SegmentConversation({ repo, index, link, summary, sha, href, mode, setM
                   {onPart && <AppLink href={href({ kind: 'session', provider, id, ...(onPart.kind === 'segment' ? { segment: onPart.no } : { rest: true as const }), event: on.event, ...viewOf(mode) })}>{t('anchored.goesOn')}</AppLink>}
                 </p>
               )}
-              <AnchoredEvents repoId={repo.id} provider={provider} sessionId={id} revision={summary.revision} total={body.content.events} parts={parts} first={first} alone mode={mode} shown={summary.shared || summary.shown ? body.shown : undefined} own={!summary.shared}
+              <AnchoredEvents repoId={repo.id} provider={provider} sessionId={id} revision={summary.revision} total={body.content.events} parts={parts} first={first} alone mode={mode} shown={body.shown}
+                teamFrom={!summary.shared && summary.shown ? body.shown?.first_event : undefined}
                 restLabel={t('anchored.afterLastCommit')} exchanges={{ sub: body.sub, parent: body.parent, index, href,
                   parentHref: body.parent && index.sessions.has(anchoredKey(provider, body.parent)) ? href({ kind: 'session', provider, id: body.parent }) : undefined,
                   children: index.children.get(anchoredKey(provider, id)) ?? [] }}

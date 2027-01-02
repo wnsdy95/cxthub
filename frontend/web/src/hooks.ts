@@ -5,7 +5,7 @@
 import { errorCategory, track, trackedOutcome, type ErrorCategory, type EventProperties } from './telemetry/events';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData, queryOptions, infiniteQueryOptions, type QueryClient, type QueryKey } from '@tanstack/react-query';
-import { api, ServerDownError, type UserPatch } from './api';
+import { api, ApiError, ServerDownError, type UserPatch } from './api';
 import { documentReadRetry } from './readRetry';
 import type { AnchoredSearchResult, AnchoredSession, AnchoredSessionSummary, RestShareState, User } from './types';
 import { AuthFailure, firebaseEnabled, devIdpToken, firebaseEmailIdToken, firebaseEmailSignUp, firebasePasswordReset, firebaseSocialIdToken, firebaseVerification, firebaseSignOut } from './auth';
@@ -15,6 +15,7 @@ import { useDocumentReadScope } from './documentReadScope';
 import { useDocumentEventReader } from './documentEventReader';
 import { documentBodyKey } from './documentPageCache';
 import { anchoredNextStart } from './anchoredSessions';
+import { anyShown } from './restShare';
 import { closedAnswer, closedHit, holdsShown, shownNow, type ShownSince } from './shownAnswers';
 import { followRevision, revisionWait, SESSIONS_FALLBACK_MS, SESSIONS_TAB_QUERIES, VIEW_REVISION_MS, type SeenRevision } from './viewRevision';
 
@@ -358,13 +359,16 @@ const USE_EVENTS = ['pointermove', 'pointerdown', 'wheel', 'scroll', 'keydown'] 
  * again when the mark is another one. Nothing is read again while the mark
  * stays the same, so an open tab costs one short request every few seconds,
  * and fewer once nobody uses it (revisionWait). Coming back asks at once.
+ * Refused the mark, the reader may read nothing here any more: what teammates
+ * showed before a push goes at once, and everything is read again once the
+ * mark is given again.
  */
 export function useFollowViewRevision(repoId: string | null) {
   const qc = useQueryClient();
   const seen = useRef<SeenRevision | null>(null);
   // When somebody last used the page, or something new last came.
   const [used] = useState(() => ({ at: Date.now() }));
-  const { data, refetch } = useQuery({
+  const { data, error, refetch } = useQuery({
     queryKey: ['view-revision', repoId],
     queryFn: ({ signal }) => api.viewRevision(repoId as string, signal),
     enabled: Boolean(repoId),
@@ -372,13 +376,22 @@ export function useFollowViewRevision(repoId: string | null) {
     refetchInterval: () => revisionWait(Date.now() - used.at),
   });
   const revision = data?.revision;
+  const refused = error instanceof ApiError && [401, 403, 404].includes(error.status);
   useEffect(() => {
-    if (!repoId || !revision) return;
+    if (!repoId) return;
+    if (refused) {
+      seen.current = { repo: repoId, revision: '' };
+      const list = anchoredSessionsRead(repoId).queryKey, listed = qc.getQueryData(list) ?? [];
+      forgetUnlisted(qc, repoId, listed.filter(summary => !summary.shared));
+      if (anyShown(listed, true)) void qc.resetQueries({ queryKey: list, exact: true });
+      return;
+    }
+    if (!revision) return;
     const next = followRevision(seen.current, repoId, revision);
     seen.current = next.seen;
     if (next.readAgain.length > 0) used.at = Date.now();
     for (const key of next.readAgain) void qc.invalidateQueries({ queryKey: [key, repoId] });
-  }, [qc, repoId, revision, used]);
+  }, [qc, repoId, revision, refused, used]);
   useEffect(() => {
     if (!repoId) return;
     const use = () => {
@@ -450,9 +463,9 @@ export function useBranchLifetimes(repoId: string | null) {
 /**
  * One report in full. `listed` is the session as the list has it: a report that was replaced is read again, and so is
  * one whose author shows another part of it to teammates, or none any more. Such a part is not kept on the screen in
- * the meantime.
+ * the meantime. `alone`: nobody else has access, and the list then leaves out what teammates would read.
  */
-export function useAnchoredSession(repoId: string | null, provider: string | null, sessionId: string | null, listed?: Pick<AnchoredSessionSummary, 'revision' | 'shown' | 'shared'>) {
+export function useAnchoredSession(repoId: string | null, provider: string | null, sessionId: string | null, listed?: Pick<AnchoredSessionSummary, 'revision' | 'shown' | 'shared'>, alone = false) {
   const qc = useQueryClient();
   const revision = listed?.revision ?? 0, since = listed?.shown?.since;
   // Opened before the list was read, a report was read without its revision: it is not read twice when that is the one listed.
@@ -465,7 +478,7 @@ export function useAnchoredSession(repoId: string | null, provider: string | nul
     placeholderData: (before: AnchoredSession | undefined) => (listed && !listed.shared || !before?.body.shown || before.body.shown.since === since ? before : undefined),
     initialData: () => {
       const read = qc.getQueryData<AnchoredSession>(unlisted);
-      return revision > 0 && read?.revision === revision && read.body.shown?.since === since ? read : undefined;
+      return revision > 0 && read?.revision === revision && (read.body.shown?.since === since || (alone && !listed?.shared)) ? read : undefined;
     },
     initialDataUpdatedAt: () => qc.getQueryState(unlisted)?.dataUpdatedAt,
   });
@@ -483,15 +496,18 @@ function forgetClosed(qc: QueryClient, repoId: string, now: ShownSince) {
     else qc.removeQueries({ queryKey: query.queryKey, exact: true });
   }
 }
-/** The same for every session, each time the list of them was read: the tab forgets what an author stopped showing. */
+/** The same for every session: what is kept of those that this list does not name, or names as not shown, and what a search found in them. */
+function forgetUnlisted(qc: QueryClient, repoId: string, listed: AnchoredSessionSummary[]) {
+  const now = shownNow(listed);
+  forgetClosed(qc, repoId, now.since);
+  qc.setQueriesData<AnchoredSearchResult>({ queryKey: ['anchored-search', repoId] },
+    found => (found?.hits?.some(hit => closedHit(hit, now)) ? { ...found, hits: found.hits.filter(hit => !closedHit(hit, now)) } : undefined));
+}
+/** Each time the list of sessions was read, the tab forgets what an author stopped showing. */
 export function useForgetClosed(repoId: string | null, listed: AnchoredSessionSummary[] | undefined) {
   const qc = useQueryClient();
   useEffect(() => {
-    if (!repoId || !listed) return;
-    const now = shownNow(listed);
-    forgetClosed(qc, repoId, now.since);
-    qc.setQueriesData<AnchoredSearchResult>({ queryKey: ['anchored-search', repoId] },
-      found => (found?.hits?.some(hit => closedHit(hit, now)) ? { ...found, hits: found.hits.filter(hit => !closedHit(hit, now)) } : undefined));
+    if (repoId && listed) forgetUnlisted(qc, repoId, listed);
   }, [qc, repoId, listed]);
 }
 /**
@@ -513,15 +529,16 @@ export function useAnchoredEvents(repoId: string, provider: string, sessionId: s
 }
 /**
  * Whether the reader shows teammates what is not pushed. Asked only where it is needed. A server that cannot show it
- * does not know the route, and then nothing says anything of it.
+ * does not know the route, and then nothing says anything of it. An answer that another page got is not given here either.
  */
-export function useRestShare(repoId: string | null, enabled: boolean) {
-  return useQuery({
+export function useRestShare(repoId: string | null, enabled: boolean): RestShareState | undefined {
+  const { data } = useQuery({
     queryKey: ['rest-share', repoId],
     queryFn: ({ signal }) => api.restShare(repoId as string, signal),
     enabled: enabled && Boolean(repoId),
     retry: false,
   });
+  return enabled ? data : undefined;
 }
 /** Turns that on or off. Everything the tab shows is read again, as after any other change of what can be read. */
 export function useSetRestShare(repoId: string) {

@@ -312,7 +312,7 @@ const sharedOpened = renderShared({ kind: 'session', provider: 'claude', id: 'th
 assert.match(sharedOpened, /Session of bob\. You see the parts that are pushed\./);
 assert.match(sharedOpened, /<span>Segment 2<\/span><span class="ds-b ds-b-info">not pushed yet<\/span>/);
 assert.match(sharedOpened, /shown in part/);
-assert.match(sharedOpened, /Write the parser\..*?Committed the parser\..*?class="session-divider anchor-divider hidden"[^>]*data-part="2">Segment 2<span> · not pushed yet, so not shown<\/span>.*?data-part="rest">After the last commit<\/h4>.*?What is left\?/s,
+assert.match(sharedOpened, /Write the parser\..*?Committed the parser\..*?class="session-divider anchor-divider hidden"[^>]*data-part="2">Segment 2<span> · not pushed yet, and not shown<\/span>.*?data-part="rest">After the last commit<\/h4>.*?What is left\?/s,
   'reading goes on past the part that is not open');
 assert.doesNotMatch(sharedOpened, /Fixed the parser\./);
 assert.doesNotMatch(sharedOpened, /Calls between agents/);

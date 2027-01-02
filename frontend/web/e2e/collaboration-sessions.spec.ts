@@ -65,12 +65,12 @@ test('what is said after a member turned it on is read by a teammate before the 
     await other.goto(session);
     await expect(other.getByText('Now keep the comments')).toBeVisible();
     await expect(other.getByText('The new parser keeps them')).toBeVisible();
-    await expect(other.locator('.anchor-shared')).toHaveText(/^Session of .+\. You read what is pushed, and what .+ shows teammates since /);
+    await expect(other.locator('.anchor-shared')).toHaveText(/^Session of .+\. You read what is pushed, and what was said from .+ on, which .+ shows teammates\.$/);
     await expect(other.locator('[data-left-out="before"]')).toHaveText('The beginning of this part is not shown.');
     await expect(other.getByText('old parser')).toHaveCount(0);
     expect((await reader.get(`/api/v1/repos/${repo}/anchored-sessions/claude/session-1/events?offset=0`)).status()).toBe(404);
     // Its author sees it said of the end of the part.
-    await expect(page.locator('[data-share-mark]')).toHaveText(['teammates read the end'], { timeout: 20_000 });
+    await expect(page.locator('[data-share-mark]')).toHaveText(['teammates can read the end'], { timeout: 20_000 });
 
     await toggle.click();
     await expect(page.locator('.anchor-share')).toHaveAttribute('data-share', 'off');

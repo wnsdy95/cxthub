@@ -16,6 +16,7 @@ import { guide as korean, story as koreanStory } from '../src/i18n/locales/guide
 import { list as englishList } from '../src/i18n/locales/guideList.en.ts';
 import { list as koreanList } from '../src/i18n/locales/guideList.ko.ts';
 import { ko } from '../src/i18n/locales/ko.ts';
+import { REST_SHARE_CXT } from '../src/restShare.ts';
 import { loadLocale } from '../src/i18n/messages';
 import { parseRoute } from '../src/route.ts';
 
@@ -71,9 +72,16 @@ test('the guide names the buttons, tabs and lists as the app does', () => {
     for (const label of [
       createMenu.repository, github.title, github.connect, github.pair, dashboard.members, dashboard.sessions, dashboard.createInvite,
       anchored.held, anchored.allSessions, anchored.branches, anchored.pulls, anchored.worktrees, anchored.summary, anchored.viewMode_prompts, anchored.fork,
-      anchored.compareSet, anchored.writeNote, anchored.archiveSession, anchored.openOnGitHub.replace(/\s*\u2197\ufe0e?$/, ''),
+      anchored.shareLabel, anchored.compareSet, anchored.writeNote, anchored.archiveSession, anchored.openOnGitHub.replace(/\s*\u2197\ufe0e?$/, ''),
       anchored.origin_cxt, anchored.origin_no_cxt, anchored.origin_unknown,
     ]) assert.ok(said.includes(`**${label}**`), label);
+  }
+});
+
+test('the guide names the first cxt that can show teammates what is not pushed, as the app does', () => {
+  for (const guide of [english, korean]) {
+    const named = JSON.stringify(guide.pages['what-cxthub-keeps'].blocks).match(/cxt \d+\.\d+\.\d+/g);
+    assert.deepEqual(named, [`cxt ${REST_SHARE_CXT}`]);
   }
 });
 

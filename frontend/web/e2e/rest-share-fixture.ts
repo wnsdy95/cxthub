@@ -14,6 +14,8 @@ export interface World {
   share?: RestShareState;
   /** Given for a server that does not save the switch. */
   refuses?: number;
+  /** Given once the reader may read nothing of the repository any more: what every question about it is answered with. */
+  lost?: number;
   sessions: AnchoredSessionSummary[]; bodies: Record<string, AnchoredSessionBody>;
   /** The events of each session that the reader may read, each range as its first event and the one after its last. */
   open: Record<string, [number, number][]>;
@@ -65,13 +67,13 @@ export function teammate(): World {
   const first = { ...range(0, 10, 2, 360, 300), closes_turn: false, commits: [commit('a', 'Read the settings file')] };
   const { open: _, ...listed } = PIECE;
   return { ...base, role: 'member', share: { on: false },
-    sessions: [summary('theirs', { shared: true, uploader: 'mina-id', uploader_name: 'mina', machine: undefined, started_at: minutesAgo(360), ended_at: minutesAgo(90), shown: listed,
+    sessions: [summary('theirs', { shared: true, uploader: 'mina-id', uploader_name: 'mina', machine: undefined, commands: 4, started_at: minutesAgo(360), ended_at: minutesAgo(90), shown: listed,
       commits: [
         { ...commit('a', 'Read the settings file'), segment_no: 1, created_at: minutesAgo(300), on_remote: true },
         { ...commit('b', 'Keep old settings names'), segment_no: 2, created_at: minutesAgo(120), on_remote: false, members_only: true },
       ],
       uncommitted: { commands: 2, started_at: minutesAgo(118), ended_at: minutesAgo(90), places: [], unplaced: false, members_only: true } })],
-    bodies: { theirs: body({ started_at: minutesAgo(360), ended_at: minutesAgo(90), content: { events: 40 }, shown: PIECE, segments: [first, second],
+    bodies: { theirs: body({ commands: 4, started_at: minutesAgo(360), ended_at: minutesAgo(90), content: { events: 40 }, shown: PIECE, segments: [first, second],
       uncommitted: { ...range(20, 20, 2, 118, 90), places: [], unplaced: false, members_only: true } }) },
     open: { theirs: [[0, 10], ...PIECE.open!] },
     segments: {
@@ -93,6 +95,19 @@ export function pushedBeginning(): World {
     uncommitted: { commands: 1, started_at: minutesAgo(299), ended_at: minutesAgo(200), places: [], unplaced: false, members_only: true } };
   world.bodies.theirs = { ...world.bodies.theirs, shown, segments: world.bodies.theirs.segments.slice(0, 1), uncommitted: { ...range(10, 8, 1, 299, 200), places: [], unplaced: false, partial: true, members_only: true } };
   world.open.theirs = [[0, 18], [30, 40]];
+  return world;
+}
+
+/**
+ * Mina pushed nothing of it: only the end of the session is shown. The server counts neither the commands of a part whose
+ * beginning it leaves out nor, in a list, the segments before it, and says where only the last part was worked.
+ */
+export function endOnly(): World {
+  const world = teammate(), [listed] = world.sessions, { theirs } = world.bodies;
+  world.sessions = [{ ...listed, commands: 2, segments: 1, commits: listed.commits.slice(1) }];
+  world.bodies.theirs = { ...theirs, commands: 2, segments: [{ first: '', last: '', first_ordinal: 0, last_ordinal: 0, commands: 0, closes_turn: false, commits: [], hidden: true }, theirs.segments[1]],
+    uncommitted: { ...theirs.uncommitted!, origin: { kind: 'local', computer: 'desk' } } };
+  world.open.theirs = theirs.shown!.open!;
   return world;
 }
 
@@ -120,6 +135,7 @@ function answer(world: World, { method, pathname, searchParams, body: sent }: Ap
   if (path === '/repositories/repository/members') return { body: world.members.map(name => ({ repository_id: 'repository', user_id: `${name}-id`, role: 'member' })) };
   if (path === '/repositories/repository/invites') return { body: [] };
   const resource = /^\/repos\/repo\/(.+)$/.exec(path)?.[1] ?? '';
+  if (resource && world.lost) return none(world.lost);
   if (resource === 'rest-share') {
     if (!world.share) return none(404);
     if (method === 'PUT') {
@@ -157,6 +173,25 @@ function answer(world: World, { method, pathname, searchParams, body: sent }: Ap
   return undefined;
 }
 const said = (index: number) => ({ kind: 'message', role: index % 2 ? 'assistant' : 'user', seq: index, event_index: index, blocks: [{ type: 'text', text: `words ${index} about settings` }] });
+
+/**
+ * The keys of the answers the page still keeps with something in them that mina showed before she pushed it. They are in
+ * memory and not on the page, so they are read from the app itself: the client of its queries is found through React.
+ */
+export function kept(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    interface Fiber { stateNode?: { current?: Fiber }; child?: Fiber; sibling?: Fiber; memoizedProps?: { client?: { getQueryCache?: () => { getAll: () => { queryKey: unknown; state: { data?: unknown } }[] } } } }
+    const root = document.getElementById('root') as unknown as Record<string, Fiber>;
+    const todo = [root[Object.keys(root).find(key => key.startsWith('__reactContainer$'))!].stateNode?.current];
+    while (todo.length) {
+      const fiber = todo.pop(), cache = fiber?.memoizedProps?.client?.getQueryCache?.();
+      if (cache) return cache.getAll().filter(({ state }) => /words (1[4-9]|2\d|3\d) |Keep old settings names/.test(JSON.stringify(state.data ?? null))).map(({ queryKey }) => JSON.stringify(queryKey));
+      if (fiber?.sibling) todo.push(fiber.sibling);
+      if (fiber?.child) todo.push(fiber.child);
+    }
+    throw new Error('The client of the queries was not found');
+  });
+}
 
 /** Serves the world to the page. `asked` holds every request, as method and path with its query. */
 export async function serve(page: Page, world: World): Promise<{ unexpected: string[]; asked: string[] }> {

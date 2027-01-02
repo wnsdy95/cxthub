@@ -23,12 +23,14 @@ export function RestShare({ repoId, offer, state, onlyReader, collectors }: {
   const stands = restShareSwitch(offer, state, onlyReader);
   if (!stands) return null;
   const { says } = stands;
+  const turnedOff = says === 'off' && save.data?.on === false;
   const older = says === 'on' ? [...new Set(olderComputers(collectors, stands.time).map(collectorText))] : [];
   return (
     <div className="anchor-share" data-share={says}>
       <Switch label={t('anchored.shareLabel')} hint={t(SAYS[says], says === 'public' ? undefined : { time: when(stands.time) })} error={save.isError && t('anchored.shareFailed')}
         checked={save.isPending ? save.variables : says === 'on'} busy={save.isPending} disabled={says === 'public'} onChange={save.mutate} />
-      {older.length > 0 && <p className="anchor-card-meta" data-share-older>{t('anchored.shareOlder', { who: older.join(', ') })}</p>}
+      {says !== 'public' && <p className={turnedOff ? 'anchor-card-meta' : 'ds-vh'} role="status">{turnedOff && t('anchored.shareTurnedOff')}</p>}
+      {older.length > 0 && <p className="anchor-card-meta" data-share-older>{t('anchored.shareOlder', { who: older.join(', '), version: REST_SHARE_CXT })}</p>}
       {says !== 'public' && (
         <details className="anchor-fold">
           <summary>{t('anchored.shareWhat')}</summary>
@@ -45,7 +47,7 @@ export function RestShare({ repoId, offer, state, onlyReader, collectors }: {
   );
 }
 
-/** Beside a part or a commit that is not pushed: that teammates read it, or, of a teammate's, what it waits for. */
+/** Beside a part or a commit that is not pushed: that teammates can read it, or, of a teammate's, what it waits for. */
 export function ShareBadge({ mark }: { mark?: ShareMark }) {
   const t = useT();
   return mark ? <span className="ds-b" data-share-mark={mark}>{t(SHARE_MARKS[mark])}</span> : null;

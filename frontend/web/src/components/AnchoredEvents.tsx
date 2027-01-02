@@ -38,7 +38,7 @@ export interface AnchoredExchanges {
   sub: boolean; parent?: string; parentHref?: string; children: AnchoredSessionSummary[]; index: AnchoredIndex; href: Href;
 }
 
-export function AnchoredEvents({ repoId, provider, sessionId, revision, total, parts, first, alone = false, shown, own = false, says, after, mode, target, onLead, restLabel, exchanges }: {
+export function AnchoredEvents({ repoId, provider, sessionId, revision, total, parts, first, alone = false, shown, teamFrom, says, after, mode, target, onLead, restLabel, exchanges }: {
   repoId: string; provider: AnchoredProvider; sessionId: string; revision: number; total: number; parts: AnchoredPart[]; first: number; mode: ConversationMode;
   target?: number; onLead?: (lead: string | undefined) => void;
   /** Shows the first part alone, without its divider, and reads no further than its end. */
@@ -46,8 +46,10 @@ export function AnchoredEvents({ repoId, provider, sessionId, revision, total, p
   /** What stands below the last event, once all of them are read. */
   after?: ReactNode;
   restLabel: string;
-  /** What teammates of the session's author read of it before it is pushed, and whether the author is the reader. */
-  shown?: AnchoredShown; own?: boolean;
+  /** What teammates of the session's author read of it before it is pushed, as the report says it to whoever reads it. */
+  shown?: AnchoredShown;
+  /** The event the reader's own session is shown to teammates from, where that is said. */
+  teamFrom?: number;
   /** Who reads a part, where that is said. */
   says?: (part: AnchoredPart) => string | undefined;
   exchanges: AnchoredExchanges;
@@ -166,7 +168,7 @@ export function AnchoredEvents({ repoId, provider, sessionId, revision, total, p
     <DocumentEventReaderContext.Provider value={reader}>
     <DocumentReadScope.Provider value={['anchored-events', repoId, hash, start]}>
     <AgentExchangeContext.Provider value={links}>
-      {anchoredStream(runs, alone ? parts.slice(0, first + 1) : parts, first, own ? shown?.first_event : undefined).map(item => {
+      {anchoredStream(runs, alone ? parts.slice(0, first + 1) : parts, first, teamFrom).map(item => {
         const key = `${item.kind}:${item.part.kind}:${item.part.no}`;
         if (item.kind === 'divider') return (
           <Fragment key={key}>
@@ -175,7 +177,7 @@ export function AnchoredEvents({ repoId, provider, sessionId, revision, total, p
             <ToolsUsed repoId={repoId} provider={provider} sessionId={sessionId} revision={revision} open={open} part={item.part} ready={pages !== undefined} />
           </Fragment>
         );
-        if (item.kind === 'shown') return <p key={key} className="session-divider" data-shown-from={shown?.first_event}>{t('anchored.teamReadsFrom')}</p>;
+        if (item.kind === 'shown') return <p key={key} className="session-divider" data-shown-from={teamFrom}>{t('anchored.teamReadsFrom')}</p>;
         if (item.kind === 'gap') return <p key={`${key}:${item.at}`} className="session-left-out" data-left-out="between">{t('anchored.notShownHere')}</p>;
         const from = item.events[0].event_index!;
         return <EventStream key={`${key}:${from}`} events={item.events} repoId={repoId} hash={hash} mode={mode} continues={from > 0} target={target} />;

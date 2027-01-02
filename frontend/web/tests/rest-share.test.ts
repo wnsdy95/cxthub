@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { anchoredKey, anchoredParts, type AnchoredPart } from '../src/anchoredSessions';
 import {
-  anyShown, commitMark, listedMark, olderComputers, onlyOwnCommits, partMark, readableFrom, REST_SHARE_CXT, restShareOffer, restShareSwitch, saidBefore, sessionMark, shownCommit, withoutTeammates,
+  anyShown, commandsCounted, commitMark, listedMark, olderComputers, onlyOwnCommits, partMark, readableFrom, REST_SHARE_CXT, restShareOffer, restShareSwitch, saidBefore, sessionMark, shownCommit, stillClosed, withoutTeammates,
 } from '../src/restShare';
+import { en } from '../src/i18n/locales/en';
+import { ko } from '../src/i18n/locales/ko';
 import type { AnchoredSessionSummary, AnchoredShown, PushCollector } from '../src/types';
 
 const sha = (letter: string) => letter.repeat(40);
@@ -42,6 +44,11 @@ test('what stands at the switch', () => {
   assert.deepEqual(restShareSwitch('private', on, true), { says: 'on', time: at(5) });
 });
 
+test('the sentence beside a switch that is off is a condition, and earlier talk stays closed only until a push', () => {
+  assert.match(en.anchored.shareOff, /^If you turn this on, .+ stays closed until you push it\.$/);
+  assert.match(ko.anchored.shareOff, /^\ucf1c\uba74 .+\ud478\uc2dc\ud560 \ub54c\uae4c\uc9c0/);
+});
+
 test('the reader\'s own computers with a cxt that shows nothing are named', () => {
   assert.equal(REST_SHARE_CXT, '0.8.0');
   const computer = (id: string, version: string | undefined, more: Partial<PushCollector> = {}) => ({ id, own: true, heard_at: at(1), ...(version ? { cxt_version: version } : {}), ...more }) as PushCollector;
@@ -56,6 +63,27 @@ test('the reader\'s own computers with a cxt that shows nothing are named', () =
 
 const part = (more: Partial<AnchoredPart> = {}): AnchoredPart => ({ kind: 'segment', no: 2, range: { first: '', last: '', first_ordinal: 0, last_ordinal: 0, commands: 0 }, firstEvent: 10, events: 10,
   commits: [], places: [], unplaced: false, hidden: false, partial: false, membersOnly: false, beforeHidden: false, spans: [[10, 20]], ...more });
+
+test('a segment only its author reads, while teammates read what came after it', () => {
+  const from = (first_event: number) => ({ since: at(30), first_event });
+  assert.equal(stillClosed(part(), from(20), own(from(20))), true, 'it ends where what is shown begins');
+  assert.equal(stillClosed(part(), from(25), own(from(25))), true);
+  assert.equal(stillClosed(part(), from(19), own(from(19))), false, 'its end is shown');
+  assert.equal(stillClosed(part(), undefined, own()), false, 'nothing is shown');
+  for (const more of [{ open: true }, { open_part: true }, { opens_unstored: true }]) {
+    const listed = own(from(20)); Object.assign(listed.commits[1], more);
+    assert.equal(stillClosed(part(), from(20), listed), false, `others read some of it, or soon do: ${Object.keys(more)}`);
+    assert.equal(stillClosed(part({ no: 1, firstEvent: 0 }), from(20), listed), true, 'another segment stays closed');
+  }
+  assert.equal(stillClosed(part(), from(20), undefined), false, 'a session the list does not name');
+  assert.equal(stillClosed(part({ kind: 'uncommitted', no: 0 }), from(20), own(from(20))), false, 'the last part has a mark of its own');
+});
+
+test('the commands of a teammate\'s session are not all counted while an end of it is shown', () => {
+  assert.equal(commandsCounted(theirs({ shown: since(21) })), false);
+  assert.equal(commandsCounted(theirs()), true);
+  assert.equal(commandsCounted(own(since(21))), true);
+});
 
 test('a part of the reader\'s own session: teammates read it, or its end', () => {
   const from = (first_event: number) => ({ since: at(12), first_event });

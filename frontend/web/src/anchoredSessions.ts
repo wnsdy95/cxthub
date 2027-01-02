@@ -1092,13 +1092,14 @@ export function anchoredNextStart(page: { offset: number; next: number; events: 
 const samePlace = (a: AnchoredOrigin, b: AnchoredOrigin) => a.kind === b.kind && a.session === b.session && a.computer === b.computer;
 /**
  * Where a session was worked, said once for all of its parts: the place most of them name, the first of them when several
- * are named as often. `elsewhere` tells the parts that were worked somewhere else or do not say.
+ * are named as often. `elsewhere` tells the parts that were worked somewhere else or do not say. Of a part whose
+ * beginning is not shown the server does not give the place.
  */
 export function anchoredMainPlace(parts: AnchoredPart[]): { origin?: AnchoredOrigin; elsewhere: (part: AnchoredPart) => boolean } {
   const origins = parts.flatMap(part => (part.origin && !part.hidden ? [part.origin] : []));
   const count = (origin: AnchoredOrigin) => origins.filter(other => samePlace(origin, other)).length;
   const main = origins.reduce<AnchoredOrigin | undefined>((best, origin) => (best && count(best) >= count(origin) ? best : origin), undefined);
-  return { ...(main ? { origin: main } : {}), elsewhere: part => Boolean(main) && !part.hidden && !(part.origin && samePlace(main!, part.origin)) };
+  return { ...(main ? { origin: main } : {}), elsewhere: part => Boolean(main) && !part.hidden && !part.beforeHidden && !(part.origin && samePlace(main!, part.origin)) };
 }
 
 type AnchoredStreamItem<Event> = { kind: 'divider'; part: AnchoredPart } | { kind: 'shown'; part: AnchoredPart } | { kind: 'gap'; part: AnchoredPart; at: number } | { kind: 'events'; part: AnchoredPart; events: Event[] };

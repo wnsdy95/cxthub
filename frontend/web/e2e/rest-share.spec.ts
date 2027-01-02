@@ -3,7 +3,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { capturePageErrors } from './api-fixture';
 import { expectNoAxeViolations } from './axe';
-import { author, closed, minutesAgo, pushedBeginning, serve, sha, shownFrom, teammate, type World } from './rest-share-fixture';
+import { author, closed, endOnly, kept, minutesAgo, pushedBeginning, serve, sha, shownFrom, teammate, type World } from './rest-share-fixture';
 import { en } from '../src/i18n/locales/en';
 import { ko } from '../src/i18n/locales/ko';
 import { REST_SHARE_CXT } from '../src/restShare';
@@ -62,7 +62,7 @@ for (const [locale, words] of [['en-US', en.anchored], ['ko-KR', ko.anchored]] a
         // While it is on, the lead does not say that nobody else reads any of it.
         await expect(page.getByText(on ? words.heldLeadShown : words.heldLead)).toBeVisible();
         // Only the reader's own computers whose cxt is too old are named, and only while it is on.
-        await expect(share(page).locator('[data-share-older]')).toHaveText(on ? [words.shareOlder.replace('{who}', 'laptop')] : []);
+        await expect(share(page).locator('[data-share-older]')).toHaveText(on ? [words.shareOlder.replace('{who}', 'laptop').replace('{version}', REST_SHARE_CXT)] : []);
         const what = share(page).getByText(words.shareWhat);
         if (name === 'public') await expect(what).toHaveCount(0);
         else {
@@ -94,7 +94,7 @@ test('turning it on asks once, says since when, and reads everything the tab sho
   await toggle(page).click();
   answer();
   await expect(share(page)).toHaveAttribute('data-share', 'on');
-  await expect(toggle(page)).toHaveAccessibleDescription(/^On since \d{4}-\d\d-\d\d \d\d:\d\d\. If you turn it off, everything not pushed closes at once\.$/);
+  await expect(toggle(page)).toHaveAccessibleDescription(/^On since \d{4}-\d\d-\d\d \d\d:\d\d: teammates can read what is said from then on\. If you turn it off, everything not pushed closes at once\.$/);
   await expect.poll(() => count(asked, 'GET /repos/repo/anchored-sessions')).toBeGreaterThan(lists);
   expect(count(asked, 'PUT /repos/repo/rest-share')).toBe(1);
   // Nothing said before is read by anybody else: nothing in the list says so.
@@ -107,16 +107,24 @@ test('a switch that could not be saved goes back and says so', async ({ page }) 
   const { clean } = await open(page, world, HELD);
   await toggle(page).click();
   await expect(share(page).getByRole('alert')).toHaveText('It could not be saved. Try again.');
+  await expect(share(page).getByRole('status')).toBeEmpty();
   await expect(toggle(page)).toHaveAttribute('aria-checked', 'true');
   await expect(share(page)).toHaveAttribute('data-share', 'on');
   world.refuses = undefined;
   await toggle(page).click();
   await expect(share(page)).toHaveAttribute('data-share', 'off');
   await expect(share(page).getByRole('alert')).toHaveCount(0);
+  // It is said, and a screen reader says it too, until it is turned on again. The sentence at the switch is about turning it on.
+  const said = share(page).getByRole('status');
+  await expect(said).toHaveText('Turned off. Teammates can no longer read what is not pushed.');
+  await expect(toggle(page)).toHaveAccessibleDescription(/^If you turn this on, /);
   // Turned off, the list says again that only its reader sees any of it.
   await expect(page.getByText(en.anchored.heldLead)).toBeVisible();
   await expect(page.locator('[data-share-mark]')).toHaveCount(0);
   await expect(menu(page).getByRole('link', { name: /^On Hold/ })).toContainText('only you');
+  await toggle(page).click();
+  await expect(share(page)).toHaveAttribute('data-share', 'on');
+  await expect(said).toBeEmpty();
   clean();
 });
 
@@ -156,61 +164,85 @@ test('there is no switch where it could not be used, and only who may use it ask
 });
 
 test('who is alone in a repository can still turn it off, and is not told that anybody reads it', async ({ page }) => {
-  const { clean } = await open(page, { ...author({ on: true, since: minutesAgo(100) }, shownFrom(99, 26)), members: ['alice'] }, HELD);
+  const { asked, clean } = await open(page, { ...author({ on: true, since: minutesAgo(100) }, shownFrom(99, 26)), members: ['alice'] }, session('mine'));
+  await expect(page.getByText('words 0 about settings', { exact: true })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await expect(page.locator('.anchor-session')).not.toContainText(/teammates can read|only you/i);
+  // What the list leaves out then is no reason to read the session twice.
+  expect(count(asked, 'GET /repos/repo/anchored-sessions/claude/mine')).toBe(1);
+  await page.goto(HELD);
   await expect(toggle(page)).toHaveAttribute('aria-checked', 'true');
   await expect(page.locator('[data-share-mark]')).toHaveCount(0);
   await toggle(page).click();
   await expect(share(page)).toHaveCount(0);
   await page.goto(session('mine'));
   await expect(page.locator('.anchor-session-head')).toBeVisible();
-  await expect(page.getByText(/teammates read/i)).toHaveCount(0);
+  await expect(page.getByText(/teammates can read/i)).toHaveCount(0);
   clean();
 });
 
-test('the author sees from where teammates read a session, in it and in the lists', async ({ page }) => {
+test('the author sees from where teammates can read a session, in it and in the lists', async ({ page }) => {
   const since = minutesAgo(99);
   const { asked, clean } = await open(page, author({ on: true, since: minutesAgo(100) }, { since, first_event: 26 }), session('mine'));
   const head = page.locator('.anchor-session-head');
-  await expect(head.locator('.anchor-shown')).toHaveText(`Teammates read this session from ${when(since)} on, also what is not pushed.`);
+  await expect(head.locator('.anchor-shown')).toHaveText(`Teammates can read what is pushed, and what was said here from ${when(since)} on, pushed or not. Change this`);
   // The notice that nobody else reads the end is not there with it, and nobody is asked for the switch then.
   await expect(head.locator('.anchor-rest-notice')).toHaveCount(0);
   expect(count(asked, 'GET /repos/repo/rest-share')).toBe(0);
   const parts = page.locator('.anchor-parts > ol > li');
-  await expect(parts.nth(2).locator('[data-share-mark]')).toHaveText('teammates read the end');
+  await expect(parts.nth(2).locator('[data-share-mark]')).toHaveText('teammates can read the end');
   await expect(parts.filter({ has: page.locator('[data-share-mark]') })).toHaveCount(1);
+  // The segment before it is not pushed and was said before: it does not look like the first one, which everybody reads.
+  await expect(parts.filter({ has: page.getByText(ONLY_YOU) })).toHaveCount(1);
+  await expect(parts.nth(1)).toContainText('only you');
   expect(await readAll(page)).toEqual(numbers(0, 32));
-  await expect(page.locator('[data-part="rest"]')).toContainText('teammates read the end');
-  // The line stands between the last message nobody else reads and the first one teammates do.
-  const from = page.getByText('Teammates read from here');
+  await expect(page.locator('[data-part="rest"]')).toContainText('teammates can read the end');
+  await expect(page.locator('[data-part="2"]')).toContainText('only you');
+  await expect(page.locator('[data-part="1"]')).not.toContainText('only you');
+  // The line stands between the last message nobody else can read and the first one teammates can.
+  const from = page.getByText('Teammates can read from here');
   await expect(from).toHaveCount(1);
   const [before, line, after] = await Promise.all([page.getByText('words 25 about settings'), from, page.getByText('words 26 about settings')].map(place => place.boundingBox()));
   expect(line!.y).toBeGreaterThan(before!.y);
   expect(line!.y).toBeLessThan(after!.y);
-  await expect(page.getByText(ONLY_YOU)).toHaveCount(0);
 
-  await menu(page).getByRole('link', { name: /^On Hold/ }).click();
-  await expect(page.locator('[data-share-mark]')).toHaveText(['teammates read the end']);
+  // The way to the switch is beside the sentence.
+  await head.getByRole('link', { name: 'Change this' }).click();
+  await expect(toggle(page)).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('[data-share-mark]')).toHaveText(['teammates can read the end']);
   await expect(page.getByText(ONLY_YOU)).toHaveCount(0);
   clean();
+  // Without the list it is not known what everybody reads, and nothing is said of who reads what.
+  await page.route('**/repos/repo/anchored-sessions', route => route.fulfill({ status: 500, json: { error: { message: 'refused' } } }));
+  await page.goto(session('mine'));
+  await expect(page.getByText('words 0 about settings', { exact: true }).last()).toBeVisible();
+  await expect(page.locator('.anchor-shown, [data-shown-from], [data-share-mark]')).toHaveCount(0);
+  await expect(page.locator('main')).not.toContainText(/teammates can read|only you/i);
 });
 
-test('a part that teammates read as a whole says so, and so does a commit', async ({ page }) => {
+test('a part that teammates can read as a whole says so, and so does a commit', async ({ page }) => {
   const { clean } = await open(page, author({ on: true, since: minutesAgo(301) }, shownFrom(300, 10)), session('mine'));
-  await expect(page.locator('.anchor-parts [data-share-mark]')).toHaveText(['teammates read it', 'teammates read it']);
+  await expect(page.locator('.anchor-parts [data-share-mark]')).toHaveText(['teammates can read it', 'teammates can read it']);
+  await expect(page.getByText(ONLY_YOU)).toHaveCount(0);
   await page.goto(HELD);
-  await expect(page.locator('[data-share-mark]')).toHaveText(['teammates read it', 'teammates read it']);
+  await expect(page.locator('[data-share-mark]')).toHaveText(['teammates can read it', 'teammates can read it']);
+  // The mark of a commit stands beside the box of its segment, not against it.
+  const [box, mark] = await Promise.all(['a.ds-b', '[data-share-mark]'].map(one => page.locator('[data-held-commit]').locator(one).boundingBox()));
+  expect(mark!.x - box!.x - box!.width).toBeGreaterThan(2);
   // The graph does not say of a commit teammates know that only its author does.
   await page.goto(commitPage('b'));
   await expect(page.locator('.anchor-unpushed')).toHaveText('Not pushed yet');
-  await expect(page.locator('[data-shown-from]')).toHaveText('Teammates read from here');
+  await expect(page.locator('[data-shown-from]')).toHaveText('Teammates can read from here');
   clean();
 });
 
 test('the author is told what stays closed, and where to show what comes next', async ({ page }) => {
   const { clean } = await open(page, author({ on: true, since: minutesAgo(100) }), session('earlier'));
   const notice = page.locator('.anchor-rest-notice');
-  await expect(notice).toHaveText('No commit yet: Teammates cannot read this part. They can once this session commits and you push. It was said before you turned this on.');
+  await expect(notice).toHaveText('No commit yet: Teammates cannot read this part. They can once this session commits and you push. It was said before you turned on showing teammates what is not pushed.');
   await expect(page.locator('[data-part="rest"]')).toContainText('only you');
+  await notice.getByRole('link', { name: /^It was said before/ }).click();
+  await expect(toggle(page)).toHaveAttribute('aria-checked', 'true');
   // Said partly after it was turned on, by a cxt that does not say when: it is not said to be older.
   await page.goto(session('mine'));
   await expect(notice).toContainText('Teammates cannot read this part');
@@ -226,10 +258,19 @@ test('the author is told what stays closed, and where to show what comes next', 
   off.clean();
 });
 
+test('a public repository offers nothing that cannot be turned on there, also after its switch was seen', async ({ page }) => {
+  const { clean } = await open(page, { ...author({ on: false }), visibility: 'public' }, HELD);
+  await expect(toggle(page)).toBeDisabled();
+  await page.locator('[data-held-part="claude:mine"]').getByRole('link', { name: 'After the last commit' }).click();
+  await expect(page.locator('.anchor-rest-notice')).toContainText('Teammates cannot read this part');
+  await expect(page.getByRole('link', { name: en.anchored.shareLink })).toHaveCount(0);
+  clean();
+});
+
 test('a teammate reads what is shown, and is told where something is left out', async ({ page }) => {
   const world = teammate(), since = world.bodies.theirs.shown!.since;
   const { asked, clean } = await open(page, world, session('theirs'));
-  await expect(page.locator('.anchor-shared')).toHaveText(`Session of mina. You read what is pushed, and what mina shows teammates since ${when(since)}.`);
+  await expect(page.locator('.anchor-shared')).toHaveText(`Session of mina. You read what is pushed, and what was said from ${when(since)} on, which mina shows teammates.`);
   const parts = page.locator('.anchor-parts > ol > li');
   await expect(parts.nth(1)).toContainText('The beginning of this part is not shown.');
   await expect(parts.nth(1)).not.toContainText('command');
@@ -265,6 +306,7 @@ test('what an author stops showing leaves an open tab, and is not kept', async (
   // The commit that is not pushed is read first, then the session.
   const { asked, clean } = await open(page, world, commitPage('b'));
   await expect(page.getByText('words 14 about settings')).toBeVisible();
+  expect(await kept(page)).not.toEqual([]);
   await menu(page).getByRole('link', { name: /^All sessions/ }).click();
   await page.locator('.anchor-card').getByRole('link', { name: 'Keep old settings names' }).click();
   expect(await readAll(page)).toContain(36);
@@ -272,6 +314,8 @@ test('what an author stops showing leaves an open tab, and is not kept', async (
   await expect(page.getByText('words 36 about settings')).toHaveCount(0, { timeout: 20_000 });
   await expect(page.locator('.anchor-shared')).toHaveText(/^Session of mina\. .*pushed/);
   await expect(page.locator('.anchor-shared')).not.toContainText('shows teammates');
+  // Nothing of it stays in memory either, of the commit, the session or its conversation.
+  await expect.poll(() => kept(page)).toEqual([]);
   expect(await readAll(page)).toEqual(numbers(0, 10));
   await expect(page.locator('[data-share-mark], [data-left-out]')).toHaveCount(0);
   // Going back to the commit does not bring it back either.
@@ -293,6 +337,91 @@ test('what an author stops showing leaves an open tab, and is not kept', async (
   await expect(page.locator('.anchor-shared')).toContainText(when(again.since), { timeout: 20_000 });
   expect(await readAll(page)).toContain(36);
   expect(offsets(asked.slice(before))).toEqual(expect.arrayContaining([0, 14, 31]));
+  clean();
+});
+
+for (const late of [false, true]) test(`a session opened by its link is read once, and nothing of it is kept${late ? ', when the list comes after it' : ''}`, async ({ page }) => {
+  const world = teammate();
+  let answer = () => {};
+  const held = new Promise<void>(resolve => { answer = resolve; });
+  if (late) await page.route('**/repos/repo/anchored-sessions', async route => { await held; await route.fallback(); });
+  const { asked, clean } = await open(page, world, session('theirs', '&segment=2'));
+  await expect(page.getByText('words 14 about settings')).toBeVisible();
+  answer();
+  await expect(page.locator('.anchor-shared')).toContainText('mina shows teammates');
+  await page.waitForLoadState('networkidle');
+  expect(count(asked, 'GET /repos/repo/anchored-sessions/claude/theirs')).toBe(1);
+  expect(offsets(asked).filter(at => at === 14)).toHaveLength(1);
+  expect(asked.filter(one => /\/tools\?.*offset=14/.test(one))).toHaveLength(1);
+  closed(world);
+  await expect(page.getByText('words 14 about settings')).toHaveCount(0, { timeout: 20_000 });
+  await expect.poll(() => kept(page)).toEqual([]);
+  clean();
+});
+
+for (const status of [403, 404]) test(`who loses access reads nothing more of it in an open tab, and reads it again with access (${status})`, async ({ page }) => {
+  const world = teammate();
+  const { unexpected } = await open(page, world, commitPage('b'));
+  await expect(page.getByText('words 14 about settings')).toBeVisible();
+  const box = page.getByRole('searchbox', { name: 'Search' });
+  await box.fill('settings');
+  await box.press('Enter');
+  await expect(page.locator('.anchor-refs > li')).toHaveCount(3);
+  await menu(page).getByRole('link', { name: /^All sessions/ }).click();
+  await page.locator('.anchor-card').getByRole('link', { name: 'Keep old settings names' }).click();
+  expect(await readAll(page)).toContain(36);
+  expect((await kept(page)).join()).toContain('anchored-search');
+  world.lost = status;
+  await expect(page.getByText(/^words \d+ about settings$/)).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.locator('main')).not.toContainText('You read what is pushed');
+  await expect(page.locator('main')).not.toContainText('Keep old settings names');
+  await expect.poll(() => kept(page)).toEqual([]);
+  world.lost = undefined;
+  await expect(page.locator('.anchor-shared')).toContainText('mina shows teammates', { timeout: 20_000 });
+  expect(await readAll(page)).toContain(36);
+  expect(unexpected).toEqual([]);
+});
+
+test('a teammate is never told what its author is told, also when the list of sessions is missing', async ({ page }) => {
+  const head = page.locator('.anchor-session-head');
+  const says = async () => {
+    await expect(page.getByText('words 14 about settings')).toBeVisible();
+    await expect(head.locator('.anchor-shared')).toHaveText(/^Session of a member\. You read what is pushed, and what was said from .+ on, which that member shows teammates\.$/);
+    await expect(page.locator('.anchor-shown, [data-shown-from]')).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText(/teammates can read|only you/i);
+  };
+  // The list does not name the session yet.
+  const world = teammate(), { sessions } = world;
+  world.sessions = [];
+  const { clean } = await open(page, world, session('theirs', '&segment=2'));
+  await says();
+  Object.assign(world, { sessions, revision: world.revision + 1 });
+  await expect(head.locator('.anchor-shared')).toContainText('Session of mina.', { timeout: 20_000 });
+  clean();
+  // It cannot be read.
+  await page.route('**/repos/repo/anchored-sessions', route => route.fulfill({ status: 500, json: { error: { message: 'refused' } } }));
+  await page.reload();
+  await says();
+});
+
+test('nothing false is counted where only the end of a session is shown', async ({ page }) => {
+  const { clean } = await open(page, endOnly(), ALL);
+  const card = page.locator('.anchor-card', { hasText: 'Keep old settings names' });
+  await expect(card).toContainText('40 records \u00b7 1 segment');
+  await expect(card).not.toContainText('command');
+  await page.goto(session('theirs'));
+  await expect(page.getByText('words 14 about settings')).toBeVisible();
+  await expect(page.locator('.anchor-session-head')).toContainText('2 segments');
+  await expect(page.locator('.anchor-session-head')).not.toContainText('command');
+  // The server does not say where a part was worked whose beginning is left out; that is not an unknown place.
+  await expect(page.locator('.anchor-parts-place')).toHaveText('Worked in: Claude Code on a computer \u00b7 desk');
+  await expect(page.locator('.anchor-parts > ol')).not.toContainText('Worked where unknown');
+  await page.goto(commitPage('b'));
+  await expect(page.getByText('words 14 about settings')).toBeVisible();
+  await expect(page.locator('[data-segment="claude:theirs#2"]')).toContainText(/Segment 2(?! of)/);
+  await page.getByText('About this segment').click();
+  await expect(page.locator('[data-about="segment"]')).toContainText('1 segment');
+  await expect(page.locator('[data-about="segment"]')).not.toContainText('command');
   clean();
 });
 
