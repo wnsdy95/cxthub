@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clampWaitDays, collectorLabel, commitOrigin, mayRename, mayStopWaiting, originNoteState, ownFailingCollectors, pushOriginsByHead, waitingPushes } from '../src/pushOrigins';
+import { clampWaitDays, collectorLabel, commitOrigin, mayRename, mayStopWaiting, namedCollectors, originNoteState, ownFailingCollectors, pushOriginsByHead, waitingPushes } from '../src/pushOrigins';
 import { en } from '../src/i18n/locales/en';
 import { ko } from '../src/i18n/locales/ko';
 import { buildAnchoredIndex } from '../src/anchoredSessions';
@@ -149,6 +149,19 @@ test('a push no collector claimed is not said to come from a computer without cx
   assert.match(en.anchored.originDetail_no_cxt_silent, /may have come from one of them/);
   assert.doesNotMatch(en.anchored.origin_no_cxt_silent, /without cxt/);
   assert.ok(ko.anchored.originDetail_no_cxt_silent.includes('{who}'));
+});
+
+test('of many computers the sentence names the two heard last, and of three all', () => {
+  const computer = (machine: string, heard: string) => ({ machine, heard_at: `2026-11-${heard}T10:00:00Z`, failing: false, own: false });
+  const silent = [computer('first', '18'), computer('last', '20'), computer('second', '19')];
+  const origin = (collectors: typeof silent) => ({ push: { branch: 'main', sha: sha('1'), at, state: 'no_cxt' as const, silent: [0] }, waiting: [], silent: collectors });
+  const named = (collectors: typeof silent) => Object.values(namedCollectors(origin(collectors))).map(list => list.map(collector => collector.machine));
+  assert.deepEqual(named(silent), [['last', 'second', 'first'], ['last', 'second', 'first']]);
+  assert.deepEqual(named([computer('oldest', '17'), ...silent]), [['last', 'second', 'first', 'oldest'], ['last', 'second']]);
+  // What was given is not put in another order.
+  assert.equal(silent[0].machine, 'first');
+  // A push no computer is named for says so itself.
+  assert.deepEqual(named([]), [[], []]);
 });
 
 test('the wait is a whole number of days from 0 to 30', () => {
