@@ -1064,53 +1064,55 @@ func (s *Service) ListAnchoredSessionRemovals(ctx context.Context, repo domain.C
 
 // AnchoredSessionContentAccess says what the caller may read of a session's
 // conversation: all of it for the uploader, the open events for another
-// member, by what counts of what is stored of the session. The document's
-// hash is for the server's own read; it is never answered to a caller.
+// member, by what counts of what is stored of the session, and of those not a
+// memory of the coding tool that tells of more than what is open. The
+// document's hash is for the server's own read; it is never answered to a
+// caller.
 func (s *Service) AnchoredSessionContentAccess(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) (domain.AnchoredContentAccess, error) {
+	access, _, err := s.anchoredContentAccess(ctx, repo, provider, sessionID)
+	return access, err
+}
+
+// anchoredContentAccess answers the access with the body it is to.
+func (s *Service) anchoredContentAccess(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) (domain.AnchoredContentAccess, domain.AnchoredSessionBody, error) {
 	if err := anchoredSessionKey(repo, provider, sessionID); err != nil {
-		return domain.AnchoredContentAccess{}, err
+		return domain.AnchoredContentAccess{}, domain.AnchoredSessionBody{}, err
 	}
-	return repositoryRead(ctx, s, func(bound context.Context) (domain.AnchoredContentAccess, error) {
+	var session domain.AnchoredSession
+	own := false
+	access, err := repositoryRead(ctx, s, func(bound context.Context) (domain.AnchoredContentAccess, error) {
 		reader, err := s.anchoredReader(bound)
 		if err != nil {
 			return domain.AnchoredContentAccess{}, err
 		}
-		session, err := reader.store.GetAnchoredSession(bound, repo, provider, sessionID)
-		if err != nil {
+		if session, err = reader.store.GetAnchoredSession(bound, repo, provider, sessionID); err != nil {
 			return domain.AnchoredContentAccess{}, err
 		}
 		content := session.Body.Content
-		access := domain.AnchoredContentAccess{}
-		if content != nil {
-			access.Parts, access.Events = content.Parts, content.Events
+		if content == nil {
+			return domain.AnchoredContentAccess{}, domain.ErrNotFound
 		}
-		if anchoredOwn(reader.actor, session.Uploader) {
-			if content == nil {
-				return domain.AnchoredContentAccess{}, domain.ErrNotFound
-			}
-			access.Open = [][2]int{{0, content.Events}}
+		access := domain.AnchoredContentAccess{Parts: content.Parts, Events: content.Events}
+		if own = anchoredOwn(reader.actor, session.Uploader); own {
+			access.Open, access.OpenTo = [][2]int{{0, content.Events}}, content.Events
 			return access, nil
 		}
 		ranges, err := reader.counted(bound, repo, session)
 		if err != nil {
 			return domain.AnchoredContentAccess{}, err
 		}
-		if content == nil || len(ranges) == 0 {
-			return domain.AnchoredContentAccess{}, domain.ErrNotFound
-		}
-		for _, span := range domain.PublishedEvents(ranges) {
-			if span[1] > content.Events {
-				span[1] = content.Events
-			}
-			if span[0] < span[1] {
-				access.Open = append(access.Open, span)
-			}
-		}
-		if len(access.Open) == 0 {
+		if access.Open = content.OpenEvents(ranges); len(access.Open) == 0 {
 			return domain.AnchoredContentAccess{}, domain.ErrNotFound
 		}
 		return access, nil
 	})
+	if err == nil && !own {
+		err = s.withholdMemories(ctx, repo, session.Body, &access)
+	}
+	if err != nil {
+		return domain.AnchoredContentAccess{}, domain.AnchoredSessionBody{}, err
+	}
+	return access, session.Body, nil
 }
 
 var _ inbound.AnchoredSessions = (*Service)(nil)

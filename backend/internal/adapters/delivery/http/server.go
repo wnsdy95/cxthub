@@ -185,6 +185,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/v1/repos/{repoID}/anchored-sessions/{provider}/{sessionID}/events", s.guard(domain.RoleViewer, s.getAnchoredSessionEvents))
 	mux.HandleFunc("GET /api/v1/repos/{repoID}/anchored-sessions/{provider}/{sessionID}/event-fragments", s.guard(domain.RoleViewer, s.getAnchoredSessionEventFragment))
 	mux.HandleFunc("GET /api/v1/repos/{repoID}/anchored-sessions/{provider}/{sessionID}/tools", s.guard(domain.RoleViewer, s.getAnchoredSessionTools))
+	mux.HandleFunc("GET /api/v1/repos/{repoID}/anchored-sessions/{provider}/{sessionID}/tool-memory", s.guard(domain.RoleViewer, s.getAnchoredToolMemory))
 	mux.HandleFunc("GET /api/v1/repos/{repoID}/anchored-search", s.guard(domain.RoleViewer, s.searchAnchored))
 	mux.HandleFunc("GET /api/v1/repos/{repoID}/anchored-memory", s.guard(domain.RoleViewer, s.bulkRead(s.readAnchoredMemory)))
 	mux.HandleFunc("PUT /api/v1/repos/{repoID}/anchored-sessions/{provider}/{sessionID}/archive", s.guard(domain.RoleMember, s.setAnchoredSessionArchive))

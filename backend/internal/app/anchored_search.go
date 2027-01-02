@@ -20,6 +20,12 @@ type anchoredSearchSession struct {
 	view  domain.AnchoredSession
 	// runs are the events the reader may read, once one was asked for.
 	runs domain.EventRuns
+	// own says that the reader uploaded the session, and body is what its
+	// report says of the whole conversation. memories are those the coding
+	// tool wrote in it, once a hit of another reader asked for them.
+	own      bool
+	body     *domain.AnchoredSessionBody
+	memories *domain.AnchoredContentAccess
 }
 
 // holds reports whether the reader may read any event of the session from
@@ -199,7 +205,7 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 			continue
 		}
 		if content := report.session.Body.Content; content != nil {
-			found.sessions = append(found.sessions, anchoredSearchSession{parts: content.Parts, view: view})
+			found.sessions = append(found.sessions, anchoredSearchSession{parts: content.Parts, view: view, own: anchoredOwn(actor, report.session.Uploader), body: &report.session.Body})
 		}
 		if strings.Contains(report.commits, query) {
 			reported.add(view, func(commit domain.AnchoredCommit) bool {

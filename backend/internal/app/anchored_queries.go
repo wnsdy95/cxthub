@@ -27,6 +27,9 @@ func (s *Service) ReadAnchoredSessionFragments(ctx context.Context, repo domain.
 	if err != nil {
 		return domain.AnchoredFragmentPage{}, err
 	}
+	// A memory of the tool that the caller is not given is as if it were not
+	// open: the spans the page names leave it out.
+	access = access.Given()
 	page := domain.AnchoredFragmentPage{Fragments: []domain.DocEventFragment{}, Total: access.Events, Open: access.Open, NextIndex: -1}
 	start, span, open := access.From(index)
 	if !open {
@@ -158,6 +161,10 @@ func (q *AnchoredReadService) PrepareAnchoredSearch(repo domain.ContentHash) {
 
 func (q *AnchoredReadService) SearchAnchored(ctx context.Context, repo domain.ContentHash, query string) (domain.AnchoredSearchResult, error) {
 	return q.service.SearchAnchored(ctx, repo, query)
+}
+
+func (q *AnchoredReadService) AnchoredToolMemory(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) (*domain.ToolMemoryPlace, error) {
+	return q.service.AnchoredToolMemory(ctx, repo, provider, sessionID)
 }
 
 func (q *AnchoredReadService) ReadAnchoredSessionFragments(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string, index, offset, limit, budget int) (domain.AnchoredFragmentPage, error) {

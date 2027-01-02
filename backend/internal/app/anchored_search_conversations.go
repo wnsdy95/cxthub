@@ -327,6 +327,14 @@ func (p *anchoredTextPage) search(ctx context.Context, number int) (bool, error)
 		if !session.holds(hit.index, hit.index+1) {
 			return true
 		}
+		if gives, err := p.service.givesMemory(ctx, p.repo, session, hit.index); err != nil {
+			// What the session gives is not known now; the next search may
+			// say it.
+			p.truncated = true
+			return false
+		} else if !gives {
+			return true
+		}
 		if kept == domain.AnchoredSearchSessionHits || p.full() {
 			p.truncated = true
 			return false

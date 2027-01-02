@@ -173,6 +173,11 @@ type AnchoredMemory struct {
 	// looked at, or on the branch asked for, without another commit: no
 	// summary holds what was said there. The newest comes first.
 	OwnRests []AnchoredOwnRest `json:"own_rests,omitempty"`
+	// ToolMemories are what the coding tools themselves wrote of the sessions
+	// that made the commits looked at, when they compacted them: the newest
+	// of each session that the caller may read, of the session that made the
+	// newest commit first.
+	ToolMemories []ToolMemory `json:"tool_memories,omitempty"`
 }
 
 const (

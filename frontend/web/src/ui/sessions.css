@@ -171,6 +171,10 @@ a.anchor-commit:hover .anchor-commit-subject { text-decoration: underline; text-
 .anchor-used summary { color: var(--color-ink-soft); font-weight: var(--font-weight-regular); }
 @media (max-width: 600px) { .anchor-facts dl { grid-template-columns: minmax(0, 1fr); gap: 0; } .anchor-facts dd { margin-bottom: var(--space-2); } }
 
+/* The memory the coding tool wrote: a line above the conversation, which keeps its place while it is looked for. */
+.anchor-memory { min-height: var(--layout-target-min); margin-bottom: var(--space-3); }
+.anchor-memory-text { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); max-width: var(--layout-measure); padding: var(--space-3) var(--space-4); border: var(--border-width-hairline) solid var(--color-hairline); }
+
 /* ---- Manual notes ---- */
 .anchor-commit-pane > .anchor-notes { padding: var(--space-4) var(--space-6) var(--space-6); border-top: var(--border-width-hairline) solid var(--color-ink); }
 .anchor-block + .anchor-notes { border-top: 0; }

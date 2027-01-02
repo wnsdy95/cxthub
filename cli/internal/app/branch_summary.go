@@ -31,6 +31,10 @@ const branchOwnRestsHeading = "Sessions of the same person that went on after th
 // branchNotesHeading stands above the notes people wrote by hand.
 const branchNotesHeading = "Notes people wrote by hand about these commits (session_commit gives more of a long one):"
 
+// branchToolMemoryHeading stands above the memory a coding tool wrote of a
+// session when it compacted the conversation.
+const branchToolMemoryHeading = "What the coding tool itself wrote down of a session that made some of these commits, when it compacted the conversation. It tells of that session from its beginning, so also of other work. The command gives all of it:"
+
 // cxthubToolsNote is what a session is told when it starts: how the CXTHub
 // MCP tools that `cxt setup` connects help before changing code. It asks for
 // nothing where the tools are not connected.
@@ -50,8 +54,12 @@ const (
 	restNameRoom      = 80
 	// noteRoom bounds a note people wrote, and restAnswerRoom the last answer
 	// of a part not pushed yet. Both get less with the sessions' answers.
-	noteRoom        = 500
-	restAnswerRoom  = 500
+	noteRoom       = 500
+	restAnswerRoom = 500
+	// toolMemoryRoom bounds the memory a coding tool wrote of a session, and
+	// toolMemoryLeast is what it is shortened to before anything else is.
+	toolMemoryRoom  = 2000
+	toolMemoryLeast = 800
 	branchGivenWait = time.Second
 	// branchRestsWait bounds how long the start of a session that was told of
 	// its branch waits for what is new there, which is mostly nothing.
@@ -207,6 +215,7 @@ func (s *BranchSummaryService) branchText(ctx context.Context, in inbound.Branch
 	if err == nil {
 		given.Rests = page.placeRests(memory, last.Rests)
 		page.ownRests = domain.AnchoredOwnRestsToGive(memory.OwnRests, in.Provider, in.SessionID)
+		page.toolMemory = domain.AnchoredToolMemoryToGive(memory.ToolMemories, in.Provider, in.SessionID)
 		page.placeNotes(memory)
 		err = s.placeSessions(ctx, in, memory, &page)
 	}
@@ -214,7 +223,7 @@ func (s *BranchSummaryService) branchText(ctx context.Context, in inbound.Branch
 		if page.sessionsOnly || len(page.commits) == 0 {
 			return branchTold{}, err
 		}
-		page.sessions, page.elsewhere, page.notes, page.ownRests = nil, nil, nil, nil
+		page.sessions, page.elsewhere, page.notes, page.ownRests, page.toolMemory = nil, nil, nil, nil, nil
 	}
 	if page.empty() {
 		return branchTold{given: given}, nil
@@ -312,7 +321,8 @@ func summaryPlace(summary domain.AnchoredSummary) string {
 // branch when none of them has one. sessionsOnly is set when the commits were
 // given before. rests are the parts not pushed yet the session was not told
 // of, ownRests the other sessions of the same person that went on after their
-// last commit, and notes what people wrote by hand about the commits.
+// last commit, notes what people wrote by hand about the commits, and
+// toolMemory what the coding tool wrote of a session that made some of them.
 type branchPage struct {
 	branch       string
 	commits      []domain.BranchCommit
@@ -323,10 +333,11 @@ type branchPage struct {
 	rests        []domain.AnchoredRest
 	ownRests     []domain.AnchoredOwnRest
 	notes        []domain.AnchoredMemoryNote
+	toolMemory   *domain.AnchoredToolMemory
 }
 
 func (p branchPage) empty() bool {
-	return len(p.sessions) == 0 && p.elsewhere == nil && len(p.rests) == 0 && len(p.ownRests) == 0 && len(p.notes) == 0 && (p.sessionsOnly || len(p.commits) == 0)
+	return len(p.sessions) == 0 && p.elsewhere == nil && len(p.rests) == 0 && len(p.ownRests) == 0 && len(p.notes) == 0 && p.toolMemory == nil && (p.sessionsOnly || len(p.commits) == 0)
 }
 
 // placeRests puts on the page the parts teammates show that are not among
@@ -352,21 +363,26 @@ func (p *branchPage) placeNotes(memory domain.AnchoredMemory) {
 	}
 }
 
-// fit writes the page in at most room characters. Too long, it shortens the
-// answers first, then the commits' texts, then leaves out the commits given in
-// one line, then the person's own sessions and the notes; the subjects of the
-// newest commits and where to read what is not pushed yet always stay. It is
-// empty when even that is too long.
+// fit writes the page in at most room characters. Too long, it shortens what
+// the coding tool wrote first, then the answers, then leaves out what the tool
+// wrote, then shortens the commits' texts, then leaves out the commits given
+// in one line, then the person's own sessions and the notes; the subjects of
+// the newest commits and where to read what is not pushed yet always stay. It
+// is empty when even that is too long.
 func (p branchPage) fit(room int) string {
 	const step = 100
-	answers, texts, lines := sessionAnswerRoom, commitTextRoom, domain.BranchCommitsRead
+	written, answers, texts, lines := toolMemoryRoom, sessionAnswerRoom, commitTextRoom, domain.BranchCommitsRead
 	for {
-		text := p.write(answers, texts, lines)
+		text := p.write(written, answers, texts, lines)
 		switch {
 		case domain.TextUnits(text) <= room:
 			return text
+		case p.toolMemory != nil && written > toolMemoryLeast:
+			written -= step
 		case answers > 2*step:
 			answers -= step
+		case p.toolMemory != nil:
+			p.toolMemory = nil
 		case texts > 0:
 			texts -= step
 		case lines > 0:
@@ -387,8 +403,10 @@ func (p branchPage) fit(room int) string {
 // for a line of cxt.
 const quotedLine = "\n> "
 
-// write writes the page with at most answers characters of each answer, texts of each commit's message, and lines commits in one line.
-func (p branchPage) write(answers, texts, lines int) string {
+// write writes the page with at most written characters of what the coding
+// tool wrote of a session, answers of each answer, texts of each commit's
+// message, and lines commits in one line.
+func (p branchPage) write(written, answers, texts, lines int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\nThis folder is on the branch %s. ", branchSummaryPrefix, strconv.QuoteToASCII(p.branch))
 	switch {
@@ -490,6 +508,21 @@ func (p branchPage) write(answers, texts, lines int) string {
 		for _, commit := range before[:min(lines, len(before))] {
 			fmt.Fprintf(&b, "- %s %s\n", commit.SHA, commit.Subject)
 		}
+	}
+	if memory := p.toolMemory; memory != nil {
+		b.WriteString("\n" + branchToolMemoryHeading + "\n- ")
+		if title := domain.ClipText(domain.PlainLine(memory.Title), restNameRoom); title != "" {
+			b.WriteString(strconv.Quote(title) + ", ")
+		}
+		if name := domain.ClipText(domain.PlainLine(memory.UploaderName), restNameRoom); name != "" {
+			fmt.Fprintf(&b, "a session of %s, ", name)
+		}
+		if memory.AfterCommit != "" {
+			fmt.Fprintf(&b, "after %s, ", memory.AfterCommit)
+		}
+		text, _ := domain.MemoryExcerpt(memory.Text, written)
+		fmt.Fprintf(&b, "written at %s: session_read %s %s, segment memory%s%s\n", memory.WrittenAt.UTC().Format(time.RFC3339), memory.Provider, memory.SessionID,
+			quotedLine, strings.ReplaceAll(text, "\n", quotedLine))
 	}
 	return b.String()
 }

@@ -1013,7 +1013,10 @@ to do at the commit, at most twenty tasks of Claude Code's or Codex's list
 wrote when it compacted the conversation (Claude Code's compaction summary, or
 the context Codex keeps after a compaction) is never read into a commit's
 summary: it tells of the work before the compaction, which may be days and
-commits earlier. A segment in which nothing was said, such as one whose commit
+commits earlier. Claude Code writes it into the conversation, so it is uploaded
+with it, and the server gives the newest one of a session beside the
+summaries, to the uploader always and to anyone else once everything it tells
+of is pushed. A segment in which nothing was said, such as one whose commit
 was made right after another, has no summary. The home folder of the computer
 that writes a summary is written `~`, and the folder names tools derive from a
 working folder `<project>`. A session that made no commit has no
@@ -2084,6 +2087,15 @@ text, quoted with `>`. A note about a pull request's own commit says which
 commit that became. They come with the commits, once for each branch; a note
 written later is found with `session_commit`.
 
+Below the commits stands, at the end, what the coding tool itself wrote down of
+one of the sessions that made them, when it compacted that conversation: the
+newest memory the server names, up to 2,000 characters, quoted with `>`, with
+the title of the session, whose it is, the commit it follows, when it was
+written and the `session_read` call that gives all of it (`segment memory`). Each
+section of it keeps its beginning. What the person asked and what was still to
+do are left out of it, as they are of an answer. It may tell of work on other
+branches too, and the text says so. A memory of this very session is not given.
+
 Where `secrets.suspected` is `ask` and strings wait for an answer, a start or
 prompt hook also gives one line: how many strings were masked,
 and that the agent is to run `cxt secrets suspected` and ask the person, not
@@ -2114,7 +2126,8 @@ of a session, and waits at most one second. Without an answer it says nothing
 of them, and the next start asks again. At a prompt it is not asked.
 
 The text begins with the name of the branch and says that it records earlier
-work, not instructions. Of another session it holds the last answer only: what
+work, not instructions. Of another session it holds the last answer and, of one
+of them, the tool's own memory: what
 that session was asked, what its person decided, its tasks and its plans are
 left out; `session_commit` shows the decisions and the tasks. A summary an earlier cxt stored may
 hold the tool's compaction summary and no answer after it: of that, the
@@ -2123,7 +2136,8 @@ to the same room. Home folders are written `~`, and the folder names tools
 derive from a working folder `<project>`. The note and this text are at most
 8,000 characters together, counted as Claude Code counts them (UTF-16 units),
 and less when a line about suspected secrets or failing uploads leaves less. When they are longer,
-the sessions' answers and the notes are shortened first, then the commits' messages, then the
+the tool's memory is shortened first, to 800 characters, then the sessions' answers and the notes,
+then the memory is left out, then the commits' messages, then the
 one-line commits are left out, and last the person's own sessions and the notes;
 the subjects of the newest three stay, and so does what teammates show.
 
