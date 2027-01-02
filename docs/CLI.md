@@ -1483,7 +1483,7 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `not-set-up`, `not-connected` | cxt is not set up here, or no server is configured | `cxt setup` |
 | `collector-off` | automatic upload is turned off | `cxt config segments.auto on` |
 | `collector-never-ran` | the collector has not run here yet | `cxt segments push` |
-| `collector-failing` | its last run failed, with the error | `cxt login` for a missing login, else `cxt segments push` |
+| `collector-failing` | its last run failed, with the error, and since when every run has | `cxt login` for a missing login, else `cxt segments push` |
 | `collector-behind` | sessions have records newer than its last run, more than 10 minutes old | `cxt segments push` |
 | `unread-records` | records exist that were not read, with the reason | install `sqlite3` (on Windows `winget install SQLite.SQLite`), or update cxt, when that is the reason |
 | `hooks-in-worktree` | the Git hooks run from a folder the worktree tracks (core.hooksPath), so Git checks the scripts out like any file, with CRLF under `core.autocrlf=true`; a problem when cxt's scripts there hold CRLF now (Windows) | `cxt setup` to write them again with LF, and `<folder>/* text eol=lf` in .gitattributes or a hooks folder outside the worktree |
@@ -1846,13 +1846,15 @@ file, when it sees the session for the first time, when a summary is written
 changed, and when the copy on this computer was not whole. After a run that
 failed for a reason that holds for every session (no login, no access, a
 server without these routes, no connection) the next one waits 10 minutes. A failed run never
-fails the hook, Git or the agent.
+fails the hook, Git or the agent. When every run has failed for three hours or
+more, from the first failed one to the last, the agent session is told, so that
+the person hears of it (see `cxt hook`).
 
 What it keeps on this computer:
 
 - beside Git's own files of the repository (`<git-dir>/cxt/`): what was last
   sent (`collector-v1.json`, with the moment automatic reading began, how
-  the last run ended and, for each session, where its sealed parts end,
+  the last run ended, since when the runs fail and, for each session, where its sealed parts end,
   which documents hold them, the server's hash of its report and
   fingerprints of the token counts last sent and of counts the server
   refused), a lock and a request marker. This is a memory of what
@@ -2066,6 +2068,16 @@ new questions, from what is on the computer, whatever the server answers.
 Codex's hooks give the same line. A run without a person (`claude -p`, the Agent
 SDK, `codex exec`, an agent another Codex agent started) is not told.
 
+When every automatic upload of the repository has failed for three hours or
+more, a start or prompt hook gives one line about that as well, to the same
+sessions: since when, that what was said since may be missing in CXTHub, and
+that the agent is to run `cxt segments doctor` when it does not interrupt the
+work, and tell the person what is wrong and which command puts it right. The
+agent runs that command only when the person says so. The line does not hold the error. It
+is given at every start, and at a prompt once in each session for as long as the
+uploads fail. It comes from what is on the computer; with `segments.auto` off,
+or without a server, it is not given.
+
 What teammates show before it is pushed stands above the commits, when the
 server names any: at most three parts of sessions, each with the person's name,
 the commit it follows, the time of the last thing said in it, and the
@@ -2084,7 +2096,7 @@ sections on the concepts, files, errors and problems of the work are given, cut
 to the same room. Home folders are written `~`, and the folder names tools
 derive from a working folder `<project>`. The note and this text are at most
 8,000 characters together, counted as Claude Code counts them (UTF-16 units),
-and less when a line about suspected secrets leaves less. When they are longer,
+and less when a line about suspected secrets or failing uploads leaves less. When they are longer,
 the sessions' answers are shortened first, then the commits' messages, then the
 one-line commits are left out; the subjects of the newest three stay, and so
 does what teammates show.

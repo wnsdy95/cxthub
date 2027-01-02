@@ -9,7 +9,8 @@
 //	    summaries along the branch its folder is on, once for each branch it
 //	    comes to; SessionStart also gives a short note on the CXTHub MCP
 //	    tools, and both say in one line when strings masked as suspected
-//	    secrets wait for the person's answer (cxt secrets suspected)
+//	    secrets wait for the person's answer (cxt secrets suspected), and
+//	    when the automatic uploads have failed for hours
 //	Stop, SessionEnd: wake the collector that reads the tools' own session
 //	    records and Git
 //
@@ -95,10 +96,8 @@ type Handler struct {
 	titleNote []string
 	// gave says that what was pending was written.
 	gave bool
-	// suspected gives the line about strings masked as suspected secrets
-	// that wait for the person's answer, empty when there is nothing to say,
-	// and told, called once the line was written.
-	suspected func(ctx context.Context, provider domain.ProviderKind, cwd, sessionID string, start bool) (line string, told func())
+	// lines are what a session is told besides the summary.
+	lines []Line
 	// user says the hook runs from the user-level settings (--event <Name>@user).
 	user   bool
 	stdin  io.Reader // for testing. nil means os.Stdin (no read from terminal)
@@ -142,11 +141,16 @@ func (h *Handler) WithAdopt(adopt func(worktree string), notice func(worktree st
 	return h
 }
 
-// WithSuspected makes the start of a session and a prompt say in one line that
-// strings masked as suspected secrets wait for the person's answer. told is
-// called once the line was written.
-func (h *Handler) WithSuspected(line func(ctx context.Context, provider domain.ProviderKind, cwd, sessionID string, start bool) (string, func())) *Handler {
-	h.suspected = line
+// Line gives one line for the person that the start of a session and a prompt
+// tell the session, empty when there is nothing to say, and told, called once
+// the line was written.
+type Line func(ctx context.Context, provider domain.ProviderKind, cwd, sessionID string, start bool) (line string, told func())
+
+// WithLines makes the start of a session and a prompt give these lines, in
+// their order: that strings masked as suspected secrets wait for the person's
+// answer, and that the automatic uploads fail.
+func (h *Handler) WithLines(lines ...Line) *Handler {
+	h.lines = lines
 	return h
 }
 
@@ -321,15 +325,17 @@ func (h *Handler) act(ctx context.Context, provider domain.ProviderKind, event, 
 		return nil
 	}
 	h.gave = false
-	var told func()
-	if h.suspected != nil {
-		var line string
-		if line, told = h.suspected(ctx, provider, summarize, sessionID, event == "SessionStart"); line != "" {
-			if h.pending != "" {
-				line = h.pending + "\n\n" + line
-			}
-			h.pending = line
+	var told []func()
+	for _, give := range h.lines {
+		line, after := give(ctx, provider, summarize, sessionID, event == "SessionStart")
+		if line == "" {
+			continue
 		}
+		told = append(told, after)
+		if h.pending != "" {
+			line = h.pending + "\n\n" + line
+		}
+		h.pending = line
 	}
 	summaries := h.summaries
 	if above {
@@ -344,9 +350,11 @@ func (h *Handler) act(ctx context.Context, provider domain.ProviderKind, event, 
 	if h.pending != "" {
 		err = errors.Join(err, h.writeContext(event, nil))
 	}
-	// A summary that fails after its note took the line along still told it.
-	if h.gave && told != nil {
-		told()
+	// A summary that fails after its note took the lines along still told them.
+	if h.gave {
+		for _, after := range told {
+			after()
+		}
 	}
 	return err
 }

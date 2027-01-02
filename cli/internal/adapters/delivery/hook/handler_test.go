@@ -138,7 +138,7 @@ func (roomySummaries) DeliverBranchSummary(_ context.Context, in inbound.BranchS
 func TestHandlerGivesTheSummaryTheRoomTheLinesLeave(t *testing.T) {
 	cwd := gitRepository(t, true)
 	line := strings.Repeat("\uac00 ", 2000) + "?"
-	h := NewHandler().WithBranchSummaries(roomySummaries{}).WithSuspected(func(context.Context, domain.ProviderKind, string, string, bool) (string, func()) {
+	h := NewHandler().WithBranchSummaries(roomySummaries{}).WithLines(func(context.Context, domain.ProviderKind, string, string, bool) (string, func()) {
 		return line, func() {}
 	})
 	var output bytes.Buffer
@@ -147,6 +147,34 @@ func TestHandlerGivesTheSummaryTheRoomTheLinesLeave(t *testing.T) {
 	}
 	if text := givenContext(t, output.Bytes(), "SessionStart"); domain.TextUnits(text) != domain.HookContextMaxText || !strings.HasPrefix(text, line+"\n\ns") {
 		t.Fatalf("%d characters: %.60q", domain.TextUnits(text), text)
+	}
+}
+
+// Every line a session is to be told goes out in one answer, in order, and only
+// what was given is remembered.
+func TestHandlerGivesSeveralLines(t *testing.T) {
+	cwd := gitRepository(t, true)
+	lines, told := map[string]string{"a": "FIRST", "b": "", "c": "THIRD"}, ""
+	give := func(name string) Line {
+		return func(context.Context, domain.ProviderKind, string, string, bool) (string, func()) {
+			if lines[name] == "" {
+				return "", nil
+			}
+			return lines[name], func() { told += name }
+		}
+	}
+	h := NewHandler().WithLines(give("a"), give("b"), give("c"))
+	payload := hookPayload{Cwd: cwd, SessionID: "55555555-5555-4555-8555-555555555555"}
+	var output bytes.Buffer
+	if err := run(t, h, domain.ProviderClaude, "UserPromptSubmit", payload, &output); err != nil {
+		t.Fatal(err)
+	}
+	if text := givenContext(t, output.Bytes(), "UserPromptSubmit"); text != "FIRST\n\nTHIRD" || told != "ac" {
+		t.Fatalf("given %q, told %q", text, told)
+	}
+	h.stdout, told = hookWriter(func([]byte) (int, error) { return 0, errors.New("output closed") }), ""
+	if err := run(t, h, domain.ProviderClaude, "UserPromptSubmit", payload, nil); err == nil || told != "" {
+		t.Fatalf("lines that did not reach the tool: %v, told %q", err, told)
 	}
 }
 
@@ -331,7 +359,7 @@ func TestHandlerSaysThatSuspectedSecretsWait(t *testing.T) {
 	offline, closed := errors.New("server unreachable"), errors.New("output closed")
 	summaries := &hookSummaries{text: "SUMMARY"}
 	line, told, starts := "3 STRINGS WAIT", 0, []bool{}
-	h := NewHandler().WithBranchSummaries(summaries).WithSuspected(func(_ context.Context, provider domain.ProviderKind, at, session string, start bool) (string, func()) {
+	h := NewHandler().WithBranchSummaries(summaries).WithLines(func(_ context.Context, provider domain.ProviderKind, at, session string, start bool) (string, func()) {
 		if provider != domain.ProviderClaude || at != cwd || session != payload.SessionID {
 			t.Errorf("asked for %s %s %s", provider, at, session)
 		}

@@ -449,7 +449,7 @@ func buildContainer(cfg config) container {
 	// one of them acts.
 	// Each run of a tool's hook is noted, for cxt doctor.
 	hookHdl.WithOnce(agenthooks.Claim, claudeProjectHook, agenthooks.NoteRun)
-	hookHdl.WithSuspected(suspectedHookLine)
+	hookHdl.WithLines(suspectedHookLine, uploadsFailingHookLine)
 	printed, _, _ := buildVersions()
 	clictr := &delivcli.Container{
 		Version:           printed,

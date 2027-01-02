@@ -256,6 +256,29 @@ func TestCollectorRemembersOnlyWhatTheServerTook(t *testing.T) {
 	if sentKeys != 1 {
 		t.Fatalf("remembered reports: %+v", state.Sessions)
 	}
+	// Since when the runs fail is remembered until one ends well, or until
+	// the clone names another repository.
+	began := state.LastRun.At
+	if state.FailingSince != began {
+		t.Fatalf("failing since %q, the run began at %q", state.FailingSince, began)
+	}
+	calls = 1
+	h.now = h.now.Add(time.Hour)
+	_, _ = h.service.CollectSegments(context.Background(), "/work/app")
+	if state = h.state.state; state.FailingSince != began || state.LastRun.At == began {
+		t.Fatalf("after a second failed run: since %q, last %+v", state.FailingSince, state.LastRun)
+	}
+	failing := h.state.state
+	h.repo.ID = domain.HashContent([]byte("another synthetic repository"))
+	calls, h.now = 1, h.now.Add(time.Hour)
+	_, _ = h.service.CollectSegments(context.Background(), "/work/app")
+	if state = h.state.state; state.FailingSince != state.LastRun.At {
+		t.Fatalf("with another repository: since %q, last %+v", state.FailingSince, state.LastRun)
+	}
+	h.state.state, calls = failing, 2
+	if _, err := h.service.CollectSegments(context.Background(), "/work/app"); err != nil || h.state.state.FailingSince != "" || h.state.state.LastRun.Error != "" {
+		t.Fatalf("after a run that ended well: %v %+v", err, h.state.state)
+	}
 }
 
 func TestCollectorRegistersBranchesOnlyWhenTheyChanged(t *testing.T) {

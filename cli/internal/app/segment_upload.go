@@ -650,6 +650,7 @@ func (s *SegmentUploadService) CollectSegments(ctx context.Context, cwd string) 
 	// What was sent was sent to one repository on one server.
 	if target := string(repo.ID) + "\n" + repo.RemoteURL; state.Target != target {
 		state.Target, state.Sessions, state.Branches, state.Worktrees, state.OriginBranches, state.Reported = target, nil, "", "", "", ""
+		state.LastRun, state.FailingSince = nil, ""
 	}
 	if state.Sessions == nil {
 		state.Sessions = map[string]domain.CollectorSessionState{}
@@ -676,14 +677,15 @@ func (s *SegmentUploadService) CollectSegments(ctx context.Context, cwd string) 
 	// Whether the run ended well or not: the server is told which pushes
 	// this clone made, and what went wrong.
 	s.reportCollector(ctx, cwd, string(repo.ID), &state, runErr)
-	state.LastRun = &domain.CollectorRun{At: now.Format(time.RFC3339Nano), Millis: s.now().UTC().Sub(now).Milliseconds(), Stored: result.Stored, Unchanged: result.Unchanged, Refused: result.Refused, Kept: result.Kept, Protected: result.Protected,
+	ended := domain.CollectorRun{At: now.Format(time.RFC3339Nano), Millis: s.now().UTC().Sub(now).Milliseconds(), Stored: result.Stored, Unchanged: result.Unchanged, Refused: result.Refused, Kept: result.Kept, Protected: result.Protected,
 		Version: domain.CollectorLine(s.version, domain.CollectorVersionLimit), Path: s.program}
 	if result.Usage != nil {
-		state.LastRun.UsageNotSent, state.LastRun.UsageRefused = result.Usage.NotSent, result.Usage.Refused
+		ended.UsageNotSent, ended.UsageRefused = result.Usage.NotSent, result.Usage.Refused
 	}
 	if runErr != nil {
-		state.LastRun.Error = runErr.Error()
+		ended.Error = runErr.Error()
 	}
+	state.RunEnded(ended)
 	// What was sent before a failure was still sent.
 	if err := s.state.SaveCollectorState(context.WithoutCancel(ctx), cwd, state); err != nil && runErr == nil {
 		runErr = err
