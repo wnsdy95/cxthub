@@ -47,6 +47,20 @@ export function commitOrigin(byHead: Map<string, CommitOrigin>, pushHead: string
   return pushHead ? byHead.get(pushHead) : undefined;
 }
 
+/** With more computers than this to name, a sentence names the first ones and counts the others. */
+const NAMED_COMPUTERS = 3;
+
+/**
+ * The computers the sentence about a commit without a session speaks of, the one heard last first: it was the one in
+ * use nearest to the push. `said` are those the sentence names; the others are in a list of their own.
+ */
+export function namedCollectors(origin: CommitOrigin): { all: PushCollector[]; said: PushCollector[] } {
+  const state = originNoteState(origin);
+  const all = state === 'unknown' ? [...origin.waiting] : state === 'no_cxt_silent' ? [...origin.silent] : origin.collector ? [origin.collector] : [];
+  all.sort((left, right) => Date.parse(right.heard_at) - Date.parse(left.heard_at));
+  return { all, said: all.length > NAMED_COMPUTERS ? all.slice(0, NAMED_COMPUTERS - 1) : all };
+}
+
 /** The caller's own collectors whose last run failed: the one person who can repair them is told. */
 export function ownFailingCollectors(view: PushOriginView | undefined): PushCollector[] {
   return (view?.collectors ?? []).filter(collector => collector.own && collector.failing);

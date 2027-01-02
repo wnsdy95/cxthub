@@ -2225,6 +2225,8 @@ export const en: Messages = {
     origin_no_cxt_silent: 'no cxt reported it',
     originDetail_no_cxt_silent: 'No cxt reported this push, and the wait for it is over. These computers with cxt were active in the week before the push and have not reported since: {who}. It may have come from one of them, if its cxt stopped working.',
     originDetail_unknown: 'Not known yet where this was pushed from. It waits until {until} for these computers with cxt, which have not reported since the push: {who}. If one of them made it, its cxt is not working.',
+    originMore: 'and {count} more',
+    originAll: 'All {count} computers',
     cloudCollector: 'Cloud session {id}',
     waitingTitle: 'Waiting',
     waitingLead: 'These pushes came without a session. Each waits for the computers with cxt below to report it, until its wait ends. After that it shows as having no session.',

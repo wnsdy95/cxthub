@@ -2228,6 +2228,8 @@ export const ko = {
     origin_no_cxt_silent: '알린 cxt 없음',
     originDetail_no_cxt_silent: '이 push를 알린 cxt가 없고, 기다리는 시간도 끝났습니다. cxt가 있는 다음 컴퓨터는 push 전 일주일 사이에 쓰였지만 그 뒤로 소식이 없습니다: {who}. 이 가운데 한 대의 cxt가 멈췄다면 그 컴퓨터에서 push되었을 수도 있습니다.',
     originDetail_unknown: '어디서 push되었는지 아직 알 수 없습니다. cxt가 있는 다음 컴퓨터가 push 뒤로 소식이 없어서, {until}까지 기다립니다: {who}. 이 가운데 한 대가 push했다면 그 컴퓨터의 cxt가 동작하지 않는 것입니다.',
+    originMore: '외 {count}대',
+    originAll: '컴퓨터 {count}대 모두 보기',
     cloudCollector: '클라우드 세션 {id}',
     waitingTitle: '기다리는 중',
     waitingLead: '아래 push는 세션 없이 올라왔습니다. 각 push는 아래 컴퓨터의 cxt가 알려 주기를 정해진 때까지 기다립니다. 그 뒤에는 세션 없음으로 보입니다.',

@@ -1490,6 +1490,57 @@ test('a commit without a session says where it was pushed from, and the owner of
   expect(unexpected).toEqual([]);
 });
 
+test('a commit that many computers may have pushed names two of them, and lists all in a fold', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const member = fixture('member', []);
+  const ids = ['a', 'b', 'c', 'd', 'e'].map(letter => letter.repeat(20));
+  const names: Record<string, string> = {};
+  let visitor = false;
+  const unexpected = await installApiFixture(page, request => {
+    if (request.method === 'GET' && request.pathname === '/api/v1/repos/repo/anchored-sessions') return { body: [] };
+    if (request.method === 'GET' && request.pathname === '/api/v1/repos/repo/remote-git') {
+      return { body: { default_branch: 'main', synced_at: at(20), branches: [{ name: 'main', sha: sha('1') }], pulls: [],
+        commits: [{ sha: sha('1'), parents: [], author_name: 'Alice', authored_at: at(10), committed_at: at(10), subject: 'commit 1', head: sha('1') }] } };
+    }
+    if (request.method === 'GET' && request.pathname === '/api/v1/repos/repo/push-origins') {
+      const collectors = ids.map((id, number) => ({ heard_at: at(number), failing: false, own: false, ...(visitor ? {} : { id, by: number === 3 ? 'bob' : 'alice', own: number !== 3, cloud: `01Cloud${number}`, name: names[id] }) }));
+      return { body: { collectors, pushes: [{ branch: 'main', sha: sha('1'), at: at(12), state: 'no_cxt', silent: [0, 1, 2, 3, 4] }] } };
+    }
+    if (request.method === 'PUT' && request.pathname === `/api/v1/repos/repo/collectors/${ids[2]}/name`) {
+      names[ids[2]] = (request.body as { name: string }).name;
+      return { body: request.body };
+    }
+    return member(request);
+  });
+  await page.goto(`/alice/app?tab=sessions&commit=${sha('1')}`);
+  const note = page.locator('[data-origin-note="no_cxt_silent"]');
+  // The one heard last was in use nearest to the push.
+  await expect(note).toContainText('since: alice · Cloud session 01Cloud4, bob · Cloud session 01Cloud3 and 3 more.');
+  await expect(note).not.toContainText('01Cloud2');
+  const fold = page.locator('[data-origin-computers="5"]');
+  await expect(page.getByRole('button', { name: 'Rename' })).toHaveCount(0);
+  await fold.getByText('All 5 computers').click();
+  await expect(fold.locator('li')).toHaveCount(5);
+  await expect(fold.locator('li').nth(1)).toContainText('Cloud session 01Cloud3 of bob · last heard');
+  // The reader's own are renamed in the list, which stays open.
+  await expect(fold.getByRole('button', { name: 'Rename' })).toHaveCount(4);
+  const own = fold.locator(`li:has([data-collector="${ids[2]}"])`);
+  await own.getByRole('button', { name: 'Rename' }).click();
+  await own.getByLabel('Name for this computer').fill('Search work');
+  await own.getByRole('button', { name: 'Save' }).click();
+  await expect(own.locator('strong')).toHaveText('Search work');
+  await expectNoAxeViolations(page, 'the list of computers');
+
+  // A visitor is told of no computer whose it is: there is nothing to list.
+  visitor = true;
+  await page.reload();
+  await expect(note).toContainText("since: a member's computer and 4 more.");
+  await expect(page.locator('[data-origin-computers]')).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
 /** A repository whose newest pushes wait for two computers: the reader's own laptop, and another member's cloud session. */
 function waitingFixture(role: string) {
   const laptop = 'a'.repeat(20);

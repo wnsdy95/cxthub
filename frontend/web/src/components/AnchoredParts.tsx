@@ -9,7 +9,7 @@ import type { AnchoredNote, AnchoredNoteTarget, AnchoredSessionSummary, PushColl
 import { useDeleteAnchoredNote, useMe, useSaveAnchoredNote } from '../hooks';
 import { ANCHORED_PROVIDERS, anchoredByTool, anchoredCommitMakers, anchoredKey, anchoredNotesFor, anchoredParent, anchoredSessionName, anchoredShortId, anchoredShortSha, anchoredSpawnedWithin, promptLead, type AnchoredCommitRow, type AnchoredHeldEntry, type AnchoredIndex } from '../anchoredSessions';
 import { computerText } from '../computerName';
-import { mayRename, originNoteState, type CommitOrigin } from '../pushOrigins';
+import { mayRename, namedCollectors, originNoteState, type CommitOrigin } from '../pushOrigins';
 import { when } from '../timeFormat';
 import { useT } from '../i18n';
 import { AppLink } from './AppLink';
@@ -276,20 +276,26 @@ export function PullLink({ pull, href }: { pull: RemotePull; href: AnchoredHref 
   return <AppLink className="ds-b" href={href({ kind: 'pull', number: pull.number })} title={pull.title}>#{pull.number}</AppLink>;
 }
 
-/** Why a commit has no session: where it was pushed from, in a sentence. The reader's own computers it names can be renamed. */
+/**
+ * Why a commit has no session: where it was pushed from, in a sentence. The reader's own computers it names can be
+ * renamed. Of many computers the sentence names two, and a fold lists them all.
+ */
 export function OriginNote({ origin }: { origin: CommitOrigin }) {
   const t = useT();
   const text = useCollectorText();
   const state = originNoteState(origin);
-  const named = state === 'unknown' ? origin.waiting : state === 'no_cxt_silent' ? origin.silent : origin.collector ? [origin.collector] : [];
+  const { all, said } = namedCollectors(origin);
   const who = (collector: PushCollector | undefined) => [collector?.by, text(collector)].filter(Boolean).join(' · ');
   const { write } = useContext(CollectorNaming);
-  const own = named.filter(collector => mayRename(collector, write));
+  const names = [...new Set(said.map(who))], more = all.length - names.length;
+  // A visitor is not told whose computers they are: there is nothing to list.
+  const listed = more > 0 && all.some(collector => collector.id);
+  const own = listed ? [] : all.filter(collector => mayRename(collector, write));
   return (
     <div className="anchor-origin-note">
       <p className="anchor-card-meta" data-origin-note={state}>
         {t(`anchored.originDetail_${state}`, {
-          who: state === 'unknown' || state === 'no_cxt_silent' ? named.map(who).join(', ') : who(origin.collector),
+          who: [names.join(', ') || who(undefined), more > 0 && t('anchored.originMore', { count: more })].filter(Boolean).join(' '),
           until: when(origin.push.wait_until, true),
         })}
         {origin.push.claimed_at && <> {t('anchored.originTimes')} <time dateTime={origin.push.at}>{when(origin.push.at, true)}</time> → <time dateTime={origin.push.claimed_at}>{when(origin.push.claimed_at, true)}</time></>}
@@ -299,6 +305,22 @@ export function OriginNote({ origin }: { origin: CommitOrigin }) {
         <ul className="anchor-origin-own">
           {own.map(collector => <li key={collector.id}><CollectorName collector={collector} /></li>)}
         </ul>
+      )}
+      {listed && (
+        <details className="anchor-fold" data-origin-computers={all.length}>
+          <summary>{t('anchored.originAll', { count: all.length })}</summary>
+          <ul>
+            {all.map((collector, number) => (
+              <li key={collector.id ?? number}>
+                <CollectorName collector={collector} />{' '}
+                <span className="anchor-card-meta">
+                  {collector.by && <>{t('anchored.collectorBy', { by: collector.by })} · </>}
+                  {t('anchored.collectorHeard')} <time dateTime={collector.heard_at}>{when(collector.heard_at, true)}</time>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </div>
   );

@@ -163,6 +163,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   message when a repository has more conversation than the word lists hold. The first
   `session_search` after the MCP server started is prepared while the agent makes another
   call, such as `session_list`, and then takes about as long as any other.
+- A commit without a session whose push many computers with cxt may have made names the two
+  that were heard last and counts the others; a fold below lists them all, and there you
+  rename your own. Before, the sentence named every one of them, which took most of the page
+  in a repository with many cloud sessions.
 
 ### Fixed
 
