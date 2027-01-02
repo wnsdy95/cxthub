@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { CaptureResult } from 'posthog-js';
-import { recordedAttribute, scrubCapture, SNAPSHOT } from '../src/telemetry/analyticsScrub';
+import { recordedAtSource, recordedAttribute, scrubCapture, SNAPSHOT } from '../src/telemetry/analyticsScrub';
 
 const origin = 'https://cxthub.io';
 const page = `${origin}/alice/private-repo?tab=sessions&token=abc123secret#fragment-secret`;
@@ -90,3 +90,13 @@ assert.equal(recordedAttribute('style', 'background: url(x)'), false);
 assert.equal(recordedAttribute('href', '/'), false);
 assert.equal(recordedAttribute('aria-label', 'Close'), false);
 assert.equal(recordedAttribute('width', 'https://x'), false);
+
+// The recorder keeps the style sheets this site links, whatever they hold, and masks the sheet of another origin.
+const sheet = '.chip{font-family:"Inter";background:url("https://cxthub.io/assets/a.svg")}';
+const link = (href: string) => ({ href }) as unknown as Element;
+assert.equal(recordedAtSource('_cssText', sheet, link(`${origin}/assets/app.css`), origin), true);
+assert.equal(recordedAtSource('_cssText', sheet, link('chrome-extension://abc/alice.css'), origin), false);
+assert.equal(recordedAtSource('_cssText', sheet, link(''), origin), false);
+assert.equal(recordedAtSource('_cssText', sheet, undefined, origin), false);
+assert.equal(recordedAtSource('class', 'chip on', link('/'), origin), true);
+assert.equal(recordedAtSource('title', 'alice', link(`${origin}/`), origin), false);

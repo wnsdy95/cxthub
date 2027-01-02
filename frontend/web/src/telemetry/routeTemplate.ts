@@ -71,6 +71,8 @@ function templateOfRoute(route: Route): string {
 export function routeTemplate(address: string): string {
   if (isUntold(address)) return guidePath();
   const path = pathOf(address);
+  // What was reduced before stays what it is: every other template is an address of its own route.
+  if (path === UNMATCHED_ROUTE) return UNMATCHED_ROUTE;
   if (path.startsWith(API_PREFIX) || path === API_PREFIX.slice(0, -1)) {
     const first = path.slice(API_PREFIX.length).split('/').filter(Boolean)[0];
     return first && /^[a-z][a-z0-9-]{0,40}$/.test(first) ? `${API_PREFIX}${first}/*` : `${API_PREFIX}*`;

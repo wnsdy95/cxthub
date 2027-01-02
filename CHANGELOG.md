@@ -170,6 +170,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A masked session recording of a visitor who consented can be looked at: it holds the
+  site's own style sheets, which were masked with the texts, so that a page played back
+  without any layout. The page is taken whole once in place of three times, and what is
+  sent to the analytics is packed.
+- The analytics count a page that does not exist as such, not as somebody's profile.
 - A page that says that no user, organization, enterprise or repository has its address
   names no canonical address and asks search engines not to list it. On Cloudflare an
   address that no page can have, such as `/wp-login.php` or an unknown page of the guide,

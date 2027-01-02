@@ -247,7 +247,9 @@ What a recording keeps:
 
 - the page's layout: element tags, classes, layout styles and SVG drawing.
   Class names come from the app's code, never from what a visitor stores;
-- the app's own style sheets;
+- the app's own style sheets, as the recorder writes them out in place of their
+  links. The sheet of another origin, which an extension of the visitor's may
+  have added, is masked;
 - the pointer, clicks, scrolling and the viewport's size.
 
 What a recording masks or drops:
@@ -267,7 +269,9 @@ What a recording masks or drops:
 The SDK masks text, inputs and attributes at the source (`maskTextSelector:
 '*'`, `maskAllInputs`, `maskAttributeFn`). `analyticsScrub.ts` then rebuilds
 each rrweb event from what is listed (`scrubSnapshot`), whatever the SDK
-sends. Events are left uncompressed so that it can.
+sends. Events are left uncompressed so that it can, and each request is packed
+with gzip after it. The page is taken whole once when the recording starts,
+then only its changes.
 
 The recorder (`posthog-js/dist/posthog-recorder`) is a separate chunk of this
 site, fetched only when a consenting visitor's recording starts. The page asks
