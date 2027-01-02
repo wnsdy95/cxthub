@@ -33,7 +33,7 @@ member.
 | `DELETE /anchored-sessions/{provider}/{sessionID}/removal` | Take back a removal |
 | `GET /anchored-removals` | The caller's removed sessions |
 | `GET /anchored-commits/{sha}`, `/anchored-commits/{sha}/summaries` | The segments that end at a commit, and the summaries written there |
-| `GET /anchored-memory` | The summaries and the notes people wrote by hand along a branch, the newest commit first |
+| `GET /anchored-memory` | The summaries and the notes people wrote by hand along a branch, the newest commit first, and the caller's own sessions that went on there without a commit |
 | `GET /anchored-search` | Search pull requests, branches, commits, conversations and notes |
 | `GET`, `POST /anchored-notes`; `PUT`, `DELETE /anchored-notes/{noteID}` | Manual notes |
 | `PUT /branch-ids`, `GET /branch-lifetimes` | Register branch IDs; list the lifetimes of branch names |

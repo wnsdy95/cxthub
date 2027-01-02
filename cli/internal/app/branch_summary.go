@@ -21,6 +21,10 @@ const branchSummaryPrefix = "── cxthub branch summary ──"
 // pushed.
 const branchRestsHeading = "Not pushed yet, shown by teammates. It can be about any part of this repository. Read it before your first change:"
 
+// branchOwnRestsHeading stands above the sessions of the same person that went
+// on after their last commit.
+const branchOwnRestsHeading = "Sessions of the same person that went on after their last commit. What was said there is in no commit and no summary. Read one before your first change when it is about your task:"
+
 // branchNotesHeading stands above the notes people wrote by hand.
 const branchNotesHeading = "Notes people wrote by hand about these commits (session_commit gives more of a long one):"
 
@@ -197,6 +201,7 @@ func (s *BranchSummaryService) branchText(ctx context.Context, in inbound.Branch
 	memory, err := s.remote.ReadAnchoredMemory(ctx, repo.ID, branch, newest, domain.BranchSummaryRead)
 	if err == nil {
 		given.Rests = page.placeRests(memory, last.Rests)
+		page.ownRests = domain.AnchoredOwnRestsToGive(memory.OwnRests, in.Provider, in.SessionID)
 		page.placeNotes(memory)
 		err = s.placeSessions(ctx, in, memory, &page)
 	}
@@ -204,7 +209,7 @@ func (s *BranchSummaryService) branchText(ctx context.Context, in inbound.Branch
 		if page.sessionsOnly || len(page.commits) == 0 {
 			return branchTold{}, err
 		}
-		page.sessions, page.elsewhere, page.notes = nil, nil, nil
+		page.sessions, page.elsewhere, page.notes, page.ownRests = nil, nil, nil, nil
 	}
 	if page.empty() {
 		return branchTold{given: given}, nil
@@ -301,7 +306,8 @@ func summaryPlace(summary domain.AnchoredSummary) string {
 // the commits given in detail, elsewhere is the session further down the
 // branch when none of them has one. sessionsOnly is set when the commits were
 // given before. rests are the parts not pushed yet the session was not told
-// of, and notes what people wrote by hand about the commits.
+// of, ownRests the other sessions of the same person that went on after their
+// last commit, and notes what people wrote by hand about the commits.
 type branchPage struct {
 	branch       string
 	commits      []domain.BranchCommit
@@ -310,11 +316,12 @@ type branchPage struct {
 	elsewhere    *branchSession
 	sessionsOnly bool
 	rests        []domain.AnchoredRest
+	ownRests     []domain.AnchoredOwnRest
 	notes        []domain.AnchoredMemoryNote
 }
 
 func (p branchPage) empty() bool {
-	return len(p.sessions) == 0 && p.elsewhere == nil && len(p.rests) == 0 && len(p.notes) == 0 && (p.sessionsOnly || len(p.commits) == 0)
+	return len(p.sessions) == 0 && p.elsewhere == nil && len(p.rests) == 0 && len(p.ownRests) == 0 && len(p.notes) == 0 && (p.sessionsOnly || len(p.commits) == 0)
 }
 
 // placeRests puts on the page the parts teammates show that are not among
@@ -342,8 +349,9 @@ func (p *branchPage) placeNotes(memory domain.AnchoredMemory) {
 
 // fit writes the page in at most room characters. Too long, it shortens the
 // sessions' answers first, then the commits' texts, then leaves out the
-// commits given in one line; the subjects of the newest commits and what is not
-// pushed yet always stay. It is empty when even that is too long.
+// commits given in one line, then the person's own sessions and the notes; the
+// subjects of the newest commits and what is not pushed yet always stay. It is
+// empty when even that is too long.
 func (p branchPage) fit(room int) string {
 	const step = 100
 	answers, texts, lines := sessionAnswerRoom, commitTextRoom, domain.BranchCommitsRead
@@ -360,6 +368,10 @@ func (p branchPage) fit(room int) string {
 			lines--
 		case answers > 0:
 			answers -= step
+		case len(p.ownRests) > 0:
+			p.ownRests = p.ownRests[:len(p.ownRests)-1]
+		case len(p.notes) > 0:
+			p.notes = p.notes[:len(p.notes)-1]
 		default:
 			return ""
 		}
@@ -394,6 +406,19 @@ func (p branchPage) write(answers, texts, lines int) string {
 			name += ", after " + rest.AfterCommit
 		}
 		fmt.Fprintf(&b, "- %s, last at %s: session_read %s %s, segment rest, from_event %d\n", name, rest.LastAt.UTC().Format(time.RFC3339), rest.Provider, rest.SessionID, rest.FromEvent)
+	}
+	if len(p.ownRests) > 0 {
+		b.WriteString("\n" + branchOwnRestsHeading + "\n")
+	}
+	for _, rest := range p.ownRests {
+		b.WriteString("- ")
+		if title := domain.ClipText(domain.PlainLine(rest.Title), restNameRoom); title != "" {
+			fmt.Fprintf(&b, "%s, ", strconv.Quote(title))
+		}
+		if rest.AfterCommit != "" {
+			fmt.Fprintf(&b, "after %s, ", rest.AfterCommit)
+		}
+		fmt.Fprintf(&b, "last at %s: session_read %s %s, segment rest\n", rest.LastAt.UTC().Format(time.RFC3339), rest.Provider, rest.SessionID)
 	}
 	if len(p.notes) > 0 {
 		b.WriteString("\n" + branchNotesHeading + "\n")

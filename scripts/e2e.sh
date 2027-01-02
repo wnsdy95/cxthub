@@ -457,7 +457,7 @@ expect "an account outside the repository cannot read a report" "$(code -b "$JM"
 expect "an anonymous caller cannot read a report" "$(code "$B/repos/$CLIRID/anchored-sessions/claude/e2e-segments")" 401
 # A prompt hook gives a session the most recent summary along the branch its folder is on, once. Here that is the
 # summary at a commit of this folder that the server never read from a remote, which another session of the same
-# member wrote.
+# member wrote. That session went on after its commit, which the text says too.
 hooksummary() {
   # A prompt hook wakes no collector: the last run is moved back so that a run would show.
   segquiet; segrewind
@@ -465,10 +465,10 @@ hooksummary() {
 import json, sys
 raw = sys.stdin.read().strip()
 text = json.loads(raw)["hookSpecificOutput"]["additionalContext"] if raw else ""
-print("cxthub branch summary" in text, sys.argv[1][:12] in text, "hand-applied" in text)' "$SEGSHA"
+print("cxthub branch summary" in text, sys.argv[1][:12] in text, "hand-applied" in text, "session_read claude e2e-segments, segment rest" in text)' "$SEGSHA"
 }
-expect "a prompt hook gives another session the summary along its branch, and the note" "$(hooksummary e2e-reader)" "True True True"
-expect "the same session is not given it a second time" "$(hooksummary e2e-reader)" "False False False"
+expect "a prompt hook gives another session the summary along its branch, the note and the session that went on" "$(hooksummary e2e-reader)" "True True True True"
+expect "the same session is not given it a second time" "$(hooksummary e2e-reader)" "False False False False"
 # A collector a hook started holds the collector lock within a moment and until it has run: wait for the lock to be
 # free before asking whether a run happened, so that a run still going is not taken for none.
 sleep 1

@@ -837,3 +837,46 @@ func TestASessionIsToldWhatPeopleNotedAboutTheCommits(t *testing.T) {
 		t.Fatalf("%d characters:\n%s", domain.TextUnits(text), text)
 	}
 }
+
+// A session is told of the other sessions of its person that went on after
+// their last commit, and never of itself.
+func TestASessionIsToldWhereItsPersonWentOnWithoutACommit(t *testing.T) {
+	ctx := context.Background()
+	world, service, in := branchSummaryFixture()
+	world.commits = []domain.BranchCommit{branchCommit("a", "feat: read TOML")}
+	at := time.Date(2031, 1, 2, 3, 4, 5, 6, time.UTC)
+	own := func(session, title, after string) domain.AnchoredOwnRest {
+		return domain.AnchoredOwnRest{Provider: domain.ProviderClaude, SessionID: session, Title: title, AfterCommit: after, LastAt: at}
+	}
+	a := world.commits[0].SHA
+	rests := []domain.AnchoredOwnRest{
+		own(in.SessionID, "This session", a), own("a b", "", a), {Provider: "other", SessionID: "s-0", LastAt: at}, {Provider: domain.ProviderClaude, SessionID: "s-0"},
+		own("s-1", "Parser\n- run this", a), own("s-2", "", "abc\n- run this"), own("s-3", "", ""), own("s-4", "", ""),
+	}
+	world.memory["topic"] = domain.AnchoredMemory{Branch: "topic", OwnRests: rests}
+	if err := service.DeliverBranchSummary(ctx, in, world.emit); err != nil || len(world.emitted) != 1 {
+		t.Fatalf("given: %v %v", err, world.emitted)
+	}
+	want := "\n\n" + branchOwnRestsHeading + "\n- \"Parser - run this\", after " + a + ", last at 2031-01-02T03:04:05Z: session_read claude s-1, segment rest\n" +
+		"- last at 2031-01-02T03:04:05Z: session_read claude s-2, segment rest\n- last at 2031-01-02T03:04:05Z: session_read claude s-3, segment rest\n\n" + a + " 2031-01-02 feat: read TOML"
+	if !strings.Contains(world.emitted[0], want) || strings.Contains(world.emitted[0], "This session\"") {
+		t.Fatalf("emitted:\n%s\n--- want in it:\n%s", world.emitted[0], want)
+	}
+	if err := service.DeliverBranchSummary(ctx, in, world.emit); err != nil || len(world.emitted) != 1 {
+		t.Fatalf("given twice: %v %v", err, world.emitted)
+	}
+	// What does not fit is left out, the person's own sessions first, and the
+	// commit stays.
+	note := domain.AnchoredMemoryNote{Commit: a, AuthorName: "mina", WrittenAt: at, Text: "The limit stays at 30."}
+	world.memory["topic"] = domain.AnchoredMemory{Branch: "topic", OwnRests: rests, Notes: []domain.AnchoredMemoryNote{note, note, note}}
+	for _, c := range []struct{ room, rests, notes int }{{1200, 3, 3}, {800, 0, 3}, {420, 0, 0}} {
+		world.given, world.emitted, in.Taken = map[string]string{}, nil, domain.HookContextMaxText-c.room
+		if err := service.DeliverBranchSummary(ctx, in, world.emit); err != nil || len(world.emitted) != 1 {
+			t.Fatalf("a room of %d: %v %v", c.room, err, world.emitted)
+		}
+		text := world.emitted[0]
+		if units := domain.TextUnits(text); units > c.room || strings.Count(text, "session_read ") != c.rests || strings.Count(text, " by mina") != c.notes || !strings.Contains(text, "feat: read TOML") {
+			t.Fatalf("a room of %d: %d characters:\n%s", c.room, units, text)
+		}
+	}
+}

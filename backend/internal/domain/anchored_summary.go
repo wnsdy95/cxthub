@@ -169,6 +169,68 @@ type AnchoredMemory struct {
 	// Notes are what people wrote by hand about the commits of the walk, the
 	// note of the newest commit first.
 	Notes []AnchoredMemoryNote `json:"notes,omitempty"`
+	// OwnRests are the caller's own sessions that went on after a commit
+	// looked at, or on the branch asked for, without another commit: no
+	// summary holds what was said there. The newest comes first.
+	OwnRests []AnchoredOwnRest `json:"own_rests,omitempty"`
+}
+
+const (
+	// AnchoredOwnRestLimit is the most of these sessions one answer names:
+	// one more than a session is told of, as it may itself be among them.
+	AnchoredOwnRestLimit = 4
+	// AnchoredOwnRestAge is how long ago the last record of one may be. The
+	// web's On Hold list sets a part aside after the same time.
+	AnchoredOwnRestAge = 14 * 24 * time.Hour
+)
+
+// AnchoredOwnRest names a session of the caller's own whose part after its
+// last commit holds work. AfterCommit is the commit the session made last, by
+// the number it has among those looked at, and is empty when that one is not
+// among them.
+type AnchoredOwnRest struct {
+	Provider    ProviderKind `json:"provider"`
+	SessionID   string       `json:"session"`
+	Title       string       `json:"title,omitempty"`
+	AfterCommit string       `json:"after_commit,omitempty"`
+	LastAt      time.Time    `json:"last_at"`
+}
+
+// AnchoredOwnRestOf returns what a session of the caller's own left after its
+// last commit, or false when that is nothing to tell another of their
+// sessions: the session is archived, or another one spawned it and it is
+// found in that one; a single turn that ran no command, such as a closing
+// question; older than AnchoredOwnRestAge; or work that stands neither after
+// a commit at knows nor on the branch.
+func AnchoredOwnRestOf(session AnchoredSession, branch string, now time.Time, at func(sha string) (string, bool)) (AnchoredOwnRest, bool) {
+	body := session.Body
+	part := body.Uncommitted
+	if session.Archived() || body.Parent != "" || part == nil || len(part.Turns) < 2 && part.Commands == 0 {
+		return AnchoredOwnRest{}, false
+	}
+	ended := part.EndedAt
+	if ended == nil {
+		ended = body.EndedAt
+	}
+	if ended == nil || now.Sub(*ended) >= AnchoredOwnRestAge {
+		return AnchoredOwnRest{}, false
+	}
+	rest := AnchoredOwnRest{Provider: session.Provider, SessionID: session.SessionID, LastAt: *ended}
+	if body.Title != nil {
+		rest.Title = body.Title.Text
+	}
+	if len(body.Segments) > 0 {
+		for _, commit := range body.Segments[len(body.Segments)-1].Commits {
+			if place, there := at(commit.SHA); there {
+				rest.AfterCommit = place
+			}
+		}
+	}
+	there := rest.AfterCommit != ""
+	for _, place := range part.Places {
+		there = there || branch != "" && place.Branch == branch
+	}
+	return rest, there
 }
 
 const (

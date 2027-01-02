@@ -2060,7 +2060,16 @@ folder's history, also past the depth of a shallow clone. Any other may stand
 on another branch, and is given only when Git says this folder's HEAD descends
 from the commit it stands at (`git merge-base --is-ancestor`).
 
-Above the commits stand the notes people wrote by hand about them on the web,
+When other sessions of the same person went on after their last commit without
+another one, the text names the newest three of the last 14 days above the
+commits: the title, the commit it followed, when it last went on, and the
+`session_read` call that reads that part, since no commit and no summary holds
+what was said there. Nothing is quoted from it. Only sessions are named whose last
+commit is along the branch or that worked on the branch; a single turn that ran
+no command, such as a closing question, is not counted. Other people are not
+told of them.
+
+Above the commits stand also the notes people wrote by hand about them on the web,
 when the server names any the reader may read: at most three, each with its
 commit, its day, its author's public handle and up to 500 characters of its
 text, quoted with `>`. A note about a pull request's own commit says which
@@ -2105,8 +2114,8 @@ derive from a working folder `<project>`. The note and this text are at most
 8,000 characters together, counted as Claude Code counts them (UTF-16 units),
 and less when a line about suspected secrets or failing uploads leaves less. When they are longer,
 the sessions' answers and the notes are shortened first, then the commits' messages, then the
-one-line commits are left out; the subjects of the newest three stay, and so
-does what teammates show.
+one-line commits are left out, and last the person's own sessions and the notes;
+the subjects of the newest three stay, and so does what teammates show.
 
 At the start of a session (`SessionStart`, which `cxt setup` registers for a
 new and a resumed session), the text begins with a short note on the CXTHub

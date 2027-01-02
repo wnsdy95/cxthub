@@ -697,3 +697,94 @@ func TestNotesAreReadAlongABranchByWhoMayReadThem(t *testing.T) {
 		t.Fatalf("the long note is not cut: %+v", memory.Notes)
 	}
 }
+
+// The caller is told of its own sessions that went on after their last commit
+// along the walk or on the branch, and nobody is told of another member's.
+func TestTheCallersSessionsThatWentOnAreNamedAlongABranch(t *testing.T) {
+	fixture := anchoredPublicationFixture(t)
+	service, provider, repo := fixture.service, fixture.provider, fixture.repo
+	alice, bob, visitor := anchoredActor("member-a"), anchoredActor("member-b"), context.Background()
+	base := provider.chain(2, "")
+	first := provider.commit(base)
+	aside := provider.commit(base)
+	provider.heads["main"], provider.heads["topic"], provider.heads["aside"] = base, first, aside
+	if _, err := fixture.pass(t); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	// put stores a session with a commit, or none, and turns turns after it.
+	put := func(name, commit, branch, parent string, ago time.Duration, turns, commands int) {
+		t.Helper()
+		ended := now.Add(-ago)
+		body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Parent: parent}
+		if commit != "" {
+			body.Segments = []domain.AnchoredSegment{{AnchoredRange: domain.AnchoredRange{First: "m0", Last: "m1", FirstOrdinal: 0, LastOrdinal: 1},
+				Commits: []domain.AnchoredCommit{{SHA: commit, Rule: domain.AnchoredLinkPrintedNumber}}}}
+			body.Records = 2
+		}
+		if turns > 0 {
+			rest := domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m2", Last: "m3", FirstOrdinal: body.Records, LastOrdinal: body.Records + turns - 1, Commands: commands, EndedAt: &ended}}
+			for turn := range turns {
+				rest.Turns = append(rest.Turns, domain.AnchoredTurnMark{FirstOrdinal: body.Records + turn})
+			}
+			if turns == 1 {
+				rest.Last = rest.First
+			}
+			if branch != "" {
+				rest.Places = []domain.AnchoredPlace{{Worktree: "app", Branch: branch, Rule: domain.AnchoredPlaceRecorded}}
+			} else {
+				rest.Unplaced = true
+			}
+			body.Uncommitted, body.Records = &rest, body.Records+turns
+		}
+		if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, name, body); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	named := func(reader context.Context, branch string, local ...string) []string {
+		t.Helper()
+		memory, err := service.ReadAnchoredMemory(reader, repo, branch, local, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		for _, rest := range memory.OwnRests {
+			if rest.Provider != domain.ProviderClaude || rest.LastAt.IsZero() {
+				t.Fatalf("a session is not named in full: %+v", rest)
+			}
+			names = append(names, rest.SessionID+" "+rest.AfterCommit)
+		}
+		return names
+	}
+	put("went-on", first, "", "", 3*time.Hour, 2, 0)
+	put("at-the-base", base, "", "", 5*time.Hour, 1, 4)
+	put("on-the-branch", "", "topic", "", 4*time.Hour, 2, 1)
+	put("elsewhere", aside, "aside", "", time.Hour, 2, 1)
+	put("committed-all", first, "", "", 0, 0, 0)
+	put("a-closing-question", first, "", "", time.Hour, 1, 0)
+	put("long-ago", first, "", "", domain.AnchoredOwnRestAge+time.Hour, 2, 1)
+	put("spawned", first, "", "went-on", time.Hour, 2, 1)
+	put("archived", first, "", "", time.Hour, 2, 1)
+	if _, err := service.SetAnchoredSessionArchived(alice, repo, domain.ProviderClaude, "archived", true); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"went-on " + first, "on-the-branch ", "at-the-base " + base}
+	if got := named(alice, "topic"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("along the branch: %v, want %v", got, want)
+	}
+	if got := named(alice, "topic", first); !reflect.DeepEqual(got, want) {
+		t.Fatalf("from the folder's commit: %v, want %v", got, want)
+	}
+	for name, reader := range map[string]context.Context{"another member": bob, "a reader without an account": visitor} {
+		if got := named(reader, "topic", first); len(got) != 0 {
+			t.Fatalf("%s is told of %v", name, got)
+		}
+	}
+	// Only the newest are named.
+	for index := range domain.AnchoredOwnRestLimit {
+		put(fmt.Sprintf("more-%d", index), first, "", "", time.Duration(index+1)*time.Minute, 2, 1)
+	}
+	if got := named(alice, "topic"); !reflect.DeepEqual(got, []string{"more-0 " + first, "more-1 " + first, "more-2 " + first, "more-3 " + first}) {
+		t.Fatalf("the newest only: %v", got)
+	}
+}
