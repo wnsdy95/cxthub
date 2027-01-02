@@ -330,8 +330,10 @@ upload off with `cxt config segments.auto off`; see
 [automatic upload](CLI.md#automatic-upload).
 
 On the server a session is read by the account that uploaded it. A part of it
-opens to whoever may view the repository once the commit it explains is
-pushed. The repository page in the web opens on the **Sessions** tab.
+opens to whoever may view the repository once the commit it explains is pushed.
+You can [show it to your teammates
+earlier](ARCHITECTURE.md#showing-teammates-what-is-not-pushed). The repository
+page in the web opens on the **Sessions** tab.
 
 The Codex hook registration is global, but `cxt` acts only where `cxt init` or
 `cxt setup` wrote the `.cxt/HEAD` mark. In any other Git repository the hook

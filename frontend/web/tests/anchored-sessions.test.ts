@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   anchoredBranchCommits, anchoredCompare, anchoredKey, anchoredNotesFor, anchoredOpenStarts, anchoredPartIndex, anchoredPartners, anchoredParts, anchoredSegmentCommits, anchoredStart,
-  anchoredCommitMakers, anchoredHeldClock, anchoredSessionName, anchoredSessionTitle, anchoredSnippet, anchoredStream, buildAnchoredIndex, HELD_STALE_MS,
+  anchoredCommitMakers, anchoredHeldClock, anchoredSessionName, anchoredSessionTitle, anchoredSnippet, anchoredStream, buildAnchoredIndex, anchoredNextStart, HELD_STALE_MS,
   type AnchoredCommitRow, type AnchoredHeld, type AnchoredIndex, type AnchoredRemote,
 } from '../src/anchoredSessions';
 import type { AnchoredNote, AnchoredSessionBody, AnchoredSessionSummary, BranchLifetime, RemoteCommit } from '../src/types';
@@ -425,7 +425,7 @@ test('the conversation gets a divider where each part begins, also for a part wi
   const parts = anchoredParts(body);
   const events = (from: number, count: number) => Array.from({ length: count }, (_, offset) => from + offset);
   const shape = (loaded: number[], first: number) => anchoredStream(loaded.length ? [{ offset: loaded[0], events: loaded }] : [], parts, first)
-    .map(item => (item.kind === 'divider' ? `|${item.part.kind}${item.part.no}` : item.events.join(',')));
+    .map(item => (item.kind === 'events' ? item.events.join(',') : `|${item.part.kind}${item.part.no}`));
 
   assert.deepEqual(shape([], 0), ['|segment1'], 'before anything is read only the first part is announced');
   assert.deepEqual(shape(events(0, 4), 0), ['|segment1', '0,1,2,3']);
@@ -462,11 +462,69 @@ test('reading goes on past a part that is not open', () => {
   const parts = anchoredParts(shared);
   const run = (offset: number, count: number) => ({ offset, events: Array.from({ length: count }, (_, position) => offset + position) });
   const shape = (runs: { offset: number; events: number[] }[], first: number) => anchoredStream(runs, parts, first)
-    .map(item => (item.kind === 'divider' ? `|${item.part.kind}${item.part.no}` : item.events.join(',')));
+    .map(item => (item.kind === 'events' ? item.events.join(',') : `|${item.part.kind}${item.part.no}`));
   assert.deepEqual(shape([run(0, 6)], 0), ['|segment1', '0,1,2,3,4,5', '|segment2', '|segment3'], 'the closed part is announced once what is before it is read');
   assert.deepEqual(shape([run(0, 6), run(6, 2)], 0), ['|segment1', '0,1,2,3,4,5', '|segment2', '|segment3', '6,7']);
   assert.deepEqual(shape([run(0, 6), run(6, 2), run(12, 1)], 0), ['|segment1', '0,1,2,3,4,5', '|segment2', '|segment3', '6,7', '|uncommitted0', '12']);
   assert.deepEqual(shape([], 1), ['|segment2', '|segment3'], 'opened at the closed part');
+});
+
+// A teammate shows what is said from event 8 on. The first segment is pushed; of the second only the end is shown; the
+// part after the last commit is shown, without what repeats the earlier conversation at 24.
+const since = '2031-01-02T03:20:00Z';
+const teammate: AnchoredSessionBody = {
+  ...body,
+  segments: [
+    body.segments[0],
+    { first: 'm3', last: 'm4', first_ordinal: 2, last_ordinal: 3, commands: 0, first_event: 8, events: 4, closes_turn: true, commits: [{ sha: sha('b'), rule: 'printed-number' }], members_only: true, before_hidden: true },
+  ],
+  uncommitted: { first: 'm5', last: 'm6', first_ordinal: 4, last_ordinal: 9, commands: 1, first_event: 12, events: 18, unplaced: false, places: [], members_only: true },
+  content: { events: 30 },
+  shown: { since, first_event: 8, last_turn_event: 26, open: [[8, 24], [26, 30]] },
+};
+// The beginning of the part after the last commit is pushed; what is said from event 20 on is shown.
+const twice: AnchoredSessionBody = {
+  ...body, segments: [body.segments[0]],
+  uncommitted: { first: 'm3', last: 'm4', first_ordinal: 2, last_ordinal: 3, commands: 1, first_event: 6, events: 5, unplaced: false, places: [], partial: true, members_only: true },
+  content: { events: 30 },
+  shown: { since, first_event: 20, open: [[20, 30]] },
+};
+const layout = (session: AnchoredSessionBody, runs: { offset: number; events: number[] }[], first = 0, shownFrom?: number) => anchoredStream(runs, anchoredParts(session), first, shownFrom)
+  .map(item => (item.kind === 'events' ? `${item.events[0]}-${item.events.at(-1)! + 1}` : item.kind === 'gap' ? `gap${item.at}` : item.kind === 'shown' ? 'shown' : `|${item.part.no || 'rest'}`));
+const run = (from: number, to: number) => ({ offset: from, events: Array.from({ length: to - from }, (_, position) => from + position) });
+
+test('what a teammate shows before it is pushed is read where it can be', () => {
+  const parts = anchoredParts(teammate);
+  assert.deepEqual(parts.map(part => [part.membersOnly, part.beforeHidden, part.spans]), [[false, false, [[0, 6]]], [true, true, [[8, 12]]], [true, false, [[12, 24], [26, 30]]]]);
+  assert.deepEqual(anchoredOpenStarts(parts), [0, 8, 12, 26]);
+  assert.equal(anchoredStart(parts, 2), 12);
+  // A page ends where something is left out, and names no next one.
+  assert.equal(anchoredNextStart({ ...run(0, 6), next: -1 }, [0, 8, 12, 26]), 8);
+  assert.equal(anchoredNextStart({ ...run(12, 24), next: -1 }, [0, 8, 12, 26]), 26);
+  assert.equal(anchoredNextStart({ ...run(26, 30), next: -1 }, [0, 8, 12, 26]), undefined);
+  assert.equal(anchoredNextStart({ ...run(12, 20), next: 20 }, [0, 8, 12, 26]), 20);
+  // Pushed in part, and shown from later on: both are read, and nothing between.
+  assert.deepEqual(anchoredParts(twice)[1], { ...anchoredParts(twice)[1], partial: true, membersOnly: true, firstEvent: 6, events: 24, spans: [[6, 11], [20, 30]] });
+  // Without a piece a part that is open in part ends where it is open.
+  assert.deepEqual(anchoredParts({ ...twice, shown: undefined, uncommitted: { ...twice.uncommitted!, members_only: undefined } })[1].spans, [[6, 11]]);
+  // What stands before the first event that is shown is read by everybody, unless the part's beginning is not shown.
+  assert.deepEqual(anchoredParts({ ...twice, uncommitted: { ...twice.uncommitted!, partial: undefined, events: 24 } })[1].spans, [[6, 30]]);
+});
+
+test('what is left out of a teammate\'s conversation is one line where it stands', () => {
+  assert.deepEqual(layout(teammate, [run(0, 6), run(8, 12), run(12, 24), run(26, 30)]), ['|1', '0-6', '|2', '8-12', '|rest', '12-24', 'gap24', '26-30']);
+  assert.deepEqual(layout(teammate, [run(0, 6), run(8, 12), run(12, 20)]), ['|1', '0-6', '|2', '8-12', '|rest', '12-20'], 'nothing is said to be left out before reading reached it');
+  assert.deepEqual(layout(teammate, [run(0, 6), run(8, 12), run(12, 24)]).slice(-1), ['gap24']);
+  assert.deepEqual(layout(teammate, [run(26, 30)], 2), ['|rest', 'gap12', '26-30'], 'a page that begins later says so once, however much it is');
+  assert.deepEqual(layout(twice, [run(0, 6), run(6, 11), run(20, 30)]), ['|1', '0-6', '|rest', '6-11', 'gap11', '20-30']);
+});
+
+test('the author sees from where on teammates read', () => {
+  const mine: AnchoredSessionBody = { ...body, shown: { since, first_event: 3 } };
+  assert.deepEqual(layout(mine, [run(0, 10)], 0, 3), ['|1', '0-3', 'shown', '3-6', '|2', '|rest', '6-10'], 'inside a segment');
+  assert.deepEqual(layout(mine, [run(0, 10)], 0, 6), ['|1', '0-6', '|2', '|rest', 'shown', '6-10'], 'where a part begins');
+  assert.deepEqual(layout(mine, [run(0, 3)], 0, 3), ['|1', '0-3'], 'not before it is read');
+  assert.deepEqual(layout(mine, [run(6, 10)], 2, 3), ['|rest', '6-10'], 'a conversation opened after it says it in its marks');
 });
 
 test('another member\'s places name no worktree and make no worktree row', () => {

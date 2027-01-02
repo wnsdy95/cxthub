@@ -44,19 +44,30 @@ test('the count of a long segment comes in several answers, which add up; nothin
     30: { mcp: [], skills: [{ name: 'pdf', calls: 1 }], next: 45 },
     45: { mcp: [{ name: 'docs', calls: 2 }], skills: [{ name: 'pdf', calls: 1 }], next: -1 },
   };
-  const asked: number[] = [];
-  const read = async (offset: number) => { asked.push(offset); return answers[offset]; };
-  assert.deepEqual(await readToolsUsed(read, 20), { mcp: [{ name: 'docs', calls: 3 }], skills: [{ name: 'pdf', calls: 2 }], plugins: [] });
-  assert.deepEqual(asked, [20, 30, 45]);
-  assert.deepEqual(await readToolsUsed(async () => ({ mcp: [], skills: [], next: -1 }), 0), NOTHING);
+  const asked: [number, number][] = [];
+  const read = async (offset: number, end: number) => { asked.push([offset, end]); return answers[offset]; };
+  assert.deepEqual(await readToolsUsed(read, [[20, 60]]), { mcp: [{ name: 'docs', calls: 3 }], skills: [{ name: 'pdf', calls: 2 }], plugins: [] });
+  assert.deepEqual(asked, [[20, 60], [30, 60], [45, 60]]);
+  assert.deepEqual(await readToolsUsed(async () => ({ mcp: [], skills: [], next: -1 }), [[0, 3]]), NOTHING);
+});
+
+test('a segment that is shown with something left out is counted stretch by stretch', async () => {
+  const asked: [number, number][] = [];
+  const read = async (offset: number, end: number): Promise<ToolsCounted> => {
+    asked.push([offset, end]);
+    return { mcp: [{ name: 'docs', calls: end - offset }], skills: [], next: offset === 20 ? 22 : -1 };
+  };
+  assert.deepEqual((await readToolsUsed(read, [[20, 25], [30, 34]])).mcp, [{ name: 'docs', calls: 5 + 3 + 4 }]);
+  assert.deepEqual(asked, [[20, 25], [22, 25], [30, 34]], 'nothing is asked for what is left out');
+  assert.deepEqual(await readToolsUsed(read, []), NOTHING);
 });
 
 test('a count that cannot be finished is no count', async () => {
   const good: ToolsCounted = { mcp: [{ name: 'docs', calls: 1 }], skills: [], next: 5 };
-  await assert.rejects(readToolsUsed(async offset => { if (offset) throw new Error('refused'); return good; }, 0), /refused/);
-  await assert.rejects(readToolsUsed(async () => good, 5), /Invalid count/, 'an answer that does not go on');
+  await assert.rejects(readToolsUsed(async offset => { if (offset) throw new Error('refused'); return good; }, [[0, 9]]), /refused/);
+  await assert.rejects(readToolsUsed(async () => good, [[5, 9]]), /Invalid count/, 'an answer that does not go on');
   for (const answer of [null, [], {}, { mcp: [], skills: [] }, { mcp: [], skills: null, next: -1 }]) {
-    await assert.rejects(readToolsUsed(async () => answer as unknown as ToolsCounted, 0), /Invalid count/);
+    await assert.rejects(readToolsUsed(async () => answer as unknown as ToolsCounted, [[0, 9]]), /Invalid count/);
   }
 });
 

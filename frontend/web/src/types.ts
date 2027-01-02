@@ -424,12 +424,28 @@ export interface AnchoredRange {
 export interface AnchoredOrigin { kind: 'cloud' | 'local' | 'codex' | 'unknown'; session?: string; computer?: string }
 /** `session`: the cloud session the commit's Claude-Session trailer names, the session that made the commit. */
 export interface AnchoredCommit { sha: string; rule: AnchoredLinkRule; created_at?: string; authored_at?: string; author_email?: string; subject?: string; session?: string }
+/**
+ * The end of a session that teammates of its author read before it is pushed, because the author shows it in this
+ * repository. `since`: when the first of it was said. `first_event`: where it begins. `open`: its events, each range as
+ * its first event and the one after its last; what lies between is what everybody reads, or what repeats the earlier
+ * conversation, which is not shown. A teammate is told `open` with the session itself, not in a list. The author is told
+ * the first two.
+ */
+export interface AnchoredShown { since: string; first_event: number; last_turn_event?: number; open?: [number, number][] }
+/**
+ * Set in what another member reads of a part. `members_only`: it, or its end, is not pushed; its author shows it to
+ * teammates. `before_hidden`: its beginning is not shown, and its range and its start are those of the end that is.
+ */
+interface AnchoredTeammatePart { members_only?: boolean; before_hidden?: boolean }
 /** `hidden` is set in what another member reads of a session: the segment is not open and keeps only its place. */
-interface AnchoredSegment extends AnchoredRange { closes_turn: boolean; commits: AnchoredCommit[]; hidden?: boolean; origin?: AnchoredOrigin }
+interface AnchoredSegment extends AnchoredRange, AnchoredTeammatePart { closes_turn: boolean; commits: AnchoredCommit[]; hidden?: boolean; origin?: AnchoredOrigin }
 export interface AnchoredPlace { worktree: string; branch?: string; removed?: boolean; rule: AnchoredPlaceRule }
-/** `partial` is set in what another member reads of a session: the part is open up to here and goes on. */
+/**
+ * `partial` is set in what another member reads of a session: the part is open up to here and goes on. With
+ * `members_only` too, what is shown after that begins at the body's `shown`.
+ */
 /** `turns`: where each turn of the part begins. Only in the caller's own session, from a CLI that marks them. */
-interface AnchoredUncommitted extends AnchoredRange {
+interface AnchoredUncommitted extends AnchoredRange, AnchoredTeammatePart {
   places: AnchoredPlace[]; unplaced: boolean; partial?: boolean; origin?: AnchoredOrigin;
   turns?: { first_ordinal: number; first_event?: number; started_at?: string }[];
 }
@@ -444,7 +460,7 @@ export interface AnchoredSessionBody {
   title?: AnchoredTitle;
   rule_version: number; sub: boolean; parent?: string; spawn?: AnchoredSpawn; scope: 'working-folder' | 'origin-url'; machine?: string;
   started_at?: string; ended_at?: string; records: number; commands: number; copied_records: number; copied_from?: string[]; file_copies?: number;
-  segments: AnchoredSegment[]; uncommitted?: AnchoredUncommitted; agent_calls?: AnchoredAgentCall[]; content?: AnchoredContent;
+  segments: AnchoredSegment[]; uncommitted?: AnchoredUncommitted; agent_calls?: AnchoredAgentCall[]; content?: AnchoredContent; shown?: AnchoredShown;
 }
 export interface AnchoredSession {
   repo_id: string; provider: AnchoredProvider; session_id: string; uploader: string; revision: number; body_hash: string;
@@ -466,6 +482,8 @@ interface AnchoredSummaryCommit {
    * them; and whether the publication rule opens it while the server has not stored that yet.
    */
   open?: boolean; open_part?: boolean; opens_unstored?: boolean;
+  /** Another member's commit that is not pushed: its segment, or the end of it, is read because its author shows it. */
+  members_only?: boolean;
 }
 /**
  * What opened a run of a session's records: a commit on the remote, or the parent that spawned it. A server stores
@@ -483,6 +501,8 @@ export interface AnchoredPublicationReason { kind: 'commit' | 'branch-push' | 's
 interface AnchoredSummaryUncommitted {
   commands: number; started_at?: string; ended_at?: string; places: AnchoredPlace[]; unplaced: boolean; origin?: AnchoredOrigin;
   open?: 'whole' | 'partial' | 'none'; open_by?: AnchoredPublicationReason; held_turns?: number; held_from?: string; opens_unstored?: 'whole' | 'partial';
+  /** Another member's part, or the end of it, that is read because its author shows it. */
+  members_only?: boolean;
 }
 /**
  * `call_id` is given only to a reader who may read the parent at the spawn point. `open`, given only in the caller's
@@ -500,6 +520,8 @@ export interface AnchoredSessionSummary {
   uploader_name?: string; uploader_display_name?: string;
   /** Present for an archived session: it is listed only among the archived sessions. */
   archived_at?: string;
+  /** What teammates read of it before it is pushed; absent when there is nothing. */
+  shown?: AnchoredShown;
 }
 /**
  * What a CLI wrote of a session when the session made a commit. It is read under the rule of the segment that ends at
@@ -521,10 +543,21 @@ export interface AnchoredSearchHit {
   pull?: number; branch?: string; commit?: string;
   provider?: AnchoredProvider; session_id?: string; segment_no?: number; rest?: boolean; event?: number;
   note_id?: string; target?: AnchoredNoteTarget;
+  /** The hit is in what the session's author shows teammates before it is pushed. */
+  shown?: AnchoredShown;
 }
 /** `truncated` is true when more was found than is listed, or not everything could be searched. `match` is there when nothing has the query as one phrase and it was looked for by `words`. */
 export interface AnchoredSearchResult { hits: AnchoredSearchHit[]; truncated: boolean; match?: 'message' | 'segment' | 'some'; words?: string[] }
-export interface AnchoredCommitSegment { provider: AnchoredProvider; session_id: string; segment_no: number; rule: AnchoredLinkRule; segment: AnchoredSegment }
+/** `shown` and `after_last_commit` are given to a teammate of the author: where the session goes on after this commit in what is not pushed. */
+export interface AnchoredCommitSegment {
+  provider: AnchoredProvider; session_id: string; segment_no: number; rule: AnchoredLinkRule; segment: AnchoredSegment;
+  shown?: AnchoredShown; after_last_commit?: { from: number; until: number; last_turn_event: number; last_at: string };
+}
+/**
+ * Whether the reader shows teammates, in one repository, what is said in their sessions from `since` on before it is
+ * pushed. `ended_at`: a change of the repository or of the reader's membership turned it off then, not the reader.
+ */
+export interface RestShareState { on: boolean; since?: string; ended_at?: string }
 interface BranchEvidence { kind: 'registered' | 'hosting-push'; account?: string; source?: string }
 export interface BranchLifetime {
   repo_id: string; ledger_id: string; name: string; opened_at: string; opened_by: BranchEvidence; closed_at?: string; closed_by?: BranchEvidence;

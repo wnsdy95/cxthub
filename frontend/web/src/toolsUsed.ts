@@ -7,11 +7,14 @@ export interface ToolUse { name: string; calls: number }
 export interface ToolsCounted { mcp: ToolUse[]; skills: ToolUse[]; next: number }
 export interface ToolsUsed { mcp: ToolUse[]; skills: ToolUse[]; plugins: ToolUse[] }
 
-/** Reads the count from `start` on, answer after answer. Part of it would not be true, so one bad answer fails it all. */
-export async function readToolsUsed(read: (offset: number) => Promise<ToolsCounted>, start: number): Promise<ToolsUsed> {
+/**
+ * Reads the count of each stretch of events that can be read (`spans`), answer after answer. Part of it would not be
+ * true, so one bad answer fails it all.
+ */
+export async function readToolsUsed(read: (offset: number, end: number) => Promise<ToolsCounted>, spans: [number, number][]): Promise<ToolsUsed> {
   const answers: ToolsCounted[] = [];
-  for (let at = start; at !== -1;) {
-    const answer = await read(at);
+  for (const [start, end] of spans) for (let at = start; at !== -1;) {
+    const answer = await read(at, end);
     if (!Array.isArray(answer?.mcp) || !Array.isArray(answer.skills) || !Number.isSafeInteger(answer.next) || (answer.next !== -1 && answer.next <= at)) {
       throw new Error('Invalid count of tools');
     }

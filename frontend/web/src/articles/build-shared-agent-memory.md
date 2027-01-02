@@ -65,7 +65,7 @@ To find the commit a passage led to, look for its number in the output of the `g
 
 ## 3. Decide who may read, on every read
 
-The simplest honest rule is: whoever may read the code may read the conversation about it, once the code is shared. Before that, only its author may.
+The simplest honest rule is: whoever may read the code may read the conversation about it, once the code is shared. Before that, only its author may, unless the author shows it.
 
 Ask at the moment of reading. A person who left the project yesterday must not find a colleague’s conversation today, and a repository that was public last month may be private now.
 

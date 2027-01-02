@@ -69,7 +69,7 @@ Two tools do this from commit to commit. They store the conversation in differen
 | How the link is made | By reading the session and Git after the fact; your commit message stays as it is | By a trailer, `Entire-Checkpoint: 01MAZ1KP...`, added to the message |
 | Where the conversation goes | A CXTHub server, hosted or your own | Git refs in your own remote |
 | Two commits, one session | Two segments, and an uncommitted rest | Two checkpoints |
-| Who can read it | You, until the commit is on GitHub; then whoever may view the repository on CXTHub | Anyone who can fetch the repository, once pushed |
+| Who can read it | You, until the commit is on GitHub, and teammates if you turn that on; then whoever may view the repository on CXTHub | Anyone who can fetch the repository, once pushed |
 
 With CXTHub, create the repository on cxthub.io and connect your clone:
 
@@ -83,7 +83,7 @@ The first `cxt setup` ends as not complete and names the page where you pair the
 ## What does not get attached
 
 - **Commits made by hand.** They are listed with no session. But if the commit changes every file that Claude Code edited in a turn, CXTHub links that session and says that the link rests on the files. Edits by Codex do not count for this yet.
-- **The rest of the session.** The answer that made the last commit belongs to that commit, to its end. What you ask after it belongs to no commit, and no teammate can read it.
+- **The rest of the session.** The answer that made the last commit belongs to that commit, to its end. What you ask after it belongs to no commit, and no teammate can read it, unless you show it to them. In a private repository you can turn that on; it is off at first.
 - **Squashed and rebased commits.** The original numbers are gone from the branch. CXTHub follows a copy through its author time and subject, or through the pull request.
 - **Sessions that were deleted.** Nobody can attach a conversation that no longer exists. Raise `cleanupPeriodDays` if you plan to look back further than a month.
 

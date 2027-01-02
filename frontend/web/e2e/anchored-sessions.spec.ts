@@ -595,7 +595,8 @@ test('a visitor who is not signed in reads the pushed sessions of a public repos
   await expect(page).toHaveURL(new URL(`/alice/app?tab=sessions&commit=${sha('a')}`, origin).href);
   await page.reload();
   await expect(page.locator('.anchor-commit.on .anchor-commit-subject')).toContainText('Add the parser');
-  await expect(page.locator('[data-segment="claude:their-session#1"]')).toContainText('Segment 1 of 1');
+  // Of another member's session the list counts only what can be read, so there is no number to set it against.
+  await expect(page.locator('[data-segment="claude:their-session#1"]')).toContainText(/Segment 1(?! of)/);
   await expect(page.getByText('Write the parser, please.')).toBeVisible();
   // The bar of someone who is not signed in: the theme, then Sign in, in the order they are tabbed through.
   const bar = page.locator('.app-bar');

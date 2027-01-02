@@ -6,21 +6,23 @@ import { showsPage } from '../onDemand';
 import { replacePath, type AnchoredSelection } from '../route';
 import type { AnchoredProvider, Repo } from '../types';
 import { ApiError } from '../api';
-import { useAnchoredSession, useAnchoredSessionCalls, useSetAnchoredSessionArchived } from '../hooks';
+import { useAnchoredSession, useAnchoredSessionCalls, useRestShare, useSetAnchoredSessionArchived } from '../hooks';
 import {
   anchoredKey, anchoredMainPlace, anchoredPartIndex, anchoredPartners, anchoredParts, anchoredShortId, anchoredShortSha,
   anchoredStart, type AnchoredIndex, type AnchoredPart, type AnchoredPartner,
 } from '../anchoredSessions';
 import { lastCommit, restNotice } from '../restNotice';
+import { commandsCounted, partMark, saidBefore, SHARE_MARKS, stillClosed, type RestShareOffer } from '../restShare';
 import { when } from '../timeFormat';
 import { useT } from '../i18n';
 import { AppLink } from './AppLink';
 import { CopyCommand } from './CopyCommand';
 import { WorkedIn } from './WorkedIn';
-import { Member, partialTitle, Reading, restTitle, SessionAbout, sessionTitle } from './AnchoredParts';
+import { Member, partialTitle, Reading, restTitle, SessionAbout, sessionTitle, sharedText } from './AnchoredParts';
 import { AnchoredEvents } from './AnchoredEvents';
 import { Failure } from './Failure';
 import { ProviderMark } from './ProviderMark';
+import { ShareBadge } from './RestShare';
 import { Part, SessionShape } from './RepositoryShapes';
 import { Word } from './Skeleton';
 import { DEFAULT_CONVERSATION_MODE, viewOf, type ConversationMode } from '../conversationView';
@@ -30,7 +32,7 @@ import { computerText } from '../computerName';
 
 type Href = (selection?: AnchoredSelection) => string;
 
-export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, event, view, index, href, manage = false, writes = false, onlyReader = false }: {
+export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, event, view, index, href, manage = false, writes = false, onlyReader = false, offer }: {
   repo: Repo; provider: AnchoredProvider; sessionId: string; segment?: number; rest?: boolean; index: AnchoredIndex; href: Href;
   /** The event a link points to, as a search hit: the conversation is read and scrolled to it. */
   event?: number;
@@ -42,6 +44,8 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   writes?: boolean;
   /** True once nobody else is known to have access to the repository. */
   onlyReader?: boolean;
+  /** Set where the reader may show teammates what is not pushed. */
+  offer?: RestShareOffer;
 }) {
   const t = useT();
   // An archived session is in no list of the index but the one of archived sessions.
@@ -54,18 +58,24 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   const [lead, setLead] = useState<string | null | undefined>(null);
   const [allParts, setAllParts] = useState(false);
   const heading = useId();
-  const sessionQ = useAnchoredSession(repo.id, provider, sessionId, listed?.revision);
+  const sessionQ = useAnchoredSession(repo.id, provider, sessionId, listed, onlyReader);
   const body = sessionQ.data?.body;
   const parts = useMemo(() => (body ? anchoredParts(body) : []), [body]);
-  // Another member's session is read as far as it is open; its agent calls stay with its uploader.
-  const shared = Boolean(listed?.shared);
   // The calls a session received sit in other sessions' reports; the server gathers both directions.
   // Until that answer arrives, the calls this session made are shown from its own report.
   const reports = useMemo(() => [...index.sessions.values()].reduce((sum, summary) => sum + summary.revision, index.sessions.size), [index.sessions]);
   // Whose session it is comes with the list: until then the calls are not asked for.
   const { sessions: unlisted } = useContext(Reading);
   const member = useContext(Member);
+  // Another member's session is read as far as it is open; its agent calls stay with its uploader. One the list does not
+  // name, or that came without a list, can be a teammate's too: only to a teammate a report says where its last turn begins.
+  const shared = listed ? Boolean(listed.shared) : !unlisted && body?.shown?.last_turn_event !== undefined;
   const own = !shared && !unlisted;
+  // Of the reader's own session: what others do not read of it, where there are others, and what teammates read already.
+  const shown = listed && own && !onlyReader ? body?.shown : undefined;
+  const notice = own && !onlyReader ? restNotice(index.held, anchoredKey(provider, sessionId), body?.uncommitted) : undefined;
+  const noticed = !shown && Boolean(notice?.held || notice?.partial);
+  const share = useRestShare(repo.id, noticed && offer === 'private');
   const callsQ = useAnchoredSessionCalls(repo.id, own ? provider : null, own ? sessionId : null, String(reports));
   const partners = useMemo(() => anchoredPartners(sessionId, callsQ.data ?? body?.agent_calls ?? []), [sessionId, callsQ.data, body]);
   const shows = Boolean(body);
@@ -115,9 +125,11 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   };
   // A session that made no commit has only the part a commit would have closed.
   const restLabel = restTitle(index, summary, body.segments.length > 0, t);
-  // Of the reader's own session: what others do not read of it, where there are others.
   const restPart = parts.find(part => part.kind === 'uncommitted');
-  const notice = own && !onlyReader ? restNotice(index.held, key, body.uncommitted) : undefined;
+  // Who reads a part that not everybody does.
+  const markOf = (part: AnchoredPart) => partMark(part, shown, summary);
+  const onlyYou = (part: AnchoredPart) => (Boolean(notice?.onlyYou) && part === restPart && !markOf(part)) || stillClosed(part, shown, summary);
+  const says = (part: AnchoredPart) => { const mark = markOf(part); return mark ? t(SHARE_MARKS[mark]) : onlyYou(part) ? t('anchored.heldOnlyYou') : undefined; };
   const noteAt = writes && notice ? lastCommit(body.segments, summary) : undefined;
   // A long list of segments shows the open one and those next to it until all are asked for.
   const shownParts = allParts || parts.length <= 5 ? parts.map((part, position) => ({ part, position }))
@@ -135,12 +147,23 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
         {lead && lead !== name && <p className="anchor-card-meta anchor-session-lead">{t('anchored.firstPrompt', { text: lead })}</p>}
         {leadUnread && title && <p className="anchor-card-meta anchor-session-lead"><Word>{t('anchored.firstPrompt', { text: 'Make retries safe to repeat' })}</Word></p>}
         {shared && (
-          <p className="anchor-card-meta anchor-shared">{t('anchored.sharedBy', { name: listed?.uploader_name || t('anchored.aMember') })}</p>
+          <p className="anchor-card-meta anchor-shared">
+            {sharedText(listed?.uploader_name, body.shown, t)}
+          </p>
         )}
-        {(notice?.held || notice?.partial) && (
+        {shown && (
+          <p className="anchor-card-meta anchor-shown">
+            {t('anchored.teamReadsSession', { time: when(shown.since) })}
+            {offer && <> <AppLink href={href({ kind: 'held' })}>{t('anchored.shareChange')}</AppLink></>}
+          </p>
+        )}
+        {noticed && (
           <p className="anchor-card-meta anchor-rest-notice">
-            <AppLink href={href(session(restPart))}>{restLabel}</AppLink>: {notice.partial ? partialTitle(notice.partial, t) : t('anchored.restHeld')}
-            {noteAt && <>{notice.partial ? '. ' : ' '}<AppLink href={href({ kind: 'commit', sha: noteAt })}>{t('anchored.restNote')}</AppLink></>}
+            <AppLink href={href(session(restPart))}>{restLabel}</AppLink>: {notice!.partial ? partialTitle(notice!.partial, t) : t('anchored.restHeld')}
+            {notice!.partial && (noteAt || share) && '.'}
+            {saidBefore(share, restPart?.range.ended_at) && <> <AppLink href={href({ kind: 'held' })}>{t('anchored.saidBefore')}</AppLink></>}
+            {noteAt && <> <AppLink href={href({ kind: 'commit', sha: noteAt })}>{t('anchored.restNote')}</AppLink></>}
+            {share && !share.on && <> <AppLink href={href({ kind: 'held' })}>{t('anchored.shareLink')}</AppLink></>}
           </p>
         )}
         <p className="anchor-card-meta">
@@ -149,7 +172,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
           {body.ended_at && <> – <time dateTime={body.ended_at}>{when(body.ended_at)}</time></>}
           {(body.started_at || body.ended_at) && ' · '}
           <span title={t('anchored.sessionCountsHint', { records: body.records })}>
-            {t('anchored.commandCount', { count: body.commands })} · {t('anchored.segmentCount', { count: body.segments.length })}
+            {commandsCounted({ shared, shown: body.shown }) && <>{t('anchored.commandCount', { count: body.commands })} · </>}{t('anchored.segmentCount', { count: body.segments.length })}
           </span>
         </p>
         {body.parent && (
@@ -215,8 +238,9 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
                 ) : (
                   <>
                     <AppLink href={href(session(part))}>{part.kind === 'segment' ? t('anchored.segmentNo', { no: part.no }) : restLabel}</AppLink>
-                    {!part.partial && <span className="anchor-card-meta">{t('anchored.commandCount', { count: part.range.commands })}</span>}
-                    {notice?.onlyYou && part === restPart && <span className="ds-b">{t('anchored.heldOnlyYou')}</span>}
+                    {!part.partial && <span className="anchor-card-meta">{part.beforeHidden ? t('anchored.beforeHidden') : t('anchored.commandCount', { count: part.range.commands })}</span>}
+                    <ShareBadge mark={markOf(part)} />
+                    {onlyYou(part) && <span className="ds-b">{t('anchored.heldOnlyYou')}</span>}
                     {part.partial && <span className="ds-b ds-b-info">{t('anchored.partlyOpen')}</span>}
                     {place.elsewhere(part) && <span className="anchor-card-meta"><WorkedIn origin={part.origin ?? { kind: 'unknown' }} title={title} /></span>}
                   </>
@@ -274,7 +298,8 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
         {first > 0 && <p className="anchor-card-meta anchor-from-start"><AppLink href={href(session())}>{t('anchored.fromStart')}</AppLink></p>}
         {readable && body.content ? (
           <AnchoredEvents key={first} repoId={repo.id} provider={provider} sessionId={sessionId} revision={sessionQ.data?.revision ?? 0}
-            total={body.content.events} parts={parts} first={first} mode={mode} target={event} onLead={setLead} restLabel={restLabel} restOnlyYou={notice?.onlyYou}
+            total={body.content.events} parts={parts} first={first} mode={mode} target={event} onLead={setLead} restLabel={restLabel}
+            shown={body.shown} teamFrom={shown?.first_event} says={says}
             exchanges={{ sub: body.sub, parent: body.parent, parentHref, children, index, href }} />
         ) : (
           <p className="ds-soft anchor-empty">{t('anchored.noContent')}</p>

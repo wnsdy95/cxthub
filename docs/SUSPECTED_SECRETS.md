@@ -501,12 +501,12 @@ For each string:
    value shorter than 16 characters shows no characters at all.
 5. **Whether it opens to the team:** already open (its commit, or a copy with
    the same author time, author and subject, is on the remote, so the masked
-   text is what others read, and "not a secret" would show them the value);
-   may open once pushed (committed, not on the remote); or not committed (only
-   the uploader reads it until it is committed and pushed, unless they show
-   teammates what is not pushed yet). It is decided from local Git with the
-   rule the server opens by (`PublishableRanges`) and says "may", since the
-   local copy of the remote's branches can be stale.
+   text is what others read, and "not a secret" would show them the value); may
+   open once pushed (committed, not on the remote), or not committed (only the
+   uploader reads it until it is committed and pushed); both may open earlier to
+   teammates when the uploader shows them what is not pushed yet. It is decided
+   from local Git with the rule the server opens by (`PublishableRanges`) and
+   says "may", since the local copy of the remote's branches can be stale.
 
 Every text in a question (the prompt excerpt, the command line, the context
 line) is taken after masking, and any other suspected string in it is masked
@@ -527,7 +527,7 @@ Source: output of `cat .env`
   line 2  DB_PASSWORD=●●● (assignment, 14 characters)
   line 3  STRIPE_KEY=rk_l…Q9vZ (random-looking, 32 characters)
   line 5  SESSION_SECRET=Hq3m…0dLs (random-looking, 64 characters)
-Opens to the team: in commit a1b2c3d, may open once pushed
+Opens to the team: in commit a1b2c3d, may open once pushed, or earlier if you show teammates what is not pushed yet
 All three were uploaded masked.
 [Mask all and add to team keys S-7Q4K] [Mask all on this computer only S-7Q4K] [Choose one by one S-7Q4K]
 ```

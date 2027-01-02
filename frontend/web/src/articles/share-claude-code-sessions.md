@@ -39,7 +39,7 @@ cd your-repository
 cxt setup https://cxthub.io/<owner>/<repository>
 ```
 
-After that you work, commit and push as before. The push is what opens a session to other people.
+After that you work, commit and push as before. The push is what opens a session to other people. In a private repository you can let teammates read what is said from then on before it is pushed; it is off at first, and was off in the test below.
 
 | Who looks | Before the push | After the push |
 | --- | --- | --- |
@@ -54,7 +54,7 @@ We checked every row except the last with accounts on a test server. Before the 
 
 Two details matter in daily use:
 
-- **The end of a session stays closed.** The answer that made your last commit opens to its end, and a sub-agent’s session opens as a whole with the point that started it. What you ask after that commit is yours alone until you commit and push again.
+- **The end of a session stays closed.** The answer that made your last commit opens to its end, and a sub-agent’s session opens as a whole with the point that started it. What you ask after that commit is yours alone until you commit and push again, unless you show it to teammates.
 - **A push cannot be taken back quietly.** What was opened stays open, even after a force-push. `cxt remove claude <session id> --yes` takes the whole session away from every reader. The stored pieces stay on the server, where no reader can open them, until whoever runs it clears them away.
 
 ## Before you share anything

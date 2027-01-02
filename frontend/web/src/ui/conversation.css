@@ -51,11 +51,11 @@
 .event-fragment { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
 
 /* ---- What is nobody's message: where a part begins, where the context was compacted ---- */
-.session-divider, .compaction-divider { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: var(--space-4) 0; font-family: var(--font-mono); font-size: var(--font-size-12); line-height: var(--line-height-12); font-weight: var(--font-weight-bold); letter-spacing: 0; }
-:lang(ko) :is(.session-divider, .compaction-divider) { font-family: var(--font-sans); }
+.session-divider, .compaction-divider, .session-left-out { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: var(--space-4) 0; font-family: var(--font-mono); font-size: var(--font-size-12); line-height: var(--line-height-12); font-weight: var(--font-weight-bold); letter-spacing: 0; }
+:lang(ko) :is(.session-divider, .compaction-divider, .session-left-out) { font-family: var(--font-sans); }
 .session-divider { padding: var(--space-3) 0; border: solid var(--color-ink); border-width: var(--border-width-strong) 0; }
 .session-divider.hidden { border-style: var(--border-style-pending); font-weight: var(--font-weight-regular); }
-.compaction-divider { padding: var(--space-2) 0; border: var(--border-style-pending) var(--color-ink); border-width: var(--border-width-hairline) 0; font-weight: var(--font-weight-regular); }
+.compaction-divider, .session-left-out { padding: var(--space-2) 0; border: var(--border-style-pending) var(--color-ink); border-width: var(--border-width-hairline) 0; font-weight: var(--font-weight-regular); }
 
 /* ---- Between agents ---- */
 .agent-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); font-size: var(--font-size-13); line-height: var(--line-height-13); }
