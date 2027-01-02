@@ -224,12 +224,14 @@ test('a list at the left that goes on fades at that edge, says how many are furt
   await further(list).click();
   await expect(items.first()).toBeInViewport({ ratio: 1 });
   await expect(list).toHaveAttribute('data-fade', 'bottom');
-  // What the keyboard comes to stands clear of the fade.
+  // What the keyboard comes to stands clear of the edge, and nothing fades while it is in the list: its ring would.
+  await expect(list).not.toHaveCSS('mask-image', 'none');
   await items.first().getByRole('link').focus();
   for (let at = 1; at < await items.count(); at++) {
     await page.keyboard.press('Tab');
     const link = items.nth(at).getByRole('link');
     await expect(link).toBeFocused();
+    await expect(list).toHaveCSS('mask-image', 'none');
     const clear = await link.evaluate((node) => {
       const box = node.closest('nav')!, edge = box.getBoundingClientRect(), item = node.getBoundingClientRect(), fade = parseFloat(getComputedStyle(box).scrollPaddingBottom);
       const goesOn = box.scrollTop + box.clientHeight < box.scrollHeight - 1;

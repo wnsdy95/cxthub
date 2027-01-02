@@ -329,7 +329,7 @@ test('removing a member and revoking an invite link each ask first', async ({ pa
   await page.locator('.invites').getByRole('button', { name: /^Revoke/ }).first().click();
   // The question says whose link it is; its role and dates, right under it, tell it from another link of the same people.
   const revoke = page.getByRole('dialog', { name: 'Revoke this link that anyone can use?', exact: true });
-  await expect(revoke.locator('h2 + p')).toHaveText(/^member \u2014 also uploads sessions \u00b7 Dec \d+, 2026 \u00b7 expires Dec 2\d, 2027, \d+:00 [AP]M$/);
+  await expect(revoke.locator('.ds-sheet-head + p')).toHaveText(/^member \u2014 also uploads sessions \u00b7 Dec \d+, 2026 \u00b7 expires Dec 2\d, 2027, \d+:00 [AP]M$/);
   await expect(revoke).toContainText('It stops working for everybody who has it.');
   await revoke.getByRole('button', { name: 'Keep the link', exact: true }).click();
   expect(writes).toEqual([]);
@@ -349,7 +349,7 @@ test('a link that has expired can be revoked but not copied', async ({ page }) =
   await expect(expired).toHaveCount(1);
   await expect(expired.getByRole('button', { name: /^Copy/ })).toHaveCount(0);
   await expired.getByRole('button', { name: /^Revoke/ }).click();
-  await expect(page.getByRole('dialog').locator('h2 + p')).toHaveText(/ \u00b7 expired$/);
+  await expect(page.getByRole('dialog').locator('.ds-sheet-head + p')).toHaveText(/ \u00b7 expired$/);
   await page.getByRole('dialog').getByRole('button', { name: 'Keep the link', exact: true }).click();
   await expect(rows.getByRole('button', { name: /^Copy/ })).toHaveCount(1);
   done();

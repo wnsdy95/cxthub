@@ -2,14 +2,18 @@
 // it, makes the page behind it inert and stands over everything, wherever in the page it was opened from.
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useT } from '../i18n';
 import { focusOpener, openerNow } from '../opener';
 
 const FIELD = 'input:not([type="hidden"]):not(:disabled), textarea:not(:disabled), select:not(:disabled)';
 
-/** Focus goes to what is marked `data-first`, else the first field, else the box; closing gives it back to what opened the sheet. */
+/** Focus goes to what is marked `data-first`, else the first field, else the box; closing gives it back to what opened the sheet.
+ *  One that is longer than the window has Close beside its title too, so that nobody scrolls through a form to leave it. */
 export function Sheet({ title, onClose, children }: { title: ReactNode; onClose: () => void; children: ReactNode }) {
+  const t = useT();
   const box = useRef<HTMLDialogElement>(null);
   const id = useId();
+  const [long, setLong] = useState(false);
   useEffect(() => {
     const dialog = box.current!;
     const opener = openerNow();
@@ -23,7 +27,11 @@ export function Sheet({ title, onClose, children }: { title: ReactNode; onClose:
     (first ?? dialog.querySelector<HTMLElement>(FIELD) ?? dialog).focus({ preventScroll: Boolean(first) });
     // `data-first` is a way out under what is asked: on a small screen the question is read first. showModal scrolls too.
     if (first) dialog.scrollTop = 0;
-    return () => { dialog.close(); root.style.scrollbarGutter = gutter; focusOpener(opener); };
+    // A question has its way out in sight. Once it is there, Close stays: a part that folds away does not take it along.
+    const size = new ResizeObserver(() => { if (!first && dialog.scrollHeight > dialog.clientHeight) setLong(true); });
+    size.observe(dialog);
+    size.observe(dialog.firstElementChild!);
+    return () => { size.disconnect(); dialog.close(); root.style.scrollbarGutter = gutter; focusOpener(opener); };
   }, []);
   // React sends events of a portal on to the parts around it: a form sent in here is not the form behind it.
   return createPortal(
@@ -33,7 +41,10 @@ export function Sheet({ title, onClose, children }: { title: ReactNode; onClose:
       onSubmit={(event) => event.stopPropagation()}
       onClick={(event) => { event.stopPropagation(); if (event.target === box.current) onClose(); }}>
       <div className="ds-sheet-body">
-        <h2 id={id} className="ds-h1">{title}</h2>
+        <div className="ds-sheet-head">
+          <h2 id={id} className="ds-h1">{title}</h2>
+          {long && <button type="button" className="ds-btn ds-btn-s" onClick={onClose}>{t('common.close')}</button>}
+        </div>
         {children}
       </div>
     </dialog>, document.body);

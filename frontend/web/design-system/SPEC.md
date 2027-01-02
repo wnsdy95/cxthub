@@ -1,4 +1,4 @@
-# CXTHub component spec, v2.22
+# CXTHub component spec, v2.23
 
 This is the contract for every component the reference screens use. cxthub
 copies this file and `tokens/tokens.css` at a pinned commit of this
@@ -82,6 +82,7 @@ Contents
 60. [Maintenance](#60-maintenance)
 61. [Left to cxthub on purpose](#61-left-to-cxthub-on-purpose)
 62. [Token index](#62-token-index)
+63. [Outline of a page](#63-outline-of-a-page)
 
 ---
 
@@ -327,9 +328,10 @@ plain enough to follow without knowing the product, and all names are invented.
   set in `--font-size-16` and `--font-size-14`, and the column is never narrower than
   half the page: the text goes across, the two drawings stand side by side under it. At
   800px and below everything is one column.
-- On these pages there are no screenshots of the app. They show one theme and one language and go
-  out of date with every release; the drawing and the sample list follow both. A guide has pictures
-  of the app, because it explains the screens themselves, and only on the terms of section 53.
+- No public page has a picture file of the app. A search engine cannot read one, it is not sharp
+  at every size, it shows one theme and one language, and it is out of date with the next release.
+  The drawing and the sample list follow all of them. A guide explains the screens themselves, so
+  it draws parts of them as text in HTML (section 53).
 
 The *sample commit list* on the landing page (`.cxg-row`) shows the graph with invented
 commits. Its rows lead nowhere, so they are plain text: no link, no focus stop, no
@@ -366,6 +368,11 @@ The landing page asks for the sign-up twice: in the slab and with the button of 
 There is no closing band that asks again. Its prices are the plain prices; the launch
 offer is on the pricing page and in the checkout, so the first page waits for no answer
 from the server.
+
+*Guide for teams* is a band of two halves: at the left the heading as a link to the guide, at the right the
+heading "More guides", one line on what these are ("Each of these answers one question, with examples we
+ran ourselves."), and a list of four links to articles. At 800px and below the right half stands
+under the left. It is made of the page's own heading, text and list.
 
 **States.**
 
@@ -486,28 +493,50 @@ Which pages have a name in the bar is cxthub's choice; the rule then follows.
 Reference: `app.html` (`.menu`, `.side-*`, `.scrim`, `.menu-close`).
 
 **Anatomy.** The side menu is a column `--layout-menu-width` wide with a
-hairline ink edge on its right. It holds sections, each with a mono section
-label and a list:
+hairline ink edge on its right. It holds sections, in this order:
 
-- views: All sessions, Waiting (a count), Archived sessions and Repository details;
-  their screens are in sections 55 and 52;
-- On Hold, with the words "only you"; its heading opens the whole list. Under it the
-  commits not pushed yet, as a card with a hairline ink edge (title, sha and
-  branch, agent mark). When they open to the team is said on the On Hold page (section 55),
-  not here;
-- worktrees, branches (each with its lane swatch), pull requests (number,
-  title, state badge);
-- the setup address with a copy button (section 22).
+- the views, without a label: All sessions, On Hold with the words "only you", Waiting, each with
+  its count (`.ds-count`) at the right end. Their screens are in section 55. When commits that are not
+  pushed open to the team is said on the On Hold page, not here;
+- *three groups*: Worktrees, Branches (each with its lane swatch), Pull requests (number, title,
+  state). Each has a mono label and a list, and folds;
+- Archived sessions and Repository details (section 52), without a label;
+- the setup address with a copy button (section 22), a fourth group.
+
+An item (`.app-side-item`) is one link, at least `--size-control` high, `--space-1` by `--space-2`
+inside and `--space-2` wider at each side than the words above it, so that its words stand in line with them.
+
+**A group folds.** It is a native `<details>` (section 20), and its `<summary>` holds the group's
+`<h2>`, the mono label.
+
+- *The label's row* is as wide and as high as an item (`--size-control`), so it is as easy to hit. Its
+  margins take the extra height back: with the group open the list looks as it did with a plain label,
+  and only the triangle is new.
+- *The triangle* stands in the column of the lane swatches, and the label over the names. So
+  `--space-2` follows it here, not the `--space-1` of section 20.
+- *Open* it has no number, because the list shows what is there.
+- *Closed* the number of its items stands at the right end, like the count of an item, or nothing
+  while that is not known. The setup address has no number.
 
 **States.**
 
 - Item: default; hover underlines the title; focus ring inset.
-- Chosen item (a branch or pull request that marks rows in the graph):
-  `--color-mark` ground, `--color-on-mark` text, bold title, an edge-wide
-  `--color-on-mark` bar on its left.
+- Chosen item (the open page, or a branch or pull request that marks rows in the graph):
+  `--color-mark` ground, `--color-on-mark` text, bold title, and an edge-wide bar in `--color-ink`
+  on its left. The bar is an edge (`border-left`, with that much less padding), not a shadow. In
+  light it is what tells the item, because the ground alone is too close to the page. In dark the
+  ground stands out by itself, and the bar has the same color as that of a closed group. High
+  contrast mode draws an edge and no shadow, so there the item has the bar and its bold text.
+- Group: open by default. Hover underlines the label; focus ring inset. What the person closed stays
+  closed in that browser, for every repository.
+- *The page comes to an item of a closed group*, by a link, a search or the graph: the group opens.
+  That is not remembered, and it does not close by itself when the page goes on, because the items
+  under it would move away from the pointer.
+- *Closed over the chosen item*: the row of the label has the same bar at its left end, and after the
+  number the hidden words "holds the open page". It has no yellow ground: the label is not the item.
 - Empty section: say in one line what would appear there and how it gets
   there; never leave a heading over nothing.
-- No access: the menu keeps only the setup section.
+- No access: the menu keeps only the setup address.
 
 At 1199px and below the side menu is a drawer:
 
@@ -522,12 +551,16 @@ At 1199px and below the side menu is a drawer:
 `--color-mark`, `--color-on-mark`, `--color-scrim`, `--layout-menu-width`,
 `--layout-drawer-width`, `--z-drawer`, `--duration-slow`, `--easing-out`,
 `--font-size-13`, `--line-height-13`, `--font-size-11`, `--line-height-label`,
-`--letter-spacing-label`, `--border-width-hairline`, `--border-width-edge`.
+`--letter-spacing-label`, `--border-width-hairline`, `--border-width-edge`, `--size-control`,
+`--size-mark`, `--space-1`, `--space-2`.
 
 **Keyboard and screen reader.**
 
-- `<nav aria-label="...">` with one `<section aria-labelledby>` per group;
-  items are links, or labels of radios when choosing marks the graph.
+- `<nav aria-label="...">` with one `<section>` per group; its `<h2>` is in the `<summary>`, so a
+  screen reader finds it among the headings and hears whether it is open.
+- Items are links, or labels of radios when choosing marks the graph. The chosen one has
+  `aria-current="page"`.
+- The number of a closed group is read with its noun: "4 items".
 - Opening the drawer moves focus into it. Escape, the Close button or a click
   on the scrim closes it and returns focus to the menu button. The button's
   `aria-expanded` follows.
@@ -744,8 +777,21 @@ after a rule, Sign out. The list beside the account pages has the same pages in 
 `--color-hairline` rule, `--space-3` by `--space-4` around it (section 10). Both
 are drawn open on `repository.html`.
 
+*A menu that chooses for what* (`.menu-wide`, `pricing.html`) stands under a button that is as wide as
+its column, such as "Choose Pro" on a plan card (section 25).
+
+- The button has a chevron at its right end, so it says that it opens something and does not act yet.
+- The menu is exactly as wide as the button and begins and ends with it. It lies over what is below.
+- It is at most eight items high. Then the list scrolls inside, and what stands under the list stays in
+  sight.
+- An item has the name at the left, which may break, and at the right, in at most half the width, a few
+  words on how it stands, at `--font-size-11`.
+- *An item that cannot be chosen* stays in its place in the list, in `--color-ink-muted`, and its words
+  say why. It is text, not a link that is switched off: no focus stop, nothing on hover.
+- Links that lead elsewhere stand under the list, below a hairline `--color-hairline` rule.
+
 **States.** Item hover: ink fill, paper text. Item focus: the ring, inside. Button open: as hover
-(section 3).
+(section 3). A list without an item says so in one line, and the links under it lead on.
 
 *The page that is open* is bold in the account menu and has `aria-current="page"`. On hover it
 turns over like the others. A page that lies under one of them marks its parent:
@@ -1048,7 +1094,11 @@ rules in `graph.html`.
 2. tags: branch labels, relation labels, status badges, and for merged work
    "Squash-merged #40 &middot; 2 commits" or "Rebase-merged #40 &middot; 2
    commits". The end of a pull request says "#46 open" or "#41 closed, not merged";
-3. meta: author, time, "on retry-queue". A commit that was merged as another one says "part of
+3. meta: who made it, time, "on retry-queue". Where the author that Git names would only be the name of
+   a tool, as in a cloud session, the row says the session that made the commit: hidden, the word
+   "Session", then its title; "Session 5b0e1d7a" where it has none of its own or the title is the
+   subject of the commit again; "2 sessions" where several did. While the sessions are still read
+   the name has its place (section 28) and the tool's name does not show first. A commit that was merged as another one says "part of
    #42" instead of the branch;
 4. sessions: segment count and agent marks ("3 segments", "Claude Code on a
    computer", "Codex"), on the meta's line, at its right end. They never take a second line:
@@ -1127,8 +1177,25 @@ mono label and a value:
 - for a copied segment: "copy of 5b0e1d7a93" in the meta.
 
 Commit actions sit above it in the context pane's header: the commit title,
-sha, author and time, branch label and pull request, then Fork from this
-commit (primary) and Set as compare base (secondary, a toggle).
+sha, who made it and when, branch label and pull request, then Fork from this
+commit (primary), Set as compare base (secondary, a toggle) and Write a note (secondary).
+Who made it is said as in the row (section 17); here a session's title is a link to the session.
+
+**Notes** are what people add by hand. They stand between the head and the first segment, because they
+are about the commit and not about one of its sessions. The section is there only when there is a
+note or one is being written.
+
+- A note is a box with a hairline ink edge, at most `--layout-measure` wide: the badge "manual note", who
+  wrote it ("you" for one's own) and when, and the text as it was typed. It looks the same on a
+  commit with sessions and on one without (section 55).
+- Under one's own note stand Edit and Delete, both small. Delete asks: "Delete this note? It is gone for
+  everybody.", with the first words of the note under the title, and the safe answer "Keep the note"
+  (section 27). Nobody else has these buttons.
+- *Write a note* opens the form in the same place: "Note text", a text area of four rows, two lines
+  ("Add what the conversation does not say. Everyone who can read the repository sees the note once
+  this commit is on GitHub." and "Known secret formats are masked before the note is stored."), Save and
+  Cancel. The button is away while the form is open. After Save or Cancel the focus goes back to it.
+  Leaving with text typed asks first (section 40).
 
 **States.** Default; a label with nothing to show is left out, never shown
 empty; loading and error as section 28, inside the card's place.
@@ -1136,7 +1203,8 @@ empty; loading and error as section 28, inside the card's place.
 **Tokens.** `--color-ink`, `--color-ink-soft`, `--font-mono`,
 `--font-size-11`, `--line-height-label`, `--letter-spacing-label`,
 `--font-size-13`, `--line-height-13`, `--font-size-20`, `--line-height-20`,
-`--letter-spacing-title`.
+`--letter-spacing-title`, `--layout-measure`, `--layout-width-4`, `--space-3`, `--space-4`,
+`--border-width-hairline`.
 
 **Keyboard and screen reader.** A `<dl>`; each label is a `<dt>`. The
 segment's panel is labelled by its tab.
@@ -1164,6 +1232,11 @@ Conversation only. Opening the whole session from a commit keeps the choice.
 
 - **Segment edge**: a dashed box at the top, "Segment 2 &middot; Show from
   the beginning", sha on the right.
+- **Tools used**: above the first message of each segment one quiet line, "Used here: MCP 4 &middot;
+  Skills 3 &middot; Plugins 2", with the fold's triangle (section 20). It is in `--color-ink-soft` and
+  regular weight, so it stays behind the conversation. A number is how many different ones were used.
+  A kind that was not used is left out. Opened, it has one row for each kind: its name, and a list of
+  the names in mono, each with its number of calls, the most called first ("cxt 12 calls").
 - **Turn**: the speaker in mono bold ("user" as an ink-filled tag; "Claude"
   with the agent mark), then reading text (`--line-height-14-read`, at most
   `--layout-measure`).
@@ -1180,6 +1253,18 @@ Conversation only. Opening the whole session from a commit keeps the choice.
 
 - "Everything" opens every work disclosure and sub-agent card; "Prompts
   only" hides the answers.
+- *Tools used* has four states. The line keeps its height, `--layout-target-min`, in the first three,
+  so the messages under it never move:
+
+  | State | What shows |
+  |---|---|
+  | counting | an empty line, and no piece of a skeleton: nobody waits for it. A segment is counted once its head is in sight |
+  | nothing was used | the same empty line, for good. No words: "nothing used" is no news |
+  | closed | the line |
+  | open | the line and the names under it. This is the one time the messages move, because the reader asked for it |
+
+  If it could not be counted, the line stays empty too. A segment that is not open to the reader has no
+  line at all.
 - Diffs, results, attachments, compaction, interrupted turns, failed steps,
   large messages and calls between agents: section 43.
 - Loading, empty ("No conversation in this segment") and error: section 28.
@@ -1197,6 +1282,8 @@ Conversation only. Opening the whole session from a commit keeps the choice.
   name.
 - The masked value is read as its words.
 - The commit cut is a note, so it is announced as a boundary.
+- The names under "Used here" are a `<dl>` with a list in each `<dd>`. The line is not announced when it
+  has been counted.
 
 **Breakpoints.** The head wraps in both places: when it is narrow, the segmented
 control drops under its label or heading, at the left. At 375px its three choices fit
@@ -1213,10 +1300,14 @@ Reference: `app.html` (SUMMARY AT THIS COMMIT, Fork's command),
 right-pointing triangle that points down when open, or a secondary button),
 and the body under it. The triangle is drawn here, not by the browser: `--size-mark` square,
 in the color of its words, `--space-1` before them. A fold that opens with a button has none.
+In the side menu `--space-2` follows the triangle, because it stands in the column of the lane
+swatches (section 4).
 The fold of old commits in the commit graph has its own line and states (section 29).
 
 **States.** Closed by default unless the person opened it before. Open: the
-triangle turns by a quarter over `--duration-base`. Hover underlines a text summary. Focus
+triangle turns by a quarter over `--duration-base`. Hover underlines a text summary. Where its
+words are parts that do not break inside (`inline-block`), each part has the underline of its own,
+because a line on the whole summary would show only in the gaps between them. Focus
 ring outside. In high contrast mode the triangle is `CanvasText`.
 
 **Tokens.** `--color-ink`, `--color-focus`, `--font-mono`, `--font-size-11`,
@@ -1490,11 +1581,32 @@ Reference: `pricing.html` (`.plans`, `.plan`, `.cmp`).
   inside. It holds:
   - the plan name (section heading);
   - one line on who it is for;
-  - the price at `--font-size-24` with its unit smaller;
-  - the plan's action (a line button);
+  - the price at `--font-size-24` with its unit smaller, and under it the lines of the price (below);
+  - the plan's action, a button as wide as the card: filled on Pro, a line button on the others;
+  - on Basic and Pro the free trial (below);
   - mono labels over lists of what it includes.
 
   The monthly or yearly prices come from a segmented control.
+- **The price, annual.** People compare by the month, so the large price is what one month costs, and
+  what is really charged stands right under it.
+
+  | Line | Example | Look |
+  |---|---|---|
+  | the price of a month | $6.67/seat/mo | `--font-size-24`, its unit at `--font-size-14` |
+  | beside it, the price of the monthly plan, crossed out | $8 | `<s>`, `--font-size-14`, `--color-ink-muted`; before it the hidden words "Monthly price:" |
+  | what is charged | Charged once a year: $80/seat/yr | `--font-size-14` |
+  | what is saved | Save $16 a year, against $96 at the monthly price | the same, bold |
+  | with a launch offer | First year $56, then $80/seat/yr | the same |
+
+  A month that is no whole sum is rounded to the cent. The sum for the year is never rounded, and it
+  is never left out. Monthly has the price and its unit alone, and the first month where an offer
+  applies. The lines keep their room in every card, so the buttons of a row stand on one line and
+  nothing moves when the interval changes.
+- **The free trial.** Under the action a quiet button (section 6), "Try it free for 14 days", and
+  under it one line at `--font-size-12` in `--color-ink-soft`: "No card needed. Ends by itself." The
+  action of the plan stays first and larger. Enterprise has no trial and nothing in its place. The
+  button leads straight to the form on Billing (section 27), without a menu, because the form asks
+  for which place. Who is not signed in signs up first and comes to the form then.
 - **Comparison table**: a `<table>` at least `--layout-width-5` wide, inside a region that
   scrolls sideways.
   - Column heads are the plans; row heads are bold; group rows are mono
@@ -1510,8 +1622,26 @@ Reference: `pricing.html` (`.plans`, `.plan`, `.cmp`).
 - Hover and focus on a line button invert it.
 - Signed in: the words change, not the look: "Go to my repositories" on Free,
   "Choose Pro" on a paid plan.
-- No card says which plan someone is on. The page is public and one person can belong to
-  several spaces with different plans; Billing says which plan applies to which.
+- *Signed in, "Choose Pro" asks for which place.* It opens a menu as wide as the button (section 9),
+  named "Where to buy Pro", with every place this person can buy the plan for: repositories for Basic,
+  the personal space and organizations for Pro, enterprises for Enterprise. A place leads to Billing
+  with the checkout open for it.
+
+  | The place | Its words at the right | Can be chosen |
+  |---|---|---|
+  | has no plan | none, or "Trial", or "Cancelled" | yes |
+  | has this plan | Subscribed | no |
+  | is covered by a plan above it | In Enterprise, In Pro | no |
+  | has a plan that a failed payment suspended | Suspended after a failed payment | no |
+  | has the plan from the operator | Provided by the operator, or Until and a date | no |
+  | is a public repository | Public &middot; free | no |
+
+  Under the places stand a link to make a new one ("New organization") and, where one of them is
+  subscribed, "Manage it under Billing". Somebody with no place at all reads one line: "You do not
+  manage a repository yet."
+- *The card itself keeps its look.* It never says that someone is on this plan: one person can have
+  several places with different plans, and when one is subscribed the others are not. The menu says it
+  for each place.
 - Not on sale: the button is disabled and reads "Not available yet"; the card
   stays.
 - Prices still loading: the built-in list shows at once; nothing jumps.
@@ -1520,11 +1650,18 @@ Reference: `pricing.html` (`.plans`, `.plan`, `.cmp`).
 `--font-size-24`, `--line-height-24`, `--button-height-touch`,
 `--letter-spacing-title`, `--font-size-14`, `--line-height-14`,
 `--font-mono`, `--font-size-11`, `--letter-spacing-label`,
-`--border-width-hairline`.
+`--border-width-hairline`, `--color-ink-soft`, `--font-size-12`, `--line-height-12`,
+`--font-weight-bold`, `--button-height-large`.
 
 **Keyboard and screen reader.**
 
 - Each card is a `<section>` labelled by its name.
+- A crossed-out price is read after the hidden words "Monthly price:", because `<s>` alone is not
+  read out everywhere.
+- The button of the trial carries the plan in its name, in hidden words: "Try it free for 14 days
+  (Pro)". Two buttons with the same words stand on the page.
+- In the menu of places the words at the right belong to the item's text, so a place is read with
+  how it stands: "acme-labs, Subscribed".
 - The table has `<th scope>` on both axes; an empty corner cell holds
   visually hidden words ("Plan feature").
 - The scrolling region is `role="region"`, focusable, with a label ("Table of
@@ -1552,7 +1689,7 @@ Reference: `billing.html` (`.sumline`, `.total`, `.stepper`, `.meter`,
 - **Plans stopped because of a deletion**: after the reader's own spaces and before "Compare the
   plans", only when there is one (below).
 - **Status row**: one badge for how the subscription stands, then plain words for the
-  interval and the offer ("Monthly", "Launch offer").
+  interval and the offer ("Monthly", "Launch offer"). A trial has its own row (below).
 - **Seat stepper**: a component of its own, used here and in the checkout (section 27).
   A hairline ink box `--stepper-height` tall: a minus button, a number field, a plus
   button. The buttons are squares of that height; the field is `--size-media` wide,
@@ -1585,13 +1722,44 @@ happened and what to do about it. Neither takes the place of the other.
 
 | State | Badge | What else shows |
 |---|---|---|
-| in order | Active, ok | the next payment |
-| with the launch offer | Active, ok | "Launch offer" in plain words in the status row |
+| in order | Subscribed, ok | the next payment |
+| with the launch offer | Subscribed, ok | "Launch offer" in plain words in the status row |
 | suspended after a failed payment | Suspended after a failed payment, bad | the heading names Free, which now applies; a bad note says whose problem it is, that nothing is deleted, and what to do; no next payment |
-| the person who pays is no longer an owner | Active, ok | a warn note: another owner should take it over, and how |
+| covered by the plan of the enterprise above | Subscribed, ok | one line that says where the plan is changed: "Included in its enterprise's Enterprise subscription. Change or cancel it on the enterprise's plan." No next payment and nothing to press |
+| the person who pays is no longer an owner | Subscribed, ok | a warn note: another owner should take it over, and how |
 | ended because an enterprise's plan took over, with a refund | none | an info note with the date and the amount refunded |
 | several subscriptions | each its own | the first block shows the payment due first, never a sum, and says how many more there are |
 | no amount from the server | as it stands | the date takes the amount's place, at `--font-size-24`, with the seats; the sum is left out, never shown as zero or a dash |
+
+**A trial is a state of a plan, not a subscription.** The heading names the plan as usual
+("acme-labs: Pro"), and the status row says that it is tried.
+
+| State | Badge | What else shows |
+|---|---|---|
+| running | Trial, info | beside it "9 days left"; under it "Ends by itself on January 21, 2027. Nothing is charged." |
+| its last three days | Trial, warn | "3 days left", on the last day "Ends today"; the same line; and at the top of the card a warn note (section 21) |
+| just started | Trial, info | an ok note with `role="status"` at the top of the card: "Your trial of Pro has started. It runs until January 21, 2027, and nothing is charged." Further down, a row "Where to begin" with the pages of the guide that fit the answers |
+| ended, for two weeks | none | under the heading, which names Free again, one line at `--font-size-12` in `--color-ink-soft`: "The trial of Pro ended on January 21, 2027. Nothing was charged, and nothing is deleted." After that only its first sentence stays |
+| can be tried | none | a line button "Try Pro free for 14 days", after the one that subscribes, and beside it "No card needed. Ends by itself." |
+| nothing left to try | none | no button. Who came from the plan card to try it reads an info note that says why, and what is possible instead |
+
+- No next payment, no seats and no cancel button: there is nothing to pay and nothing to cancel.
+  Storage shows as with the plan.
+- *The note of the last three days* says the date, what the place falls back to, and which repositories
+  hold more than that: "The trial ends on January 21, 2027. After that acme-labs is on Free: 1 GiB for
+  each private repository. Nothing is deleted. 2 repositories hold more than that. They can take
+  uploads for 7 more days." It has no button of its own: the one that subscribes stands in the card.
+- *The note that it has started* stands inside the card of what was started, because a trial starts
+  in place and the page does not change. The focus goes to the name of that place.
+- Subscribing ends the trial. The checkout says so before the button: "Your trial ends when you
+  subscribe. The 9 days left are not added."
+
+**The section Plan in the settings** of an organization and of an enterprise (`organization.html`) names
+the plan and leads to Billing, because a plan is bought, changed and cancelled in one place only. It
+has the name of the plan in bold, its status row, the line that says why there is nothing to cancel
+here, where there is one, and the link "Open billing". Where the plan can be tried, a link to the form
+on Billing stands before it. The section has no button that buys or ends anything.
+Only those who manage the plan see the section.
 
 **Plans stopped because of a deletion** (`.repo-list` with `.paused`). When a repository, an
 organization or an enterprise is deleted, nobody manages it any more, but one account still pays for
@@ -1639,7 +1807,7 @@ While it is cancelled the button says "Cancelling&hellip;". A refusal is a note 
 `--line-height-24`, `--font-size-72`, `--line-height-72`,
 `--letter-spacing-display`, `--font-size-43`, `--line-height-43`,
 `--stepper-height`, `--size-media`, `--meter-height`, `--focus-offset`,
-`--border-width-hairline`.
+`--border-width-hairline`, `--font-size-12`, `--line-height-12`.
 
 **Keyboard and screen reader.**
 
@@ -1715,6 +1883,7 @@ none was given.
 | Decline or cancel an invitation | Keep the invitation |
 | Revoke a token; revoke an invite link | Keep the token; Keep the link |
 | Delete, also when it can be restored; delete for good | Keep it |
+| Delete a note | Keep the note |
 | Leave a page with unsaved changes | Stay here |
 
 *A safe answer never has the word of another button in the same row that does something.* It changes
@@ -1746,6 +1915,38 @@ end, and nothing behind it can change meanwhile. The checkout, in this order:
 7. what going on accepts, with the two documents;
 8. Pay with PayPal, Cancel.
 
+**A form in a sheet** may be longer than the window. The form that starts a trial is: about 1,600px on
+a phone (`billing.html`, Try Pro free for 14 days). It is a sheet of the second kind, in this order:
+
+1. for which place, as text, or as a select when there are several;
+2. what happens, as a list: nothing is charged, it ends by itself and when, nothing is deleted, what the
+   plan holds;
+3. the questions under a heading that says how many there are, made as in section 56;
+4. what becomes of the answers, with a link to the privacy policy;
+5. the consent to advertising, which is optional (section 37);
+6. a refusal or a failure, when there is one;
+7. Start the trial, Cancel.
+
+- *The sheet scrolls as a whole*, its title too. Nothing in it scrolls by itself.
+- *The actions do not stay in sight.* Starting accepts what is said above the button, so the reader
+  comes to the button past the notice and the consent. A row that is always there would invite a
+  press before the questions are answered, and on a phone with the keyboard open it would take the
+  room that the fields need.
+- *The way out is at both ends.* A sheet that is longer than the window has Close, a small line
+  button, at the right end of the title's row. So nobody scrolls through a form to leave it. Cancel
+  at the end stays. Escape and a press beside the sheet close it too, but the one needs a keyboard
+  and the other a margin that a phone hardly has.
+- *Sending*: the fields are off, the button says "Starting&hellip;" and keeps the focus (section 6).
+- *Closing* asks first when something was typed, as in section 40. *While it is being
+  sent* the question is another, because closing does not stop it: "Close the form?", then "It
+  has been sent, so the trial may start all the same. Settings &gt; Billing then shows it." Its
+  buttons are Close and "Stay here".
+- *It failed, and trying again can help*: a bad note over the buttons, and with it "Your answers are
+  still here." The first button tries again.
+- *It was refused, and trying again changes nothing* (already used, closed meanwhile, covered by a plan
+  above): a bad note with `role="alert"` and one button in it, "Close and read the plans again". It
+  closes the sheet and reads the plans anew, so that the card says how things stand.
+
 **States.** Opens over `--duration-slow` with `--easing-out` (at once under
 reduced motion). Scrolls inside itself when taller than the viewport. The page behind it
 does not scroll while it is open. Where its scroll bar took room, the room stays, so nothing moves
@@ -1759,7 +1960,8 @@ the buttons and what was chosen stays.
 **Tokens.** `--color-paper`, `--color-ink`, `--color-scrim`, `--z-sheet`,
 `--sheet-width`, `--sheet-padding`, `--font-size-24`, `--line-height-24`,
 `--letter-spacing-title`, `--button-height-large`, `--button-height-touch`,
-`--duration-slow`, `--easing-out`, `--border-width-hairline`, `--border-width-strong`.
+`--duration-slow`, `--easing-out`, `--border-width-hairline`, `--border-width-strong`,
+`--button-height-small`.
 
 **Keyboard and screen reader.**
 
@@ -2023,7 +2225,7 @@ commit of the new version. There is never one fold for each commit.
 | The fold's line | Look |
 |---|---|
 | default | paper, `--color-ink`, `--font-size-12`; a triangle before the words (section 20) |
-| hover | the words underline |
+| hover | the words underline, each part for itself (section 20) |
 | focus-visible | the ring inside, around the whole line |
 | marked | `--color-mark-tint`, and the reason in bold words at its end: "same segment" |
 | selected | none: the line never turns to ink |
@@ -2037,6 +2239,8 @@ commit of the new version. There is never one fold for each commit.
   commit's link. The `<summary>` holds no link. A hidden "Check the signature of each webhook:"
   before its words says whose fold it is. Tab goes from the commit to the line of its fold, and
   into the fold only while it is open.
+- *High contrast mode* draws a border that is transparent elsewhere. The row above a fold has none to
+  show, so there it gets `border-bottom-color: Canvas`.
 - *At 375 px* each part of the line stays together and the dot stays at the end of its line. The
   second line begins under the words. Only a branch name may break. The gray line has room beside
   four lanes.
@@ -2404,6 +2608,19 @@ need a line of explanation; for more, or with no explanation, use a select.
   the switch, `--switch-width` by `--switch-height`, square, its thumb
   `--switch-thumb-size`.
 - Checkbox: a `--check-size` square, then the label, the hint under it.
+- *Checkboxes as one question* ("What will you use it for?"): a `<fieldset>` that looks like a field
+  (section 56). The legend stands where the label of a field stands, the hint under it ("Choose all that
+  apply."), then the boxes in two columns, `--space-1` by `--space-4` apart, at 600px and below in one. One
+  error for the whole group stands under the boxes: "Choose at least one." Where "Other" is a
+  choice it is the last one, and ticking it shows a text field under the group with its own label
+  ("What for?"). Unticking it hides the field and drops what was typed.
+- *A consent* ("Send me advertising by e-mail (optional)") is a checkbox of its own, never part of a
+  group or of another sentence. It is not ticked beforehand. Its label ends with "(optional)", and
+  right under it stands in full what it means: who writes, about what, with which data, for how long,
+  and that everything else works without it. It stands after the notice about the other data and
+  before the button. Who agreed before sees it ticked and can take it back here. In the account settings
+  the same consent is a switch with the same words, and a line under it says what was changed and on
+  which day: "On January 7, 2027 you withdrew your consent to advertising by e-mail. Nothing more is sent."
 - Radio cards: rows in one hairline ink box, each with a round mark, a bold
   title and a hint.
 
@@ -2430,9 +2647,12 @@ A switch that is being saved keeps its new place and has `aria-busy="true"`.
 `<button role="switch" aria-checked>` named by its label; Space and Enter change
 it. Checkbox and radio are native inputs with a `<label>` around them, so the
 whole row is the target; hints are tied with `aria-describedby`. A radio group
-is a `<fieldset>` with a legend.
+is a `<fieldset>` with a legend, and so are checkboxes that are one question. The hint and the error of
+the group are the `aria-describedby` of the fieldset. When the form is refused, each of its boxes has
+`aria-invalid="true"` and the focus goes to the first.
 
-**Breakpoints.** None: the switch stays at the right of its label at 375px.
+**Breakpoints.** The boxes of a question are in one column at 600px and below. The switch stays at the
+right of its label at 375px.
 
 ---
 
@@ -2557,6 +2777,24 @@ the storage of a space, the comparison of the plans, a table in Markdown.
 - Where the first column stays in sight, only the right edge fades: the names at the left are
   not to be blurred.
 
+**A list that is longer than its room** (`guide.html`, `.list-more`, `data-fade="bottom"`, `"ends"` or
+`"top"`) has the same sign, turned by a quarter. It is for a list that keeps its place beside a text
+and scrolls by itself: the pages of a guide and its outline (sections 53 and 63).
+
+- *The edge fades* over `--space-7`, at the end that hides more: at the bottom when it opens, at both
+  on the way, at the top at the end.
+- *A line under the list* says how many items are out of sight: "5 more below" and an arrow down. At
+  the end of the list it says "8 more above" and an arrow up. It stands at `--font-size-12` in
+  `--color-ink-soft`, in line with the items, with `--space-2` above and `--space-1` below. An item of
+  which less than half shows counts as out of sight. The number follows while the list scrolls.
+- *The line can be pressed*, and the list then goes on by its height less the two fades. It turns
+  `--color-ink` and is underlined on hover. It is for the eye and the pointer only: no focus stop,
+  and `aria-hidden`. With the keyboard the items themselves move the list, and while the focus is in the
+  list its edges do not fade.
+- A list that fits has neither. Where no list scrolls by itself, at 960px and below, there is no sign.
+- A part of the app that fills a pane, such as the commit list or the side menu, does not get it: its
+  scrollbar (section 57) says enough, and its end is the end of the window.
+
 **States.** Loading and failed as in section 28 (the real head over rows of pieces; the
 error note with "Try again"); nothing to show (no table at all: the text
 above it stays); more than is shown ("Showing the first 3 of 41." under it). No sorting and no row selection: the server gives the order,
@@ -2565,8 +2803,8 @@ and the text above says which.
 **Tokens.** `--table-cell-padding-x`, `--table-cell-padding-y`, `--color-ink`,
 `--color-ink-soft`, `--color-ink-muted`, `--color-hairline`, `--font-mono`,
 `--font-size-11`, `--font-size-12`, `--line-height-12`, `--font-size-13`,
-`--line-height-13`, `--letter-spacing-label`, `--space-1`, `--space-6`, `--layout-width-4`
-(the least width).
+`--line-height-13`, `--letter-spacing-label`, `--space-1`, `--space-2`, `--space-6`, `--space-7`,
+`--layout-width-4` (the least width).
 
 **Keyboard and screen reader.** A real `<table>` with a `<caption>` (it may be
 visually hidden) and `<th scope>` on both axes. The box that scrolls is a
@@ -2872,10 +3110,10 @@ something in them. Other people see the repositories they can open, then the act
 | Policies | one form: selects and checkboxes with a save bar |
 | Audit log | rows: what happened in bold, who and what, the time in mono at the right; Load older records, Export |
 | Storage usage | a badge, four figures, a table (section 41) |
-| Settings | logo, name, description, address; at the end delete |
+| Settings | logo, name, description, address; Plan, which leads to Billing (section 26); at the end delete |
 | Enterprise: Organizations | rows with people, repositories and storage; join requests; ask one by its address |
 | Enterprise: Identity | one form each: OpenID Connect, SAML, approvals of CLI and MCP, Require SSO, recovery code |
-| Enterprise: Settings | one form each: name and address, verified domains, audit log delivery, retention period and legal holds, IP allowlist, SCIM, access by groups; at the end delete |
+| Enterprise: Settings | Plan, which leads to Billing (section 26); one form each: name and address, verified domains, audit log delivery, retention period and legal holds, IP allowlist, SCIM, access by groups; at the end delete |
 
 **Leaving an organization** asks first (section 27): "Leave Acme Labs?", then what ends at once and
 what stays, "Leave organization" and "Stay in the organization". The e-mail to a person whom a
@@ -3240,7 +3478,7 @@ actions go under their text.
 
 ## 53. Legal and long documents
 
-Reference: `legal.html` (`.doc`, `.toc`); for a guide, `guide.html` (`.doc-*`).
+Reference: `legal.html` (`.doc`, `.toc`); for a guide and its articles, `guide.html` (`.doc-*`).
 
 **Anatomy.** At the left, on this page: the articles as links. At the right, at
 most `--layout-measure` wide: the title in the display size
@@ -3264,42 +3502,91 @@ has a Korean original begins with a note, and the note ends with a plain text li
 - The page's `lang` is that of the version shown; the link says where it leads with
   `hreflang`.
 
-*A guide* ("Working together with CXTHub") is a long document too, with the same list, title and
-width. It has no date and no note on a version, since both languages say the same. Its sections are
-made of text, sub-headings at `--font-size-14` in bold, lists, tables (section 41), info notes,
-numbered steps with commands (section 22) and the three parts below. A prompt for an agent is a
-command block, and under it a line in `--color-ink-soft` says what the agent does then.
+**States.** The article a link leads to is not marked, only scrolled to. A
+document that is not set up on this server is the not-found page.
 
-*A picture of the app* (`.doc-shot`) shows one screen that the text speaks about.
+**Tokens.** `--layout-measure`, `--layout-menu-width`, `--font-size-43`,
+`--line-height-43`, `--letter-spacing-display-small`, `--font-size-18`,
+`--font-size-16`, `--line-height-16`, `--font-size-14`, `--line-height-14-read`,
+`--space-2`, `--space-3`, `--space-7`, `--status-info-text`, `--status-info-bg`,
+`--status-info-edge`.
 
-- It is the app itself, with invented people and data, taken by a script and never by hand. When
-  the screen changes, the script takes it again. Nothing in it is drawn or corrected afterwards.
+**Keyboard and screen reader.** The list is a `<nav>` named "On this page"; every
+article is a `<section>` labelled by its heading, with an `id` that does not
+change.
+
+**Breakpoints.** At 960px and below the list comes before the text. Printed, the
+bar, the list and the footer are left out.
+
+### A guide and its articles
+
+Reference: `guide.html`. It is one page of the guide, with both lists working.
+
+**Many pages, not one.** Each part of a guide is a page with an address of its own
+(`/guide/<name>`), and `/guide` is the overview. Articles ("More guides") are pages of the same
+layout. A page has a title, a lead paragraph and sections: text, sub-headings of two levels, lists,
+tables (section 41), info notes, numbered steps with commands (section 22) and the three parts
+below. It has no date and no note on a version, since both languages say the same. An article that
+is in English only is marked with `lang="en"`, and so is its name in every list. A prompt for an
+agent is a command block, and under it a line in `--color-ink-soft` says what the agent does then.
+A command of several lines is one box with one Copy, never one box for each line.
+
+*The two lists* stand at the left, one under the other, in a column at most `--layout-menu-width`
+wide. Both stay in sight while the text scrolls.
+
+1. *All pages* (`.doc-list`). Under the mono label "Guide for teams" the overview and the pages in
+   their order, under the label "More guides" the articles. The items are those of the side menu
+   (section 4), so the open page is marked in the same way. The open page is brought to the middle
+   of its list when it would be hidden, until the reader scrolls or moves in the list.
+2. *On this page* (`.doc-outline`), `--space-6` below, under a hairline ink rule: the outline
+   (section 63). A page without headings has none, and no rule.
+
+The outline takes at most half the height, and the list of pages takes what is left. Either one, when
+it is longer than its room, scrolls by itself with the sign of section 41.
+
+*Where the text stands.* It is at most `--layout-measure` wide and stands in the middle of the
+window, not of the room beside the lists: the columns at its left and at its right are equally wide.
+Where the window is too narrow for that, the text stands right beside the lists, `--space-7` from
+them.
+
+*Previous and Next* (`.doc-turn`) stand at the end of a page of the guide, under a hairline ink rule
+with `--space-5` above and below it: the word in `--color-ink-soft` at `--font-size-12`, under it
+the name of that page in bold. Next stands at the right end, also when it is alone. The first and the
+last page have one of the two. The overview and the articles are in no order and have neither.
+
+*The overview* lists every page with its name as a bold link and one line on what it answers,
+between hairline rules, then "More guides" in the same way.
+
+**A screen of the app** (`.doc-shot`) shows the part of a screen that the text speaks about. It is
+drawn as text in HTML, never as a picture.
+
+- The box (`.doc-figure`) has a hairline edge in `--color-ink`. It has no shadow and no frame of a
+  browser or a phone. Parts are separated by hairline ink rules, with `--space-5` by `--space-6`
+  inside, at 600px and below `--space-4`.
+- Its words come from the app's own texts and its look from the app's own styles, so it changes
+  together with the app. Nothing is copied by hand. Nothing in it is a file. People and what they say are
+  invented.
+- One drawing serves both languages, light and dark, and every width. It wraps on a phone like the
+  app itself.
 - It is cut to the part that is explained: a head, a list of three rows, a form. Never a whole
   window, and never the bar with its menus.
-- There is one for each language, for light and for dark, for a wide window and for a phone (600px
-  and below). It follows the theme that the reader chose, not only the system's.
-- Its edge is a hairline in `--color-ink`. It has no shadow, no frame of a browser or a phone. It is
-  as wide as it was taken, or as its column when that is narrower; it is never enlarged. A script
-  takes it at the width of the column it will stand in, so that its words keep their size.
-- Its width and height are known before it is there, so nothing moves when it comes. It is read
-  when the reader comes near.
-- Nothing in it can be pressed and it is no link. `alt` says in one sentence what it shows.
+- Nothing in it can be pressed: no focus stop, no pointer, nothing on hover. What is a button or a
+  link in the app is a `<span>` with the same look. Its text can be selected, as all text.
+- Headings in it are paragraphs with the look of a heading, so they do not come into the outline of
+  the page.
 
-*Numbers* (`.doc-point`) tie a picture to its words. A number is bold on `--color-mark`, in
-`--color-on-mark`. In the picture it has a hairline edge in `--color-on-mark` and stands after the
-words, before the part or under the button it belongs to. It may lie on the edge of that part, but
-it covers no letter, no other words and no other control. Where its usual place would, as on a
-phone, where buttons and words stand closer, it goes beside the button, or one line down, after the
-next words of the same part. So every size and every language is looked at. Under the picture, `--space-3` below, an
-ordered list says what each number means, one sentence each, in the reading order of the picture.
-In a list of commits, where the newest is at the top, the numbers may follow time instead: 1 is the
-lowest commit, and the list tells what happened from there up. The `alt` then says which commit is
-at the bottom and which at the top. A picture has one order, never both.
-Four are enough; a picture that needs more is two pictures. No number is without its sentence, and
-a picture that its text explains already has none.
+*Numbers* (`.doc-point`) tie a drawing to its words. A number is bold, `--font-size-14`, in
+`--color-on-mark` on `--color-mark`, at least `--space-5` wide, without an edge. It stands *in the
+line*, `--space-2` before or after the words it belongs to, and wraps with them. So it covers
+nothing at any size and in any language. Under the drawing, `--space-3` below, an ordered list says
+what each number means, one sentence each, in the reading order of the drawing. In a list of
+commits, where the newest is at the top, the numbers may follow time instead: 1 is the lowest
+commit, and the list tells what happened from there up. A drawing has one order, never both. Four
+are enough; a drawing that needs more is two drawings. No number is without its sentence, and a
+drawing that its text explains already has none.
 
-*What a terminal shows* (`.doc-screen`) is text, not a picture: it can be selected, it is read
-aloud and it wraps on a phone. A box with a hairline ink edge on the page's own ground, without the
+*What a terminal shows* (`.doc-screen`) can be selected, is read
+aloud and wraps on a phone. A box with a hairline ink edge on the page's own ground, without the
 colored buttons of a window. At the top, over a line, the program in bold at `--font-size-13`:
 "Terminal", "Claude Code", "Codex". Then mono at `--font-size-12`.
 
@@ -3312,27 +3599,32 @@ colored buttons of a window. At the top, over a line, the program in bold at `--
 | longer than the box | goes on two characters further in |
 
 What it shows is real output, only shorter. It has no Copy: what the reader is to type stands in a
-command block before it.
+command block before it. A page that shows a screen or a terminal ends with one line that says what
+is real: "The commands and what they print are real. The screens of the app are drawn here as text, in the words
+the app uses. The people, the shop and what the agents say were made up for this guide."
 
-**States.** The article a link leads to is not marked, only scrolled to. A
-document that is not set up on this server is the not-found page. Where a picture cannot be
-read, its `alt` and the list under it still say what it shows.
+**States.** The open page in the list, the heading that is being read (section 63), a list that is
+longer than its room (section 41). After a page is chosen with the keyboard the focus stays on that
+page's item in the list, so that the next one is one step away.
 
-**Tokens.** `--layout-measure`, `--layout-menu-width`, `--font-size-43`,
-`--line-height-43`, `--letter-spacing-display-small`, `--font-size-18`,
-`--font-size-16`, `--line-height-16`, `--font-size-14`, `--line-height-14-read`,
-`--space-2`, `--space-3`, `--space-7`, `--status-info-text`, `--status-info-bg`,
-`--status-info-edge`; in a guide also `--color-mark`, `--color-on-mark`, `--color-ink`,
+**Tokens.** As above, and `--color-mark`, `--color-on-mark`, `--color-ink`,
 `--color-ink-soft`, `--border-width-hairline`, `--font-mono`, `--font-size-13`, `--line-height-13`,
-`--font-size-12`, `--line-height-12-read`, `--space-5`.
+`--font-size-12`, `--line-height-12`, `--line-height-12-read`, `--space-4`, `--space-5`, `--space-6`.
 
-**Keyboard and screen reader.** The list is a `<nav>` named "On this page"; every
-article is a `<section>` labelled by its heading, with an `id` that does not
-change. A picture and a terminal are each a `<figure>`; the list of numbers and the name of the
-program are its `<figcaption>`. Nothing in a figure takes the focus.
+**Keyboard and screen reader.** The list of pages is a `<nav>` named "Guide for teams", the open page
+has `aria-current="page"`. Previous and Next are a `<nav>` named "Previous, Next". The order in the
+page is title and lead, the lists, the text. A drawing and a terminal are each a `<figure>`. The
+name of a drawing (`aria-label`) says in one sentence what it shows, and where the numbers follow
+time, which commit is at the bottom and which at the top. Its list of numbers, and the
+name of a terminal's program, are its `<figcaption>`. Nothing in a figure takes the focus.
 
-**Breakpoints.** At 960px and below the list comes before the text. Printed, the
-bar, the list and the footer are left out.
+**Breakpoints.** At 960px and below there is one column, in this order: title and lead paragraph, On
+this page, the text, Previous and Next, then the list of all pages under a hairline ink rule.
+Nothing stays in sight and no list scrolls by itself. A reader on a phone wants the page that was
+opened, and the other pages after it. The order is the same for articles. So that Tab follows the same
+order as the eye, the list of all pages is in the page twice, before the text and after it, and one of
+the two is always `display: none`. Printed, both lists,
+Previous and Next, and Copy are left out.
 
 ---
 
@@ -3393,8 +3685,16 @@ list or anywhere else. Opened, its only part is called "Whole sub-session".
 | Repository details | section 52 |
 | Archived sessions | who archived it when, Restore |
 | Search | hits with a kind badge (PR, Branch, Commit, Segment, Note), the words marked with `--color-mark`, a snippet; more was found than is listed |
-| Commit | section 18, and in it: compare with a base, merged, rebased and picked relations as a `<dl>` ("Rebased as", "Before the rebase", "Cherry-picked from"), Fork as a box with two commands, where it was pushed from as a badge, a manual note |
+| Commit | section 18, and in it: compare with a base, merged, rebased and picked relations as a `<dl>` ("Rebased as", "Before the rebase", "Cherry-picked from"), Fork as a box with two commands, where it was pushed from as a badge, and the notes (section 18) |
 | Branch, Worktree, Pull request | a small label for the kind, the name, badges, then its commits or sessions |
+
+*A commit without a session* says in one sentence where it was probably pushed from, and the sentence may
+name computers. Up to three are named. Of more, it names the two that cxt heard from last and counts
+the others: "&hellip; mina &middot; mina-laptop, alex &middot; build-3 and 18 more." Under it a fold, closed,
+"All 20 computers", opens the whole list: the name, whose it is, when cxt last heard from it, and
+Rename for one's own. Where the names fit in the sentence there is no fold. A visitor of a public
+repository gets the number and no list. Under the sentence stands "No agent session explains this. A
+note says why, for everyone who can read the repository." with the button Write a note, small.
 
 *A search hit* holds one link: where it is (a sha, a branch, the session and its segment) and
 its title, in one. The badge stands before the link; the time, the person and the excerpt stand
@@ -3443,6 +3743,9 @@ Reference: `repository.html` (Settings), `account.html`, `organization.html`.
 - One form has one Save (section 40). What acts at once stands outside it.
 - Actions that cannot be undone come last and ask first (section 27).
 - An optional field says "(optional)"; a required one says nothing.
+- A question with several answers is a group of checkboxes that looks like one field (section 37).
+- A select with no answer yet says "Choose one" and has no value, so that nothing is answered by
+  accident.
 
 **States.** The save bar carries them (section 40): nothing changed, changed, saving,
 refused. After a refusal the values stay, and each wrong field says what to do.
@@ -3760,6 +4063,12 @@ The design system does not decide these:
   is waited out, and where the planned times come from.
 - **The addresses of the sections** of a settings page (section 56): their names, and how a
   page finds its place again while it loads.
+- **Tools used** (section 19): what counts as an MCP server, a skill or a plugin, and when a segment is
+  counted.
+- **The guide** (sections 53 and 63): which pages and articles there are and in which order, which
+  headings come into the outline, and how a page finds its place again while it loads.
+- **Trials** (sections 25 to 27): who can start one, for what, how long it is and when its last days
+  begin.
 - **When to announce** changes that arrive while a page is open (sections 44, 46,
   47): the reference draws the states, not the timing.
 
@@ -3846,3 +4155,57 @@ Every semantic and component token. Primitives are not listed: nothing outside
 | divider | `--divider-show-delay` | `--delay-intent` |
 | stepper | `--stepper-height` | `--layout-row-min-height` |
 | meter | `--meter-height` | `--size-icon` |
+
+---
+
+## 63. Outline of a page
+
+Reference: `guide.html` (`.doc-outline`). For every long page that is read from top to bottom: a guide,
+an article. A page of settings has links under its title instead (section 56), because its sections
+are looked up, not read one after another.
+
+**Anatomy.** Under the mono label "On this page", `--space-4` below the hairline ink rule that separates
+it from what stands above, a list of the page's headings: the title, the sections and their
+sub-headings, at `--font-size-13`. Each is a link to its heading.
+
+*The line in front of a name* says its level by its length, so the shape of the page can be seen before
+a word is read.
+
+| Level | Line | The name begins at |
+|---|---|---|
+| 1, the title | `--space-5` | `--space-7` |
+| 2, a section | `--space-4` | `--space-7` |
+| 3, a sub-heading | `--space-2` | `--space-8` |
+| the one that is being read, of any level | `--space-6`, `--border-width-edge` thick, ink | stays |
+
+The lines are hairlines in `--color-ink-muted`. They begin at the left edge of the column and stand in
+the middle of the first line of the name. A name that is longer than the column wraps, with
+`--space-1` above and below.
+
+**States.**
+
+- Usual: `--color-ink-soft`. Hover: ink and underlined. Focus ring outside.
+- *The heading that is being read*: ink, with the long thick line, and `aria-current="location"`. It is the
+  last heading that has come within `--space-9` of the upper edge of the window. At the end of the page, where
+  the last sections are too short to come up there, it is the last heading in sight, or the one that the
+  address names. There is always exactly one.
+- It changes at once as the page scrolls, without a transition, and it is not bold: a bold name is
+  wider and could wrap anew.
+- A list that is longer than its room scrolls by itself, with the sign of section 41. The heading that is
+  being read is kept in sight in it.
+- A page with a title and no other heading has no outline.
+
+**Where it stands.** Beside the text, in sight while the text scrolls: in a guide under the list of
+pages, at most half as high as the room of both (section 53). Alone it takes the whole height.
+
+**Tokens.** `--color-ink`, `--color-ink-soft`, `--color-ink-muted`, `--font-size-13`, `--line-height-13`,
+`--space-1`, `--space-2`, `--space-4`, `--space-5`, `--space-6`, `--space-7`, `--space-8`, `--space-9`,
+`--border-width-hairline`, `--border-width-edge`.
+
+**Keyboard and screen reader.** A `<nav>` named by its label, with an ordered list of links. The lines are
+decoration and are not read. A link leads to the `id` of its heading, so the browser moves the page and
+the place from which Tab goes on. The change of the heading that is being read is not announced.
+High contrast mode draws the lines, because they are borders.
+
+**Breakpoints.** At 960px and below it stands in the page, after the title and the lead paragraph, whole and
+without a scrollbar of its own. There it is a list of contents. Printed, it is left out.

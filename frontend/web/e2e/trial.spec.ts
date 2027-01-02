@@ -529,6 +529,38 @@ test.describe('the form of a trial', () => {
     await expect(asked).not.toHaveAccessibleName('Try Pro free for 14 days');
     await expect(form(page)).toHaveCount(1);
   });
+
+  test('can be closed at its title where it is longer than the window, without scrolling to its end', async ({ page }) => {
+    await fixture(page, [personal, { ...org, ...offered }]);
+    await page.setViewportSize({ width: 375, height: 700 });
+    await page.goto(PRO);
+    const close = form(page).getByRole('button', { name: 'Close', exact: true });
+    await expect(close).toBeInViewport({ ratio: 1 });
+    await expect(close).not.toBeFocused();
+    // Read in one go: the form is still coming in.
+    const beside = await close.evaluate((button) => {
+      const at = button.getBoundingClientRect(), name = button.parentElement!.querySelector('h2')!.getBoundingClientRect();
+      return { right: at.left - name.right, lower: at.top - name.top };
+    });
+    expect(beside.right).toBeGreaterThanOrEqual(0);
+    expect(Math.abs(beside.lower)).toBeLessThanOrEqual(1);
+    // It is the same way out as Cancel: it asks first when something was typed, and that question has no second Close.
+    await form(page).getByLabel('Role').selectOption('design');
+    await close.click();
+    const asked = page.getByRole('dialog').last();
+    await expect(asked).not.toHaveAccessibleName('Try Pro free for 14 days');
+    await expect(asked.getByRole('button')).toHaveCount(2);
+    await asked.getByRole('button').first().click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+
+  test('has no second way out at its title in a window that shows it whole', async ({ page }) => {
+    await fixture(page, [personal, { ...org, ...offered }]);
+    await page.setViewportSize({ width: 1440, height: 2400 });
+    await page.goto(PRO);
+    await expect(form(page).getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 });
+    await expect(form(page).getByRole('button', { name: 'Close', exact: true })).toHaveCount(0);
+  });
 });
 
 test.describe('the billing page', () => {

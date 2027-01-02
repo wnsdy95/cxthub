@@ -182,6 +182,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that were heard last and counts the others; a fold below lists them all, and there you
   rename your own. Before, the sentence named every one of them, which took most of the page
   in a repository with many cloud sessions.
+- A form in a dialog that is longer than the window, such as the one that starts a trial,
+  has Close beside its title as well. On a phone the only button that left it stood at the
+  end of the form.
 
 ### Fixed
 
@@ -192,6 +195,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   choice of each group is on, and where a drawing places its words.
 - Beside a guide page, the line that says how many pages are further up or down stays in
   line with the names above it while the list is scrolled.
+- In the list at the left, the bar beside the page that is open can be seen in dark mode,
+  where it had the color of the page, and in high contrast, where it was not drawn. While
+  the keyboard is in a list whose edges fade, they do not: the ring around the chosen item
+  faded with them.
 - The analytics count a page that does not exist as such, not as somebody's profile.
 - A page that says that no user, organization, enterprise or repository has its address
   names no canonical address and asks search engines not to list it. On Cloudflare an

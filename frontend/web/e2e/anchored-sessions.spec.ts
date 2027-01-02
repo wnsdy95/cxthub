@@ -698,7 +698,7 @@ test('the graph holds commits no session made, and a note can be written where n
   await expect(detail.locator('.anchor-note-body')).toHaveText('Applied by hand; see the ticket.');
   await detail.locator('.anchor-note').getByRole('button', { name: 'Delete', exact: true }).click();
   const asked = page.getByRole('dialog', { name: 'Delete this note?', exact: true });
-  await expect(asked.locator('h2 + p')).toHaveText('\u201cApplied by hand; see the ticket.\u201d');
+  await expect(asked.locator('.ds-sheet-head + p')).toHaveText('\u201cApplied by hand; see the ticket.\u201d');
   await asked.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(detail.locator('.anchor-note')).toHaveCount(0);
   expect(notes.writes.map(write => write.split(' ')[0])).toEqual(['POST', 'POST', 'PUT', 'DELETE']);
@@ -812,6 +812,28 @@ test('each group of the list at the left opens and closes by its heading, and st
   await isOpen(page, 'Setup address', false);
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);
+});
+
+test('the bar of the item the page shows is an edge that can be seen in light, in dark and in high contrast, and moves no word', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await installApiFixture(page, twoRepositories);
+  await page.goto('/alice/app?tab=sessions&branch=feature');
+  const item = page.locator('.app-side').getByRole('link', { name: /^feature/ });
+  await expect(item).toHaveAttribute('aria-current', 'page');
+  const look = () => item.evaluate((link) => {
+    const of = (each: Element) => getComputedStyle(each);
+    const other = [...document.querySelectorAll('.app-side-item:not([aria-current]) > .app-side-swatch')][0]!;
+    const left = (each: Element) => Math.round(each.getBoundingClientRect().left);
+    return { width: of(link).borderLeftWidth, bar: of(link).borderLeftColor, ink: of(document.body).color, ground: of(link).backgroundColor, moved: left(link.querySelector('.app-side-swatch')!) - left(other) };
+  });
+  for (const media of [{ colorScheme: 'light' }, { colorScheme: 'dark' }, { colorScheme: 'light', forcedColors: 'active' }] as const) {
+    await page.emulateMedia(media);
+    const { width, bar, ink, ground, moved } = await look();
+    expect({ width, moved }, JSON.stringify(media)).toEqual({ width: '3px', moved: 0 });
+    // High contrast gives the edge of a link the color of links.
+    if (!('forcedColors' in media)) expect(bar, JSON.stringify(media)).toBe(ink);
+    expect(bar, JSON.stringify(media)).not.toBe(ground);
+  }
 });
 
 test('a closed group opens for the item of it the page shows, and says that it holds it once it is closed again', async ({ page }) => {

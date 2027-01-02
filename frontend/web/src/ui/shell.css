@@ -150,7 +150,8 @@
 .app-side-item { display: flex; align-items: baseline; gap: var(--space-2); min-height: var(--size-control); margin: 0 calc(var(--space-2) * -1); padding: var(--space-1) var(--space-2); font-size: var(--font-size-13); line-height: var(--line-height-13); text-decoration: none; }
 .app-side-item > .ds-count { margin-left: auto; }
 .app-side-item:hover { text-decoration: underline; text-underline-offset: var(--font-underline-offset); }
-.app-side-item[aria-current] { background: var(--color-mark); color: var(--color-on-mark); box-shadow: inset var(--border-width-edge) 0 0 var(--color-on-mark); font-weight: var(--font-weight-bold); }
+/* The bar is an edge in ink: high contrast draws no shadow, and in dark mode the color of the words is the color of the page. */
+.app-side-item[aria-current] { padding-left: calc(var(--space-2) - var(--border-width-edge)); border-left: var(--border-width-edge) solid var(--color-ink); background: var(--color-mark); color: var(--color-on-mark); font-weight: var(--font-weight-bold); }
 .app-side-item[aria-current] :is(.ds-meta, .ds-count) { color: inherit; }
 .app-side-item[aria-current]:focus-visible { outline-color: var(--color-on-mark); outline-offset: var(--focus-offset-inset); }
 .app-side-name { min-width: 0; overflow-wrap: anywhere; }

@@ -369,7 +369,7 @@ test('an organization whose payer left keeps its plan and asks another owner to 
   // The sheet says what happens and when; the way out has the focus, and nothing is sent by it.
   const question = sheet(page, 'Cancel the subscription?');
   // Its title is the same for every plan: the address right under it says which one.
-  await expect(question.locator('h2 + p')).toHaveText('acme');
+  await expect(question.locator('.ds-sheet-head + p')).toHaveText('acme');
   await expect(question).toContainText('Until Jan 2, 2099Nothing changes: 3 seats and 30 GiB of storage. Nothing more is charged.');
   await expect(question).toContainText('Acme is on Free, with 1 GiB for each private repository.');
   await expect(question).toContainText('Nothing stored is deleted, and everything stays readable.');
@@ -405,7 +405,7 @@ test('after a cancellation the focus goes to the name of what the plan was for, 
   await expect(title).toHaveCSS('outline-style', 'none');
   await expect(card(page, org).getByRole('button', { name: /^Cancel subscription/ })).toHaveCount(0);
   await row(page, notes).getByRole('button', { name: 'Cancel subscription (alice/notes)', exact: true }).click();
-  await expect(question.locator('h2 + p')).toHaveText('alice/notes');
+  await expect(question.locator('.ds-sheet-head + p')).toHaveText('alice/notes');
   await question.getByRole('button', { name: 'Cancel subscription', exact: true }).click();
   await expect(row(page, notes).locator('.bill-repo-head code')).toBeFocused();
 
