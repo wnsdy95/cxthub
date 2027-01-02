@@ -331,6 +331,71 @@ func (s *Service) pieceSpans(ctx context.Context, repo domain.ContentHash, body 
 	return piece.Spans(body, open, retold), nil
 }
 
+// shownRest is where a teammate shows what is not pushed yet, with what its
+// last answer is found by once the database read is over.
+type shownRest struct {
+	rest  domain.AnchoredRest
+	body  domain.AnchoredSessionBody
+	open  []domain.AnchoredPublishedRange
+	piece domain.AnchoredPiece
+}
+
+// restAnswersWait bounds how long the last answers of all rests are looked
+// for: a cxt whose session is resumed waits a second for the rests.
+const restAnswersWait = 700 * time.Millisecond
+
+// answered gives the rests, each with the agent's last answer in it as far as
+// the reader may read that (pieceSpans). One whose answer cannot be read, or
+// not in time, is given without: where it is stays true.
+func (s *Service) answered(ctx context.Context, repo domain.ContentHash, shown []shownRest) []domain.AnchoredRest {
+	ctx, cancel := context.WithTimeout(ctx, restAnswersWait)
+	defer cancel()
+	var rests []domain.AnchoredRest
+	for _, one := range shown {
+		if answer, err := s.lastAnswer(ctx, repo, one); err == nil {
+			one.rest.Answers(answer)
+		}
+		rests = append(rests, one.rest)
+	}
+	return rests
+}
+
+func (s *Service) lastAnswer(ctx context.Context, repo domain.ContentHash, shown shownRest) (string, error) {
+	if shown.body.Content == nil {
+		return "", nil
+	}
+	spans, err := s.pieceSpans(ctx, repo, shown.body, shown.open, shown.piece)
+	if err != nil {
+		return "", err
+	}
+	queries, err := s.newDocumentQueries(documentquery.LegacyCompatibility, false)
+	if err != nil {
+		return "", err
+	}
+	var search domain.AnswerSearch
+	answer, done := "", false
+	end := shown.body.Content.Events
+	for index := len(shown.body.Content.Parts) - 1; index >= 0 && !done && end > shown.piece.FirstEvent; index-- {
+		part := shown.body.Content.Parts[index]
+		first := end - part.Events
+		var within [][2]int
+		for _, span := range spans {
+			if from, to := max(span[0], first), min(span[1], end); from < to {
+				within = append(within, [2]int{from - first, to - first})
+			}
+		}
+		if err := queries.ReadDocEventsBack(inbound.WithSystemActor(ctx), repo, part.Doc, within, func(raw []byte, item domain.DocEventIndex) (bool, error) {
+			var err error
+			answer, done, err = search.Look(raw, item)
+			return done, err
+		}); err != nil {
+			return "", err
+		}
+		end = first
+	}
+	return answer, nil
+}
+
 // restShown reports whether teammates are shown what an account says before
 // it is pushed: its choice is on and counts now.
 func (s *Service) restShown(ctx context.Context, repo domain.ContentHash, account string) (bool, error) {

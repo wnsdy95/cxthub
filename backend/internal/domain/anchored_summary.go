@@ -174,8 +174,7 @@ type AnchoredMemory struct {
 	// summary holds what was said there. The newest comes first.
 	OwnRests []AnchoredOwnRest `json:"own_rests,omitempty"`
 	// Rests says where teammates show the reader what is not pushed yet, the
-	// newest first. They are found whether the remote was read or not, and
-	// hold no word of what was said.
+	// newest first. They are found whether the remote was read or not.
 	Rests []AnchoredRest `json:"rests,omitempty"`
 }
 
@@ -275,6 +274,8 @@ const (
 	AnchoredRestLimit = 3
 	// AnchoredRestAge is how long ago the last thing in a rest may be.
 	AnchoredRestAge = 14 * 24 * time.Hour
+	// AnchoredRestAnswerRunes is how much of the last answer in it is given.
+	AnchoredRestAnswerRunes = 2000
 )
 
 // Where the conversation of a rest stands to the commits that were looked at.
@@ -293,8 +294,9 @@ const (
 // where to begin reading, and after which commit it was said. AfterCommit is
 // the newest of the session's commits among those looked at, by the number it
 // has there, and CommitsNotPushed counts the ones it made after that and that
-// are not open to everybody. A session another one spawned is not named: it is
-// found in its parent.
+// are not open to everybody. Answer is the agent's last answer in it, and
+// AnswerCut says that it goes on; what the person said is not given. A session
+// another one spawned is not named: it is found in its parent.
 type AnchoredRest struct {
 	Provider         ProviderKind `json:"provider"`
 	SessionID        string       `json:"session"`
@@ -307,6 +309,17 @@ type AnchoredRest struct {
 	LastTurnEvent    int          `json:"last_turn_event"`
 	Since            time.Time    `json:"since"`
 	LastAt           time.Time    `json:"last_at"`
+	Answer           string       `json:"answer,omitempty"`
+	AnswerCut        bool         `json:"answer_cut,omitempty"`
+}
+
+// Answers gives the rest the agent's last answer, as much as is given of one.
+func (r *AnchoredRest) Answers(answer string) {
+	runes := []rune(answer)
+	if r.AnswerCut = len(runes) > AnchoredRestAnswerRunes; r.AnswerCut {
+		answer = string(runes[:AnchoredRestAnswerRunes])
+	}
+	r.Answer = answer
 }
 
 // AnchoredRestOf returns the rest of a session as one reader is given it, or

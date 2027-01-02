@@ -1360,8 +1360,8 @@ components:
       type: object
       description: >-
         The end of another person's session that is not pushed and that the caller reads because its uploader shows
-        it. It says where that is and holds no word of it. A session another one spawned is not named: it is found
-        in its parent.
+        it. It says where that is and gives the agent's last answer there; what the person said is not given. A
+        session another one spawned is not named: it is found in its parent.
       required: [provider, session, uploader, where, commits_not_pushed, from_event, last_turn_event, since, last_at]
       properties:
         provider: { type: string, enum: [claude, codex] }
@@ -1378,6 +1378,8 @@ components:
         last_turn_event: { type: integer, minimum: 0, description: Where its newest turn begins. }
         since: { type: string, format: date-time, description: When the first of it was said. }
         last_at: { type: string, format: date-time, description: When the last of it was said. }
+        answer: { type: string, description: "The agent's last answer in it, at most its first 2000 characters: what it wrote last before its person spoke again or the session ended. What it wrote before it went on with a tool is none. Absent when there is none, or when it could not be read in time." }
+        answer_cut: { type: boolean, description: True when the answer goes on. }
     AnchoredSummaryReceipt:
       type: object
       required: [body_hash, changed]

@@ -50,7 +50,11 @@ func notPushedFixture(t *testing.T) (server *Server, alex, mina domain.User, rep
 	doc := domain.SessionDoc{CIR: domain.CIRDocument{}}
 	doc.CIR.Envelope.CIRVersion, doc.CIR.Envelope.SourceProvider, doc.CIR.Envelope.SessionOriginID = "1", "claude", "shown"
 	for index, text := range texts {
-		doc.CIR.Events = append(doc.CIR.Events, domain.CIREvent{Kind: domain.EventMessage, Seq: index, Role: domain.RoleUser, CompactSummary: strings.HasPrefix(text, "summary"),
+		role := domain.RoleUser
+		if text == "newfour" {
+			role = domain.RoleAssistant
+		}
+		doc.CIR.Events = append(doc.CIR.Events, domain.CIREvent{Kind: domain.EventMessage, Seq: index, Role: role, CompactSummary: strings.HasPrefix(text, "summary"),
 			Blocks: []domain.ContentBlock{{Type: "text", Text: text}}})
 	}
 	raw, err := domain.CanonicalBytes(doc.CIR)
@@ -206,7 +210,7 @@ func TestSessionToolsMarkWhatIsNotPushed(t *testing.T) {
 
 	rest := first(answer(mina, "session_summaries", map[string]any{})["rests"])
 	if rest["session"] != "session" || rest["provider"] != "claude" || rest["name"] != "alex" || rest["from_event"] != 4.0 || rest["last_turn_event"] != 9.0 || rest["where"] != domain.AnchoredRestElsewhere ||
-		rest["commits_not_pushed"] != 2.0 || rest["after_commit"] != nil || rest["not_pushed"] != mark || rest["last_at"] != began.Add(40*time.Minute).Format(time.RFC3339) {
+		rest["commits_not_pushed"] != 2.0 || rest["after_commit"] != nil || rest["not_pushed"] != mark || rest["answer"] != "newfour" || rest["answer_cut"] != nil || rest["last_at"] != began.Add(40*time.Minute).Format(time.RFC3339) {
 		t.Errorf("session_summaries: %v", rest)
 	}
 

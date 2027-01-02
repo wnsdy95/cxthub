@@ -239,6 +239,39 @@ func (queries *Queries) ReadDocRetellings(ctx context.Context, repo, hash domain
 	})
 }
 
+// ReadDocEventsBack gives look the events of a document that lie in the spans
+// [from, to), from the last one backwards, until it is done. Like
+// ReadDocRetellings it refuses a document without a stored index.
+func (queries *Queries) ReadDocEventsBack(ctx context.Context, repo, hash domain.ContentHash, spans [][2]int, look func(raw []byte, item domain.DocEventIndex) (done bool, err error)) error {
+	ctx = outbound.WithDocReadOnly(queries.readContext(ctx))
+	_, err := resourceReadForRepo(ctx, queries, repo, func(ctx context.Context) (struct{}, error) {
+		source, err := queries.documentReadSource(outbound.WithDocReadOnly(ctx), repo, hash)
+		if errors.Is(err, domain.ErrAgentHistoryUnavailable) || errors.Is(err, domain.ErrNotFound) {
+			return struct{}{}, domain.ErrDocRangeIndexUnavailable
+		}
+		if err != nil {
+			return struct{}{}, err
+		}
+		for index := len(spans) - 1; index >= 0; index-- {
+			for position := min(spans[index][1], len(source.index.Events)) - 1; position >= max(spans[index][0], 0); position-- {
+				if err := ctx.Err(); err != nil {
+					return struct{}{}, err
+				}
+				item := source.index.Events[position]
+				raw, err := source.read(item.Offset, item.Length)
+				if err != nil {
+					return struct{}{}, err
+				}
+				if done, err := look(raw, item); done || err != nil {
+					return struct{}{}, err
+				}
+			}
+		}
+		return struct{}{}, nil
+	})
+	return err
+}
+
 func (queries *Queries) documentReadSource(ctx context.Context, repo, hash domain.ContentHash) (docReadSource, error) {
 	index, err := queries.legacyDocReadIndex(ctx, repo, hash)
 	if err != nil {

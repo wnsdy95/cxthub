@@ -21,9 +21,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   where new talk begins; what an earlier cxt sent stays closed. A summary of the earlier
   conversation in it is left out, and so is what CXTHub's own MCP tools answered.
 - To an agent of a teammate, `session_summaries` lists in `rests` what was said last and is
-  not pushed, `session_commit` says where a session goes on after its last commit,
-  `session_read` begins at an event (`from_event`), and every answer that holds something
-  not pushed says so in `not_pushed`. The search finds it too.
+  not pushed, with the agent's last answer there (`answer`), `session_commit` says where a
+  session goes on after its last commit, `session_read` begins at an event (`from_event`),
+  and every answer that holds something not pushed says so in `not_pushed`. The search
+  finds it too.
 - Migration 0217 adds the empty table `rest_shares`, six triggers for it, and the column
   `clock_ahead_ns` of `anchored_sessions`. Run
   `schemas/db/runtime_rights/0217.sql` after the migration; neither the API nor the MCP

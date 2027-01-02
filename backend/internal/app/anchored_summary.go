@@ -166,7 +166,7 @@ func (s *Service) ListAnchoredSummaries(ctx context.Context, repo domain.Content
 // their last commit there.
 //
 // It also says where teammates show the caller what is not pushed yet in the
-// repository (Rests), whatever the branch.
+// repository (Rests), whatever the branch, with the agent's last answer there.
 func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHash, branch string, local []string, limit int) (domain.AnchoredMemory, error) {
 	if err := validateHashes(repo); err != nil {
 		return domain.AnchoredMemory{}, err
@@ -179,8 +179,10 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 		return domain.AnchoredMemory{}, fmt.Errorf("%w: summaries along a branch are read for a branch name, 1 to %d at a time, with at most %d full commit numbers of the caller's folder",
 			domain.ErrValidation, domain.AnchoredMemoryLimit, domain.AnchoredMemoryLocalCommits)
 	}
+	var shownRests []shownRest
 	memory, err := repositoryRead(ctx, s, func(bound context.Context) (domain.AnchoredMemory, error) {
 		memory := domain.AnchoredMemory{Summaries: []domain.AnchoredSummary{}}
+		shownRests = nil
 		reader, err := s.anchoredReader(bound)
 		if err != nil {
 			return memory, err
@@ -265,7 +267,7 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 		}
 		memory.OwnRests = ownRests(reader.actor, sessions, cmp.Or(branch, memory.Branch), standsAt)
 		if shown {
-			if memory.Rests, err = reader.rests(bound, repo, sessions, standsAt); err != nil {
+			if shownRests, err = reader.rests(bound, repo, sessions, standsAt); err != nil {
 				return memory, err
 			}
 		}
@@ -305,6 +307,7 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 	if err != nil {
 		return domain.AnchoredMemory{}, err
 	}
+	memory.Rests = s.answered(ctx, repo, shownRests)
 	s.nameAnchoredSummaries(ctx, memory.Summaries)
 	accounts := map[string]struct{}{}
 	for _, note := range memory.Notes {
@@ -352,8 +355,8 @@ func (r anchoredReader) showsRests(ctx context.Context, repo domain.ContentHash)
 // rests lists where other people show the reader what is not pushed yet, the
 // newest first. standsAt names the commits looked at, each by the one it
 // stands at. An archived session is left out, as in every list.
-func (r anchoredReader) rests(ctx context.Context, repo domain.ContentHash, sessions []domain.AnchoredSession, standsAt map[string]string) ([]domain.AnchoredRest, error) {
-	var rests []domain.AnchoredRest
+func (r anchoredReader) rests(ctx context.Context, repo domain.ContentHash, sessions []domain.AnchoredSession, standsAt map[string]string) ([]shownRest, error) {
+	var rests []shownRest
 	now := time.Now()
 	for _, session := range sessions {
 		// The rule needs no more of an old session than when it ended.
@@ -375,10 +378,14 @@ func (r anchoredReader) rests(ctx context.Context, repo domain.ContentHash, sess
 			continue
 		}
 		if rest, ok := domain.AnchoredRestOf(view, *piece, now, func(sha string) (string, bool) { at, there := standsAt[sha]; return at, there }); ok {
-			rests = append(rests, rest)
+			open, err := r.counted(ctx, repo, session)
+			if err != nil {
+				return nil, err
+			}
+			rests = append(rests, shownRest{rest: rest, body: session.Body, open: open, piece: *piece})
 		}
 	}
-	sort.SliceStable(rests, func(left, right int) bool { return rests[left].LastAt.After(rests[right].LastAt) })
+	sort.SliceStable(rests, func(left, right int) bool { return rests[left].rest.LastAt.After(rests[right].rest.LastAt) })
 	return rests[:min(len(rests), domain.AnchoredRestLimit)], nil
 }
 

@@ -146,8 +146,12 @@ should wait. How it opens and closes stands in the descriptions of
   begins), `since`, `last_at`, `after_commit` (the session's newest commit among
   those read), `commits_not_pushed` (how many it made after that one that are not
   pushed) and `where`: `after the commit in after_commit`, `after a later commit
-  that is not pushed`, or `elsewhere in this repository`. The server's instructions
-  ask for this once before code is changed.
+  that is not pushed`, or `elsewhere in this repository`. `answer` is the agent's
+  last answer there, at most its first 2000 characters (`answer_cut` when it goes
+  on): what it wrote last before its person spoke again or the session ended. It is
+  left out when there is none or it cannot be read within a moment. What the person
+  said is not given here. The server's instructions ask for this once before code is
+  changed.
 - `session_commit` gives `after_last_commit` at every commit of such a session:
   `from`, `until`, `last_turn_event` and `last_at`. A segment that is itself not
   pushed has `not_pushed`.

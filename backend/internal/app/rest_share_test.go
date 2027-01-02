@@ -236,10 +236,11 @@ func (f *restShareFixture) arrived(session string, minutes int) {
 
 // restShareReader is one way to read what is stored of sessions. It answers
 // all it is told as JSON. fork is the read a cxt continues a conversation
-// from, which never holds what is only shown.
+// from, which never holds what is only shown; told is one that holds nothing
+// of it but the agent's last answer.
 type restShareReader struct {
-	read func(f *restShareFixture, ctx context.Context) (any, error)
-	fork bool
+	read       func(f *restShareFixture, ctx context.Context) (any, error)
+	fork, told bool
 }
 
 // restShareReaders are all ways a session is read.
@@ -300,7 +301,7 @@ var restShareReaders = map[string]restShareReader{
 			return found, nil
 		})
 	}},
-	"the memory of the branch": {fork: true, read: func(f *restShareFixture, ctx context.Context) (any, error) {
+	"the memory of the branch": {fork: true, told: true, read: func(f *restShareFixture, ctx context.Context) (any, error) {
 		return f.service.ReadAnchoredMemory(ctx, f.repo, "main", nil, 5)
 	}},
 	"the conversation of a fork": {fork: true, read: func(f *restShareFixture, ctx context.Context) (any, error) {
@@ -659,10 +660,14 @@ func restShareRule(t *testing.T, open func(*testing.T) *restShareFixture) {
 				}
 				slices.Sort(want)
 				got := restWords(t, answer)
+				readable := want
+				if how.told {
+					readable = append(slices.Clone(want), test.reads...)
+				}
 				// Not every answer holds the words: a list, a commit and a
 				// session say where they are.
 				for _, word := range got {
-					if !slices.Contains(want, word) {
+					if !slices.Contains(readable, word) {
 						t.Errorf("%s holds %q", reader, word)
 					}
 				}
@@ -982,6 +987,54 @@ func restShareRest(t *testing.T, open func(*testing.T) *restShareFixture) {
 		told := memory(f.mina, string(second))
 		if got := rests(told); told.Walked != 0 || !reflect.DeepEqual(got, []rest{{"young", "", domain.AnchoredRestElsewhere, 0, 0, 0}}) {
 			t.Errorf("the rests where nothing was read: %+v", got)
+		}
+	})
+
+	t.Run("the agent's last answer in what is not pushed", func(t *testing.T) {
+		before := restTurn{at: -5, texts: []string{"oldone", "oldanswer"}}
+		long := strings.Repeat("\u00e9", domain.AnchoredRestAnswerRunes)
+		for name, c := range map[string]struct {
+			turns  []restTurn
+			answer string
+			goesOn bool
+		}{
+			"the end of the last turn":                     {[]restTurn{before, {at: 5, texts: []string{"newone", "newanswer"}, mark: true}}, "newanswer", false},
+			"a turn after it has no answer yet":            {[]restTurn{before, {at: 5, texts: []string{"newone", "newanswer"}, mark: true}, {at: 6, texts: []string{"newtwo", "I look first", "call:a:Bash"}, mark: true}}, "newanswer", false},
+			"the person spoke last":                        {[]restTurn{before, {at: 5, texts: []string{"newone", "newanswer"}, mark: true}, {at: 6, texts: []string{"newtwo"}, mark: true}}, "newanswer", false},
+			"only what was said before it has one":         {[]restTurn{before, {at: 5, texts: []string{"newone", "I look first", "call:a:Bash", "answer:a:ok"}, mark: true}}, "", false},
+			"what tells of the talk before it is left out": {[]restTurn{before, {at: 5, texts: []string{"newone", "newanswer", "compact:oldanswer", "summary:oldanswer"}, mark: true}}, "newanswer", false},
+			"as much as is given":                          {[]restTurn{before, {at: 5, texts: []string{"newone", long}, mark: true}}, long, false},
+			"more than is given":                           {[]restTurn{before, {at: 5, texts: []string{"newone", long + "!"}, mark: true}}, long, true},
+		} {
+			for _, cut := range []int{0, 3, 4} {
+				f := open(t)
+				f.show(f.alex)
+				f.cut = cut
+				f.send(f.alex, "session", f.report("session", c.turns...))
+				given := func(reader string) []domain.AnchoredRest {
+					t.Helper()
+					told, err := f.service.ReadAnchoredMemory(anchoredActor(reader), f.repo, "main", nil, 5)
+					f.must(err)
+					return told.Rests
+				}
+				if got := given(f.mina); len(got) != 1 || got[0].Answer != c.answer || got[0].AnswerCut != c.goesOn {
+					t.Errorf("%s, in documents cut at %d: %+v", name, cut, got)
+				}
+				if got := given(f.robin); len(got) != 0 {
+					t.Errorf("%s: someone without a role is told %+v", name, got)
+				}
+				// Where it is stays true when nobody waits for the answer, or
+				// the conversation cannot be read.
+				late, cancel := context.WithCancel(anchoredActor(f.mina))
+				cancel()
+				if got := f.service.answered(late, f.repo, []shownRest{{rest: domain.AnchoredRest{SessionID: "session"}}}); len(got) != 1 || got[0].SessionID != "session" {
+					t.Errorf("%s, too late: %+v", name, got)
+				}
+				f.forgetIndexes()
+				if got := given(f.mina); len(got) != 1 || got[0].Answer != "" || got[0].AnswerCut {
+					t.Errorf("%s, without an index: %+v", name, got)
+				}
+			}
 		}
 	})
 
