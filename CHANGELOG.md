@@ -93,8 +93,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   session in which nothing was said since 2026-12-30 is not uploaded again, and an older server is
   sent the report without them. Once you have it on, `cxt segments push` says so.
 - A session that starts or goes on is told where to read what teammates show before it is pushed,
-  when the server names any: whose session it is, the commit it follows, and the `session_read`
-  call for it.
+  when the server names any: whose session it is, the commit it follows, the `session_read`
+  call for it, and, quoted when the server gives it, the last answer of the agent there.
 - cxt tells the agent session when its automatic uploads keep failing. They run in the
   background, where nobody sees that they do, and commits then show no session in CXTHub.
   When every run has failed for three hours or more, a session is told at its start, and

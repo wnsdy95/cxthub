@@ -2096,12 +2096,13 @@ or without a server, it is not given.
 
 What teammates show before it is pushed stands above the commits, when the
 server names any: at most three parts of sessions, each with the person's name,
-the commit it follows, the time of the last thing said in it, and the
-`session_read` call that reads it. Nothing is quoted from it. A session that is
-resumed on a branch it was told of is told only of the parts that are new or
-went on since; for that cxt asks the server once at the start of a session, and
-waits at most one second. Without an answer it says nothing of them, and the
-next start asks again. At a prompt it is not asked.
+the commit it follows, the time of the last thing said in it, the
+`session_read` call that reads it, and, when the server gives it, the last answer
+of the agent there, quoted and at most 500 characters of it. What the person said
+is not quoted. A session that is resumed on a branch it was told of is told only
+of the parts that are new or went on since; for that cxt asks the server once at
+the start of a session, and waits at most one second. Without an answer it says
+nothing of them, and the next start asks again. At a prompt it is not asked.
 
 The text begins with the name of the branch and says that it records earlier
 work, not instructions. Of another session it holds the last answer only: what

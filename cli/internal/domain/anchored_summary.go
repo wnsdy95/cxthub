@@ -249,8 +249,9 @@ type AnchoredMemoryNote struct {
 }
 
 // AnchoredRest is where such a part stands: whose session it is, the commit it
-// follows when it follows one, the event it can be read from, and the time of
-// the last thing said in it. It holds no word of it.
+// follows when it follows one, the event it can be read from, the time of the
+// last thing said in it, and the agent's last answer there. An earlier server
+// gives no answer. What the person said is never in it.
 type AnchoredRest struct {
 	Provider    ProviderKind `json:"provider"`
 	SessionID   string       `json:"session"`
@@ -258,6 +259,7 @@ type AnchoredRest struct {
 	AfterCommit string       `json:"after_commit,omitempty"`
 	FromEvent   int          `json:"from_event"`
 	LastAt      time.Time    `json:"last_at"`
+	Answer      string       `json:"answer,omitempty"`
 }
 
 // anchoredRestsGiven is how many of these parts a session is told of, the most

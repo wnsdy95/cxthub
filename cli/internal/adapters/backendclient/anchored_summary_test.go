@@ -45,9 +45,9 @@ func TestReadAnchoredMemoryAsksForABranchAndNamesTheFoldersNewestCommits(t *test
 
 	// What teammates show before it is pushed comes with it from a server that
 	// knows of it.
-	rests = `,"rests":[{"session":"s-1","provider":"codex","name":"mina","after_commit":"` + first + `","from_event":12,"last_turn_event":20,"since":"2031-01-02T03:00:00Z","last_at":"2031-01-02T03:04:05.5Z","commits_not_pushed":1,"where":"elsewhere","not_pushed":"words"}]`
+	rests = `,"rests":[{"session":"s-1","provider":"codex","name":"mina","after_commit":"` + first + `","from_event":12,"last_turn_event":20,"since":"2031-01-02T03:00:00Z","last_at":"2031-01-02T03:04:05.5Z","commits_not_pushed":1,"where":"elsewhere","not_pushed":"words","answer":"We wait with the limit.","answer_cut":true}]`
 	memory, err = client.ReadAnchoredMemory(context.Background(), repo, "main", nil, 1)
-	if shown := (domain.AnchoredRest{Provider: domain.ProviderCodex, SessionID: "s-1", Name: "mina", AfterCommit: first, FromEvent: 12, LastAt: time.Date(2031, 1, 2, 3, 4, 5, 500e6, time.UTC)}); err != nil || !reflect.DeepEqual(memory.Rests, []domain.AnchoredRest{shown}) {
+	if shown := (domain.AnchoredRest{Provider: domain.ProviderCodex, SessionID: "s-1", Name: "mina", AfterCommit: first, FromEvent: 12, LastAt: time.Date(2031, 1, 2, 3, 4, 5, 500e6, time.UTC), Answer: "We wait with the limit."}); err != nil || !reflect.DeepEqual(memory.Rests, []domain.AnchoredRest{shown}) {
 		t.Fatalf("what teammates show: %+v %v", memory.Rests, err)
 	}
 	// So do the notes people wrote about the commits, and the person's own
