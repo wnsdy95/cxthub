@@ -789,6 +789,13 @@ func TestASessionIsToldTheLastAnswerInWhatTeammatesShow(t *testing.T) {
 	if got := quoted(told(0, answered)); got < restAnswerRoom-30 || got > restAnswerRoom {
 		t.Fatalf("a long answer: %d characters", got)
 	}
+	// A table at its beginning does not keep what it says out.
+	long := answered.Answer
+	answered.Answer = "| Commit | What |\n|---|---|\n" + strings.Repeat("| a1b2c3d | a part of the work that is done |\n", 20) + "\nThe limit waits for your yes."
+	if text := told(0, answered); !strings.Contains(text, line+"\n> (table left out)\n> \n> The limit waits for your yes.\n") {
+		t.Fatalf("an answer that begins with a table:\n%s", text)
+	}
+	answered.Answer = long
 	if got := quoted(told(domain.HookContextMaxText-1000, answered)); got < 50 || got > 400 {
 		t.Fatalf("a long answer with little room: %d characters", got)
 	}

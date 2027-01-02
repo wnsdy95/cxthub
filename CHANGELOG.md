@@ -116,11 +116,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A new session is told what the newest commits did, instead of the last answers of
   earlier sessions. The text names the newest eight commits of the branch from your own
   Git, three of them with their message and files, and at those three the last answer of
-  the session that made the commit and how to read the rest. It is at most 8,000
-  characters; before, a long one could pass the 10,000 characters Claude Code takes from
-  a hook, and the session got only its beginning. Commit messages are quoted, so that no
-  line in one passes for a line of cxt. When the server cannot be reached the commits are
-  given all the same.
+  the session that made the commit and how to read the rest. An answer that is too long is
+  cut without its tables, which mostly list what was done, so that its sentences have the
+  room. The text is at most 8,000 characters; before, a long one could pass the 10,000
+  characters Claude Code takes from a hook, and the session got only its beginning. Commit
+  messages are quoted, so that no line in one passes for a line of cxt. When the server
+  cannot be reached the commits are given all the same.
 - A new session is also told what people noted by hand about those commits: at most three
   notes, each with its commit, its author and its beginning, quoted. Before, an agent found
   a note only when it asked for that very commit. `session_summaries` gives them as well,

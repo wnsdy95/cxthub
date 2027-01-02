@@ -57,6 +57,36 @@ func TestCommitTextReadsTheBeginningOfAHugeMessage(t *testing.T) {
 	}
 }
 
+// An answer that is too long loses its tables first; one that fits keeps them,
+// and so does a block of code or a line with a |.
+func TestClipAnswerLeavesTablesOutOfALongAnswer(t *testing.T) {
+	table := "| Commit | What |\n| --- | :---: |\n| `a1b2c3d` | the parser |\n| `b2c3d4e` | its tests |"
+	sentences := strings.Repeat("A sentence of the answer. ", 20)
+	for name, c := range map[string]struct {
+		text string
+		room int
+		want string
+	}{
+		"fits":               {"Done.\n\n" + table, 200, "Done.\n\n" + table},
+		"first":              {table + "\n\nThe limit waits for your yes.", 80, "(table left out)\n\nThe limit waits for your yes."},
+		"between":            {"Done:\n" + table + "\nOpen: the limit.", 60, "Done:\n(table left out)\nOpen: the limit."},
+		"no outer lines":     {"a | b\n--- | ---\n1 | 2\n\nOpen: the limit.", 36, "(table left out)\n\nOpen: the limit."},
+		"two":                {table + "\n\n" + table + "\n\nOpen.", 60, "(table left out)\n\n(table left out)\n\nOpen."},
+		"indented":           {"- Done:\n  " + strings.ReplaceAll(table, "\n", "\n  ") + "\n- Open.", 40, "- Done:\n(table left out)\n- Open."},
+		"nothing else":       {table, 40, ClipText(table, 40)},
+		"a pipe, no table":   {"Run `a | b`.\n" + sentences, 60, ClipText("Run `a | b`.\n"+sentences, 60)},
+		"a rule, no table":   {"Title\n---\n" + sentences, 60, ClipText("Title\n---\n"+sentences, 60)},
+		"in a block":         {"```\n" + table + "\n```\n" + sentences, 90, ClipText("```\n"+table+"\n```\n"+sentences, 90)},
+		"still too long":     {table + "\n" + sentences, 90, ClipText("(table left out)\n"+sentences, 90)},
+		"no room":            {table + "\nOpen.", 2, ""},
+		"a table at its end": {"Open: the limit.\n" + table, 60, "Open: the limit.\n(table left out)"},
+	} {
+		if got := ClipAnswer(c.text, c.room); got != c.want || TextUnits(got) > c.room {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 // Of a message in parts the first two share the room, whatever comes first
 // in it; a message without parts is cut at its end.
 func TestFitCommitTextGivesTheFirstTwoParts(t *testing.T) {

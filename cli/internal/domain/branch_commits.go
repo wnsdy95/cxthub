@@ -79,6 +79,49 @@ func ClipText(text string, room int) string {
 	return strings.TrimSpace(cut) + mark
 }
 
+// tableLeftOut stands where ClipAnswer left out a table.
+const tableLeftOut = "(table left out)"
+
+// ClipAnswer is ClipText for the answer of an agent. An answer that is too
+// long is cut without its tables: they list what was done, mostly at its
+// beginning, and what is open or was decided stands in the sentences around.
+func ClipAnswer(text string, room int) string {
+	if TextUnits(text) <= room {
+		return text
+	}
+	if short := withoutTables(text); strings.Trim(strings.ReplaceAll(short, tableLeftOut, ""), " \n") != "" {
+		text = short
+	}
+	return ClipText(text, room)
+}
+
+// tableRule is the line under a Markdown table's head.
+var tableRule = regexp.MustCompile(`^\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?$`)
+
+// withoutTables writes tableLeftOut for each Markdown table that is not
+// inside a block of code.
+func withoutTables(text string) string {
+	lines := strings.Split(text, "\n")
+	row := func(at int) bool {
+		return at < len(lines) && strings.Contains(lines[at], "|") && strings.TrimSpace(lines[at]) != ""
+	}
+	var kept []string
+	code := false
+	for at := 0; at < len(lines); at++ {
+		if strings.HasPrefix(strings.TrimSpace(lines[at]), "```") {
+			code = !code
+		}
+		if code || !row(at) || at+1 == len(lines) || !tableRule.MatchString(strings.TrimSpace(lines[at+1])) {
+			kept = append(kept, lines[at])
+			continue
+		}
+		kept = append(kept, tableLeftOut)
+		for at++; row(at + 1); at++ {
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
 // foreignTextRead bounds how much of a text others wrote is read, in bytes.
 // A session is given far less of it, and waits while it is read.
 const foreignTextRead = 16 << 10
