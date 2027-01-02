@@ -52,6 +52,9 @@
   "overrides": {
     "@firebase/firestore": {
       "@grpc/grpc-js": "1.13.7"
+    },
+    "miniflare": {
+      "ws": "8.23.4"
     }
   }
 }
