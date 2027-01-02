@@ -32,6 +32,8 @@ type AnchoredSessions interface {
 	AllowAnchoredSession(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) error
 	// ListAnchoredSessionRemovals lists the caller's own removed sessions.
 	ListAnchoredSessionRemovals(ctx context.Context, repo domain.ContentHash) ([]domain.AnchoredSessionRemovalView, error)
+	// AnchoredToolMemory finds the newest memory the coding tool wrote of a session that the caller may read, or nil.
+	AnchoredToolMemory(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) (*domain.ToolMemoryPlace, error)
 	// ReadAnchoredSessionFragments reads a session's conversation from one
 	// event on, as whole events within a byte budget, within what the
 	// caller may read.
@@ -89,6 +91,8 @@ type AnchoredQueries interface {
 	// PrepareAnchoredSearch says that a search of the repository may come. It returns at once and answers nothing.
 	PrepareAnchoredSearch(repo domain.ContentHash)
 	SearchAnchored(ctx context.Context, repo domain.ContentHash, query string) (domain.AnchoredSearchResult, error)
+	// AnchoredToolMemory finds the newest memory the coding tool wrote of a session that the caller may read, or nil.
+	AnchoredToolMemory(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) (*domain.ToolMemoryPlace, error)
 	// ReadAnchoredSessionFragments reads a session's conversation from one
 	// event on, within a byte budget and within what the caller may read.
 	ReadAnchoredSessionFragments(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string, index, offset, limit, budget int) (domain.AnchoredFragmentPage, error)

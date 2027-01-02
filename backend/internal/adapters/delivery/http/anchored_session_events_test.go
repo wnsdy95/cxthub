@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
@@ -20,6 +21,15 @@ type anchoredEventsHTTPBackend struct {
 	readErr   error
 	extra     int
 	used      domain.ToolsUsed
+	memory    *domain.ToolMemoryPlace
+	memoryErr error
+	// says is the text of an event of a user, by its place.
+	says map[int]string
+}
+
+func (backend *anchoredEventsHTTPBackend) AnchoredToolMemory(_ context.Context, _ domain.ContentHash, provider domain.ProviderKind, id string) (*domain.ToolMemoryPlace, error) {
+	backend.reads = append(backend.reads, strings.Join([]string{"memory", string(provider), id}, " "))
+	return backend.memory, backend.memoryErr
 }
 
 func (backend *anchoredEventsHTTPBackend) AnchoredSessionContentAccess(context.Context, domain.ContentHash, domain.ProviderKind, string) (domain.AnchoredContentAccess, error) {
@@ -31,7 +41,11 @@ func (backend *anchoredEventsHTTPBackend) ReadDocViewEvents(_ context.Context, _
 	page := domain.DocViewPage{Hash: hash, Offset: offset, Total: backend.access.Events}
 	// A reader that returns more than it was asked for must not widen what is answered.
 	for index := offset; index < offset+limit+backend.extra && index < backend.access.Events; index++ {
-		page.Events = append(page.Events, domain.DocViewEvent{Index: index, Event: domain.CIREvent{Kind: domain.EventMessage, Seq: index}})
+		event := domain.DocViewEvent{Index: index, Event: domain.CIREvent{Kind: domain.EventMessage, Seq: index}}
+		if text := backend.says[index]; text != "" {
+			event.Event.Role, event.Event.Blocks = domain.RoleUser, []domain.ContentBlock{{Type: "text", Text: text}}
+		}
+		page.Events = append(page.Events, event)
 	}
 	return page, backend.readErr
 }
@@ -146,6 +160,79 @@ func TestAnchoredSessionEventFragmentsFollowTheSameRule(t *testing.T) {
 				t.Fatalf("read = %v, want %q", backend.reads, test.read)
 			}
 		})
+	}
+}
+
+// Of a memory of the tool that tells of what is not open, a page says that it
+// is there, and nothing of what it says; its pieces are not given at all.
+func TestAPageDoesNotSayWhatAWithheldMemoryTells(t *testing.T) {
+	const secret = "the unpushed plan"
+	memory := "This session is being continued from a previous conversation that ran out of context. " + secret
+	get := func(access func(*domain.AnchoredContentAccess), path string) (int, string) {
+		backend, handler, base := anchoredEventsHTTPFixture(t, domain.RoleMember)
+		backend.says = map[int]string{4: memory, 32: memory, 33: "Go on."}
+		access(&backend.access)
+		response := bpHTTP(t, handler, http.MethodGet, base+path, "", true)
+		return response.Code, response.Body.String()
+	}
+	// Everything before the first is open, and not everything before the second.
+	withheld := func(access *domain.AnchoredContentAccess) { access.OpenTo, access.Withheld = 10, []int{32} }
+	if code, body := get(withheld, "/events?offset=0"); code != 200 || !strings.Contains(body, secret) || strings.Contains(body, `"withheld"`) {
+		t.Fatalf("a memory that is given: %d %s", code, body)
+	}
+	for _, view := range []string{"", "&view=raw"} {
+		code, body := get(withheld, "/events?offset=32"+view)
+		var page struct {
+			Events []struct {
+				Index    int  `json:"event_index"`
+				Withheld bool `json:"withheld"`
+				Seq      int  `json:"seq"`
+				Compact  bool `json:"compact_summary"`
+			} `json:"events"`
+		}
+		if err := json.Unmarshal([]byte(body), &page); code != 200 || err != nil || strings.Contains(body, "unpushed") {
+			t.Fatalf("a withheld memory: %d %s %v", code, body, err)
+		}
+		first := page.Events[0]
+		if first.Index != 32 || !first.Withheld || first.Seq != 32 || !first.Compact {
+			t.Fatalf("what stands in its place: %s", body)
+		}
+		if view == "" && (len(page.Events) != 3 || page.Events[1].Withheld || !strings.Contains(body, "Go on.")) {
+			t.Fatalf("what comes after it: %s", body)
+		}
+	}
+	if code, body := get(withheld, "/event-fragments?index=32"); code != 404 {
+		t.Fatalf("a piece of it: %d %s", code, body)
+	}
+	if code, _ := get(withheld, "/event-fragments?index=4"); code != 200 {
+		t.Fatalf("a piece of a memory that is given: %d", code)
+	}
+	// One the index did not know of is known by how it begins.
+	if code, body := get(func(access *domain.AnchoredContentAccess) { access.OpenTo = 10 }, "/events?offset=32"); code != 200 || strings.Contains(body, "unpushed") || !strings.Contains(body, `"withheld":true`) {
+		t.Fatalf("a memory nobody had listed: %d %s", code, body)
+	}
+}
+
+// Where the newest memory of the tool stands is asked of the session.
+func TestTheToolMemoryOfASession(t *testing.T) {
+	backend, handler, base := anchoredEventsHTTPFixture(t, domain.RoleViewer)
+	written := time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC)
+	backend.memory = &domain.ToolMemoryPlace{Event: 7, WrittenAt: &written}
+	response := bpHTTP(t, handler, http.MethodGet, base+"/tool-memory", "", true)
+	if response.Code != 200 || strings.TrimSpace(response.Body.String()) != `{"event":7,"written_at":"2031-01-02T03:04:05Z"}` || len(backend.reads) != 1 || backend.reads[0] != "memory claude session-1" {
+		t.Fatalf("status %d, %s, asked %v", response.Code, response.Body.String(), backend.reads)
+	}
+	if response := bpHTTP(t, handler, http.MethodGet, base+"/tool-memory", "", false); response.Code != 401 {
+		t.Fatalf("anonymous: %d", response.Code)
+	}
+	// That there is none is an answer, and not an error for the page that asks of every session.
+	backend.memory = nil
+	if response := bpHTTP(t, handler, http.MethodGet, base+"/tool-memory", "", true); response.Code != 200 || strings.TrimSpace(response.Body.String()) != "null" {
+		t.Fatalf("none that the caller may read: %d %s", response.Code, response.Body.String())
+	}
+	backend.memoryErr = domain.ErrNotFound
+	if response := bpHTTP(t, handler, http.MethodGet, base+"/tool-memory", "", true); response.Code != 404 {
+		t.Fatalf("no such session: %d", response.Code)
 	}
 }
 

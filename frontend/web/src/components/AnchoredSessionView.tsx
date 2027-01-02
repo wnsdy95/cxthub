@@ -20,6 +20,7 @@ import { WorkedIn } from './WorkedIn';
 import { Member, partialTitle, Reading, restTitle, SessionAbout, sessionTitle } from './AnchoredParts';
 import { AnchoredEvents } from './AnchoredEvents';
 import { Failure } from './Failure';
+import { ToolMemory } from './ToolMemory';
 import { ProviderMark } from './ProviderMark';
 import { Part, SessionShape } from './RepositoryShapes';
 import { Word } from './Skeleton';
@@ -272,6 +273,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
           {readable && <ConversationModes mode={mode} setMode={setMode} />}
         </header>
         {first > 0 && <p className="anchor-card-meta anchor-from-start"><AppLink href={href(session())}>{t('anchored.fromStart')}</AppLink></p>}
+        {body.content && <ToolMemory repoId={repo.id} provider={provider} sessionId={sessionId} revision={sessionQ.data?.revision ?? 0} parts={parts} events={body.content.events} />}
         {readable && body.content ? (
           <AnchoredEvents key={first} repoId={repo.id} provider={provider} sessionId={sessionId} revision={sessionQ.data?.revision ?? 0}
             total={body.content.events} parts={parts} first={first} mode={mode} target={event} onLead={setLead} restLabel={restLabel} restOnlyYou={notice?.onlyYou}

@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 // This file defines the server-side domain types for CIR (Canonical Intermediate Representation).
@@ -126,6 +127,15 @@ type CIREvent struct {
 	Locked          *LockedBlob `json:"locked,omitempty"`
 	RedactedSummary string      `json:"redacted_summary,omitempty"`
 	CrossReplayable *bool       `json:"cross_replayable,omitempty"` // Locked reasoning is always false
+}
+
+// Time is when the event says it was recorded, or nil.
+func (e CIREvent) Time() *time.Time {
+	at, err := time.Parse(time.RFC3339Nano, e.TS)
+	if err != nil {
+		return nil
+	}
+	return &at
 }
 
 // MarshalJSON mirrors the CIR event union emitted by the CLI. The backend

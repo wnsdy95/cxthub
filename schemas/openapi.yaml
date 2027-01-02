@@ -1062,6 +1062,12 @@ components:
               head: { type: string, maxLength: 512, description: "On a deferred tool call or result small enough for the server to read: the call's argument (a command's first line, a patch's file, a path, a pattern or an address) or the result's first line, on one line and cut to 120 characters. Absent when the server did not read it." }
               provider_tool_name: { type: string, description: "On a deferred tool call that carries a head: the tool's name as the coding tool calls it." }
               is_error: { type: boolean, description: On a deferred tool result that carries a head, the tool said it failed. }
+              withheld:
+                type: boolean
+                description: >-
+                  Given in the place of a memory the coding tool wrote when it compacted the conversation, when that
+                  memory also tells of parts that are not open to the caller. Of what it says, and how long it is, the
+                  event holds nothing, and its fragments are not found.
               kind: { type: string }
         offset: { type: integer, minimum: 0 }
         next: { type: integer, minimum: -1, description: The next event to ask for, or -1 at the end of what is open to the caller from here. }
@@ -1280,6 +1286,43 @@ components:
             The newest comes first. A single turn that ran no command is not counted, an archived session and one
             another session spawned are not named, and nobody is told of another member's.
           items: { $ref: '#/components/schemas/AnchoredOwnRest' }
+        tool_memories:
+          type: array
+          maxItems: 3
+          description: >-
+            The memory the coding tool itself wrote when it last compacted its conversation, of sessions that made
+            the commits looked at: one to a session, the session with the newest commit first. It tells of the
+            session from its beginning, not of one commit, so it stands beside the summaries and in none of them.
+            A memory of another member's session is listed only when everything it tells of is open to the caller.
+            A session another one spawned is left out, and so is what cannot be read in time.
+          items: { $ref: '#/components/schemas/AnchoredToolMemory' }
+    AnchoredToolMemory:
+      type: object
+      required: [provider, session, event, text]
+      properties:
+        provider: { type: string, enum: [claude, codex] }
+        session: { type: string }
+        title: { type: string, description: 'The title the session has in its tool, when the caller may read it.' }
+        uploader: { type: string, description: The public handle of the account the session belongs to. Absent for the caller's own. }
+        after_commit:
+          type: string
+          description: >-
+            The newest commit the session had made when the tool wrote it, by the number it has on the walk. Absent
+            when none of them is among those looked at.
+        event: { type: integer, minimum: 0, description: "Its place in the session's conversation, which it tells of up to there." }
+        written_at: { type: string, format: date-time }
+        text:
+          type: string
+          description: >-
+            What it says, as another session is given it: without that session's requests, tasks and plans. When it
+            is longer than 6000 characters, each of its sections keeps its beginning.
+        cut: { type: boolean, description: True when it was shortened. }
+    AnchoredToolMemoryPlace:
+      type: object
+      required: [event]
+      properties:
+        event: { type: integer, minimum: 0, description: "The place of the memory in the session's conversation, which it tells of up to there." }
+        written_at: { type: string, format: date-time }
     AnchoredOwnRest:
       type: object
       required: [provider, session, last_at]
@@ -3934,6 +3977,40 @@ paths:
         '422': { description: Invalid repository identity, session identifier or event range }
         '503': { description: The document is not ready to be read by range, or the service is unavailable }
 
+  /repos/{repoID}/anchored-sessions/{provider}/{sessionID}/tool-memory:
+    parameters:
+      - $ref: '#/components/parameters/repoID'
+      - $ref: '#/components/parameters/DocIdentities'
+      - name: provider
+        in: path
+        required: true
+        schema: { type: string, enum: [claude, codex] }
+      - name: sessionID
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+    get:
+      operationId: readAnchoredSessionToolMemory
+      summary: Find the newest memory the coding tool wrote of a session
+      description: >-
+        Readable by whoever may view the repository, which is a viewer and, in a public repository, a visitor who is not signed in.
+        A coding tool that compacts a conversation writes down what it is to know of it from then on. That is an
+        event of the conversation, and this says which one is the newest the caller may read; its text is read as
+        any other event is. It tells of everything before it, so a member reads one of another member's session only
+        when all of that is open, and nothing of another session was copied into it. The answer is null when there is none.
+      tags: [anchored-sessions]
+      responses:
+        '200':
+          description: Where it stands, or null
+          content:
+            application/json:
+              schema: { oneOf: [{ $ref: '#/components/schemas/AnchoredToolMemoryPlace' }, { type: 'null' }] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { description: Invalid repository identity or session identifier }
+        '503': { description: The service is unavailable }
+
   /repos/{repoID}/anchored-search:
     parameters:
       - $ref: '#/components/parameters/repoID'
@@ -4006,8 +4083,9 @@ paths:
         commit of the walk it stands at, and in pull through which pull request. A summary is listed only when
         the caller may read the segment it belongs to. A commit that is on no branch of the remote is not on the
         walk. Each summary is given as another session is given it (see AnchoredMemory). Beside them stand the
-        newest notes people wrote by hand about the commits looked at, as far as the caller may read them, and
-        the caller's own sessions that went on there without another commit.
+        newest notes people wrote by hand about the commits looked at, as far as the caller may read them,
+        the caller's own sessions that went on there without another commit, and the memories the coding tools
+        wrote of the sessions that made those commits (tool_memories).
       tags: [anchored-sessions]
       parameters:
         - name: branch

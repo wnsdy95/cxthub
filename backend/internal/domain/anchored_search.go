@@ -199,14 +199,10 @@ func CIREventTime(raw []byte) *time.Time {
 	var event struct {
 		TS string `json:"ts"`
 	}
-	if json.Unmarshal(raw, &event) != nil || event.TS == "" {
+	if json.Unmarshal(raw, &event) != nil {
 		return nil
 	}
-	at, err := time.Parse(time.RFC3339Nano, event.TS)
-	if err != nil {
-		return nil
-	}
-	return &at
+	return CIREvent{TS: event.TS}.Time()
 }
 
 // ErrSearchTooBroad refuses a search whose text match ran past its time
@@ -244,7 +240,8 @@ type AnchoredSessionMark struct {
 func (s AnchoredSession) ForSearch() AnchoredSession {
 	body := s.Body
 	slim := AnchoredSessionBody{RuleVersion: body.RuleVersion, Sub: body.Sub, Parent: body.Parent, Spawn: body.Spawn, Scope: body.Scope,
-		StartedAt: body.StartedAt, EndedAt: body.EndedAt, Records: body.Records, Segments: make([]AnchoredSegment, len(body.Segments)), Content: body.Content}
+		StartedAt: body.StartedAt, EndedAt: body.EndedAt, Records: body.Records, Segments: make([]AnchoredSegment, len(body.Segments)), Content: body.Content,
+		CopiedRecords: body.CopiedRecords, CopiedFrom: body.CopiedFrom}
 	for index, segment := range body.Segments {
 		commits := make([]AnchoredCommit, len(segment.Commits))
 		for position, commit := range segment.Commits {

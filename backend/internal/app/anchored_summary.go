@@ -162,8 +162,9 @@ func (s *Service) ListAnchoredSummaries(ctx context.Context, repo domain.Content
 //
 // Beside the summaries it gives the newest notes people wrote by hand about
 // the commits looked at, as far as the caller may read them
-// (ListAnchoredNotes), and names the caller's own sessions that went on after
-// their last commit there.
+// (ListAnchoredNotes), names the caller's own sessions that went on after
+// their last commit there, and gives the newest memory the coding tool itself
+// wrote of each of the sessions that made the commits (toolMemoriesOf).
 func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHash, branch string, local []string, limit int) (domain.AnchoredMemory, error) {
 	if err := validateHashes(repo); err != nil {
 		return domain.AnchoredMemory{}, err
@@ -176,6 +177,10 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 		return domain.AnchoredMemory{}, fmt.Errorf("%w: summaries along a branch are read for a branch name, 1 to %d at a time, with at most %d full commit numbers of the caller's folder",
 			domain.ErrValidation, domain.AnchoredMemoryLimit, domain.AnchoredMemoryLocalCommits)
 	}
+	// Whose memories the tools wrote are read once the repository's read has
+	// ended, and what the commits are called there.
+	var makers []toolMemorySession
+	standsAt := map[string]string{}
 	memory, err := repositoryRead(ctx, s, func(bound context.Context) (domain.AnchoredMemory, error) {
 		memory := domain.AnchoredMemory{Summaries: []domain.AnchoredSummary{}}
 		reader, err := s.anchoredReader(bound)
@@ -201,7 +206,7 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 		// a commit a pull request was merged as, that pull request's commits.
 		// Each stands at a commit of the walk, through a pull request or not.
 		position, asked := map[string]int{}, []string{}
-		standsAt, viaPull := map[string]string{}, map[string]int{}
+		viaPull := map[string]int{}
 		one := func(sha, at string, number int) {
 			if _, dup := position[sha]; !dup {
 				position[sha] = len(asked)
@@ -263,6 +268,9 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 		if memory.Notes, err = s.memoryNotes(bound, repo, reader.actor, position, standsAt); err != nil {
 			return memory, err
 		}
+		if makers, err = reader.toolMemorySessions(bound, repo, sessions, position); err != nil {
+			return memory, err
+		}
 		kept, err := summaries.ListCommitAnchoredSummaries(bound, repo, asked)
 		if err != nil {
 			return memory, err
@@ -293,14 +301,23 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 	if err != nil {
 		return domain.AnchoredMemory{}, err
 	}
+	memory.ToolMemories = s.toolMemoriesOf(ctx, repo, makers, standsAt)
 	s.nameAnchoredSummaries(ctx, memory.Summaries)
 	accounts := map[string]struct{}{}
 	for _, note := range memory.Notes {
 		accounts[note.Author] = struct{}{}
 	}
+	for _, written := range memory.ToolMemories {
+		if written.Uploader != "" {
+			accounts[written.Uploader] = struct{}{}
+		}
+	}
 	names := s.anchoredAccountNames(ctx, accounts)
 	for index := range memory.Notes {
 		memory.Notes[index].AuthorName = names[memory.Notes[index].Author]
+	}
+	for index := range memory.ToolMemories {
+		memory.ToolMemories[index].UploaderName = names[memory.ToolMemories[index].Uploader]
 	}
 	return memory, nil
 }

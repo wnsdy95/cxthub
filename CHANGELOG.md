@@ -101,6 +101,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   once at a prompt, to run `cxt segments doctor` and to tell the person what is wrong and
   which command puts it right; it runs that command only when the person says so.
   `cxt segments doctor` also says since when every run has failed.
+- What Claude Code writes down of a session when it compacts the conversation, its own
+  memory of the work, is given on its own, the newest one of each session: on the
+  session's page above the conversation, in `session_read` with `segment: "memory"`, and
+  beside the commits' summaries in `session_summaries`. Its uploader always reads it, and
+  a teammate once everything it tells of is pushed. It is found in the conversations
+  already uploaded, too. Codex keeps its own encrypted, so there is none of its sessions.
 
 ### Changed
 
@@ -185,6 +191,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A form in a dialog that is longer than the window, such as the one that starts a trial,
   has Close beside its title as well. On a phone the only button that left it stood at the
   end of the form.
+- A new session is also given the coding tool's own memory of one of the sessions that
+  made the newest commits, at the end of the text it starts with: up to 2,000 characters,
+  quoted as a record, without what that session was asked and had still to do.
+- What a coding tool wrote when it compacted a conversation also tells of the parts before
+  it. A teammate now reads it, finds it in a search and gets it over MCP only once those
+  are pushed, too, and until then the page says that it stands there.
 
 ### Fixed
 

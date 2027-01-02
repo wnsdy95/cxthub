@@ -100,6 +100,7 @@ function emptyAnswers(request: ApiRequest): ApiResponse | undefined {
   if (resource === 'github-connection') return { body: { state: 'not_configured' } };
   // What a segment used: nothing, unless a test says otherwise.
   if (resource && /^anchored-sessions\/[^/]+\/[^/]+\/tools$/.test(resource)) return { body: { mcp: [], skills: [], next: -1 } };
+  if (resource && /^anchored-sessions\/[^/]+\/[^/]+\/tool-memory$/.test(resource)) return { body: null };
   if (resource && ['anchored-sessions', 'anchored-notes', 'branch-lifetimes', 'worktrees'].includes(resource)) return { body: [] };
   return undefined;
 }

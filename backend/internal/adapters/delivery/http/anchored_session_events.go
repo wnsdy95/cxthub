@@ -94,9 +94,13 @@ func (s *Server) getAnchoredSessionEvents(w http.ResponseWriter, r *http.Request
 	// What the reader returned is held to what was asked: in order from the
 	// offset, at most the page, and never past the end of the open span or
 	// of the document. The reader counts events within its document; the
-	// page counts them within the conversation.
+	// page counts them within the conversation. Of a memory of the tool that
+	// tells of what is not open, the page says only that it is there.
 	for _, event := range page.Events {
 		event.Index += first
+		if access.Withholds(event.Index) || event.Index >= access.OpenTo && event.ToolWritten() {
+			event = domain.WithheldMemory(event.Index, event.Event.Seq)
+		}
 		if len(out.Events) < limit && event.Index == offset+len(out.Events) && event.Index < end {
 			out.Events = append(out.Events, event)
 		}
@@ -137,7 +141,7 @@ func (s *Server) getAnchoredSessionEventFragment(w http.ResponseWriter, r *http.
 	}
 	_, open := access.Span(values["index"])
 	doc, first, _, held := access.Part(values["index"])
-	if !open || !held {
+	if !open || !held || access.Withholds(values["index"]) {
 		s.respond(w, nil, domain.ErrNotFound)
 		return
 	}
@@ -153,6 +157,19 @@ func (s *Server) getAnchoredSessionEventFragment(w http.ResponseWriter, r *http.
 	// within the conversation.
 	out.Index += first
 	s.respond(w, out, err)
+}
+
+// getAnchoredToolMemory says where in a session's conversation the newest
+// memory stands that the coding tool wrote when it compacted it, of those the
+// caller may read, or null when there is none. The text is read as any other
+// event of the conversation.
+func (s *Server) getAnchoredToolMemory(w http.ResponseWriter, r *http.Request) {
+	service, ok := s.anchoredSessions(w)
+	if !ok {
+		return
+	}
+	memory, err := service.AnchoredToolMemory(r.Context(), s.repoID(r), domain.ProviderKind(r.PathValue("provider")), r.PathValue("sessionID"))
+	s.respond(w, memory, err)
 }
 
 // getAnchoredSessionTools says which MCP servers and skills the events from

@@ -143,18 +143,48 @@ func (s *Service) searchAnchoredWords(ctx context.Context, repo domain.ContentHa
 	bound, stop := context.WithDeadline(reads, deadline)
 	defer stop()
 	err = s.withSearchPacks(bound, repo, found, func() error {
-		search := &wordSearch{service: s, repo: repo, store: store, found: found, took: took, words: append([]domain.SearchWord(nil), words...), query: query, groups: searchWordGroups}
-		if err := search.look(bound); err != nil {
-			return err
+		for {
+			search := &wordSearch{service: s, repo: repo, store: store, found: found, took: took, words: append([]domain.SearchWord(nil), words...), query: query, groups: searchWordGroups}
+			if err := search.look(bound); err != nil {
+				return err
+			}
+			var err error
+			// What the reader is not given is left out of the next look, so
+			// each finds less than the one before.
+			if result, err = search.answer(bound, reads); !errors.Is(err, errMemoryWithheld) {
+				return err
+			}
 		}
-		var err error
-		result, err = search.answer(bound, reads)
-		return err
 	})
 	if errors.Is(err, context.DeadlineExceeded) && reads.Err() == nil {
 		return domain.AnchoredSearchResult{Hits: []domain.AnchoredSearchHit{}, Words: domain.SearchWordTexts(words), Truncated: true, Nothing: domain.AnchoredNothingInTime}, nil
 	}
 	return result, err
+}
+
+// errMemoryWithheld says that the words were also looked for in a memory of the
+// coding tool that the reader is not given.
+var errMemoryWithheld = errors.New("the words are in a memory the reader is not given")
+
+// withoutMemories asks, of the sessions the page found something in, for the
+// memories of the tool their reader is not given. It fails with
+// errMemoryWithheld when the words were looked for in one.
+func (w *wordSearch) withoutMemories(ctx context.Context, page *anchoredTextPage) error {
+	var unknown []*anchoredSearchSession
+	for _, hit := range page.hits {
+		if !hit.session.own && hit.session.memories == nil && !slices.Contains(unknown, hit.session) {
+			unknown = append(unknown, hit.session)
+		}
+	}
+	if err := w.service.withheldOf(ctx, w.repo, unknown); err != nil {
+		return err
+	}
+	for _, session := range unknown {
+		if len(session.memories.Withheld) > 0 {
+			return errMemoryWithheld
+		}
+	}
+	return nil
 }
 
 // fewestWords is how many of the words have to be in one place for the last
@@ -196,6 +226,9 @@ func (w *wordSearch) answer(ctx, reads context.Context) (domain.AnchoredSearchRe
 		} else {
 			hits = w.titled(page, most)
 			w.messages(ctx, page, most)
+		}
+		if err := w.withoutMemories(reads, page); err != nil {
+			return result, err
 		}
 		if err := ctx.Err(); err != nil {
 			if len(hits)+len(page.hits) == 0 {
@@ -360,8 +393,10 @@ func (w *wordSearch) place(ctx context.Context) {
 						break
 					}
 				}
-				w.runs[index] = append(w.runs[index], wordRun{part: number, place: place, begins: begins,
-					first: place.doc.First + from - begins, end: place.doc.First + min(end-begins, place.doc.Events)})
+				for _, span := range session.given(from, end) {
+					w.runs[index] = append(w.runs[index], wordRun{part: number, place: place, begins: begins,
+						first: place.doc.First + span[0] - begins, end: place.doc.First + min(span[1]-begins, place.doc.Events)})
+				}
 			}
 		}
 	}

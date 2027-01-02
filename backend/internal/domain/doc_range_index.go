@@ -634,6 +634,9 @@ type DocViewEvent struct {
 	// (ToolEventHead), when the page read it to say so. With it, the
 	// deferred event also carries its provider tool name and is_error.
 	Head string
+	// Withheld says that the event is a memory of the tool the reader is not
+	// given (WithheldMemory).
+	Withheld bool
 }
 
 func (event DocViewEvent) MarshalJSON() ([]byte, error) {
@@ -665,6 +668,9 @@ func (event DocViewEvent) MarshalJSON() ([]byte, error) {
 	}
 	fields["event_index"], _ = json.Marshal(event.Index)
 	fields["event_bytes"], _ = json.Marshal(event.Bytes)
+	if event.Withheld {
+		fields["withheld"] = json.RawMessage("true")
+	}
 	return json.Marshal(fields)
 }
 

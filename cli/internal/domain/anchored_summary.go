@@ -226,6 +226,24 @@ type AnchoredMemory struct {
 	// OwnRests are the person's own sessions that went on after their last
 	// commit, which no summary holds. A server from before that names none.
 	OwnRests []AnchoredOwnRest `json:"own_rests,omitempty"`
+	// ToolMemories are the memories the coding tools themselves wrote, when
+	// they compacted, of the sessions that made the commits: the newest one of
+	// each, the session with the newest commit first. A server from before
+	// that gives none.
+	ToolMemories []AnchoredToolMemory `json:"tool_memories,omitempty"`
+}
+
+// AnchoredToolMemory is such a memory: whose session it is when it is another
+// person's, the newest commit the session had made by then, when it was
+// written, and its text without that session's requests, tasks and plans.
+type AnchoredToolMemory struct {
+	Provider     ProviderKind `json:"provider"`
+	SessionID    string       `json:"session"`
+	Title        string       `json:"title,omitempty"`
+	UploaderName string       `json:"uploader,omitempty"`
+	AfterCommit  string       `json:"after_commit,omitempty"`
+	WrittenAt    time.Time    `json:"written_at"`
+	Text         string       `json:"text"`
 }
 
 // AnchoredOwnRest is such a session: its title when it has one, the commit it
@@ -328,6 +346,25 @@ func AnchoredOwnRestsToGive(rests []AnchoredOwnRest, provider ProviderKind, sess
 		}
 	}
 	return given
+}
+
+// AnchoredToolMemoryToGive is the one a session can be told of: the newest that
+// is not its own, of a session of a known tool, that says something and when.
+func AnchoredToolMemoryToGive(memories []AnchoredToolMemory, provider ProviderKind, sessionID string) *AnchoredToolMemory {
+	for _, memory := range memories {
+		if (memory.Provider != ProviderClaude && memory.Provider != ProviderCodex) || !ValidAnchoredSessionID(memory.SessionID) || memory.WrittenAt.IsZero() ||
+			(memory.Provider == provider && memory.SessionID == sessionID) {
+			continue
+		}
+		if memory.Text = strings.TrimSpace(PlainText(memory.Text)); memory.Text == "" {
+			continue
+		}
+		if len(memory.AfterCommit) > 64 || !errorTextHex.MatchString(memory.AfterCommit) {
+			memory.AfterCommit = ""
+		}
+		return &memory
+	}
+	return nil
 }
 
 // BranchGiven is what a session was last told of its branch. CommitsOnly says

@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 )
@@ -440,10 +441,49 @@ func (p AnchoredPublication) Validate() error {
 // AnchoredContentAccess is what one reader may read of a session's
 // conversation: the documents that hold it, in order, and the events open to
 // that reader, as disjoint spans [first, end) in order.
+//
+// A memory the coding tool wrote when it compacted the conversation stands in
+// an open part and may retell one that is not. OpenTo is how far into the
+// conversation such a memory tells only of what is open to the reader
+// (AnchoredCompactions.OpenTo), and Withheld names the open events that are
+// one further on: the reader is told that it is there and not what it says.
 type AnchoredContentAccess struct {
-	Parts  []AnchoredContentPart
-	Events int
-	Open   [][2]int
+	Parts    []AnchoredContentPart
+	Events   int
+	Open     [][2]int
+	OpenTo   int
+	Withheld []int
+}
+
+// Withholds reports whether the event at index is a memory of the tool that
+// the reader is not given.
+func (a AnchoredContentAccess) Withholds(index int) bool {
+	_, withheld := slices.BinarySearch(a.Withheld, index)
+	return withheld
+}
+
+// Given is the access with the events it withholds taken out of what is open.
+func (a AnchoredContentAccess) Given() AnchoredContentAccess {
+	if len(a.Withheld) == 0 {
+		return a
+	}
+	open := make([][2]int, 0, len(a.Open)+len(a.Withheld))
+	for _, span := range a.Open {
+		for _, at := range a.Withheld {
+			if at < span[0] || at >= span[1] {
+				continue
+			}
+			if span[0] < at {
+				open = append(open, [2]int{span[0], at})
+			}
+			span[0] = at + 1
+		}
+		if span[0] < span[1] {
+			open = append(open, span)
+		}
+	}
+	a.Open, a.Withheld = open, nil
+	return a
 }
 
 // Part returns the document that holds the event at index, and the events

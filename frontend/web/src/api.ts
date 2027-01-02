@@ -312,6 +312,9 @@ export const api = {
   anchoredTools: (repoId: string, provider: string, sessionId: string, offset: number, end: number, signal?: AbortSignal) =>
     scheduleCount(() => call<import('./toolsUsed').ToolsCounted>('GET', `${anchoredSessionPath(repoId, provider, sessionId)}/tools?offset=${offset}&end=${end}`,
       undefined, undefined, signal, DOCUMENT_PAGE_BYTES), signal),
+  /** The newest memory the coding tool wrote of a session, or null. Its text is read as any other event is. */
+  anchoredToolMemory: (repoId: string, provider: string, sessionId: string, signal?: AbortSignal) =>
+    call<import('./types').AnchoredToolMemoryPlace | null>('GET', `${anchoredSessionPath(repoId, provider, sessionId)}/tool-memory`, undefined, undefined, signal),
   anchoredSessionCalls: (repoId: string, provider: string, sessionId: string, signal?: AbortSignal) =>
     call<import('./types').AnchoredAgentCall[]>('GET', `/repos/${encodeURIComponent(repoId)}/anchored-sessions/${encodeURIComponent(provider)}/${encodeURIComponent(sessionId)}/calls`, undefined, undefined, signal),
   anchoredNotes: (repoId: string, signal?: AbortSignal) =>

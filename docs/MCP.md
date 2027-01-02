@@ -74,9 +74,9 @@ commits: what the Sessions tab shows.
 |---|---|
 | `repository_list` | List the repositories whose sessions the signed-in user may read, with continuation cursors |
 | `session_list` | List the sessions of a repository, the one begun last first, with the commits each made and the branches its uncommitted part was on |
-| `session_read` | Read one session's conversation from its first event on, or only one segment of it (`segment`: a number, or `rest` for the part after the last commit) |
+| `session_read` | Read one session's conversation from its first event on, or only one segment of it (`segment`: a number, or `rest` for the part after the last commit), or the memory its coding tool wrote when it compacted (`segment: "memory"`) |
 | `session_commit` | Explain a commit: the segments that end at it, the events each covers, the summary written there, and the notes people wrote about it |
-| `session_summaries` | Read the summaries along a branch, the summary of the newest commit first: the branch's own, then those of the branch it was made from, each with the commit it stands at |
+| `session_summaries` | Read the summaries along a branch, the summary of the newest commit first: the branch's own, then those of the branch it was made from, each with the commit it stands at; beside them, the memories the coding tools wrote of the sessions that made those commits |
 | `session_search` | Search pull requests, branches, commits, conversations and notes at once |
 
 Every tool is marked read-only, non-destructive, and idempotent. There are no
@@ -123,8 +123,11 @@ account reads its own sessions in full. Of another account's session it reads
 the parts that are open: a segment once its commit is on GitHub, a sub-session
 once the point that started it is. The part after the last commit is not, also
 when its branch is pushed. `session_read` lists the readable
-spans in `open_events` and goes on past a part that is not pushed. An archived
-session is left out of `session_list`, `session_commit`, `session_summaries`
+spans in `open_events` and goes on past a part that is not pushed. The memory a
+coding tool writes when it compacts a conversation tells of everything before
+it, so the caller reads one of another account's session only when all of that
+is open, and no other session was copied into it. Otherwise it is not among the
+`open_events`, and no search finds it. An archived session is left out of `session_list`, `session_commit`, `session_summaries`
 and `session_search`.
 
 `session_list` marks each session with `own`: true for the caller's own
@@ -208,6 +211,17 @@ their last commit there, or on the branch, without another commit
 `session_read` gives it with `segment: "rest"`. The calling session may be
 among them. A single turn that ran no command, such as a closing question, is
 not counted, and another member's session is never named here.
+
+`session_summaries` also gives the memory the coding tool itself wrote when it
+last compacted its conversation (`tool_memories`: `provider`, `session`,
+`title`, `uploader`, `after_commit`, `event`, `written_at`, `text`, `cut`), of
+at most three of the sessions that made the commits it walks, the newest
+commit's first. It tells of a session from its beginning, not of one commit,
+so it is in no summary. It is given as the summaries are: without that
+session's requests, tasks and plans, and at most 6,000 characters, of which
+each section keeps its beginning. `session_read` with `segment: "memory"` gives
+it as it was written. Claude Code writes its memory into the conversation.
+Codex keeps its own encrypted, so its sessions have none here.
 
 A summary's `key_facts` are what its person chose when the agent asked with
 Claude Code's question form, each as `question -> answer`. Its `open_tasks`

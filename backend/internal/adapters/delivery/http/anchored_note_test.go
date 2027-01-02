@@ -96,6 +96,10 @@ func (backend *anchoredNoteHTTPBackend) AnchoredSessionCalls(ctx context.Context
 	return nil, backend.err
 }
 
+func (backend *anchoredNoteHTTPBackend) AnchoredToolMemory(context.Context, domain.ContentHash, domain.ProviderKind, string) (*domain.ToolMemoryPlace, error) {
+	return nil, domain.ErrNotFound
+}
+
 func (backend *anchoredNoteHTTPBackend) AnchoredSessionContentAccess(context.Context, domain.ContentHash, domain.ProviderKind, string) (domain.AnchoredContentAccess, error) {
 	return domain.AnchoredContentAccess{}, backend.err
 }

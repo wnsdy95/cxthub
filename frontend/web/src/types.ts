@@ -239,7 +239,12 @@ export interface DocViewEvent extends CIREvent {
    * a pattern) or the result's first line, cut short. With it come provider_tool_name and is_error.
    */
   head?: string;
+  /** A summary of the coding tool that stands in the conversation for the reader and is not shown: it tells of parts that are not open. */
+  withheld?: boolean;
 }
+
+/** Where the newest memory the coding tool wrote of a session stands in its conversation, of those the reader may read. */
+export interface AnchoredToolMemoryPlace { event: number; written_at?: string }
 
 export interface DocFragmentPage {
   event_index: number;

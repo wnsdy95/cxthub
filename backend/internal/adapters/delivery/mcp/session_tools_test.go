@@ -27,6 +27,7 @@ type sessionQueries struct {
 	memory    domain.AnchoredMemory
 	found     domain.AnchoredSearchResult
 	page      domain.AnchoredFragmentPage
+	written   *domain.ToolMemoryPlace
 	err       error
 	asked     []string
 	prepared  []domain.ContentHash
@@ -77,6 +78,11 @@ func (q *sessionQueries) ListAnchoredNotes(ctx context.Context, _ domain.Content
 func (q *sessionQueries) ReadAnchoredMemory(ctx context.Context, _ domain.ContentHash, branch string, local []string, limit int) (domain.AnchoredMemory, error) {
 	q.record(ctx, "memory", branch, ":", len(local), ":", limit)
 	return q.memory, q.err
+}
+
+func (q *sessionQueries) AnchoredToolMemory(ctx context.Context, _ domain.ContentHash, provider domain.ProviderKind, id string) (*domain.ToolMemoryPlace, error) {
+	q.record(ctx, "written", provider, "/", id)
+	return q.written, q.err
 }
 
 func (q *sessionQueries) PrepareAnchoredSearch(repo domain.ContentHash) {
@@ -371,6 +377,28 @@ func TestSessionReadToolReadsWithinThePartAndWhatIsOpen(t *testing.T) {
 		t.Fatal("a cursor of one segment continued another")
 	}
 
+	// The memory the tool wrote when it compacted: its one event, in pieces.
+	written := time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC)
+	queries.written, queries.asked = &domain.ToolMemoryPlace{Event: 4, WrittenAt: &written}, nil
+	queries.page = domain.AnchoredFragmentPage{Fragments: []domain.DocEventFragment{{Index: 4, JSON: `{"seq"`}}, Total: 9, Open: [][2]int{{0, 9}}, NextIndex: 4, NextOffset: 6}
+	out, err = read(map[string]any{"segment": "memory"})
+	if err != nil || out["next_cursor"] == "" || !reflect.DeepEqual(out["events"], []any{float64(4), float64(5)}) {
+		t.Fatalf("the beginning of the memory: %v %v", out, err)
+	}
+	queries.page = domain.AnchoredFragmentPage{Fragments: []domain.DocEventFragment{{Index: 4, Offset: 6, Complete: true, JSON: `:4}`}, fragment(5)}, Total: 9, Open: [][2]int{{0, 9}}, NextIndex: 6}
+	out, err = read(map[string]any{"segment": "memory", "cursor": out["next_cursor"]})
+	if err != nil || out["next_cursor"] != "" || len(out["fragments"].([]any)) != 1 {
+		t.Fatalf("the rest of the memory: %v %v", out, err)
+	}
+	if want := []string{"session-reader written claude/session-1", fmt.Sprintf("session-reader read claude/session-1 4:0:1:%d", pageBytes),
+		"session-reader written claude/session-1", fmt.Sprintf("session-reader read claude/session-1 4:6:1:%d", pageBytes)}; !reflect.DeepEqual(queries.asked, want) {
+		t.Fatalf("asked: %v", queries.asked)
+	}
+	queries.written = nil
+	if _, err := read(map[string]any{"segment": "memory"}); err == nil || err.Error() != "the coding tool wrote no memory of that session that you may read" {
+		t.Fatalf("a session without a memory: %v", err)
+	}
+
 	for name, args := range map[string]map[string]any{
 		"a segment that is not pushed":   {"segment": "3"},
 		"a segment the session has not":  {"segment": "4"},
@@ -467,7 +495,9 @@ func TestSessionCommitSummariesAndSearchTools(t *testing.T) {
 		{Provider: domain.ProviderClaude, SessionID: "session-2", Commit: pulled, SegmentNo: 1, UpdatedAt: started, At: squashed, Pull: 584,
 			Body: domain.AnchoredSummaryBody{Summary: "Pull request work."}},
 	}, Notes: []domain.AnchoredMemoryNote{{Commit: pulled, At: squashed, Author: "account-1", AuthorName: "alice", WrittenAt: started, Text: "The limit stays at 30."}},
-		OwnRests: []domain.AnchoredOwnRest{{Provider: domain.ProviderClaude, SessionID: "session-3", Title: "Parser", AfterCommit: sha, LastAt: started}}}
+		OwnRests: []domain.AnchoredOwnRest{{Provider: domain.ProviderClaude, SessionID: "session-3", Title: "Parser", AfterCommit: sha, LastAt: started}},
+		ToolMemories: []domain.ToolMemory{{ToolMemoryPlace: domain.ToolMemoryPlace{Event: 12, WrittenAt: &started}, Provider: domain.ProviderClaude, SessionID: "session-1",
+			Title: "Reader", Uploader: "account-1", UploaderName: "alice", AfterCommit: sha, Text: "1. Files:\n   parser.go", Cut: true}}}
 	queries.asked = nil
 	answer, pages := sessionToolAnswer(t, server, user, "session_summaries", map[string]any{"repository": string(repo.ID), "branch": "topic"})
 	summary := answer["summaries"].([]any)[0].(map[string]any)
@@ -486,6 +516,10 @@ func TestSessionCommitSummariesAndSearchTools(t *testing.T) {
 	}
 	if own, _ := answer["own_rests"].([]any); len(own) != 1 || !reflect.DeepEqual(own[0], map[string]any{"provider": "claude", "session": "session-3", "title": "Parser", "after_commit": sha, "last_at": started.Format(time.RFC3339Nano)}) {
 		t.Fatalf("the caller's sessions that went on: %v", answer["own_rests"])
+	}
+	if memories, _ := answer["tool_memories"].([]any); len(memories) != 1 || !reflect.DeepEqual(memories[0], map[string]any{"provider": "claude", "session": "session-1", "title": "Reader",
+		"uploader": "alice", "after_commit": sha, "event": float64(12), "written_at": started.Format(time.RFC3339Nano), "text": "1. Files:\n   parser.go", "cut": true}) {
+		t.Fatalf("the memories of the tools: %v", answer["tool_memories"])
 	}
 	if queries.asked[0] != "session-reader memory topic:0:5" {
 		t.Fatalf("asked: %v", queries.asked)

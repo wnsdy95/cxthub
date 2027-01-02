@@ -55,6 +55,9 @@ type Service struct {
 	searchBudget                 time.Duration
 	// searchEvents keeps the messages the searches last found.
 	searchEvents searchedEvents
+	// toolMemories keeps where the memories of the coding tools stand in the
+	// conversations read last.
+	toolMemories docCompactions
 	// searchPreparing is the last read ahead of the searches of a repository,
 	// and searchPrepared names those it was done for, whether what it read is
 	// still kept or not (AnchoredReadService.PrepareAnchoredSearch).
