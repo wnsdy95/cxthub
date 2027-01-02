@@ -1009,18 +1009,20 @@ messages first. A summary also holds what the person decided in the segment,
 the last five choices made in Claude Code's question form (`key_facts`, never
 an answer about a suspected secret), and what the session's own list still had
 to do at the commit, at most twenty tasks of Claude Code's or Codex's list
-(`open_tasks`). A summary the tool
-wrote when it compacted the conversation (Claude Code's compaction summary, or
-the context Codex keeps after a compaction) is never read into a commit's
-summary: it tells of the work before the compaction, which may be days and
-commits earlier. Claude Code writes it into the conversation, so it is uploaded
-with it, and the server gives the newest one of a session beside the
-summaries, to the uploader always and to anyone else once everything it tells
-of is pushed. A segment in which nothing was said, such as one whose commit
-was made right after another, has no summary. The home folder of the computer
-that writes a summary is written `~`, and the folder names tools derive from a
-working folder `<project>`. A session that made no commit has no
-summary. A summary is read like the segment that ends at its commit: by the
+(`open_tasks`). A summary the tool wrote when it compacted the conversation
+(Claude Code's compaction summary, or the context Codex keeps after a
+compaction) is never read into a commit's summary: it tells of the work before
+the compaction, which may be days and commits earlier. Claude Code writes it
+into the conversation, so it is uploaded with it. Codex keeps it in the
+session's file where it asks the model for it itself, as with a provider other
+than OpenAI, and cxt uploads it at its place in the conversation; what OpenAI's
+service compacts is encrypted and cannot be read. The server gives the newest
+one of a session beside the summaries, to the uploader always and to anyone
+else once everything it tells of is pushed. A segment in which nothing was
+said, such as one whose commit was made right after another, has no summary.
+The home folder of the computer that writes a summary is written `~`, and the
+folder names tools derive from a working folder `<project>`. A session that
+made no commit has no summary. A summary is read like the segment that ends at its commit: by the
 uploader always, by anyone else once the commit is pushed. `summaries` in the
 result counts what this run stored, and a session says in `summary_reason` why
 one was not; the next run tries it again. The collector writes a commit's

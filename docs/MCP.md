@@ -221,7 +221,10 @@ so it is in no summary. It is given as the summaries are: without that
 session's requests, tasks and plans, and at most 6,000 characters, of which
 each section keeps its beginning. `session_read` with `segment: "memory"` gives
 it as it was written. Claude Code writes its memory into the conversation.
-Codex keeps its own encrypted, so its sessions have none here.
+Codex keeps its own in the session's file where it asks the model for it
+itself, as with a provider other than OpenAI, and cxt uploads it with the
+conversation. Where OpenAI's service compacts, the memory comes back encrypted,
+so such a session has none here.
 
 A summary's `key_facts` are what its person chose when the agent asked with
 Claude Code's question form, each as `question -> answer`. Its `open_tasks`

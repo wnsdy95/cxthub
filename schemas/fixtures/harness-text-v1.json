@@ -39,7 +39,8 @@
   ],
   "summary_projection": {
     "opener_prefixes": [
-      "This session is being continued from a previous conversation"
+      "This session is being continued from a previous conversation",
+      "Another language model started to solve this problem and produced a summary of its thinking process"
     ],
     "closing_prefixes": [
       "If you need specific details from before compaction",
@@ -54,6 +55,33 @@
       "open tasks",
       "current work",
       "optional next step"
+    ],
+    "codex_dropped_headings": [
+      "user request",
+      "user's request",
+      "original request",
+      "primary request",
+      "all user messages",
+      "current request",
+      "latest request",
+      "current task",
+      "current work",
+      "what remains",
+      "what is left",
+      "what's left",
+      "what's next",
+      "remaining",
+      "next step",
+      "next action",
+      "clear next step",
+      "immediate next step",
+      "optional next step",
+      "pending",
+      "open task",
+      "outstanding",
+      "to do",
+      "to-do",
+      "todo"
     ]
   },
   "workflow_prefixes": {
@@ -132,6 +160,10 @@
     {"name": "a digest left with no line goes with its marker", "input": "5. Problem Solving:\n   - Streaming.\n\n[cxt conversation delta v1]\nConversation after the summary above:\n\nRecent user intent:\n- Push it.", "output": "5. Problem Solving:\n   - Streaming."},
     {"name": "a digest of requests alone gives nothing", "input": "Conversation digest (extractive fallback; provider compaction summary unavailable):\n\nRecent user intent:\n- Fix the parser.", "output": ""},
     {"name": "lines outside a digest's lists are text", "input": "Notes:\n- <task-notification> is a tag Claude Code writes.\n- The coordinator sent a message while you were working: is a line it writes too.", "output": "Notes:\n- <task-notification> is a tag Claude Code writes.\n- The coordinator sent a message while you were working: is a line it writes too."},
+    {"name": "Codex's opening line, and what was asked and still to do under Markdown headings", "input": "Another language model started to solve this problem and produced a summary of its thinking process. You also have access to the state of the tools that were used by that language model. Here is the summary produced by the other language model, use the information in this summary to assist with your own analysis:\n## User request\nTidy the parser for alice.\n\n## Progress and decisions\n- The limit stays at 30.\n### Next to it\n- parser.go read a tab as two columns.\n\n## What remains to be done\n- Push it.\n### Details\n- Use the release branch.\n\n## References\n- docs/parser.md", "output": "## Progress and decisions\n- The limit stays at 30.\n### Next to it\n- parser.go read a tab as two columns.\n\n## References\n- docs/parser.md"},
+    {"name": "Codex's headings in bold and with numbers", "input": "Another language model started to solve this problem and produced a summary of its thinking process. You also have access to the state of the tools that were used by that language model. Here is the summary produced by the other language model, use the information in this summary to assist with your own analysis:\n**Current progress:**\n- The limit stays at 30.\n\n**Next steps**\n1. Push it.\n\n**Context**\n- TOML.\n\n4. Remaining work\n- Docs.", "output": "**Current progress:**\n- The limit stays at 30.\n\n**Context**\n- TOML."},
+    {"name": "a list item of Codex's that begins like a heading is text", "input": "Another language model started to solve this problem and produced a summary of its thinking process. You also have access to the state of the tools that were used by that language model. Here is the summary produced by the other language model, use the information in this summary to assist with your own analysis:\n- Next steps were agreed with the reviewer.\nRemaining calls go through the cache.", "output": "- Next steps were agreed with the reviewer.\nRemaining calls go through the cache."},
+    {"name": "such a heading in a text Codex did not write is text", "input": "## Next steps\n- The importer reads TOML.", "output": "## Next steps\n- The importer reads TOML."},
     {"name": "a summary a person would write", "input": "Added the parser.\n\nIt reads TOML.", "output": "Added the parser.\n\nIt reads TOML."}
   ]
 }

@@ -24,6 +24,7 @@ func TestPGDocCompactions(t *testing.T) {
 		}
 	}
 	const opener = "This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion."
+	const codex = "Another language model started to solve this problem and produced a summary of its thinking process. Use this to build on the work that has already been done."
 	put := func(events int, role func(int) domain.Role, memories map[int]string) domain.SessionDoc {
 		t.Helper()
 		doc := domain.SessionDoc{CIR: domain.CIRDocument{}}
@@ -58,6 +59,7 @@ func TestPGDocCompactions(t *testing.T) {
 		put(400, turns, map[int]string{2: opener + " " + long, 3: opener, 128: " \n\t" + opener + "\n1. Concepts", 130: "It began so: " + opener, 398: opener}),
 		put(5, turns, nil),
 		put(3, func(int) domain.Role { return domain.RoleUser }, map[int]string{1: opener}),
+		put(200, turns, map[int]string{1: codex, 4: codex + " " + long, 150: codex}),
 	}
 	var asked []domain.ContentHash
 	want := map[domain.ContentHash]domain.DocCompactions{}
@@ -73,6 +75,9 @@ func TestPGDocCompactions(t *testing.T) {
 	}
 	if last := want[docs[2].Hash]; !reflect.DeepEqual(last, domain.DocCompactions{Summaries: []int{1}, Spoke: -1}) {
 		t.Fatalf("the rule where no agent spoke: %+v", last)
+	}
+	if codex := want[docs[3].Hash]; !reflect.DeepEqual(codex, domain.DocCompactions{Summaries: []int{4, 150}, Spoke: 1}) {
+		t.Fatalf("the rule for what Codex writes: %+v", codex)
 	}
 	found, err := storage.ReadDocCompactions(ctx, repo, append(asked, other))
 	if err != nil || !reflect.DeepEqual(found, want) {

@@ -29,6 +29,43 @@ const providerContinuationPrefix = "This session is being continued from a previ
 // summary, which is false for any session but the one it compacted.
 var summaryOpenerPrefixes = []string{
 	providerContinuationPrefix,
+	codexSummaryPrefix,
+}
+
+// codexSummaryPrefix starts the line Codex writes above the summary it makes
+// of a conversation when it compacts it itself.
+const codexSummaryPrefix = "Another language model started to solve this problem and produced a summary of its thinking process"
+
+// codexDroppedHeadings start the headings of such a summary that stand over what
+// the person asked for and what was still to do, in lower case. Codex asks for
+// it without naming a heading, so these are the words of what it asks for and
+// those close to them.
+var codexDroppedHeadings = []string{
+	"user request",
+	"user's request",
+	"original request",
+	"primary request",
+	"all user messages",
+	"current request",
+	"latest request",
+	"current task",
+	"current work",
+	"what remains",
+	"what is left",
+	"what's left",
+	"what's next",
+	"remaining",
+	"next step",
+	"next action",
+	"clear next step",
+	"immediate next step",
+	"optional next step",
+	"pending",
+	"open task",
+	"outstanding",
+	"to do",
+	"to-do",
+	"todo",
 }
 
 // providerContinuationEndings complete providerContinuationPrefix into the
@@ -132,7 +169,7 @@ func summaryHeading(trimmed string) bool {
 func CarriedSummaryText(summary string) string {
 	summary = withConversationDeltaHeader(withoutProviderClosing(summary))
 	summary = withoutUserIntent(summary)
-	summary = withoutDroppedSections(summary)
+	summary = withoutDroppedSections(withoutCodexTasks(summary))
 	summary = withoutProviderFrame(withoutSystemReminders(summary))
 	return strings.TrimSpace(withoutEmptyDigest(summary))
 }
@@ -259,6 +296,54 @@ func withoutDroppedSections(summary string) string {
 		}
 	}
 	return strings.TrimSpace(strings.Join(out, ""))
+}
+
+// withoutCodexTasks drops, from a summary Codex wrote, what stands under a
+// heading over what was asked or still to do (codexDroppedHeadings), up to the
+// next heading that is not below it. Codex numbers no sections: a heading is a Markdown one,
+// a line all in bold, or a numbered line, at the left margin. Any other text is
+// given back as it is.
+func withoutCodexTasks(summary string) string {
+	if !strings.HasPrefix(leftTrimmedText(summary), codexSummaryPrefix) {
+		return summary
+	}
+	out := make([]string, 0, 64)
+	dropping := 0
+	for _, line := range strings.SplitAfter(summary, "\n") {
+		if level, title := summaryHeadingLine(line); level > 0 && (dropping == 0 || level <= dropping) {
+			if dropping = 0; startsWithAny(title, codexDroppedHeadings) {
+				dropping = level
+			}
+		}
+		if dropping == 0 {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "")
+}
+
+// summaryHeadingLine reads a heading at the left margin: how deep it is, the
+// number signs of a Markdown one and more for the others, and its title in
+// lower case without the signs around it. The depth is 0 for any other line.
+func summaryHeadingLine(line string) (level int, title string) {
+	const bold, numbered = 7, 8
+	if !atLeftMargin(line) {
+		return 0, ""
+	}
+	line = strings.TrimSpace(line)
+	signs := len(line) - len(strings.TrimLeft(line, "#"))
+	switch {
+	case signs > 0 && signs <= 6 && strings.HasPrefix(line[signs:], " "):
+		level = signs
+	case len(line) > 4 && strings.HasPrefix(line, "**") && strings.HasSuffix(strings.TrimRight(line, ":"), "**"):
+		level = bold
+	default:
+		if _, title, ok := numberedSectionLine(line); ok {
+			return numbered, title
+		}
+		return 0, ""
+	}
+	return level, strings.ToLower(strings.Trim(line, "*#: "))
 }
 
 // summaryPartBoundary reports whether a trimmed line starts a part of a

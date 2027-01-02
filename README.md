@@ -59,12 +59,13 @@ branch. A hook that did not run is made up for by the next one that does.
   when it can read it, the tool's own memory. A summary the coding tool wrote
   when it compacted the conversation is never taken for a commit's summary.
 - **The tool's own memory** — what Claude Code wrote down of a session when it
-  compacted the conversation. The newest one of each session is given on its
-  own, and your team reads it once everything it tells of is pushed.
+  compacted the conversation, and Codex where it does so with a model provider
+  other than OpenAI. The newest one of each session is given on its own, and
+  your team reads it once everything it tells of is pushed.
 - **Branch handoff** — a new session is told what the newest commits of the
   branch its folder is on did, read from your Git, the last answer of the
-  sessions that made them, and the tool's own memory of one of them. What those sessions were asked and planned is left
-  out.
+  sessions that made them, and the tool's own memory of one of them. What those
+  sessions were asked and planned is left out.
 - **Team reading** — among the server's users, a part of a session is read by
   you alone until what it explains is pushed. After that it is read by whoever
   may view the repository on the server. The limits are under

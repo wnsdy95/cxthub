@@ -41,11 +41,14 @@ func toolMemoryBody(t *testing.T, fixture *remoteGitTestFixture, texts []string,
 // in the search, and among what sessions wrote down along a branch.
 func TestToolMemoryIsReadOnceWhatItRetellsIsPushed(t *testing.T) {
 	for name, sizes := range map[string][]int{"one document": {8}, "several documents": {3, 2, 3}} {
-		t.Run(name, func(t *testing.T) { toolMemoryIsRead(t, sizes) })
+		t.Run(name, func(t *testing.T) { toolMemoryIsRead(t, domain.ProviderClaude, testMemoryOpener, sizes) })
 	}
+	t.Run("what Codex writes", func(t *testing.T) {
+		toolMemoryIsRead(t, domain.ProviderCodex, "Another language model started to solve this problem and produced a summary of its thinking process. Here is the summary:\n", []int{3, 5})
+	})
 }
 
-func toolMemoryIsRead(t *testing.T, sizes []int) {
+func toolMemoryIsRead(t *testing.T, tool domain.ProviderKind, opener string, sizes []int) {
 	fixture := anchoredPublicationFixture(t)
 	service, provider, repo := fixture.service, fixture.provider, fixture.repo
 	alice, bob := anchoredActor("member-a"), anchoredActor("member-b")
@@ -63,11 +66,11 @@ func toolMemoryIsRead(t *testing.T, sizes []int) {
 	if _, err := fixture.pass(t); err != nil {
 		t.Fatal(err)
 	}
-	older := testMemoryOpener + "1. Primary Request and Intent:\n   Plan the parser for alice.\n\n2. Key Technical Concepts:\n   - The parser reads a zebra first.\n"
-	newer := testMemoryOpener + "1. Primary Request and Intent:\n   Hide the quagga.\n\n2. Key Technical Concepts:\n   - The quagga stays hidden until Friday.\n"
+	older := opener + "1. Primary Request and Intent:\n   Plan the parser for alice.\n\n2. Key Technical Concepts:\n   - The parser reads a zebra first.\n"
+	newer := opener + "1. Primary Request and Intent:\n   Hide the quagga.\n\n2. Key Technical Concepts:\n   - The quagga stays hidden until Friday.\n"
 	texts := []string{"Plan the parser.", "The parser reads a zebra first.", older, "Going on.", "Hide the quagga until Friday.", "The quagga is hidden.", newer, "The third is committed."}
 	body := toolMemoryBody(t, fixture, texts, sizes, []string{first, second, third}, []int{4, 6, 8})
-	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-1", body); err != nil {
+	if _, err := service.PutAnchoredSession(alice, repo, tool, "session-1", body); err != nil {
 		t.Fatal(err)
 	}
 	fixture.nextPass(t)
@@ -77,7 +80,7 @@ func toolMemoryIsRead(t *testing.T, sizes []int) {
 		t.Helper()
 		found, open := map[int]string{}, [][2]int(nil)
 		for index, offset := 0, 0; index >= 0; {
-			page, err := reads.ReadAnchoredSessionFragments(reader, repo, domain.ProviderClaude, "session-1", index, offset, 3, 48<<10)
+			page, err := reads.ReadAnchoredSessionFragments(reader, repo, tool, "session-1", index, offset, 3, 48<<10)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -130,16 +133,16 @@ func toolMemoryIsRead(t *testing.T, sizes []int) {
 	if found := hits(bob, "zebra"); len(found) != 2 {
 		t.Fatalf("an open word, also in the open memory: %v", found)
 	}
-	place, err := reads.AnchoredToolMemory(bob, repo, domain.ProviderClaude, "session-1")
+	place, err := reads.AnchoredToolMemory(bob, repo, tool, "session-1")
 	if err != nil || place == nil || place.Event != 2 {
 		t.Fatalf("the newest memory another member may read: %+v %v", place, err)
 	}
 	given := memories(bob)
-	if len(given) != 1 || given[0].Event != 2 || given[0].UploaderName != "alice" || given[0].Provider != domain.ProviderClaude || given[0].SessionID != "session-1" || given[0].AfterCommit != "" || given[0].Cut ||
+	if len(given) != 1 || given[0].Event != 2 || given[0].UploaderName != "alice" || given[0].Provider != tool || given[0].SessionID != "session-1" || given[0].AfterCommit != "" || given[0].Cut ||
 		!strings.Contains(given[0].Text, "zebra") || strings.Contains(given[0].Text, "Plan the parser for alice") || strings.Contains(given[0].Text, "being continued") {
 		t.Fatalf("the memory another member is given: %+v", given)
 	}
-	access, err := service.AnchoredSessionContentAccess(bob, repo, domain.ProviderClaude, "session-1")
+	access, err := service.AnchoredSessionContentAccess(bob, repo, tool, "session-1")
 	if err != nil || access.OpenTo != 4 || !reflect.DeepEqual(access.Withheld, []int{6}) {
 		t.Fatalf("the access of another member: %+v %v", access, err)
 	}
@@ -151,7 +154,7 @@ func toolMemoryIsRead(t *testing.T, sizes []int) {
 	if found := hits(alice, "quagga"); len(found) != 3 {
 		t.Fatalf("the uploader's search: %v", found)
 	}
-	if place, err := reads.AnchoredToolMemory(alice, repo, domain.ProviderClaude, "session-1"); err != nil || place == nil || place.Event != 6 {
+	if place, err := reads.AnchoredToolMemory(alice, repo, tool, "session-1"); err != nil || place == nil || place.Event != 6 {
 		t.Fatalf("the uploader's newest memory: %+v %v", place, err)
 	}
 	if given := memories(alice); len(given) != 1 || given[0].Event != 6 || given[0].UploaderName != "" || given[0].AfterCommit != first || !strings.Contains(given[0].Text, "Friday") || strings.Contains(given[0].Text, "Hide the quagga.") {
@@ -175,7 +178,7 @@ func toolMemoryIsRead(t *testing.T, sizes []int) {
 
 	// A session that holds records of another may retell that one.
 	body.CopiedRecords = 2
-	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-1", body); err != nil {
+	if _, err := service.PutAnchoredSession(alice, repo, tool, "session-1", body); err != nil {
 		t.Fatal(err)
 	}
 	fixture.nextPass(t)
@@ -183,10 +186,10 @@ func toolMemoryIsRead(t *testing.T, sizes []int) {
 	expect("what is open of a session with copied records", open, [][2]int{{0, 2}, {3, 6}, {7, 8}})
 	expect("its memories for another member", len(memories(bob)), 0)
 	expect("its memories for the uploader", len(memories(alice)), 1)
-	if place, err := reads.AnchoredToolMemory(bob, repo, domain.ProviderClaude, "session-1"); err != nil || place != nil {
+	if place, err := reads.AnchoredToolMemory(bob, repo, tool, "session-1"); err != nil || place != nil {
 		t.Fatalf("a memory of a session with copied records: %+v %v", place, err)
 	}
-	if _, err := service.SetAnchoredSessionArchived(alice, repo, domain.ProviderClaude, "session-1", true); err != nil {
+	if _, err := service.SetAnchoredSessionArchived(alice, repo, tool, "session-1", true); err != nil {
 		t.Fatal(err)
 	}
 	expect("the memories of an archived session", len(memories(alice)), 0)
