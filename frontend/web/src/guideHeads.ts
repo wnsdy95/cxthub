@@ -163,7 +163,7 @@ export const ARTICLE_HEADS: Record<ArticleSlug, ArticleHead> = {
     head: 'How to Build Shared Memory for AI Coding Agents',
     description: 'Five parts: collect, name the repository, check permission, store and search, and MCP. With SQL you can run and a test of who sees what.',
     published: '2026-12-29',
-    updated: '2026-12-29',
+    updated: '2026-12-30',
   },
   'ai-code-review-context': {
     title: 'How to Review AI-Generated Code With Its Original Context',

@@ -39,7 +39,7 @@ cd your-repository
 cxt setup https://cxthub.io/<owner>/<repository>
 ```
 
-After that you work, commit and push as before. The push is what opens a session to other people. In a private repository, the author can show teammates what is not pushed yet; it is off at first, and was off in the test below.
+After that you work, commit and push as before. The push is what opens a session to other people. In a private repository you can let teammates read what is said from then on before it is pushed; it is off at first, and was off in the test below.
 
 | Who looks | Before the push | After the push |
 | --- | --- | --- |

@@ -19,7 +19,7 @@ async function open(page: Page, path: string, options: PagesOptions = {}) {
 }
 
 /** Said only where going public can open what teammates were shown before a push. */
-const QUOTED = 'Sessions that quoted what was not pushed yet become public too.';
+const QUOTED = 'If a pushed part of a session quotes something that is not pushed yet, that quote becomes public too.';
 
 /** Nothing wider than the window, and nothing cut off at its right side. */
 async function expectNoSidewaysScroll(page: Page, where: string) {

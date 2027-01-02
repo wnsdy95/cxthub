@@ -70,7 +70,7 @@ We tried this with two accounts and the double charge above. Mina’s agent was 
 
 Know these limits before you connect a repository:
 
-- Until you push, a session can be read by you and by whoever runs the server. In a private repository you can show teammates what is not pushed yet; it is off at first. After a push, anyone who may view the repository on CXTHub can read the part that led to the pushed commits. A sub-agent’s session opens as a whole, together with the point that started it.
+- Until you push, a session can be read by you and by whoever runs the server. In a private repository you can let teammates read what is said from then on before it is pushed; it is off at first. After a push, anyone who may view the repository on CXTHub can read the part that led to the pushed commits. A sub-agent’s session opens as a whole, together with the point that started it.
 - A new repository on CXTHub normally starts as private, even when its code is public on GitHub. If you make it public there, or let the setting follow GitHub, visitors who are not signed in can read those parts too.
 - The answer that made your last commit opens to its end. What you ask after it stays closed until you commit and push again, unless you show it to teammates.
 - The repository must be on GitHub.com.
