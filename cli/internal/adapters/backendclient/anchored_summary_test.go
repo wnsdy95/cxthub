@@ -50,6 +50,12 @@ func TestReadAnchoredMemoryAsksForABranchAndNamesTheFoldersNewestCommits(t *test
 	if shown := (domain.AnchoredRest{Provider: domain.ProviderCodex, SessionID: "s-1", Name: "mina", AfterCommit: first, FromEvent: 12, LastAt: time.Date(2031, 1, 2, 3, 4, 5, 500e6, time.UTC)}); err != nil || !reflect.DeepEqual(memory.Rests, []domain.AnchoredRest{shown}) {
 		t.Fatalf("what teammates show: %+v %v", memory.Rests, err)
 	}
+	// So do the notes people wrote about the commits.
+	rests = `,"notes":[{"commit":"` + first + `","at":"` + second + `","author":"mina","written_at":"2031-01-02T03:04:05Z","text":"The limit stays at 30.","cut":true}]`
+	memory, err = client.ReadAnchoredMemory(context.Background(), repo, "main", nil, 1)
+	if written := (domain.AnchoredMemoryNote{Commit: first, At: second, AuthorName: "mina", WrittenAt: time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC), Text: "The limit stays at 30."}); err != nil || !reflect.DeepEqual(memory.Notes, []domain.AnchoredMemoryNote{written}) {
+		t.Fatalf("the notes: %+v %v", memory.Notes, err)
+	}
 	rests = ""
 
 	// No branch and no commit: only the limit is sent. More commits than the

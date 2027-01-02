@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -610,5 +611,89 @@ func TestSummaryAlongABranchIsGivenWithoutWhatWasThatSessionsOwn(t *testing.T) {
 	listed, err := service.ListAnchoredSummaries(bob, repo, []string{pushed})
 	if err != nil || len(listed) != 1 || listed[0].Body.Summary != stored.Summary || !listed[0].Body.TasksAuthoritative || listed[0].At != "" {
 		t.Fatalf("what the commit read gives: %+v %v", listed, err)
+	}
+}
+
+// Beside the summaries stand the notes people wrote about the commits looked
+// at, the newest commit's first, each read by whoever may read it: a note of
+// another member about a commit that is not pushed is not given.
+func TestNotesAreReadAlongABranchByWhoMayReadThem(t *testing.T) {
+	fixture := anchoredPublicationFixture(t)
+	service, provider, repo := fixture.service, fixture.provider, fixture.repo
+	alice, bob, visitor := anchoredActor("member-a"), anchoredActor("member-b"), context.Background()
+	base := provider.chain(2, "")
+	first := provider.commit(base)
+	second := provider.commit(first)
+	aside := provider.commit(base)
+	provider.heads["main"], provider.heads["topic"], provider.heads["aside"] = base, second, aside
+	if _, err := fixture.pass(t); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.storage.UpsertUser(systemTestContext(), domain.User{ID: "member-a", Username: "alice", Email: "alice@example.test", Name: "Alice"}); err != nil {
+		t.Fatal(err)
+	}
+	local := anchoredTestSHA("b")
+	write := func(author context.Context, target domain.AnchoredNoteTarget, text string) {
+		t.Helper()
+		if _, err := service.CreateAnchoredNote(author, repo, target, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit := func(sha string) domain.AnchoredNoteTarget {
+		return domain.AnchoredNoteTarget{Kind: domain.AnchoredNoteCommit, Commit: sha}
+	}
+	read := func(reader context.Context, branch string, local ...string) []string {
+		t.Helper()
+		memory, err := service.ReadAnchoredMemory(reader, repo, branch, local, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts := []string{}
+		for _, note := range memory.Notes {
+			if note.AuthorName != "alice" && note.Author == "member-a" || note.WrittenAt.IsZero() || note.At != "" {
+				t.Fatalf("a note does not say who wrote it, when and where it stands: %+v", note)
+			}
+			texts = append(texts, note.Text)
+		}
+		return texts
+	}
+	if none := read(bob, "topic"); len(none) != 0 {
+		t.Fatalf("without a note: %v", none)
+	}
+	write(alice, commit(base), "about the base")
+	write(alice, commit(first), "about the topic")
+	write(alice, commit(aside), "about another branch")
+	write(alice, commit(local), "about a commit that is not pushed")
+	write(alice, domain.AnchoredNoteTarget{Kind: domain.AnchoredNoteWorktree, Worktree: "app", Machine: "laptop"}, "about a worktree")
+	for name, reader := range map[string]context.Context{"the author": alice, "another member": bob, "a reader without an account": visitor} {
+		if got := read(reader, "topic"); !reflect.DeepEqual(got, []string{"about the topic", "about the base"}) {
+			t.Fatalf("what %s reads: %v", name, got)
+		}
+		want := []string{"about the topic", "about the base"}
+		if name == "the author" {
+			want = append([]string{"about a commit that is not pushed"}, want...)
+		}
+		if got := read(reader, "topic", local, second); !reflect.DeepEqual(got, want) {
+			t.Fatalf("what %s reads with a commit of the folder that is not pushed: %v", name, got)
+		}
+	}
+	// At most three, and of a long one the beginning.
+	write(bob, commit(second), strings.Repeat("\uac00", domain.AnchoredMemoryNoteRunes+1))
+	write(alice, commit(second), "about the newest commit")
+	memory, err := service.ReadAnchoredMemory(bob, repo, "topic", nil, 1)
+	if err != nil || len(memory.Notes) != domain.AnchoredMemoryNotes {
+		t.Fatalf("four notes along the branch: %+v %v", memory.Notes, err)
+	}
+	long := 0
+	for index, note := range memory.Notes {
+		if (note.Commit == second) != (index < 2) || index == 2 && note.Text != "about the topic" {
+			t.Fatalf("note %d: %+v", index, note)
+		}
+		if note.Cut && len([]rune(note.Text)) == domain.AnchoredMemoryNoteRunes {
+			long++
+		}
+	}
+	if long != 1 {
+		t.Fatalf("the long note is not cut: %+v", memory.Notes)
 	}
 }

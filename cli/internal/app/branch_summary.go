@@ -21,6 +21,9 @@ const branchSummaryPrefix = "── cxthub branch summary ──"
 // pushed.
 const branchRestsHeading = "Not pushed yet, shown by teammates. It can be about any part of this repository. Read it before your first change:"
 
+// branchNotesHeading stands above the notes people wrote by hand.
+const branchNotesHeading = "Notes people wrote by hand about these commits (session_commit gives more of a long one):"
+
 // cxthubToolsNote is what a session is told when it starts: how the CXTHub
 // MCP tools that `cxt setup` connects help before changing code. It asks for
 // nothing where the tools are not connected.
@@ -38,19 +41,22 @@ const (
 	commitTextRoom    = 900
 	commitSubjectRoom = 200
 	restNameRoom      = 80
-	branchGivenWait   = time.Second
+	// noteRoom bounds a note people wrote, which gets less with the answers.
+	noteRoom        = 500
+	branchGivenWait = time.Second
 	// branchRestsWait bounds how long the start of a session that was told of
 	// its branch waits for what is new there, which is mostly nothing.
 	branchRestsWait = time.Second
 )
 
 // BranchSummaryService tells a session what the newest commits of the branch
-// its folder is on did, and what the sessions that made them answered last.
-// It judges from what Git says now and from what it remembers having given,
-// never from a hook having run when the branch changed: whatever wakes it, a
-// session that stands on a branch it was not told of is told. At the start
-// of a session it also gives cxthubToolsNote, and names what teammates show
-// before it is pushed and the session was not told of.
+// its folder is on did, what the sessions that made them answered last, and
+// what people noted about them by hand. It judges from what Git says now and
+// from what it remembers having given, never from a hook having run when the
+// branch changed: whatever wakes it, a session that stands on a branch it was
+// not told of is told. At the start of a session it also gives
+// cxthubToolsNote, and names what teammates show before it is pushed and the
+// session was not told of.
 type BranchSummaryService struct {
 	repo   func(context.Context, string) (domain.Repo, error)
 	place  outbound.BranchSummaryPlace
@@ -191,13 +197,14 @@ func (s *BranchSummaryService) branchText(ctx context.Context, in inbound.Branch
 	memory, err := s.remote.ReadAnchoredMemory(ctx, repo.ID, branch, newest, domain.BranchSummaryRead)
 	if err == nil {
 		given.Rests = page.placeRests(memory, last.Rests)
+		page.placeNotes(memory)
 		err = s.placeSessions(ctx, in, memory, &page)
 	}
 	if err != nil {
 		if page.sessionsOnly || len(page.commits) == 0 {
 			return branchTold{}, err
 		}
-		page.sessions, page.elsewhere = nil, nil
+		page.sessions, page.elsewhere, page.notes = nil, nil, nil
 	}
 	if page.empty() {
 		return branchTold{given: given}, nil
@@ -293,7 +300,8 @@ func summaryPlace(summary domain.AnchoredSummary) string {
 // sessions hold, by commit number, the line on the files and the session of
 // the commits given in detail, elsewhere is the session further down the
 // branch when none of them has one. sessionsOnly is set when the commits were
-// given before. rests are the parts not pushed yet the session was not told of.
+// given before. rests are the parts not pushed yet the session was not told
+// of, and notes what people wrote by hand about the commits.
 type branchPage struct {
 	branch       string
 	commits      []domain.BranchCommit
@@ -302,10 +310,11 @@ type branchPage struct {
 	elsewhere    *branchSession
 	sessionsOnly bool
 	rests        []domain.AnchoredRest
+	notes        []domain.AnchoredMemoryNote
 }
 
 func (p branchPage) empty() bool {
-	return len(p.sessions) == 0 && p.elsewhere == nil && len(p.rests) == 0 && (p.sessionsOnly || len(p.commits) == 0)
+	return len(p.sessions) == 0 && p.elsewhere == nil && len(p.rests) == 0 && len(p.notes) == 0 && (p.sessionsOnly || len(p.commits) == 0)
 }
 
 // placeRests puts on the page the parts teammates show that are not among
@@ -318,6 +327,17 @@ func (p *branchPage) placeRests(memory domain.AnchoredMemory, before []string) [
 		}
 	}
 	return told
+}
+
+// placeNotes puts on the page the notes about its commits, or about a commit
+// that became one of them.
+func (p *branchPage) placeNotes(memory domain.AnchoredMemory) {
+	for _, note := range domain.AnchoredNotesToGive(memory.Notes) {
+		at := cmp.Or(note.At, note.Commit)
+		if slices.ContainsFunc(p.commits, func(commit domain.BranchCommit) bool { return commit.SHA == at }) {
+			p.notes = append(p.notes, note)
+		}
+	}
 }
 
 // fit writes the page in at most room characters. Too long, it shortens the
@@ -374,6 +394,20 @@ func (p branchPage) write(answers, texts, lines int) string {
 			name += ", after " + rest.AfterCommit
 		}
 		fmt.Fprintf(&b, "- %s, last at %s: session_read %s %s, segment rest, from_event %d\n", name, rest.LastAt.UTC().Format(time.RFC3339), rest.Provider, rest.SessionID, rest.FromEvent)
+	}
+	if len(p.notes) > 0 {
+		b.WriteString("\n" + branchNotesHeading + "\n")
+	}
+	for _, note := range p.notes {
+		fmt.Fprintf(&b, "- %s", note.Commit)
+		if note.At != "" && note.At != note.Commit {
+			fmt.Fprintf(&b, ", which became %s", note.At)
+		}
+		fmt.Fprintf(&b, ", %s by %s", note.WrittenAt.UTC().Format(time.DateOnly), cmp.Or(domain.ClipText(domain.PlainLine(note.AuthorName), restNameRoom), "a member"))
+		if text := domain.ClipText(domain.PlainText(note.Text), min(answers, noteRoom)); text != "" {
+			b.WriteString(quotedLine + strings.ReplaceAll(text, "\n", quotedLine))
+		}
+		b.WriteString("\n")
 	}
 	session := func(session branchSession) {
 		if answer := domain.ClipText(session.answer, answers); answer != "" {

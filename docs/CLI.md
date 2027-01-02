@@ -2060,6 +2060,13 @@ folder's history, also past the depth of a shallow clone. Any other may stand
 on another branch, and is given only when Git says this folder's HEAD descends
 from the commit it stands at (`git merge-base --is-ancestor`).
 
+Above the commits stand the notes people wrote by hand about them on the web,
+when the server names any the reader may read: at most three, each with its
+commit, its day, its author's public handle and up to 500 characters of its
+text, quoted with `>`. A note about a pull request's own commit says which
+commit that became. They come with the commits, once for each branch; a note
+written later is found with `session_commit`.
+
 Where `secrets.suspected` is `ask` and strings wait for an answer, a start or
 prompt hook also gives one line: how many strings were masked,
 and that the agent is to run `cxt secrets suspected` and ask the person, not
@@ -2097,7 +2104,7 @@ to the same room. Home folders are written `~`, and the folder names tools
 derive from a working folder `<project>`. The note and this text are at most
 8,000 characters together, counted as Claude Code counts them (UTF-16 units),
 and less when a line about suspected secrets or failing uploads leaves less. When they are longer,
-the sessions' answers are shortened first, then the commits' messages, then the
+the sessions' answers and the notes are shortened first, then the commits' messages, then the
 one-line commits are left out; the subjects of the newest three stay, and so
 does what teammates show.
 

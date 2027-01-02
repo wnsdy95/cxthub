@@ -166,6 +166,42 @@ type AnchoredMemory struct {
 	// Walked counts the commits of the remote the walk went through.
 	Walked    int               `json:"walked"`
 	Summaries []AnchoredSummary `json:"summaries"`
+	// Notes are what people wrote by hand about the commits of the walk, the
+	// note of the newest commit first.
+	Notes []AnchoredMemoryNote `json:"notes,omitempty"`
+}
+
+const (
+	// AnchoredMemoryNotes is the most notes one answer holds.
+	AnchoredMemoryNotes = 3
+	// AnchoredMemoryNoteRunes is how much of a note it gives.
+	AnchoredMemoryNoteRunes = 2000
+)
+
+// AnchoredMemoryNote is a note as it is given beside the summaries. At is the
+// commit of the walk it stands at when that is not the one it was written
+// about, and Cut says that its text goes on.
+type AnchoredMemoryNote struct {
+	Commit string `json:"commit"`
+	At     string `json:"at,omitempty"`
+	// Author is the account; only its public handle is sent.
+	Author     string    `json:"-"`
+	AuthorName string    `json:"author,omitempty"`
+	WrittenAt  time.Time `json:"written_at"`
+	Text       string    `json:"text"`
+	Cut        bool      `json:"cut,omitempty"`
+}
+
+// AnchoredMemoryNoteOf gives a note about a commit that stands at another.
+func AnchoredMemoryNoteOf(note AnchoredNote, at string) AnchoredMemoryNote {
+	given := AnchoredMemoryNote{Commit: note.Target.Commit, Author: note.Author, AuthorName: note.AuthorName, WrittenAt: note.UpdatedAt, Text: note.Body}
+	if at != note.Target.Commit {
+		given.At = at
+	}
+	if runes := []rune(note.Body); len(runes) > AnchoredMemoryNoteRunes {
+		given.Text, given.Cut = string(runes[:AnchoredMemoryNoteRunes]), true
+	}
+	return given
 }
 
 // AnchoredSummaryReceipt answers a stored summary. Changed is false when the

@@ -197,7 +197,9 @@ keep it.
 (`notes`: `author`, the public handle; `written_at`; `text`, at most its first
 2,000 characters, with `cut: true` when there is more), also for a commit no
 session made. The caller reads the notes it reads on the web: its own, and
-those of others about a commit the remote holds.
+those of others about a commit the remote holds. `session_summaries` gives the
+notes about the commits it walks as well, the newest commit's first and at most
+three (`notes`, with `commit`, and `at` where that commit stands at another).
 
 A summary's `key_facts` are what its person chose when the agent asked with
 Claude Code's question form, each as `question -> answer`. Its `open_tasks`

@@ -220,6 +220,19 @@ type AnchoredMemory struct {
 	// Rests are the parts of other people's sessions their authors show
 	// before they are pushed. A server from before that names none.
 	Rests []AnchoredRest `json:"rests,omitempty"`
+	// Notes are what people wrote by hand about the commits along the branch,
+	// at most three. A server from before that gives none.
+	Notes []AnchoredMemoryNote `json:"notes,omitempty"`
+}
+
+// AnchoredMemoryNote is such a note: the commit it was written about, the one
+// that commit stands at when it is another, who wrote it, when, and its text.
+type AnchoredMemoryNote struct {
+	Commit     string    `json:"commit"`
+	At         string    `json:"at,omitempty"`
+	AuthorName string    `json:"author,omitempty"`
+	WrittenAt  time.Time `json:"written_at"`
+	Text       string    `json:"text"`
 }
 
 // AnchoredRest is where such a part stands: whose session it is, the commit it
@@ -256,6 +269,26 @@ func AnchoredRestsToGive(rests []AnchoredRest) []AnchoredRest {
 			rest.AfterCommit = ""
 		}
 		if given = append(given, rest); len(given) == anchoredRestsGiven {
+			break
+		}
+	}
+	return given
+}
+
+// anchoredNotesGiven is how many notes a session is told of, the most the
+// server gives.
+const anchoredNotesGiven = 3
+
+// AnchoredNotesToGive are the notes a session can be told of: those that say
+// something, and when, about a commit. Of anything else nothing the server
+// passes on can pass for a line of cxt.
+func AnchoredNotesToGive(notes []AnchoredMemoryNote) []AnchoredMemoryNote {
+	var given []AnchoredMemoryNote
+	for _, note := range notes {
+		if len(note.Commit) > 64 || !errorTextHex.MatchString(note.Commit) || note.WrittenAt.IsZero() || strings.TrimSpace(PlainText(note.Text)) == "" {
+			continue
+		}
+		if given = append(given, note); len(given) == anchoredNotesGiven {
 			break
 		}
 	}
