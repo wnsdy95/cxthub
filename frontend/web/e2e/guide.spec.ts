@@ -217,7 +217,10 @@ test('a list at the left that goes on fades at that edge, says how many are furt
   const above = await hidden(list, 'above');
   expect(above).toBeGreaterThan(0);
   await expect(further(list)).toHaveText(`${above} more above ↑`);
-  expect((await further(list).boundingBox())!.y).toBe(place!.y);
+  // The app's own scrollbar stands between the list and the line while the list moves.
+  await expect(list.locator('xpath=following-sibling::*[1]')).toHaveClass(/app-thumb/);
+  const { x, y } = (await further(list).boundingBox())!;
+  expect({ x, y }).toEqual({ x: place!.x, y: place!.y });
   await further(list).click();
   await expect(items.first()).toBeInViewport({ ratio: 1 });
   await expect(list).toHaveAttribute('data-fade', 'bottom');

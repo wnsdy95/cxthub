@@ -22,7 +22,7 @@ const batch: CaptureResult = {
           node: {
             type: 0, id: 1, childNodes: [
               { type: 1, id: 2, name: 'html', publicId: 'alice', systemId: '' },
-              { type: 2, id: 3, tagName: 'html', attributes: { lang: 'en' }, childNodes: [
+              { type: 2, id: 3, tagName: 'html', attributes: { lang: 'en', 'data-theme': 'dark' }, childNodes: [
                 { type: 2, id: 4, tagName: 'title', attributes: {}, childNodes: [{ type: 3, id: 5, textContent: 'Secret Title alice/private-repo' }] },
                 { type: 2, id: 6, tagName: 'style', attributes: {}, childNodes: [{ type: 3, id: 7, textContent: '.repo-link{color:red}', isStyle: true }] },
                 { type: 2, id: 8, tagName: 'link', attributes: { rel: 'stylesheet', href: '/assets/app.css', _cssText: '.chip{margin:0}' }, childNodes: [] },
@@ -34,6 +34,9 @@ const batch: CaptureResult = {
                 { type: 2, id: 13, tagName: 'svg', isSVG: true, attributes: { viewBox: '0 0 24 24' }, childNodes: [
                   { type: 2, id: 14, tagName: 'path', isSVG: true, attributes: { d: 'M12 2L2 7l10 5 10-5-10-5z', fill: 'none' }, childNodes: [] },
                 ] },
+                { type: 2, id: 17, tagName: 'input', attributes: { type: 'radio', name: '_r_1_', value: 'dark', checked: true }, childNodes: [] },
+                { type: 2, id: 18, tagName: 'input', attributes: { type: 'text', name: 'alice' }, childNodes: [] },
+                { type: 2, id: 19, tagName: 'text', isSVG: true, attributes: { 'text-anchor': 'end' }, childNodes: [] },
                 { type: 5, id: 15, textContent: 'alice comment' },
               ] },
             ],
@@ -71,6 +74,10 @@ assert.ok(html.includes('"class":"repo-link on"'), 'classes lay the page out');
 assert.ok(html.includes('"style":"*"'), 'a style with an address is masked');
 assert.ok(html.includes('"d":"M12 2L2 7l10 5 10-5-10-5z"'), 'SVG drawing stays');
 assert.ok(html.includes('"width":"40"'));
+assert.ok(html.includes('"data-theme":"dark"'), 'the theme a visitor chose');
+assert.ok(html.includes('"text-anchor":"end"'));
+assert.ok(html.includes('{"type":"radio","name":"_r_1_","value":"*","checked":true}'), 'the groups of radio buttons stay apart');
+assert.ok(html.includes('{"type":"text","name":"*"}'), 'the name of any other field is masked');
 for (const name of ['href', 'title', 'data-owner', 'src', 'alt', 'value', 'placeholder', 'lang']) {
   assert.ok(!new RegExp(`"${name}":"(?!\\*")`).test(html), `${name} is masked`);
 }
@@ -100,3 +107,8 @@ assert.equal(recordedAtSource('_cssText', sheet, link(''), origin), false);
 assert.equal(recordedAtSource('_cssText', sheet, undefined, origin), false);
 assert.equal(recordedAtSource('class', 'chip on', link('/'), origin), true);
 assert.equal(recordedAtSource('title', 'alice', link(`${origin}/`), origin), false);
+const field = (type: string) => ({ getAttribute: (name: string) => (name === 'type' ? type : null) }) as unknown as Element;
+assert.equal(recordedAtSource('name', 'billing-interval', field('radio'), origin), true);
+assert.equal(recordedAtSource('name', 'https://x/alice', field('radio'), origin), false);
+assert.equal(recordedAtSource('name', 'alice', field('text'), origin), false);
+assert.equal(recordedAtSource('name', 'alice', undefined, origin), false);
