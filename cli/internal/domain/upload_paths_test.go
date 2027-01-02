@@ -156,7 +156,7 @@ func TestWithoutLocalPathsWritesWhatThePlainExpressionsWrite(t *testing.T) {
 			b.WriteString(pieces[next(len(pieces))])
 		}
 		text := b.String()
-		if got, want := WithoutLocalPaths(text, "/Users/alex"), withoutLocalPathsPlain(text, "/Users/alex"); got != want {
+		if got, want := withoutLocalPaths(text, []string{"/Users/alex"}, nil), withoutLocalPathsPlain(text, "/Users/alex"); got != want {
 			t.Fatalf("%q: %q, the plain expressions %q", text, got, want)
 		}
 	}

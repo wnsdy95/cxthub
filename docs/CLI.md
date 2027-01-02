@@ -811,7 +811,12 @@ uploaded cxt writes:
   the working folder with each separator written as a dash) as `<project>`. The home folders of other accounts, `/Users/<name>`,
   `/home/<name>` and `C:\Users\<name>` (also as Git Bash and WSL write it),
   are written `~` too, but not `/Users/Shared` or Windows' `Public`, `Default`
-  and `All Users`.
+  and `All Users`;
+- your own home folder where a tool writes it without the whole path: the
+  derived folder name on its own, as `ls ~/.claude/projects` prints it;
+  `Users/<name>/...` in an archive's list, also after `../`; inside an address
+  (`%2FUsers%2F<name>`); and `/<name>/Library/...`, as the search command of
+  Claude Code on a Mac names it.
 
 Every spelling is covered: `/` and `\`, a `\\` as JSON writes it inside a
 string, a drive letter in either case, `/c/...` and `/mnt/c/...`. A path is
