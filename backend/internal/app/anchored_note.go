@@ -1,9 +1,11 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -54,43 +56,7 @@ func (s *Service) ListAnchoredNotes(ctx context.Context, repo domain.ContentHash
 		if err != nil {
 			return nil, err
 		}
-		var commits []string
-		for _, note := range all {
-			if !anchoredOwn(actor, note.Author) && note.Target.Kind == domain.AnchoredNoteCommit {
-				commits = append(commits, note.Target.Commit)
-			}
-		}
-		held := map[string]struct{}{}
-		if len(commits) > 0 {
-			remote, _, read, err := remoteGitCache(bound, s.meta, repo)
-			if err != nil {
-				return nil, err
-			}
-			if read {
-				stored, err := remote.GetRemoteCommits(bound, repo, commits)
-				if err != nil {
-					return nil, err
-				}
-				for _, commit := range stored {
-					held[commit.SHA] = struct{}{}
-				}
-			}
-		}
-		notes := []domain.AnchoredNote{}
-		for _, note := range all {
-			open := anchoredOwn(actor, note.Author)
-			switch {
-			case open:
-			case note.Target.Kind == domain.AnchoredNoteCommit:
-				_, open = held[note.Target.Commit]
-			case note.Target.Kind == domain.AnchoredNoteBranch:
-				open = note.Target.LedgerID != ""
-			}
-			if open {
-				notes = append(notes, note)
-			}
-		}
-		return notes, nil
+		return s.openNotes(bound, repo, actor, all)
 	})
 	if err != nil {
 		return nil, err
@@ -104,6 +70,78 @@ func (s *Service) ListAnchoredNotes(ctx context.Context, repo domain.ContentHash
 		notes[index].AuthorName = names[notes[index].Author]
 	}
 	return notes, nil
+}
+
+// openNotes picks, of a repository's notes, those the actor may read, by the
+// rule of ListAnchoredNotes.
+func (s *Service) openNotes(ctx context.Context, repo domain.ContentHash, actor string, all []domain.AnchoredNote) ([]domain.AnchoredNote, error) {
+	var commits []string
+	for _, note := range all {
+		if !anchoredOwn(actor, note.Author) && note.Target.Kind == domain.AnchoredNoteCommit {
+			commits = append(commits, note.Target.Commit)
+		}
+	}
+	held := map[string]struct{}{}
+	if len(commits) > 0 {
+		remote, _, read, err := remoteGitCache(ctx, s.meta, repo)
+		if err != nil {
+			return nil, err
+		}
+		if read {
+			stored, err := remote.GetRemoteCommits(ctx, repo, commits)
+			if err != nil {
+				return nil, err
+			}
+			for _, commit := range stored {
+				held[commit.SHA] = struct{}{}
+			}
+		}
+	}
+	notes := []domain.AnchoredNote{}
+	for _, note := range all {
+		open := anchoredOwn(actor, note.Author)
+		switch {
+		case open:
+		case note.Target.Kind == domain.AnchoredNoteCommit:
+			_, open = held[note.Target.Commit]
+		case note.Target.Kind == domain.AnchoredNoteBranch:
+			open = note.Target.LedgerID != ""
+		}
+		if open {
+			notes = append(notes, note)
+		}
+	}
+	return notes, nil
+}
+
+// memoryNotes picks the notes for a walk along a branch: those about a commit
+// it looked at which the actor may read, in the order of the commits, the
+// newest note of a commit first. position and standsAt are the walk's.
+func (s *Service) memoryNotes(ctx context.Context, repo domain.ContentHash, actor string, position map[string]int, standsAt map[string]string) ([]domain.AnchoredMemoryNote, error) {
+	store, err := s.anchoredNoteStore()
+	if err != nil {
+		return nil, err
+	}
+	all, err := store.ListRepositoryAnchoredNotes(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	all = slices.DeleteFunc(all, func(note domain.AnchoredNote) bool {
+		_, walked := position[note.Target.Commit]
+		return note.Target.Kind != domain.AnchoredNoteCommit || !walked
+	})
+	open, err := s.openNotes(ctx, repo, actor, all)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortStableFunc(open, func(left, right domain.AnchoredNote) int {
+		return cmp.Or(cmp.Compare(position[left.Target.Commit], position[right.Target.Commit]), right.UpdatedAt.Compare(left.UpdatedAt))
+	})
+	var given []domain.AnchoredMemoryNote
+	for _, note := range open[:min(len(open), domain.AnchoredMemoryNotes)] {
+		given = append(given, domain.AnchoredMemoryNoteOf(note, standsAt[note.Target.Commit]))
+	}
+	return given, nil
 }
 
 // CreateAnchoredNote stores what the caller wrote about a commit, a branch or

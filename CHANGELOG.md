@@ -121,6 +121,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a hook, and the session got only its beginning. Commit messages are quoted, so that no
   line in one passes for a line of cxt. When the server cannot be reached the commits are
   given all the same.
+- A new session is also told what people noted by hand about those commits: at most three
+  notes, each with its commit, its author and its beginning, quoted. Before, an agent found
+  a note only when it asked for that very commit. `session_summaries` gives them as well,
+  and the API in `notes` of `GET /repos/{repoID}/anchored-memory`, to whoever may read them.
 - The note a session starts with names the repository as the MCP tools take it, so the
   agent need not list the repositories first.
 - A commit's summary keeps the answers that closed a turn, not the notes an agent writes

@@ -380,6 +380,8 @@ expect "a teammate reads no summary before a push" "$(curl -sb "$JS" "$B/repos/$
 expect "no summary is found along a branch of a remote that was never read" "$(curl -sb "$JA" "$B/repos/$CLIRID/anchored-memory?branch=main" | python3 -c 'import json,sys;r=json.load(sys.stdin);print(r.get("branch"),r["walked"],len(r["summaries"]))')" "None 0 0"
 expect "the uploader finds the summary at a commit of its folder by naming it" "$(curl -sb "$JA" "$B/repos/$CLIRID/anchored-memory?branch=main&local=$SEGSHA" | python3 -c 'import json,sys;r=json.load(sys.stdin);print(len(r["summaries"]),r["summaries"][0]["segment_no"],r["summaries"][0]["body"]["summary"])')" "1 1 Committed the segment work."
 expect "a teammate naming that commit finds nothing before a push" "$(curl -sb "$JS" "$B/repos/$CLIRID/anchored-memory?branch=main&local=$SEGSHA" | python3 -c 'import json,sys;print(len(json.load(sys.stdin)["summaries"]))')" 0
+expect "the note comes with the summaries along the branch" "$(curl -sb "$JA" "$B/repos/$CLIRID/anchored-memory?branch=main&local=$SEGSHA" | python3 -c 'import json,sys;r=json.load(sys.stdin)["notes"];print(len(r),r[0]["commit"]==sys.argv[1],"hand-applied" in r[0]["text"])' "$SEGSHA")" "1 True True"
+expect "a teammate naming that commit reads no note before a push" "$(curl -sb "$JS" "$B/repos/$CLIRID/anchored-memory?branch=main&local=$SEGSHA" | python3 -c 'import json,sys;print("notes" in json.load(sys.stdin))')" False
 expect "more than 20 summaries along a branch are refused" "$(curl -sb "$JA" -o /dev/null -w '%{http_code}' "$B/repos/$CLIRID/anchored-memory?branch=main&limit=21")" 422
 expect "the uploader reads the conversation through the session, without the document hash" "$(curl -sb "$JA" "$B/repos/$CLIRID/anchored-sessions/claude/e2e-segments/events?offset=0&limit=20" | python3 -c "import json,sys;raw=sys.stdin.read();p=json.loads(raw);print(len(p['events']),p['offset'],p['next'],'$SEGDOC2' in raw)")" "6 0 -1 False"
 expect "a session's summary says nothing about the remote it never read" "$(curl -sb "$JA" "$B/repos/$CLIRID/anchored-sessions" | python3 -c 'import json,sys;c=json.load(sys.stdin)[0]["commits"][0];print("on_remote" in c, c.get("copies"))')" "False None"
@@ -463,10 +465,10 @@ hooksummary() {
 import json, sys
 raw = sys.stdin.read().strip()
 text = json.loads(raw)["hookSpecificOutput"]["additionalContext"] if raw else ""
-print("cxthub branch summary" in text, sys.argv[1][:12] in text)' "$SEGSHA"
+print("cxthub branch summary" in text, sys.argv[1][:12] in text, "hand-applied" in text)' "$SEGSHA"
 }
-expect "a prompt hook gives another session the summary along its branch" "$(hooksummary e2e-reader)" "True True"
-expect "the same session is not given it a second time" "$(hooksummary e2e-reader)" "False False"
+expect "a prompt hook gives another session the summary along its branch, and the note" "$(hooksummary e2e-reader)" "True True True"
+expect "the same session is not given it a second time" "$(hooksummary e2e-reader)" "False False False"
 # A collector a hook started holds the collector lock within a moment and until it has run: wait for the lock to be
 # free before asking whether a run happened, so that a run still going is not taken for none.
 sleep 1

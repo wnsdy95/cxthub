@@ -157,6 +157,10 @@ func (s *Service) ListAnchoredSummaries(ctx context.Context, repo domain.Content
 // Only a caller that names no commit (an agent through the session tools)
 // is read along the default branch when the remote holds no branch of the
 // name asked for.
+//
+// Beside the summaries it gives the newest notes people wrote by hand about
+// the commits looked at, as far as the caller may read them
+// (ListAnchoredNotes).
 func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHash, branch string, local []string, limit int) (domain.AnchoredMemory, error) {
 	if err := validateHashes(repo); err != nil {
 		return domain.AnchoredMemory{}, err
@@ -252,6 +256,9 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 		if len(asked) == 0 {
 			return memory, nil
 		}
+		if memory.Notes, err = s.memoryNotes(bound, repo, reader.actor, position, standsAt); err != nil {
+			return memory, err
+		}
 		kept, err := summaries.ListCommitAnchoredSummaries(bound, repo, asked)
 		if err != nil {
 			return memory, err
@@ -283,6 +290,14 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 		return domain.AnchoredMemory{}, err
 	}
 	s.nameAnchoredSummaries(ctx, memory.Summaries)
+	accounts := map[string]struct{}{}
+	for _, note := range memory.Notes {
+		accounts[note.Author] = struct{}{}
+	}
+	names := s.anchoredAccountNames(ctx, accounts)
+	for index := range memory.Notes {
+		memory.Notes[index].AuthorName = names[memory.Notes[index].Author]
+	}
 	return memory, nil
 }
 

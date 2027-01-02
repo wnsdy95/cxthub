@@ -1264,6 +1264,27 @@ components:
           type: array
           maxItems: 20
           items: { $ref: '#/components/schemas/AnchoredSummary' }
+        notes:
+          type: array
+          maxItems: 3
+          description: >-
+            What people wrote by hand about the commits looked at, the note of the newest commit first. Absent
+            when the caller may read none (see the anchored-notes reads).
+          items: { $ref: '#/components/schemas/AnchoredMemoryNote' }
+    AnchoredMemoryNote:
+      type: object
+      required: [commit, written_at, text]
+      properties:
+        commit: { type: string, description: The commit the note was written about. }
+        at:
+          type: string
+          description: >-
+            The commit of the walk that commit stands at, when it is another: the one a pull request was merged
+            as, or a copy.
+        author: { type: string, description: The public handle of who wrote it. Absent when it cannot be read. }
+        written_at: { type: string, format: date-time }
+        text: { type: string, description: 'The note, at most its first 2000 characters.' }
+        cut: { type: boolean, description: True when the note goes on. }
     AnchoredSummaryReceipt:
       type: object
       required: [body_hash, changed]
@@ -3964,7 +3985,8 @@ paths:
         commit that was rebased or cherry-picked is found where its copy stands; each summary says in at which
         commit of the walk it stands at, and in pull through which pull request. A summary is listed only when
         the caller may read the segment it belongs to. A commit that is on no branch of the remote is not on the
-        walk. Each summary is given as another session is given it (see AnchoredMemory).
+        walk. Each summary is given as another session is given it (see AnchoredMemory). Beside them stand the
+        newest notes people wrote by hand about the commits looked at, as far as the caller may read them.
       tags: [anchored-sessions]
       parameters:
         - name: branch
