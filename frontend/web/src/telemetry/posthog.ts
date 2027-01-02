@@ -7,7 +7,7 @@ import 'posthog-js/dist/web-vitals';
 // The dead-click observer, bundled for the same reason; it runs only when interactions are on (see interactionOptions).
 import 'posthog-js/dist/dead-clicks-autocapture';
 import type { AnalyticsConfig } from './analytics';
-import { recordedAttribute, scrubCapture } from './analyticsScrub';
+import { recordedAtSource, scrubCapture } from './analyticsScrub';
 
 /**
  * Whether clicks, heatmaps, rage clicks and dead clicks may leave: the visitor consented (consent.ts) and the new
@@ -34,14 +34,14 @@ function interactionOptions(on: boolean) {
  */
 /**
  * The masked session recording (PR 5b): every text and input masked, every attribute masked except the few that lay
- * a page out (recordedAttribute), no network, console, canvas or fonts, and events left uncompressed so that
- * scrubCapture can read and rebuild them. It starts only with interactions, and the recorder is fetched from this
- * site's own bundle only then.
+ * a page out and the app's own style sheets (recordedAtSource), no network, console, canvas or fonts, and events left
+ * uncompressed so that scrubCapture can read and rebuild them. It starts only with interactions, and the recorder is
+ * fetched from this site's own bundle only then.
  */
 const RECORDING_OPTIONS = {
   maskAllInputs: true,
   maskTextSelector: '*',
-  maskAttributeFn: (name: string, value: string) => (recordedAttribute(name, value) ? value : '*'),
+  maskAttributeFn: (name: string, value: string, element?: Element) => (recordedAtSource(name, value, element) ? value : '*'),
   recordHeaders: false,
   recordBody: false,
   recordCrossOriginIframes: false,
@@ -52,13 +52,14 @@ const RECORDING_OPTIONS = {
 
 /**
  * What PostHog's remote configuration would say, given here because the page asks for none: recording may run (it runs
- * only when started), and autocapture, dead clicks and heatmaps follow the options passed to init. Read at init.
+ * only when started), autocapture, dead clicks and heatmaps follow the options passed to init, and what is sent is
+ * packed with gzip, as everywhere else: a recording holds the page's style sheets. Read at init.
  */
 function preloadRemoteConfig(token: string): void {
   const holder = window as unknown as { _POSTHOG_REMOTE_CONFIG?: Record<string, { config: Record<string, unknown> }> };
   holder._POSTHOG_REMOTE_CONFIG = {
     ...holder._POSTHOG_REMOTE_CONFIG,
-    [token]: { config: { sessionRecording: { endpoint: '/s/' }, autocapture_opt_out: false, captureDeadClicks: true, heatmaps: true } },
+    [token]: { config: { supportedCompression: ['gzip-js'], sessionRecording: { endpoint: '/s/' }, autocapture_opt_out: false, captureDeadClicks: true, heatmaps: true } },
   };
 }
 
@@ -69,8 +70,9 @@ function startRecording(): void {
   recorder ??= import('posthog-js/dist/posthog-recorder');
   void recorder.then(() => {
     if (!interactions) return;
+    // Not startSessionRecording(true): it overrides sampling, flags and triggers, of which this site sets none, and
+    // takes the whole page once more for each.
     posthog.set_config({ disable_session_recording: false });
-    posthog.startSessionRecording(true);
   }).catch(() => undefined);
 }
 

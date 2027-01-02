@@ -268,6 +268,20 @@ export function recordedAttribute(name: string, value: unknown): boolean {
   return LAYOUT_VALUE.test(value) && !/url\(|\/\//i.test(value);
 }
 
+/** The attribute the recorder writes a style sheet into, in place of the address of its link. */
+const STYLE_SHEET = '_cssText';
+
+/**
+ * What the recorder itself keeps of an attribute, before scrubSnapshot sees it: what lays a page out, and the style
+ * sheets this site links. The sheet of another origin, which only an extension of the visitor's could have added, is not
+ * the app's.
+ */
+export function recordedAtSource(name: string, value: unknown, element?: Element, ownOrigin: string = appOrigin()): boolean {
+  if (name !== STYLE_SHEET) return recordedAttribute(name, value);
+  const href = (element as Partial<HTMLLinkElement> | undefined)?.href;
+  return typeof value === 'string' && typeof href === 'string' && ownOrigin !== '' && origin(href) === ownOrigin;
+}
+
 /** Text as a recording may show it: each character but white space an asterisk, so the layout keeps its shape. */
 function maskText(value: unknown): string {
   return typeof value === 'string' ? value.replace(/\S/g, '*') : '';
@@ -277,9 +291,9 @@ function attributesOf(value: unknown): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (!value || typeof value !== 'object') return out;
   for (const [name, attribute] of Object.entries(value as Record<string, unknown>)) {
-    // A removed attribute is null; the app's own style sheets are inlined as _cssText.
+    // A removed attribute is null; the app's own style sheets are inlined (recordedAtSource).
     if (attribute === null || typeof attribute === 'boolean') out[name] = attribute;
-    else if (name === '_cssText' && typeof attribute === 'string') out[name] = attribute;
+    else if (name === STYLE_SHEET && typeof attribute === 'string') out[name] = attribute;
     else if (recordedAttribute(name, attribute)) out[name] = attribute;
     else if (typeof attribute === 'string' || typeof attribute === 'number') out[name] = '*';
   }

@@ -16,7 +16,11 @@ const CLASS_NAMES = ['repo-link', 'danger-zone'];
 const TEMPLATE = /^http:\/\/127\.0\.0\.1:\d+\/:owner\/:repo(\/[\w:-]+)*$/;
 const INTERACTIONS = ['$autocapture', '$rageclick', '$dead_click', '$$heatmap', '$snapshot'];
 const PAGE = '/alice/private-repo?tab=sessions&token=abc123secret#fragment-secret';
-const HTML = `<!doctype html><html><head><title>Secret Document Title alice/private-repo</title></head><body>
+// Style sheets: the app's own, and one of another origin that the page may read, as an extension may add one.
+const OWN_CSS = '.repo-link { color: rgb(1, 2, 3); font-family: "Own Face"; }';
+const OTHER_CSS = '.repo-link { content: "other-origin-sheet"; }';
+const HTML = `<!doctype html><html><head><title>Secret Document Title alice/private-repo</title>
+<link rel="stylesheet" href="/__own.css"><link rel="stylesheet" crossorigin="anonymous" href="https://sheets.e2e.invalid/other.css"></head><body>
 <nav><a id="lnk" class="repo-link" href="/alice/private-repo/invitations/invite-token-77" data-owner="alice">alice/private-repo</a></nav>
 <section class="danger-zone"><button id="delete-button-id" aria-label="Delete the repository alice/private-repo">Delete the repository</button></section>
 <form id="f" action="/alice/private-repo/settings"><input id="slug" name="slug" value="private-repo">
@@ -36,16 +40,19 @@ test.beforeAll(async () => {
   bundle = result.outputFiles[0].text;
 });
 
-/** Every event the SDK sent, decoded from each request body however it was encoded. */
+/** Every event the SDK sent, decoded from each request body however it was encoded, and whether each was packed. */
 async function open(page: Page, clicks: boolean) {
   const sent: Record<string, unknown>[] = [];
   const bodies: string[] = [];
+  const packed: boolean[] = [];
+  await page.route('**/__own.css', (route) => route.fulfill({ contentType: 'text/css', body: OWN_CSS }));
+  await page.route('https://sheets.e2e.invalid/**', (route) => route.fulfill({ contentType: 'text/css', headers: { 'access-control-allow-origin': '*' }, body: OTHER_CSS }));
   await page.route('**/__analytics-harness.js', (route) => route.fulfill({ contentType: 'text/javascript', body: bundle }));
   await page.route(`**${'/alice/private-repo'}*`, (route) => route.fulfill({ contentType: 'text/html', body: HTML }));
   await page.route('https://ph.e2e.invalid/**', async (route) => {
     const raw = route.request().postDataBuffer() ?? Buffer.alloc(0);
     let text = '';
-    try { text = gunzipSync(raw).toString('utf8'); } catch { text = raw.toString('utf8'); }
+    try { text = gunzipSync(raw).toString('utf8'); packed.push(true); } catch { text = raw.toString('utf8'); packed.push(false); }
     if (text.startsWith('data=')) text = Buffer.from(decodeURIComponent(text.slice(5)), 'base64').toString('utf8');
     bodies.push(`${route.request().url()} ${text}`);
     try {
@@ -62,7 +69,7 @@ async function open(page: Page, clicks: boolean) {
   });
   await page.goto(PAGE);
   await page.evaluate((on) => window.analyticsHarness.start(on), clicks);
-  return { sent, bodies };
+  return { sent, bodies, packed };
 }
 
 async function interact(page: Page) {
@@ -102,14 +109,21 @@ const classLeaks = (sent: Record<string, unknown>[]) =>
 const counted = (sent: Record<string, unknown>[]) => names(sent).filter((n) => INTERACTIONS.includes(n));
 
 test('with consent, clicks, heatmaps and the recording carry only tags, positions, layout and the route template', async ({ page }) => {
-  const { sent, bodies } = await open(page, true);
+  const { sent, bodies, packed } = await open(page, true);
   await interact(page);
   await expect.poll(() => names(sent), { timeout: 20_000 }).toEqual(expect.arrayContaining(INTERACTIONS));
   expect(leaks(bodies)).toEqual([]);
   expect(classLeaks(sent)).toEqual([]);
   const recorded = sent.filter((e) => e.event === '$snapshot')
     .flatMap((e) => (e.properties as { $snapshot_data: { type: number }[] }).$snapshot_data);
-  expect(recorded.some((e) => e.type === 2), 'the page was recorded in full once').toBe(true);
+  const whole = recorded.filter((e) => e.type === 2);
+  expect(whole, 'the page was recorded in full once').toHaveLength(1);
+  // It is laid out by the app's own style sheet; the one of another origin is masked.
+  const sheets = [...JSON.stringify(whole).matchAll(/"_cssText":("(?:[^"\\]|\\.)*")/g)].map((m) => String(JSON.parse(m[1])));
+  expect(sheets).toEqual([OWN_CSS, '*']);
+  expect(bodies.some((b) => b.includes('other-origin-sheet'))).toBe(false);
+  expect(packed.length).toBeGreaterThan(0);
+  expect(packed.every(Boolean), 'what is sent is packed').toBe(true);
   expect(recorded.some((e) => e.type === 3), 'and its changes after').toBe(true);
   for (const event of sent) {
     const properties = event.properties as Record<string, unknown>;

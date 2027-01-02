@@ -56,7 +56,11 @@ const cases: Array<[string, string]> = [
   ['/api/v1/Alice%20Private/x', '/api/v1/*'],
   ['/api/v1/' + 'a'.repeat(80), '/api/v1/*'],
 ];
-for (const [address, template] of cases) assert.equal(routeTemplate(address), template, `routeTemplate(${JSON.stringify(address)})`);
+for (const [address, template] of cases) {
+  assert.equal(routeTemplate(address), template, `routeTemplate(${JSON.stringify(address)})`);
+  // A page view is given the template, which is reduced once more before it leaves.
+  assert.equal(routeTemplate(template), template, `the template ${template} is its own`);
+}
 
 // Nothing of an address survives into its template, whatever the shape.
 const secrets = ['alice', 'private-repo', 'sess-4f3a9c', 'abc123', 'secret', 'fragment', 'ABCD', 'pass'];
