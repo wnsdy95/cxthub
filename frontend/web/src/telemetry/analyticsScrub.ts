@@ -254,7 +254,7 @@ function scrubInteraction(result: CaptureResult, ownOrigin: string): CaptureResu
 /** Attributes that lay a page out and come from the app's own code; any other attribute is masked. */
 const LAYOUT_ATTRIBUTES = new Set([
   'class', 'style', 'type', 'rel', 'media', 'role', 'width', 'height', 'viewbox', 'd', 'fill', 'stroke', 'stroke-width',
-  'stroke-linecap', 'stroke-linejoin', 'fill-rule', 'clip-rule', 'points', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy',
+  'stroke-linecap', 'stroke-linejoin', 'fill-rule', 'clip-rule', 'text-anchor', 'data-theme', 'points', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy',
   'r', 'rx', 'ry', 'transform', 'xmlns', 'colspan', 'rowspan', 'disabled', 'checked', 'selected', 'hidden', 'open',
   'aria-hidden', 'aria-expanded', 'aria-selected', 'aria-pressed', 'aria-checked', 'aria-current', 'rr_width', 'rr_height',
 ]);
@@ -268,16 +268,24 @@ export function recordedAttribute(name: string, value: unknown): boolean {
   return LAYOUT_VALUE.test(value) && !/url\(|\/\//i.test(value);
 }
 
+/**
+ * The name of a radio button, which the app's own code gives it: of the buttons with one name a browser shows one alone
+ * as chosen, so the player of a recording needs to tell the groups of a page apart.
+ */
+function radioName(name: string, value: unknown, type: unknown): boolean {
+  return name === 'name' && type === 'radio' && typeof value === 'string' && LAYOUT_VALUE.test(value);
+}
+
 /** The attribute the recorder writes a style sheet into, in place of the address of its link. */
 const STYLE_SHEET = '_cssText';
 
 /**
- * What the recorder itself keeps of an attribute, before scrubSnapshot sees it: what lays a page out, and the style
- * sheets this site links. The sheet of another origin, which only an extension of the visitor's could have added, is not
- * the app's.
+ * What the recorder itself keeps of an attribute, before scrubSnapshot sees it: what lays a page out, the groups of its
+ * radio buttons, and the style sheets this site links. The sheet of another origin, which only an extension of the
+ * visitor's could have added, is not the app's.
  */
 export function recordedAtSource(name: string, value: unknown, element?: Element, ownOrigin: string = appOrigin()): boolean {
-  if (name !== STYLE_SHEET) return recordedAttribute(name, value);
+  if (name !== STYLE_SHEET) return recordedAttribute(name, value) || radioName(name, value, element?.getAttribute?.('type'));
   const href = (element as Partial<HTMLLinkElement> | undefined)?.href;
   return typeof value === 'string' && typeof href === 'string' && ownOrigin !== '' && origin(href) === ownOrigin;
 }
@@ -290,11 +298,12 @@ function maskText(value: unknown): string {
 function attributesOf(value: unknown): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (!value || typeof value !== 'object') return out;
+  const { type } = value as Record<string, unknown>;
   for (const [name, attribute] of Object.entries(value as Record<string, unknown>)) {
     // A removed attribute is null; the app's own style sheets are inlined (recordedAtSource).
     if (attribute === null || typeof attribute === 'boolean') out[name] = attribute;
     else if (name === STYLE_SHEET && typeof attribute === 'string') out[name] = attribute;
-    else if (recordedAttribute(name, attribute)) out[name] = attribute;
+    else if (recordedAttribute(name, attribute) || radioName(name, attribute, type)) out[name] = attribute;
     else if (typeof attribute === 'string' || typeof attribute === 'number') out[name] = '*';
   }
   return out;
