@@ -141,6 +141,21 @@ func (q *AnchoredReadService) ReadAnchoredMemory(ctx context.Context, repo domai
 	return q.service.ReadAnchoredMemory(ctx, repo, branch, local, limit)
 }
 
+// PrepareAnchoredSearch reads in the background what the first search of the
+// repository needs, once for each repository: after a start, that takes longer
+// than the search itself. One that failed is done again at the next call.
+func (q *AnchoredReadService) PrepareAnchoredSearch(repo domain.ContentHash) {
+	if _, prepared := q.service.searchPrepared.Load(repo); prepared {
+		return
+	}
+	// What a search kept says where the texts are, what the list of the
+	// sessions kept does not.
+	if directory := q.service.searchDirectories.get(repo); directory != nil && directory.blocks != nil {
+		return
+	}
+	q.service.prepareAnchoredSearch(repo)
+}
+
 func (q *AnchoredReadService) SearchAnchored(ctx context.Context, repo domain.ContentHash, query string) (domain.AnchoredSearchResult, error) {
 	return q.service.SearchAnchored(ctx, repo, query)
 }

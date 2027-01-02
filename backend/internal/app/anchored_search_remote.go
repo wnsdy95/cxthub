@@ -32,6 +32,8 @@ type searchedRemote struct {
 	pulls    []searchedPull
 	branches []searchedBranch
 	commits  []domain.RemoteCommitTitle
+	// numbers are those of the commits, for whether a commit is among them.
+	numbers map[string]struct{}
 	// many says that there are too many commits to keep, which stays so as
 	// long as the origin does: none is ever removed. ask says that the store
 	// has to find the commits of this search.
@@ -96,7 +98,7 @@ func (r *searchedRemote) commitBytes() int {
 }
 
 func (r *searchedRemote) bytes() int {
-	return 512 + len(r.origin) + r.pullBytes() + r.branchBytes() + r.commitBytes()
+	return 512 + len(r.origin) + r.pullBytes() + r.branchBytes() + r.commitBytes() + 40*len(r.numbers)
 }
 
 // kept is what of it is kept for the next search.
@@ -108,7 +110,7 @@ func (r searchedRemote) kept() *searchedRemote {
 		r.marks.Branches, r.branches = "", nil
 	}
 	if r.marks.Commits == "" || r.many {
-		r.marks.Commits, r.commits = "", nil
+		r.marks.Commits, r.commits, r.numbers = "", nil, nil
 	}
 	return &r
 }
@@ -185,6 +187,11 @@ func (s *Service) readSearchedRemote(ctx context.Context, repo domain.ContentHas
 		lists.marks.Commits, changed = marks.Commits, true
 		lists.many = !all || lists.commitBytes() > searchedRemoteListBytes
 		lists.ask = lists.many
+		// The lists kept before may be in use: theirs is not changed.
+		lists.numbers = make(map[string]struct{}, len(lists.commits))
+		for _, commit := range lists.commits {
+			lists.numbers[commit.SHA] = struct{}{}
+		}
 	}
 	if changed {
 		s.searchRemotes.put(repo, lists.kept())

@@ -158,6 +158,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   beginning. It had the time of what follows it, as if it had been said then.
 - The timings of the web app in Sentry keep the numbers of the web vitals, and no longer
   the element each was measured on.
+- The search of a repository's sessions takes less time and finds the same, most of all when
+  the words of the query are looked for separately. It gains little for words that are in one
+  message when a repository has more conversation than the word lists hold. The first
+  `session_search` after the MCP server started is prepared while the agent makes another
+  call, such as `session_list`, and then takes about as long as any other.
 
 ### Fixed
 

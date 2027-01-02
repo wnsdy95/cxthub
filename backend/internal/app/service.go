@@ -53,6 +53,13 @@ type Service struct {
 	searchWarming, searchListing sync.Mutex
 	searchListed                 int
 	searchBudget                 time.Duration
+	// searchEvents keeps the messages the searches last found.
+	searchEvents searchedEvents
+	// searchPreparing is the last read ahead of the searches of a repository,
+	// and searchPrepared names those it was done for, whether what it read is
+	// still kept or not (AnchoredReadService.PrepareAnchoredSearch).
+	searchPreparing atomic.Pointer[searchPreparation]
+	searchPrepared  sync.Map
 	// searchKept and searchUnkept say, once a search asked, whether this
 	// server may read what keeping them takes (anchoredSearchStore).
 	searchKept, searchUnkept atomic.Bool

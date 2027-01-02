@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/bits"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 )
@@ -212,11 +213,19 @@ func OpenConversationPack(docs, words, starts, first []byte) (*ConversationPack,
 	if len(words) > 0 && (words[len(words)-1] != '\n' || len(pack.starts) == 0) {
 		return nil, errConversationPack("words")
 	}
+	for at := 0; at < len(words); at += conversationWordSample {
+		pack.often[words[at]]++
+	}
 	if !strings.HasPrefix(pack.words, string(ConversationJointedWords())) {
 		return pack, nil
 	}
-	last := strings.LastIndex(pack.words, "\n"+conversationJointed) + 1
-	pack.plain = last + strings.IndexByte(pack.words[last:], '\n')
+	// They come first, so what is looked through is one group of words and not
+	// all of them, from the end on.
+	joints := func(at int) bool { return strings.HasPrefix(pack.words[at+1:], conversationJointed) }
+	pack.plain = pack.starts[max(0, sort.Search(len(pack.starts), func(group int) bool { return !joints(pack.starts[group]) })-1)]
+	for joints(pack.plain) {
+		pack.plain += 1 + strings.IndexByte(pack.words[pack.plain+1:], '\n')
+	}
 	lists, err := conversationGroupLists(first)
 	if err != nil || len(lists) == 0 {
 		return nil, errConversationPack("lists")

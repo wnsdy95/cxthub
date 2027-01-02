@@ -34,8 +34,9 @@ type anchoredTextHit struct {
 	block         domain.ConversationBlock
 	ordinal       int
 	// event is what was read of it: known at once in a document that is not
-	// indexed.
+	// indexed. text is its text.
 	event *domain.DocEventIndex
+	text  domain.SearchText
 	// packed is the place of the event when a pack found it: neither block
 	// nor ordinal is known then.
 	packed *searchPackPlace
@@ -454,7 +455,7 @@ func (p *anchoredTextPage) searchDocument(ctx context.Context, session *anchored
 		return true, nil
 	}
 	for _, event := range events {
-		if !add(anchoredTextHit{session: session, doc: doc, index: begins + event.Index, begins: begins, event: &event}) {
+		if !add(anchoredTextHit{session: session, doc: doc, index: begins + event.Index, begins: begins, event: &event, text: domain.NewSearchText(event.Text)}) {
 			return false, nil
 		}
 	}
@@ -477,26 +478,27 @@ func (p *anchoredTextPage) readEvents(ctx context.Context, store outbound.Conver
 			places = append(places, place)
 		}
 	}
+	read := func(places []int, events []*domain.DocEventIndex) {
+		for number, event := range events {
+			if event != nil {
+				hit := &p.hits[places[number]]
+				hit.event, hit.text = event, domain.NewSearchText(event.Text)
+			}
+		}
+	}
 	if len(refs) > 0 {
 		events, err := store.ReadConversationEvents(ctx, p.repo, refs)
 		if err != nil {
 			return err
 		}
-		for number, event := range events {
-			p.hits[places[number]].event = event
-		}
+		read(places, events)
 	}
 	if len(packed) > 0 {
-		events, err := p.packs.store.ReadConversationEventsAt(ctx, p.repo, packed)
+		events, err := p.service.searchEventsAt(ctx, p.packs.store, p.repo, packed)
 		if err != nil {
 			return err
 		}
-		for number, event := range events {
-			if event != nil && len(p.words) == 0 && !strings.Contains(strings.ToLower(event.Text), p.query) {
-				return fmt.Errorf("%w: an event does not hold the words a pack says it does", errSearchPacks)
-			}
-			p.hits[packedPlaces[number]].event = event
-		}
+		read(packedPlaces, events)
 	}
 	held := p.hits[:0]
 	for _, hit := range p.hits {
@@ -507,10 +509,12 @@ func (p *anchoredTextPage) readEvents(ctx context.Context, store outbound.Conver
 		if len(p.words) > 0 {
 			// A pack names more messages than have a run of characters written
 			// without spaces.
-			if hit.words = heldWords(p.words, strings.ToLower(hit.event.Text)); len(hit.words) < p.need || len(hit.words) == 0 {
+			if hit.words = heldWords(p.words, hit.text.Lower()); len(hit.words) < p.need || len(hit.words) == 0 {
 				p.truncated = true
 				continue
 			}
+		} else if hit.packed != nil && !strings.Contains(hit.text.Lower(), p.query) {
+			return fmt.Errorf("%w: an event does not hold the words a pack says it does", errSearchPacks)
 		}
 		held = append(held, hit)
 	}
@@ -543,9 +547,9 @@ func (p *anchoredTextPage) answer(ctx context.Context) []domain.AnchoredSearchHi
 		var snippet string
 		var words []string
 		if len(p.words) > 0 {
-			snippet = domain.SearchWordsSnippet(hit.event.Text, hit.words)
+			snippet = hit.text.WordsSnippet(hit.words)
 		} else {
-			snippet, _ = domain.AnchoredSnippet(hit.event.Text, p.query)
+			snippet, _ = hit.text.Snippet(p.query)
 		}
 		if p.each {
 			words = domain.SearchWordTexts(hit.words)

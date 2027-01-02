@@ -104,9 +104,10 @@ type wordSearch struct {
 	// words are cut from the query, which is in lower case.
 	words []domain.SearchWord
 	query string
-	// commits are those only reports name that may have one of the words, and
-	// notes the texts of the notes in lower case.
+	// commits are those only reports name that may have one of the words, own
+	// their titles, and notes the texts of the notes in lower case.
 	commits []domain.AnchoredSearchHit
+	own     []wordTitle
 	notes   []string
 	// titles holds the words each title has.
 	titles []wordSet
@@ -416,32 +417,32 @@ func (w *wordSearch) listCommits() {
 	}
 	texts := domain.SearchWordTexts(ways)
 	var reported reportedCommits
+	if lists := w.found.lists; lists != nil && !lists.ask {
+		reported.listed = lists.numbers
+	}
 	for _, report := range w.found.reports {
 		view, ok := report.view(w.found.actor)
 		if !ok {
 			continue
 		}
-		for _, text := range texts {
-			if strings.Contains(report.commits, text) {
-				reported.add(view, func(domain.AnchoredCommit) bool { return true })
-				break
+		// Of most reports the remote lists every commit, and their titles need
+		// not be looked through.
+		looked, named := false, false
+		reported.add(view, func(domain.AnchoredCommit) bool {
+			if !looked {
+				looked, named = true, slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(report.commits, text) })
 			}
-		}
+			return named
+		})
 	}
 	w.commits = reported.newest()
-	if w.found.lists == nil || w.found.lists.ask || len(w.commits) == 0 {
-		return
-	}
-	for _, commit := range w.found.lists.commits {
-		delete(reported.placed, commit.SHA)
-	}
-	own := w.commits[:0]
-	for _, commit := range w.commits {
-		if _, only := reported.placed[commit.Commit]; only {
-			own = append(own, commit)
+	w.own = make([]wordTitle, len(w.commits))
+	for at, commit := range w.commits {
+		w.own[at] = wordTitle{kind: domain.AnchoredHitCommit, low: strings.ToLower(commit.Title), sha: commit.Commit, at: at, own: true}
+		if commit.At != nil {
+			w.own[at].made = *commit.At
 		}
 	}
-	w.commits = own
 }
 
 // eachTitle calls visit for every title the reader may read, in their order.
@@ -467,11 +468,7 @@ func (w *wordSearch) eachTitle(visit func(number int, title wordTitle)) {
 			}
 		}
 	}
-	for at, commit := range w.commits {
-		title := wordTitle{kind: domain.AnchoredHitCommit, low: strings.ToLower(commit.Title), sha: commit.Commit, at: at, own: true}
-		if commit.At != nil {
-			title.made = *commit.At
-		}
+	for _, title := range w.own {
 		see(title)
 	}
 	for at, note := range w.notes {

@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"context"
 	"errors"
+	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -42,6 +43,10 @@ const (
 	// conversationWarmLimit is how long the blocks after those are read for
 	// the searches to come.
 	conversationWarmLimit = time.Minute
+	// searchPreparationWait is how long after a preparation began searches
+	// still wait for it. It takes a second or two on a small server; one that
+	// takes longer may hang, and then a search reads for itself.
+	searchPreparationWait = 5 * time.Second
 	// conversationListLimit is how long the documents not listed yet are
 	// listed after a search.
 	conversationListLimit = 5 * time.Minute
@@ -368,30 +373,78 @@ func (s *Service) readConversations(ctx context.Context, store outbound.Conversa
 	}
 }
 
+// searchPreparation is one run of prepareAnchoredSearch. done is closed when
+// all is read that a search would read before it looks for anything.
+type searchPreparation struct {
+	repo  domain.ContentHash
+	began time.Time
+	done  chan struct{}
+}
+
 // prepareAnchoredSearch reads what the first search of a repository needs
-// before one is asked: where the texts are, and the newest of them. The list
-// of the sessions asks for it once, when nothing was kept of the repository.
+// before one is asked: the reports, the packs, what the hosting provider holds,
+// where the texts are, and the newest of them. The list of the sessions asks
+// for it when nothing was kept of the repository. One runs at a time; nothing
+// is done when another does.
 func (s *Service) prepareAnchoredSearch(repo domain.ContentHash) {
 	if !s.searchWarming.TryLock() {
 		return
 	}
+	preparation := &searchPreparation{repo: repo, began: time.Now(), done: make(chan struct{})}
+	s.searchPreparing.Store(preparation)
 	go func() {
 		defer s.searchWarming.Unlock()
 		ctx, cancel := context.WithTimeout(inbound.WithSystemActor(context.Background()), conversationWarmLimit)
 		defer cancel()
-		store, err := s.anchoredSearchStore(ctx)
-		if err != nil || store == nil {
+		store, directory, err := s.readForSearches(ctx, repo)
+		if err == nil {
+			s.searchPrepared.Store(repo, true)
+		}
+		close(preparation.done)
+		if err != nil {
+			log.Printf("session search: repository %s is not prepared, the next call tries again: %v", repo, err)
 			return
 		}
-		directory, err := repositoryRead(ctx, s, func(bound context.Context) (*anchoredSearchDirectory, error) {
-			return s.anchoredSearchReports(bound, repo, &anchoredSearchTimes{})
-		})
-		if err != nil {
+		if directory == nil {
 			return
 		}
 		s.readConversations(ctx, store, directory.newestBlocks(conversationNewestRead))
 		s.listConversations(store, repo)
 	}()
+}
+
+// readForSearches answers no directory when this server keeps none.
+func (s *Service) readForSearches(ctx context.Context, repo domain.ContentHash) (outbound.AnchoredSearchStore, *anchoredSearchDirectory, error) {
+	store, err := s.anchoredSearchStore(ctx)
+	if err != nil || store == nil {
+		return nil, nil, err
+	}
+	directory, err := repositoryRead(ctx, s, func(bound context.Context) (*anchoredSearchDirectory, error) {
+		if _, _, err := s.readSearchedRemote(bound, repo); err != nil {
+			return nil, err
+		}
+		return s.anchoredSearchReports(bound, repo, &anchoredSearchTimes{})
+	})
+	return store, directory, err
+}
+
+// awaitPreparation waits while what a search of the repository needs is being
+// read for it: the search would read the same once more, and both take longer.
+// It answers how long that was.
+func (s *Service) awaitPreparation(ctx context.Context, repo domain.ContentHash) time.Duration {
+	preparation := s.searchPreparing.Load()
+	if preparation == nil || preparation.repo != repo {
+		return 0
+	}
+	began := time.Now()
+	enough := time.NewTimer(preparation.began.Add(searchPreparationWait).Sub(began))
+	defer enough.Stop()
+	select {
+	case <-preparation.done:
+	case <-enough.C:
+	case <-ctx.Done():
+	}
+	return time.Since(began)
 }
 
 // listConversations finds out where the texts of the conversations are that
