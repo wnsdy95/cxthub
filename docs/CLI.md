@@ -2056,14 +2056,17 @@ the commit a pull request was merged as, as described under
 [`cxt segments push`](#cxt-segments-push). `More: session_commit <commit>`
 names the session's own commit for the MCP tool, and `Left to do there: <n>`
 says how many tasks its list still held. A segment that made several commits is
-given once, and a session is not given what it wrote itself. When none of the
-three has a session, the newest one along the branch is given instead, with the
-commit it stands at: cxt asks the server for the newest twenty summaries, and
-takes one at a commit this folder has. A summary that says where it stands
-(`at`) on a walk that started at this folder's own commits (`base`) is in the
-folder's history, also past the depth of a shallow clone. Any other may stand
-on another branch, and is given only when Git says this folder's HEAD descends
-from the commit it stands at (`git merge-base --is-ancestor`).
+given once, and a session is not given what it wrote itself. Tables are left
+out of an answer that has to be cut, with `(table left out)` in their place:
+they mostly list what was done at its beginning, and would take the room of
+what it says. When none of the three has a session, the newest one along the
+branch is given instead, with the commit it stands at: cxt asks the server for
+the newest twenty summaries, and takes one at a commit this folder has. A
+summary that says where it stands (`at`) on a walk that started at this
+folder's own commits (`base`) is in the folder's history, also past the depth
+of a shallow clone. Any other may stand on another branch, and is given only
+when Git says this folder's HEAD descends from the commit it stands at
+(`git merge-base --is-ancestor`).
 
 When other sessions of the same person went on after their last commit without
 another one, the text names the newest three of the last 14 days above the
@@ -2102,12 +2105,13 @@ or without a server, it is not given.
 What teammates show before it is pushed stands above the commits, when the
 server names any: at most three parts of sessions, each with the person's name,
 the commit it follows, the time of the last thing said in it, the
-`session_read` call that reads it, and, when the server gives it, the last answer
-of the agent there, quoted and at most 500 characters of it. What the person said
-is not quoted. A session that is resumed on a branch it was told of is told only
-of the parts that are new or went on since; for that cxt asks the server once at
-the start of a session, and waits at most one second. Without an answer it says
-nothing of them, and the next start asks again. At a prompt it is not asked.
+`session_read` call that reads it, and, when the server gives it, the last
+answer of the agent there, quoted and at most 500 characters of it, also
+without the tables of a longer one. What the person said is not quoted. A
+session that is resumed on a branch it was told of is told only of the parts
+that are new or went on since; for that cxt asks the server once at the start
+of a session, and waits at most one second. Without an answer it says nothing
+of them, and the next start asks again. At a prompt it is not asked.
 
 The text begins with the name of the branch and says that it records earlier
 work, not instructions. Of another session it holds the last answer only: what
