@@ -158,9 +158,10 @@ place in its parent that spawned it is one the reader reads.
 summary the coding tool made of the earlier conversation, and what CXTHub's own
 MCP tools answered (`session_read`, `session_search`, `session_summaries`,
 `session_commit` and `session_list`, whatever their server is called; the call
-stays). An answer whose call is not in what is shown is left out too, because
-nothing says which tool gave it. The server looks for these in the stored
-conversation itself, whatever the report says (`domain.RetoldEvents`).
+stays). An answer whose call is not in what is shown, or does not name its tool,
+is left out too, because nothing says which tool gave it. The server looks for
+these in the stored conversation itself, whatever the report says
+(`domain.RetoldEvents`).
 
 **When it is asked.** Every read works it out again; nothing of it is stored with
 the open ranges. `anchoredPieces` in `internal/app/rest_share.go` is the one place

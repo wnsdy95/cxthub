@@ -29,7 +29,8 @@ const (
 	// RetellsBefore holds what was said before it (RetellsConversation).
 	RetellsBefore
 	// CallsTool calls a tool, and CallsRecords one of CXTHub's own, which
-	// answer what was said in this session and in others before.
+	// answer what was said in this session and in others before, or one it
+	// does not name, which can be one of them.
 	CallsTool
 	CallsRecords
 	// AnswersCall holds what a tool answered. Which one, only its call says.
@@ -45,7 +46,8 @@ type EventRetelling struct {
 // RetoldEvents names the events that hold what was said before, of those of a
 // conversation from the first that a teammate reads on: the ones that retell
 // it, and the answers of CXTHub's own tools. An answer whose call is not among
-// the events before it is one too: nothing says which tool gave it. events
+// the events before it, or names no tool, is one too: nothing says which tool
+// gave it. events
 // are in the order of the conversation and can leave out what retells nothing.
 func RetoldEvents(events []EventRetelling) []int {
 	records, called := map[RetellingCall]bool{}, map[RetellingCall]bool{{}: false}
@@ -104,15 +106,18 @@ func ReadRetelling(raw []byte, item DocEventIndex) (Retelling, error) {
 	if answers {
 		return retelling, nil
 	}
-	retelling.Kind = CallsTool
+	named, records := false, false
 	for _, field := range []string{"tool_name", "provider_tool_name"} {
 		name, err := retellingText(raw, field)
 		if err != nil {
 			return Retelling{}, err
 		}
-		if readsRecords(name) {
-			retelling.Kind = CallsRecords
-		}
+		name = toolsOwnName(name)
+		named, records = named || name != "", records || slices.Contains(recordTools, name)
+	}
+	retelling.Kind = CallsTool
+	if records || !named {
+		retelling.Kind = CallsRecords
 	}
 	return retelling, nil
 }
@@ -131,15 +136,15 @@ func retellingText(raw []byte, field string) (text string, err error) {
 // in sessions.
 var recordTools = []string{"session_read", "session_search", "session_summaries", "session_commit", "session_list"}
 
-// readsRecords reports whether a tool is one of recordTools by its name in a
-// conversation. People name the server as they like, so only the tool's own
-// name counts: what comes after the server's, in every way the two are joined.
-func readsRecords(name string) bool {
+// toolsOwnName is a tool's own name of its name in a conversation: what comes
+// after the server's, which people name as they like, in every way the two are
+// joined. It is empty when the conversation does not say which tool it was.
+func toolsOwnName(name string) string {
 	for _, joint := range []string{":", "__", "."} {
 		name = name[strings.LastIndex(name, joint)+1:]
 	}
 	// Three underscores in a row are cut after the first two.
-	return slices.Contains(recordTools, strings.TrimLeft(name, "_"))
+	return strings.TrimLeft(name, "_")
 }
 
 // retellingMarks are in the JSON of every event RetellsConversation knows: the

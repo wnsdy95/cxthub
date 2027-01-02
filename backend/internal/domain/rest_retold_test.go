@@ -41,7 +41,6 @@ func TestTheToolsThatAnswerWhatWasSaidAreKnownByTheirOwnNames(t *testing.T) {
 		"mcp:cxthub:Session_Read":                   false,
 		"mcp:session_read_server:pages.list_events": false,
 		"shell": false,
-		"":      false,
 	} {
 		quoted, err := json.Marshal(name)
 		if err != nil {
@@ -58,6 +57,31 @@ func TestTheToolsThatAnswerWhatWasSaidAreKnownByTheirOwnNames(t *testing.T) {
 			if got := readRetellingTest(t, event); got.Kind != want || got.Call == (RetellingCall{}) {
 				t.Errorf("%s: %+v, want kind %d", event, got, want)
 			}
+		}
+	}
+}
+
+// Codex can write an answer without the name of its tool. cxt then makes a call
+// of it that names none, and what it answered can be what was said before.
+func TestACallThatNamesNoToolIsNotTakenForAnother(t *testing.T) {
+	for event, want := range map[string]RetellingKind{
+		`{"call_id":"a","input":{},"kind":"tool_call","seq":0}`:                                                       CallsRecords,
+		`{"call_id":"a","input":{},"kind":"tool_call","seq":0,"tool_name":""}`:                                        CallsRecords,
+		`{"call_id":"a","input":{},"kind":"tool_call","seq":0,"tool_name":"unknown:"}`:                                CallsRecords,
+		`{"call_id":"a","input":{},"kind":"tool_call","seq":0,"tool_name":"mcp:cxthub:"}`:                             CallsRecords,
+		`{"call_id":"a","input":{},"kind":"tool_call","seq":0,"tool_name":"mcp__cxthub__"}`:                           CallsRecords,
+		`{"call_id":"a","input":{},"kind":"tool_call","provider_tool_name":"cxthub.","seq":0,"tool_name":"unknown:"}`: CallsRecords,
+		`{"call_id":"a","input":{},"kind":"tool_call","provider_tool_name":"Bash","seq":0,"tool_name":"unknown:"}`:    CallsTool,
+		`{"call_id":"a","input":{},"kind":"tool_call","provider_tool_name":"","seq":0,"tool_name":"shell"}`:           CallsTool,
+		`{"call_id":"a","input":{},"kind":"tool_call","seq":0,"tool_name":"unknown:open"}`:                            CallsTool,
+	} {
+		call := readRetellingTest(t, event)
+		if call.Kind != want {
+			t.Errorf("%s: %+v, want kind %d", event, call, want)
+		}
+		answer := readRetellingTest(t, `{"call_id":"a","kind":"tool_result","output":"The old plan.","seq":1}`)
+		if retold := RetoldEvents([]EventRetelling{{0, call}, {1, answer}}); (len(retold) == 1) != (want == CallsRecords) {
+			t.Errorf("%s: its answer is left out: %v", event, retold)
 		}
 	}
 }
