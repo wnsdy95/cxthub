@@ -34,10 +34,15 @@ SET LOCAL lock_timeout='5s';
 -- A role that ends in another way (a lower base role, a GitHub team that
 -- lapses) ends no row; the server asks for the role at every read.
 --
+-- A sixth trigger, on rest_shares itself, moves the mark that open pages
+-- follow (repository_revisions.evidence) whenever a row ends: a teammate's
+-- open page then reads again within seconds and loses what is closed. The
+-- server moves that mark itself when a person turns it on or off.
+--
 -- The functions run with the rights of the account that applied the
 -- migration: whoever deletes a membership needs no right on rest_shares.
 --
--- Locks: one new table and five triggers, a short SHARE ROW EXCLUSIVE lock on
+-- Locks: one new table and six triggers, five of them on existing tables, a short SHARE ROW EXCLUSIVE lock on
 -- repositories, memberships, organization_memberships, team_memberships and
 -- team_repository_grants, and a short ACCESS EXCLUSIVE lock on
 -- anchored_sessions for its new column. No row is read or written.
@@ -50,6 +55,26 @@ CREATE TABLE rest_shares (
     PRIMARY KEY (repo_id, account)
 );
 CREATE INDEX rest_shares_account ON rest_shares (account);
+
+-- In the order of the repositories, so that two changes at once do not wait
+-- for each other.
+CREATE FUNCTION cxt_rest_shares_ended() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+  INSERT INTO repository_revisions (repo_id, graph, pending, evidence)
+  SELECT DISTINCT now_row.repo_id, 0, 0, 1
+    FROM now_rows now_row JOIN old_rows old_row USING (repo_id, account)
+   WHERE now_row.ended_at IS NOT NULL AND old_row.ended_at IS NULL
+   ORDER BY now_row.repo_id
+  ON CONFLICT (repo_id) DO UPDATE SET evidence = repository_revisions.evidence + 1;
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION cxt_rest_shares_ended() FROM PUBLIC;
+
+CREATE TRIGGER rest_shares_ended AFTER UPDATE ON rest_shares
+    REFERENCING OLD TABLE AS old_rows NEW TABLE AS now_rows FOR EACH STATEMENT
+    EXECUTE FUNCTION cxt_rest_shares_ended();
 
 ALTER TABLE anchored_sessions ADD COLUMN clock_ahead_ns BIGINT NOT NULL DEFAULT 0;
 

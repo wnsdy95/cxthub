@@ -416,7 +416,7 @@ purge (from 0208 on, before that it can be restored in the product); Render's po
 
 ### Upgrading a 0216 database to 0217
 
-Migration 0217 adds one empty table, five triggers and a column of
+Migration 0217 adds one empty table, six triggers and a column of
 `anchored_sessions` for showing teammates what is not pushed yet. After `--apply`, run `schemas/db/runtime_rights/0217.sql` as
 the migration principal (or the rights job, which runs every script), check the
 rights, then start the services. **Neither the API nor MCP starts without

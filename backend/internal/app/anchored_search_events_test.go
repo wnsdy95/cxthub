@@ -109,7 +109,7 @@ func TestSearchForWordsLeavesListedCommitsToTheProvider(t *testing.T) {
 		{&searchedRemote{commits: []domain.RemoteCommitTitle{listed}, numbers: map[string]struct{}{number("a"): {}}}, []string{number("b")}},
 		{&searchedRemote{ask: true}, []string{number("b"), number("a")}},
 	} {
-		search := &wordSearch{found: &anchoredSearchFound{reports: []*anchoredSearchReport{report}, lists: test.lists, actor: "alice"}, words: domain.NewSearchWords("fix lexer")}
+		search := &wordSearch{found: &anchoredSearchFound{reports: []*anchoredSearchReport{report}, lists: test.lists, views: anchoredSearchViews{actor: "alice"}}, words: domain.NewSearchWords("fix lexer")}
 		search.listCommits()
 		var got []string
 		for _, hit := range search.commits {

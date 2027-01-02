@@ -12,6 +12,7 @@ import (
 // restShareTestStore is what the test of who ends a share needs of a store.
 type restShareTestStore interface {
 	outbound.RestShareStore
+	outbound.RepositoryRevisions
 	UpsertUser(context.Context, domain.User) error
 	CreateRepository(context.Context, domain.Repository) error
 	PutRepo(context.Context, domain.Repo) (domain.Repo, error)
@@ -167,9 +168,24 @@ func restSharesEndWithWhatGaveThem(t *testing.T, storage restShareTestStore) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := setUp(t)
+			// The mark that open pages follow moves where a share ended, and
+			// only there.
+			mark := func(repo domain.ContentHash) domain.RepositoryRevision {
+				t.Helper()
+				revision, err := storage.RepositoryRevision(ctx, repo)
+				must(t, err)
+				return revision
+			}
+			here, there := mark(p.hereID), mark(p.thereID)
 			check := func(when string) {
 				t.Helper()
 				got := on(t, p)
+				if moved, ended := mark(p.hereID) != here, !got["alex here"] || !got["mina here"]; moved != ended {
+					t.Errorf("%s: the mark of the repository moved: %v, a share in it ended: %v", when, moved, ended)
+				}
+				if moved, ended := mark(p.thereID) != there, !got["alex there"] || !got["mina there"]; moved != ended {
+					t.Errorf("%s: the mark of the other repository moved: %v, a share in it ended: %v", when, moved, ended)
+				}
 				for _, one := range test.left {
 					if !got[one] {
 						t.Errorf("%s: the share of %s ended", when, one)

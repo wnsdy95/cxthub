@@ -120,8 +120,9 @@ func (s *FSStore) endRestShares(ctx context.Context, repositoryID, account strin
 		if repo.RepositoryID != repositoryID {
 			continue
 		}
+		changed := false
 		if err := s.changeRestShares(ctx, id, func(shares []domain.RestShare) ([]domain.RestShare, bool) {
-			changed, now := false, time.Now().UTC()
+			now := time.Now().UTC()
 			for index, share := range shares {
 				if share.On() && (account == "" || share.Account == account) {
 					shares[index].EndedAt, changed = &now, true
@@ -130,6 +131,12 @@ func (s *FSStore) endRestShares(ctx context.Context, repositoryID, account strin
 			return shares, changed
 		}); err != nil {
 			return err
+		}
+		if changed {
+			// Open pages follow this mark: they read again and lose what is closed.
+			if err := s.AdvanceEvidenceRevision(ctx, id); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

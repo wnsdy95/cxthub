@@ -58,7 +58,7 @@ and offline tooling; production roots do not receive its apply capability.
 This source release requires the complete 216-file SQL bundle, from
 `0001_init.sql` through `0217_rest_shares.sql` (0186 is not used).
 Its catalog digest is
-`365a91c62573280621456eae3b3757b784159a0e130d011d6042ec44e5344a50`, matching
+`f74f620d94800d1a70242fb1d3696a1271e82f1c7ca12fbb868a48a3298fb33c`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -315,7 +315,7 @@ indexes for free trials. The API of this release does not start without
 0216](#upgrading-to-0216).
 
 **`0217_rest_shares.sql` only adds; it destroys nothing.** It creates one empty
-table, `rest_shares`, an index and five triggers: who shows teammates what is not
+table, `rest_shares`, an index and six triggers: who shows teammates what is not
 pushed yet, and what ends it. `anchored_sessions` gets the column
 `clock_ahead_ns`, 0 in every row. The API and MCP of this release do not start without
 `schemas/db/runtime_rights/0217.sql`. Follow [Upgrading to
@@ -1102,9 +1102,11 @@ when each cxt uploads its sessions again.
 
 It is for people who [show teammates what is not pushed
 yet](ARCHITECTURE.md#showing-teammates-what-is-not-pushed). It creates one empty
-table, `rest_shares`, one index, and five triggers with their functions. They end
+table, `rest_shares`, one index, and six triggers with their functions. Five end
 a person's choice when the repository becomes public, is archived, deleted or
-moved, and when the person leaves it, its organization or a team. It also adds
+moved, and when the person leaves it, its organization or a team. The sixth then
+moves the mark that open pages follow, so that what is closed leaves them within
+seconds. It also adds
 `clock_ahead_ns` to `anchored_sessions`: by how much the clock behind a session's
 times was seen to run ahead, which the server fills in from then on. No row is
 read or changed. `repositories`, `memberships`, `organization_memberships`,
@@ -1123,7 +1125,7 @@ To see that it worked, as the operator:
 
 ```sql
 SELECT version FROM schema_migrations WHERE version = '0217_rest_shares.sql';
-SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'end_rest_shares_of_%';  -- 5
+SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%rest_shares%';  -- 6
 SELECT count(*) FROM rest_shares;  -- 0 right after it
 SELECT r.rolname, has_table_privilege(r.oid, 'public.rest_shares', 'SELECT') AS reads,  -- true for the API's account and for MCP's
        has_table_privilege(r.oid, 'public.rest_shares', 'DELETE') AS writes            -- true for the API's account, false for MCP's
