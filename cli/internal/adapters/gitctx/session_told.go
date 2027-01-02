@@ -11,38 +11,40 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
 
-// SuspectedTold remembers, in one small file for each session beside the
-// collector's files, which questions about suspected strings a session was
-// told of, so that a prompt says it once. It takes no lock and never fails a
-// hook: at worst a session is told again.
-type SuspectedTold struct{}
+// SessionTold remembers, in one small file for each session beside the
+// collector's files, what a session was told of, so that a prompt says it
+// once. It takes no lock and never fails a hook: at worst a session is told
+// again.
+type SessionTold struct{ dir string }
 
-// NewSuspectedTold creates the adapter.
-func NewSuspectedTold() SuspectedTold { return SuspectedTold{} }
+// NewSuspectedTold remembers the questions about suspected strings.
+func NewSuspectedTold() SessionTold { return SessionTold{"suspected-told-v1"} }
+
+// NewFailingTold remembers since when the uploads failed.
+func NewFailingTold() SessionTold { return SessionTold{"failing-told-v1"} }
 
 const (
-	suspectedToldDir = "suspected-told-v1"
-	suspectedToldAge = 60 * 24 * time.Hour
-	suspectedToldMax = 1 << 20
+	sessionToldAge = 60 * 24 * time.Hour
+	sessionToldMax = 1 << 20
 )
 
-func suspectedToldFile(ctx context.Context, cwd, sessionID string) (string, bool) {
+func (t SessionTold) file(ctx context.Context, cwd, sessionID string) (string, bool) {
 	if !domain.ValidAnchoredSessionID(sessionID) {
 		return "", false
 	}
 	dir, err := collectorDir(ctx, cwd)
-	return filepath.Join(dir, suspectedToldDir, sessionID), err == nil
+	return filepath.Join(dir, t.dir, sessionID), err == nil
 }
 
 // New reports whether one of codes was not told to the session. A session
 // with no name is told at its start only.
-func (SuspectedTold) New(ctx context.Context, cwd, sessionID string, codes []string) bool {
-	file, ok := suspectedToldFile(ctx, cwd, sessionID)
+func (t SessionTold) New(ctx context.Context, cwd, sessionID string, codes []string) bool {
+	file, ok := t.file(ctx, cwd, sessionID)
 	if !ok {
 		return false
 	}
 	told := map[string]bool{}
-	if info, err := os.Lstat(file); err == nil && info.Mode().IsRegular() && info.Size() <= suspectedToldMax {
+	if info, err := os.Lstat(file); err == nil && info.Mode().IsRegular() && info.Size() <= sessionToldMax {
 		raw, _ := os.ReadFile(file)
 		for _, code := range strings.Fields(string(raw)) {
 			told[code] = true
@@ -58,8 +60,8 @@ func (SuspectedTold) New(ctx context.Context, cwd, sessionID string, codes []str
 
 // Tell remembers that the session was told of codes, and forgets the
 // sessions that were told nothing for a long time.
-func (SuspectedTold) Tell(ctx context.Context, cwd, sessionID string, codes []string) {
-	file, ok := suspectedToldFile(ctx, cwd, sessionID)
+func (t SessionTold) Tell(ctx context.Context, cwd, sessionID string, codes []string) {
+	file, ok := t.file(ctx, cwd, sessionID)
 	if !ok || os.MkdirAll(filepath.Dir(file), 0o700) != nil {
 		return
 	}
@@ -80,7 +82,7 @@ func (SuspectedTold) Tell(ctx context.Context, cwd, sessionID string, codes []st
 	}
 	entries, _ := os.ReadDir(filepath.Dir(file))
 	for _, entry := range entries {
-		if info, err := entry.Info(); err == nil && !info.IsDir() && time.Since(info.ModTime()) > suspectedToldAge {
+		if info, err := entry.Info(); err == nil && !info.IsDir() && time.Since(info.ModTime()) > sessionToldAge {
 			_ = os.Remove(filepath.Join(filepath.Dir(file), entry.Name()))
 		}
 	}

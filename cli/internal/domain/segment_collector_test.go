@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -57,5 +58,46 @@ func TestSessionContentKeyFollowsRecordsRangesAndEpoch(t *testing.T) {
 	}
 	if CollectorSessionKey(ProviderCodex, "t1") != "codex/t1" {
 		t.Fatal("session key")
+	}
+}
+
+// Runs are worth a word once they failed for hours, from the first failed run
+// to the last: not to now, so that a night without any run says nothing.
+func TestCollectorFailsForLong(t *testing.T) {
+	run := func(at, failed string) CollectorRun {
+		return CollectorRun{At: "2031-01-02T" + at + ":00Z", Error: failed}
+	}
+	before := run("01:00", "synthetic status 500")
+	for name, test := range map[string]struct {
+		last  *CollectorRun
+		runs  []CollectorRun
+		since string
+		long  bool
+	}{
+		"no run":                          {},
+		"one failed run":                  {runs: []CollectorRun{run("04:00", "x")}, since: "04:00"},
+		"failing for less":                {runs: []CollectorRun{run("04:00", "x"), run("06:59", "x")}, since: "04:00"},
+		"failing for hours":               {runs: []CollectorRun{run("04:00", "x"), run("05:00", "y"), run("07:00", "x")}, since: "04:00", long: true},
+		"one that ended well between":     {runs: []CollectorRun{run("04:00", "x"), run("05:00", ""), run("07:00", "x")}, since: "07:00"},
+		"the last one ended well":         {runs: []CollectorRun{run("04:00", "x"), run("09:00", "x"), run("09:10", "")}},
+		"failed already under an old cxt": {last: &before, runs: []CollectorRun{run("04:00", "x")}, since: "01:00", long: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			state := CollectorState{LastRun: test.last}
+			for _, each := range test.runs {
+				state.RunEnded(each)
+			}
+			want := ""
+			if test.since != "" {
+				want = "2031-01-02T" + test.since + ":00Z"
+			}
+			since, long := state.FailingLong()
+			if state.FailingSince != want || long != test.long || long && since.Format(time.RFC3339) != want {
+				t.Fatalf("since %q, long %v (%s)", state.FailingSince, long, since)
+			}
+		})
+	}
+	if line := UploadsFailingLine(time.Date(2031, 1, 2, 9, 30, 0, 0, time.FixedZone("", 9*3600))); !strings.Contains(line, "since 2031-01-02 00:30 UTC") || !strings.Contains(line, "`cxt segments doctor`") {
+		t.Errorf("the line: %s", line)
 	}
 }

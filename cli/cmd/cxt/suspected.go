@@ -158,9 +158,6 @@ func uploadedUntil(ctx context.Context, cwd string) (map[string]string, error) {
 // person's answer. told remembers it once the line was given. A run without
 // a person, such as claude -p or codex exec, is told nothing.
 func suspectedHookLine(ctx context.Context, provider domain.ProviderKind, cwd, sessionID string, start bool) (line string, told func()) {
-	if provider != domain.ProviderClaude && provider != domain.ProviderCodex || provider == domain.ProviderClaude && strings.HasPrefix(os.Getenv("CLAUDE_CODE_ENTRYPOINT"), "sdk-") {
-		return "", nil
-	}
 	root, enabled := gitctx.ContextRoot(ctx, cwd)
 	if !enabled {
 		return "", nil
@@ -175,17 +172,53 @@ func suspectedHookLine(ctx context.Context, provider domain.ProviderKind, cwd, s
 		return "", nil
 	}
 	codes, open := mode.State.OpenCodes(listed)
-	if open == 0 {
+	if open == 0 || !personReads(provider, sessionID) {
 		return "", nil
-	}
-	if provider == domain.ProviderCodex {
-		if sessions, err := providerfs.CodexSessionsDir(); err != nil || sessionrecords.CodexWithoutPerson(sessions, sessionID) {
-			return "", nil
-		}
 	}
 	given := gitctx.NewSuspectedTold()
 	if !start && !given.New(ctx, root, sessionID, codes) {
 		return "", nil
 	}
 	return domain.SuspectedHookLine(open, len(codes)), func() { given.Tell(ctx, root, sessionID, codes) }
+}
+
+// personReads reports whether a person reads what the session says: not in a
+// run such as claude -p or codex exec.
+func personReads(provider domain.ProviderKind, sessionID string) bool {
+	switch provider {
+	case domain.ProviderClaude:
+		return !strings.HasPrefix(os.Getenv("CLAUDE_CODE_ENTRYPOINT"), "sdk-")
+	case domain.ProviderCodex:
+		sessions, err := providerfs.CodexSessionsDir()
+		return err == nil && !sessionrecords.CodexWithoutPerson(sessions, sessionID)
+	}
+	return false
+}
+
+// uploadsFailingHookLine tells an agent session, at its start and at the first
+// prompt after it is so, that the automatic uploads of its repository have
+// failed for hours: the collector runs in the background, where nobody sees
+// it. told remembers it once the line was given, until an upload ends well and
+// they begin to fail anew.
+func uploadsFailingHookLine(ctx context.Context, provider domain.ProviderKind, cwd, sessionID string, start bool) (line string, told func()) {
+	root, enabled := gitctx.ContextRoot(ctx, cwd)
+	if !enabled || !remotecfg.SegmentsAuto(root) {
+		return "", nil
+	}
+	if _, connected := remotecfg.Origin(root); !connected && os.Getenv("CXT_REMOTE") == "" {
+		return "", nil
+	}
+	state, err := gitctx.NewCollectorFiles().LoadCollectorState(ctx, root)
+	if err != nil {
+		return "", nil
+	}
+	since, long := state.FailingLong()
+	if !long || !personReads(provider, sessionID) {
+		return "", nil
+	}
+	given, period := gitctx.NewFailingTold(), []string{state.FailingSince}
+	if !start && !given.New(ctx, root, sessionID, period) {
+		return "", nil
+	}
+	return domain.UploadsFailingLine(since), func() { given.Tell(ctx, root, sessionID, period) }
 }

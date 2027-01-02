@@ -263,7 +263,11 @@ func (d *segmentDoctor) uploads() {
 			} else if strings.Contains(run.Error, "401") || strings.Contains(strings.ToLower(run.Error), "login") || strings.Contains(strings.ToLower(run.Error), "unauthorized") {
 				fix = "cxt login"
 			}
-			d.add(SegmentFinding{Code: "collector-failing", Problem: true, What: fmt.Sprintf("the collector's last run, at %s, failed: %s", run.At, run.Error),
+			failed := fmt.Sprintf("the collector's last run, at %s, failed: %s", run.At, run.Error)
+			if since := d.in.Collector.FailingSince; since != "" && since != run.At {
+				failed = fmt.Sprintf("every run of the collector since %s failed, the last one at %s: %s", since, run.At, run.Error)
+			}
+			d.add(SegmentFinding{Code: "collector-failing", Problem: true, What: failed,
 				Why: "nothing is uploaded automatically while it fails; it tries again 10 minutes after a failure", Fix: fix})
 		}
 	}

@@ -95,6 +95,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A session that starts or goes on is told where to read what teammates show before it is pushed,
   when the server names any: whose session it is, the commit it follows, and the `session_read`
   call for it.
+- cxt tells the agent session when its automatic uploads keep failing. They run in the
+  background, where nobody sees that they do, and commits then show no session in CXTHub.
+  When every run has failed for three hours or more, a session is told at its start, and
+  once at a prompt, to run `cxt segments doctor` and to tell the person what is wrong and
+  which command puts it right; it runs that command only when the person says so.
+  `cxt segments doctor` also says since when every run has failed.
 
 ### Changed
 

@@ -36,6 +36,9 @@ type CollectorState struct {
 	// then.
 	Reported string        `json:"reported,omitempty"`
 	LastRun  *CollectorRun `json:"last_run,omitempty"`
+	// FailingSince is when the runs began to fail: the first one after the
+	// last that ended well. It is empty while the last one did.
+	FailingSince string `json:"failing_since,omitempty"`
 	// OriginRefusedAt is when the server last took a report only without
 	// where it was worked (AnchoredSessionBody.WithoutOrigin): a server from
 	// before those fields. Until OriginProbeAfter has passed since, reports
@@ -54,6 +57,45 @@ type CollectorState struct {
 	// SaidRefusedAt is the same for the marks of what was said when
 	// (AnchoredSessionBody.WithoutSaid).
 	SaidRefusedAt string `json:"said_refused_at,omitempty"`
+}
+
+// CollectorFailingToldAfter is how long runs have failed, from the first to
+// the last of them, before a session is told. A server that was away for a
+// while, or one failed run before a night without any, is not worth a word.
+const CollectorFailingToldAfter = 3 * time.Hour
+
+// RunEnded takes in the run that ended just now: it becomes the last one.
+func (s *CollectorState) RunEnded(run CollectorRun) {
+	switch {
+	case run.Error == "":
+		s.FailingSince = ""
+	case s.FailingSince == "":
+		s.FailingSince = run.At
+		// A cxt from before FailingSince said only that its last run failed.
+		if s.LastRun != nil && s.LastRun.Error != "" {
+			s.FailingSince = s.LastRun.At
+		}
+	}
+	s.LastRun = &run
+}
+
+// FailingLong gives since when every run has failed, once that is long enough
+// to tell a person.
+func (s CollectorState) FailingLong() (since time.Time, long bool) {
+	if s.LastRun == nil || s.LastRun.Error == "" {
+		return time.Time{}, false
+	}
+	since, err := time.Parse(time.RFC3339Nano, s.FailingSince)
+	last, lastErr := time.Parse(time.RFC3339Nano, s.LastRun.At)
+	return since, err == nil && lastErr == nil && last.Sub(since) >= CollectorFailingToldAfter
+}
+
+// UploadsFailingLine is what an agent session is told when every run of its
+// repository's collector has failed for long. A run that failed may still have
+// stored some of it. The line does not repeat the error: the command it names
+// says it, with what puts it right.
+func UploadsFailingLine(since time.Time) string {
+	return "cxt's automatic upload of this repository's sessions to CXTHub has failed at every try since " + since.UTC().Format("2006-01-02 15:04") + " UTC: what was said since then may be missing there, and commits made since then may show no session. When it does not interrupt the work, run `cxt segments doctor` in this repository and tell the person what it says is wrong and which command puts it right; run that one only when they say so. Nothing waits for it."
 }
 
 // OriginProbeAfter is how long reports go without where they were worked
